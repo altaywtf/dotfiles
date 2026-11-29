@@ -22,6 +22,7 @@ cask "zoom"
 cask "basecamp/tap/hey"
 
 # Agent tools
+cask "grok-bot"
 cask "uinaf/tap/slopwake"
 
 # Cloud tooling
