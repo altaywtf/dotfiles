@@ -76,6 +76,29 @@ export function rotateUpdateLog(home: string, job: "software-update", now = Date
   pruneLogs(directory, now);
 }
 
+export type UpdateFailures = { steps: Array<string>; commands: Array<string> };
+
+const unique = (values: Array<string | undefined>) =>
+  [...new Set(values.filter((value) => value !== undefined))].slice(0, 10);
+
+export function updateFailures(log: string): UpdateFailures {
+  const lines = log.split("\n").map((line) => line.trim());
+  const summary = lines.findLastIndex((line) => /^―― .* - Summary ――$/.test(line));
+
+  return {
+    steps: unique(
+      summary < 0
+        ? []
+        : lines.slice(summary + 1).map((line) => /^([^:]{1,80}): FAILED$/.exec(line)?.[1]),
+    ),
+    commands: unique(
+      lines.map(
+        (line) => / cache-cleanup warning: failed: (.{1,120}?) \(exit -?\d+\)/.exec(line)?.[1],
+      ),
+    ),
+  };
+}
+
 type Entry = { target: string; result: string };
 
 const logCapBytes = 2 * 1024 * 1024;

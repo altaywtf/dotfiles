@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
-import { closeSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
 import { NodeServices } from "@effect/platform-node";
 import { Effect, Exit, FileSystem, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
@@ -136,6 +136,21 @@ for (const scenario of [
       run: () => {
         executions++;
 
+        if (scenario === "failure") {
+          appendFileSync(
+            join(logDirectory(home), "software-update.log"),
+            [
+              "Brew (ARM): FAILED",
+              "2026-11-29T09:04:26.966Z cache-cleanup warning: failed: pnpm store prune (exit 1): Error: secret diagnostic",
+              "―― 12:04:30 - Summary ――",
+              "Brew (ARM): OK",
+              "Host hygiene: FAILED",
+              "Managed dotfiles: FAILED",
+              "",
+            ].join("\n"),
+          );
+        }
+
         return scenario === "spawn"
           ? Effect.fail(
               new BoundedCommandError({
@@ -204,6 +219,16 @@ for (const scenario of [
       assert.match(sent[0].text, new RegExp(`Exit code: ${expected}\n`));
       assert.doesNotMatch(sent[0].text, /secret-token|secret diagnostic/);
       assert.equal(/Timed out: yes/.test(sent[0].text), scenario === "timeout");
+      assert.equal(
+        /\nFailed steps: Host hygiene, Managed dotfiles\nFailed cleanup commands: pnpm store prune\n/.test(
+          sent[0].text,
+        ),
+        scenario === "failure",
+      );
+      assert.equal(
+        sent[0].text.includes(`Log: ${join(logDirectory(home), "software-update.log")}\n`),
+        scenario === "failure",
+      );
     }
   });
 }

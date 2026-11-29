@@ -10,7 +10,7 @@ import { CommandRunner } from "../lib/command.ts";
 import { fail, runMain } from "../lib/program.ts";
 import { BoundedCommand } from "./bounded-command.ts";
 import { awaitFullWake } from "./darwin/wake.ts";
-import { dailyLog, rotateUpdateLog } from "./logs.ts";
+import { dailyLog, logDirectory, rotateUpdateLog, updateFailures } from "./logs.ts";
 
 const Job = Schema.Literal("software-update");
 
@@ -242,6 +242,19 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
     } else {
       const host = hostname();
 
+      const log = failing
+        ? yield* Effect.try(() => join(logDirectory(home), `${job}.log`)).pipe(
+            Effect.flatMap((logPath) =>
+              fs.readFileString(logPath).pipe(Effect.map((text) => ({ logPath, text }))),
+            ),
+            Effect.option,
+          )
+        : Option.none();
+
+      const failures = updateFailures(
+        Option.match(log, { onNone: () => "", onSome: ({ text }) => text.slice(-1_048_576) }),
+      );
+
       const subject = failing
         ? `${host}: ${job} failed with exit code ${status}`
         : `${host}: ${job} recovered`;
@@ -252,10 +265,15 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
         `Host: ${host}`,
         `User: ${userInfo().username}`,
         `Exit code: ${status}`,
+        ...(failures.steps.length > 0 ? [`Failed steps: ${failures.steps.join(", ")}`] : []),
+        ...(failures.commands.length > 0
+          ? [`Failed cleanup commands: ${failures.commands.join(", ")}`]
+          : []),
         ...(execution.timedOut ? ["Timed out: yes"] : []),
         ...(execution.cleanupComplete ? [] : ["Process cleanup: incomplete"]),
         `Started: ${startedAt}`,
         `Receipt: ${path}`,
+        ...(Option.isSome(log) ? [`Log: ${log.value.logPath}`] : []),
         "",
         "Inspect with `mise run maintenance:status` and the update log.",
         "",

@@ -69,7 +69,11 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
         output: "capture",
         env: { HOME: home, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
       })
-      .pipe(Effect.catch(() => Effect.succeed({ status: 1, stdout: "", stderr: "" })));
+      .pipe(
+        Effect.catch((error) =>
+          Effect.succeed({ status: 1, stdout: "", stderr: `could not run: ${error.message}` }),
+        ),
+      );
   });
 
   const checked = Effect.fn("cacheCleanup.checked")(function* (
@@ -80,7 +84,18 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
 
     if (result.status !== 0) {
       failed = true;
-      yield* log(`warning: failed: ${name}`);
+
+      const detail = `${result.stderr}\n${result.stdout}`
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(" ")
+        .slice(0, 400);
+
+      yield* log(
+        `warning: failed: ${[name, ...args].join(" ")} (exit ${result.status})${detail ? `: ${detail}` : ""}`,
+      );
     }
 
     return result;

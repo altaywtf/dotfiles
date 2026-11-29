@@ -166,7 +166,12 @@ for (const [failure, spawnFailure] of [
     await f.file(".gradle/daemon/old", 20);
     const result = await f.run(true, { failure, spawnFailure });
     assert.equal(result.status, 1);
-    assert.match(result.stdout, new RegExp(`warning: failed: ${failure}`));
+    assert.match(
+      result.stdout,
+      new RegExp(
+        `warning: failed: ${failure} .*\\(exit 1\\): ${spawnFailure ? "could not run: fixture spawn failure" : "fixture exit failure"}`,
+      ),
+    );
     assert.ok(f.calls.some((call) => call[0] === "docker" && call[1] === "builder"));
     assert.equal(f.calls.filter((call) => call[0] === "df").length, 2);
     assert.match(result.stdout, /done used=/);
