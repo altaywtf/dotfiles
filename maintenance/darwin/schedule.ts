@@ -8,6 +8,7 @@ import { CommandRunner, runChecked } from "../../lib/command.ts";
 import { launchdLabel, resolveLaunchdNamespaceContract } from "../../lib/darwin/launchd.ts";
 import { fail, runMain } from "../../lib/program.ts";
 import { readPersistedProfile } from "../../profiles/current.ts";
+import { updateFailures } from "../logs.ts";
 import { dropInvalid } from "../schema.ts";
 
 export const updateLabel = "local.dotfiles.software-update";
@@ -223,6 +224,18 @@ export const manageSchedule = Effect.fn("manageSoftwareUpdateSchedule")(function
 
     if (receipt !== undefined) {
       yield* Console.log(receipt);
+    }
+
+    const failures = updateFailures(
+      yield* fs.readFileString(log).pipe(Effect.orElseSucceed(() => "")),
+    );
+
+    for (const step of failures.steps) {
+      yield* Console.log(`Failed step: ${step}`);
+    }
+
+    for (const check of failures.checks) {
+      yield* Console.log(`Failed check: ${check}`);
     }
 
     if (current.status !== 0) {

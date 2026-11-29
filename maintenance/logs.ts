@@ -76,7 +76,7 @@ export function rotateUpdateLog(home: string, job: "software-update", now = Date
   pruneLogs(directory, now);
 }
 
-export type UpdateFailures = { steps: Array<string>; commands: Array<string> };
+export type UpdateFailures = { steps: Array<string>; checks: Array<string> };
 
 const unique = (values: Array<string | undefined>) =>
   [...new Set(values.filter((value) => value !== undefined))].slice(0, 10);
@@ -91,10 +91,8 @@ export function updateFailures(log: string): UpdateFailures {
         ? []
         : lines.slice(summary + 1).map((line) => /^([^:]{1,80}): FAILED$/.exec(line)?.[1]),
     ),
-    commands: unique(
-      lines.map(
-        (line) => / cache-cleanup warning: failed: (.{1,120}?) \(exit -?\d+\)/.exec(line)?.[1],
-      ),
+    checks: unique(
+      lines.map((line) => /^hygiene warning: failed: (.+)$/.exec(line)?.[1]?.slice(0, 200)),
     ),
   };
 }

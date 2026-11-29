@@ -2,7 +2,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { Effect, Predicate, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
@@ -94,7 +94,7 @@ export async function hygiene(
 
     const next: Record<string, { head: string; since: number }> = {};
     const reports: Record<string, Array<Entry>> = {};
-    let failed = false;
+    const failures: Array<string> = [];
     const activity = () => openFiles(home);
 
     for (const repo of discoverRepositories(join(home, "projects"))) {
@@ -103,10 +103,9 @@ export async function hygiene(
         reports[repo] = result.entries;
         Object.assign(next, result.candidates);
       } catch (error) {
-        failed = true;
-        reports[repo] = [
-          { target: repo, result: error instanceof Error ? error.message : "inspection failed" },
-        ];
+        const message = error instanceof Error ? error.message : "inspection failed";
+        failures.push(`inspect ${relative(home, repo)}: ${message}`);
+        reports[repo] = [{ target: repo, result: message }];
       }
     }
 
@@ -120,12 +119,16 @@ export async function hygiene(
           ),
           { signal },
         )
-      : { status: 0, stdout: "Cache cleanup is not due." };
+      : { status: 0, stdout: "Cache cleanup is not due.", failures: [] };
 
     process.stdout.write(`${cache.stdout}\n`);
-    failed ||= cache.status !== 0;
+    failures.push(...cache.failures.map((failure) => `cache cleanup: ${failure}`));
     const logs = apply ? capLogs(logDirectory(home)) : [];
-    failed ||= logs.some((entry) => entry.result.startsWith("log cap failed"));
+    failures.push(
+      ...logs
+        .filter((entry) => entry.result.startsWith("log cap failed"))
+        .map((entry) => `${entry.result}: ${entry.target}`),
+    );
 
     const report = JSON.stringify(
       {
@@ -151,7 +154,7 @@ export async function hygiene(
       writeFileSync(
         temporary,
         JSON.stringify({
-          lastRun: failed ? 0 : now,
+          lastRun: failures.length > 0 ? 0 : now,
           lastCache: cacheDue && cache.status === 0 ? now : state.lastCache,
           candidates: next,
         }),
@@ -160,8 +163,14 @@ export async function hygiene(
       renameSync(temporary, statePath);
     }
 
-    if (failed) {
-      throw new Error("some hygiene checks failed; inspect the report");
+    for (const failure of failures) {
+      process.stdout.write(`hygiene warning: failed: ${failure}\n`);
+    }
+
+    if (failures.length > 0) {
+      throw new Error(
+        `${failures.length} hygiene ${failures.length === 1 ? "check" : "checks"} failed: ${failures.join("; ")}`,
+      );
     }
   } finally {
     release();

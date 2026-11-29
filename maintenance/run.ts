@@ -54,6 +54,17 @@ function currentBootId(): string | undefined {
   }
 }
 
+function describe(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+
+  const cause = error.cause instanceof Error ? describe(error.cause) : "";
+  const message = error.message || (cause ? "" : error.name);
+
+  return [message, cause].filter(Boolean).join(": ");
+}
+
 type Alert = "not-configured" | "not-needed" | "sent" | "failed";
 
 type ReceiptFields = {
@@ -83,7 +94,9 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
   const alertStatePath = join(directory, `${job}-alert.json`);
   let alert: Alert = "not-configured";
   yield* Effect.try(() => rotateUpdateLog(home, job)).pipe(
-    Effect.catch(() => Console.error("Could not rotate update logs; updates will continue.")),
+    Effect.catch((error) =>
+      Console.error(`Could not rotate update logs (${describe(error)}); updates will continue.`),
+    ),
   );
 
   const receipt = Effect.fn("writeUpdateReceipt")(
@@ -94,8 +107,8 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
         const history = yield* Effect.try(() => dailyLog(home, `${job}-history`));
         yield* fs.writeFileString(history, record, { flag: "a", mode: 0o600 });
       }).pipe(
-        Effect.catch(() =>
-          Console.error("Could not append update history; inspect the update log."),
+        Effect.catch((error) =>
+          Console.error(`Could not append update history: ${describe(error)}`),
         ),
       );
       yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
@@ -105,8 +118,8 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
 
       return true;
     },
-    Effect.catch(() =>
-      Console.error("Could not write update receipt; inspect launchd and the update log.").pipe(
+    Effect.catch((error) =>
+      Console.error(`Could not write update receipt ${path}: ${describe(error)}`).pipe(
         Effect.as(false),
       ),
     ),
@@ -131,9 +144,15 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
 
     const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(AlertConfig))(
       yield* fs.readFileString(configPath),
+    ).pipe(
+      Effect.catchTag("SchemaError", () =>
+        fail("alert config must be JSON with endpoint, token, from, and to addresses"),
+      ),
     );
 
-    const url = yield* Effect.try(() => new URL(config.endpoint));
+    const url = yield* Effect.try(() => new URL(config.endpoint)).pipe(
+      Effect.catch(() => fail("alert endpoint is not a URL")),
+    );
 
     if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
       return yield* fail(
@@ -143,11 +162,11 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
 
     return config;
   }).pipe(
-    Effect.catch(() =>
+    Effect.catch((error) =>
       Effect.gen(function* () {
         alert = "failed";
         yield* Console.error(
-          "Invalid update alert configuration; updates will continue without alerts.",
+          `Invalid update alert configuration ${configPath} (${describe(error)}); updates will continue without alerts.`,
         );
 
         return undefined;
@@ -199,7 +218,9 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
           .pipe(
             Effect.catch((error) =>
               Effect.gen(function* () {
-                yield* Console.error("Update command failed to execute.");
+                yield* Console.error(
+                  `Update command ${command} failed to execute: ${describe(error)}`,
+                );
 
                 return { status: 127, timedOut: false, cleanupComplete: error.cleanupComplete };
               }),
@@ -266,14 +287,25 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
         `User: ${userInfo().username}`,
         `Exit code: ${status}`,
         ...(failures.steps.length > 0 ? [`Failed steps: ${failures.steps.join(", ")}`] : []),
-        ...(failures.commands.length > 0
-          ? [`Failed cleanup commands: ${failures.commands.join(", ")}`]
+        ...(failures.checks.length > 0
+          ? ["Failed checks:", ...failures.checks.map((check) => `- ${check}`)]
           : []),
-        ...(execution.timedOut ? ["Timed out: yes"] : []),
+        ...(execution.timedOut
+          ? [
+              "Timed out: yes",
+              ...("diagnosticPath" in execution && execution.diagnosticPath
+                ? [`Timeout diagnostics: ${execution.diagnosticPath}`]
+                : []),
+            ]
+          : []),
         ...(execution.cleanupComplete ? [] : ["Process cleanup: incomplete"]),
         `Started: ${startedAt}`,
         `Receipt: ${path}`,
-        ...(Option.isSome(log) ? [`Log: ${log.value.logPath}`] : []),
+        ...(Option.isSome(log)
+          ? [`Log: ${log.value.logPath}`]
+          : failing && process.platform === "linux"
+            ? ["Log: journalctl --user -u dotfiles-software-update"]
+            : []),
         "",
         "Inspect with `mise run maintenance:status` and the update log.",
         "",
@@ -299,20 +331,25 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
 
         return body.slice(0, 65_536);
       }).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(SendResult))),
+        Effect.flatMap((body) =>
+          Schema.decodeUnknownEffect(Schema.fromJsonString(SendResult))(body).pipe(
+            Effect.mapError(() => new Error("alert service returned an unexpected response")),
+          ),
+        ),
         Effect.filterOrFail(
           ({ result }) =>
             result.permanent_bounces.length === 0 &&
             [...result.delivered, ...result.queued].includes(destination.to),
+          () => new Error(`alert service did not accept delivery to ${destination.to}`),
         ),
         Effect.andThen(
           fs.writeFileString(alertStatePath, `${JSON.stringify({ failing })}\n`, { mode: 0o600 }),
         ),
         Effect.as("sent" as const),
-        Effect.catch(() =>
-          Console.error("Update alert delivery failed; the update will not be repeated.").pipe(
-            Effect.as("failed" as const),
-          ),
+        Effect.catch((error) =>
+          Console.error(
+            `Update alert delivery failed (${describe(error)}); the update will not be repeated.`,
+          ).pipe(Effect.as("failed" as const)),
         ),
       );
     }

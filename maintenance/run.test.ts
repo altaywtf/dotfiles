@@ -141,7 +141,9 @@ for (const scenario of [
             join(logDirectory(home), "software-update.log"),
             [
               "Brew (ARM): FAILED",
-              "2026-11-29T09:04:26.966Z cache-cleanup warning: failed: pnpm store prune (exit 1): Error: secret diagnostic",
+              "2026-11-29T09:04:26.966Z cache-cleanup warning: pnpm store prune exited 1: Error: secret diagnostic",
+              "hygiene warning: failed: cache cleanup: pnpm store prune exited 1",
+              "hygiene warning: failed: inspect projects/app: remote default branch unavailable",
               "―― 12:04:30 - Summary ――",
               "Brew (ARM): OK",
               "Host hygiene: FAILED",
@@ -220,7 +222,7 @@ for (const scenario of [
       assert.doesNotMatch(sent[0].text, /secret-token|secret diagnostic/);
       assert.equal(/Timed out: yes/.test(sent[0].text), scenario === "timeout");
       assert.equal(
-        /\nFailed steps: Host hygiene, Managed dotfiles\nFailed cleanup commands: pnpm store prune\n/.test(
+        /\nFailed steps: Host hygiene, Managed dotfiles\nFailed checks:\n- cache cleanup: pnpm store prune exited 1\n- inspect projects\/app: remote default branch unavailable\n/.test(
           sent[0].text,
         ),
         scenario === "failure",

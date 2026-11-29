@@ -166,12 +166,14 @@ for (const [failure, spawnFailure] of [
     await f.file(".gradle/daemon/old", 20);
     const result = await f.run(true, { failure, spawnFailure });
     assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      new RegExp(
-        `warning: failed: ${failure} .*\\(exit 1\\): ${spawnFailure ? "could not run: fixture spawn failure" : "fixture exit failure"}`,
-      ),
-    );
+    const detail = spawnFailure ? "could not run: fixture spawn failure" : "fixture exit failure";
+    assert.ok(result.failures.length > 0);
+
+    for (const entry of result.failures) {
+      assert.match(entry, new RegExp(`^${failure} .* exited 1$`));
+      assert.ok(result.stdout.includes(`warning: ${entry}: ${detail}`));
+    }
+
     assert.ok(f.calls.some((call) => call[0] === "docker" && call[1] === "builder"));
     assert.equal(f.calls.filter((call) => call[0] === "df").length, 2);
     assert.match(result.stdout, /done used=/);
@@ -232,6 +234,7 @@ test("one total budget cancels the active command and prevents subsequent cleanu
   assert.equal(cacheCleanupTimeoutMs, 30 * 60_000);
   assert.equal(result.status, 1);
   assert.match(result.stdout, /timed out after 40ms/);
+  assert.ok(result.failures.includes("timed out after 40ms"));
   assert.equal(cancelled, true);
   assert.deepEqual(calls, ["df", "find"]);
 });

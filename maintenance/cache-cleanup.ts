@@ -53,10 +53,15 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
   const runner = yield* CommandRunner;
   const fs = yield* FileSystem.FileSystem;
   const lines: Array<string> = [];
-  let failed = false;
+  const failures: Array<string> = [];
 
   const log = Effect.fn("cacheCleanup.log")(function* (message: string) {
     lines.push(`${DateTime.formatIso(yield* DateTime.now)} cache-cleanup ${message}`);
+  });
+
+  const warn = Effect.fn("cacheCleanup.warn")(function* (failure: string, detail = "") {
+    failures.push(failure);
+    yield* log(`warning: ${failure}${detail ? `: ${detail}` : ""}`);
   });
 
   const command = Effect.fn("cacheCleanup.command")(function* (
@@ -83,8 +88,6 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
     const result = yield* command(name, args);
 
     if (result.status !== 0) {
-      failed = true;
-
       const detail = `${result.stderr}\n${result.stdout}`
         .split("\n")
         .map((line) => line.trim())
@@ -93,9 +96,7 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
         .join(" ")
         .slice(0, 400);
 
-      yield* log(
-        `warning: failed: ${[name, ...args].join(" ")} (exit ${result.status})${detail ? `: ${detail}` : ""}`,
-      );
+      yield* warn(`${[name, ...args].join(" ")} exited ${result.status}`, detail);
     }
 
     return result;
@@ -121,8 +122,7 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
       return value;
     }
 
-    failed = true;
-    yield* log("warning: disk usage unavailable");
+    yield* warn("disk usage unavailable");
 
     return undefined;
   });
@@ -250,8 +250,7 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
       yield* fs.remove(directory, { recursive: true }).pipe(
         Effect.catch(() =>
           Effect.gen(function* () {
-            failed = true;
-            yield* log(`warning: failed to remove ${directory}`);
+            yield* warn(`could not remove ${directory}`);
           }),
         ),
       );
@@ -272,8 +271,7 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
         return probe.value.status === 0;
       }
 
-      failed = true;
-      yield* log(`warning: cannot tell whether ${path} is running; kept`);
+      yield* warn(`cannot tell whether ${path} is running; kept`);
 
       return true;
     });
@@ -317,8 +315,7 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
           yield* fs.remove(path, { recursive: true }).pipe(
             Effect.catch(() =>
               Effect.gen(function* () {
-                failed = true;
-                yield* log(`warning: failed to remove ${path}`);
+                yield* warn(`could not remove ${path}`);
               }),
             ),
           );
@@ -369,11 +366,10 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
     Effect.timeout(timeoutMs),
     Effect.catchTag("TimeoutError", () =>
       Effect.gen(function* () {
-        failed = true;
-        yield* log(`warning: cleanup timed out after ${timeoutMs}ms`);
+        yield* warn(`timed out after ${timeoutMs}ms`);
       }),
     ),
   );
 
-  return { status: failed ? 1 : 0, stdout: lines.join("\n") + "\n" };
+  return { status: failures.length > 0 ? 1 : 0, stdout: lines.join("\n") + "\n", failures };
 });
