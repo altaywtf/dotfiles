@@ -18,7 +18,7 @@
   "devDependencies": {
     "@types/node": "26.6.11",
     "@uinaf/oxlint-config": "1.0.4",
-    "knip": "6.48.0",
+    "knip": "6.49.0",
     "oxlint": "1.95.0",
     "typescript": "7.0.2",
     "vite": "catalog:",
