@@ -33,8 +33,9 @@ function allowed(file: string, content: string): boolean {
       return content.includes("githubusercontent.com/uinaf/ffss");
     case "package.json":
     case "pnpm-lock.yaml":
-    case "pnpm-workspace.yaml":
       return content.includes("@uinaf/oxlint-");
+    case "pnpm-workspace.yaml":
+      return content.trim() === '- "@uinaf/*"';
     case "vite.config.ts":
       return containsAny(content, ["@uinaf/oxlint-config", '"uinaf/no-comments"']);
     case "homebrew/verify/brew-bundle.ts":
