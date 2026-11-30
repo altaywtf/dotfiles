@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { test } from "vite-plus/test";
+import { Effect } from "effect";
+import { CommandRunner } from "../../lib/command.ts";
+import type { CommandResult } from "../../lib/command.ts";
+import { isCliFailure } from "../../lib/program.ts";
+import { parseLatestRelease, rexTeamId, updateRex } from "./rex.ts";
+
+const feed = "https://blob.superlogical.com/public/rex-app/preview-arm64/appcast.xml";
+
+const appcast = `<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Rex Beta</title>
+        <item>
+            <title>0.1.0</title>
+            <sparkle:version>2165</sparkle:version>
+            <enclosure url="https://blob.superlogical.com/public/rex-app/preview-arm64/Rex-0.1.0-2165.dmg" length="48053595" type="application/octet-stream" sparkle:edSignature="lpAY=="/>
+        </item>
+        <item>
+            <title>0.1.0</title>
+            <sparkle:version>2181</sparkle:version>
+            <enclosure url="https://blob.superlogical.com/public/rex-app/preview-arm64/Rex-0.1.0-2181.dmg" length="48072050" type="application/octet-stream" sparkle:edSignature="Te4k=="/>
+        </item>
+    </channel>
+</rss>`;
+
+const latestUrl = "https://blob.superlogical.com/public/rex-app/preview-arm64/Rex-0.1.0-2181.dmg";
+
+function info(build: number, id = "com.superlogical.rex") {
+  return JSON.stringify({
+    CFBundleIdentifier: id,
+    CFBundleVersion: String(build),
+    SUFeedURL: feed,
+  });
+}
+
+function ok(stdout = "", stderr = ""): CommandResult {
+  return { status: 0, stdout, stderr };
+}
+
+const missing: CommandResult = { status: 1, stdout: "", stderr: "missing" };
+
+const swap = "mv /Applications/Rex.app.new /Applications/Rex.app";
+const restore = "mv /Applications/Rex.app.old /Applications/Rex.app";
+
+function fakeMac(
+  options: { running?: boolean; imageBuild?: number; team?: string; swapFails?: boolean } = {},
+) {
+  const calls: Array<Array<string>> = [];
+
+  const byPath = new Map<string, CommandResult>(
+    Object.entries({
+      "ls /tmp/rex-update.x/mount": ok("Rex.app\n"),
+      "plutil /Applications/Rex.app/Contents/Info.plist": ok(info(2165)),
+      "plutil /tmp/rex-update.x/mount/Rex.app/Contents/Info.plist": ok(
+        info(options.imageBuild ?? 2181),
+      ),
+    }),
+  );
+
+  const byCommand = new Map<string, CommandResult>(
+    Object.entries({
+      pgrep: { status: options.running ? 0 : 1, stdout: "", stderr: "" },
+      mktemp: ok("/tmp/rex-update.x\n"),
+    }),
+  );
+
+  const runner = CommandRunner.of({
+    run: (command, args = []) => {
+      calls.push([command, ...args]);
+      const key = `${command} ${args.at(-1) ?? ""}`;
+
+      const result =
+        (options.swapFails && [command, ...args].join(" ") === swap ? missing : undefined) ??
+        byPath.get(key) ??
+        byCommand.get(command) ??
+        (command === "ls" ? missing : undefined) ??
+        (command === "curl" && !args.includes("-o") ? ok(appcast) : undefined) ??
+        (command === "codesign" && args[0] === "-dv"
+          ? ok("", `TeamIdentifier=${options.team ?? rexTeamId}\n`)
+          : ok());
+
+      return Effect.succeed(result);
+    },
+  });
+
+  return { calls, runner };
+}
+
+const run = <A, E>(effect: Effect.Effect<A, E, CommandRunner>, runner: CommandRunner["Service"]) =>
+  Effect.runPromise(effect.pipe(Effect.provideService(CommandRunner, runner)));
+
+const commands = (calls: Array<Array<string>>) => calls.map((call) => call.slice(0, 2).join(" "));
+
+test("the newest appcast release wins regardless of order", () => {
+  assert.deepEqual(parseLatestRelease(appcast), { build: 2181, url: latestUrl });
+  assert.equal(parseLatestRelease("<rss></rss>"), undefined);
+});
+
+test("a stopped, outdated Rex is replaced with the verified newer build", async () => {
+  const { calls, runner } = fakeMac();
+  await run(updateRex(true), runner);
+
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.join(" ") === `curl -fsSL --max-time 540 -o /tmp/rex-update.x/rex.dmg ${latestUrl}`,
+    ),
+  );
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.join(" ") === "ditto /tmp/rex-update.x/mount/Rex.app /Applications/Rex.app.new",
+    ),
+  );
+  assert.ok(calls.some((call) => call.join(" ") === swap));
+  assert.ok(
+    commands(calls).indexOf("hdiutil detach") >
+      commands(calls).indexOf("mv /Applications/Rex.app.new"),
+  );
+});
+
+test("a running Rex is left to its own updater", async () => {
+  const { calls, runner } = fakeMac({ running: true });
+  await run(updateRex(true), runner);
+
+  assert.ok(!commands(calls).includes("hdiutil attach"));
+});
+
+test("check mode never installs", async () => {
+  const { calls, runner } = fakeMac();
+  await run(updateRex(false), runner);
+
+  assert.ok(!commands(calls).includes("mktemp -d"));
+});
+
+for (const [name, options] of [
+  ["another team's signature", { team: "XXXXXXXXXX" }],
+  ["a build other than the feed's", { imageBuild: 2100 }],
+] as const) {
+  test(`an image with ${name} is rejected and the installed app kept`, async () => {
+    const { calls, runner } = fakeMac(options);
+    const failure = await run(updateRex(true).pipe(Effect.flip), runner);
+
+    assert.ok(isCliFailure(failure));
+    assert.ok(!calls.some((call) => call.join(" ") === "rm -rf /Applications/Rex.app"));
+    assert.ok(!calls.some((call) => call[0] === "mv"));
+    assert.ok(commands(calls).includes("hdiutil detach"));
+  });
+}
+
+test("a failed swap puts the installed app back", async () => {
+  const { calls, runner } = fakeMac({ swapFails: true });
+  const failure = await run(updateRex(true).pipe(Effect.flip), runner);
+  const lines = calls.map((call) => call.join(" "));
+
+  assert.ok(isCliFailure(failure));
+  assert.ok(lines.indexOf(restore) > lines.indexOf(swap));
+  assert.ok(!lines.includes("rm -rf /Applications/Rex.app.old"));
+});
