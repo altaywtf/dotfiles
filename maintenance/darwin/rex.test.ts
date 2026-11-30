@@ -41,15 +41,18 @@ function ok(stdout = "", stderr = ""): CommandResult {
 
 const missing: CommandResult = { status: 1, stdout: "", stderr: "missing" };
 
-function fakeMac(options: { running?: boolean; imageBuild?: number; team?: string } = {}) {
+const swap = "mv /Applications/Rex.app.new /Applications/Rex.app";
+const restore = "mv /Applications/Rex.app.old /Applications/Rex.app";
+
+function fakeMac(
+  options: { running?: boolean; imageBuild?: number; team?: string; swapFails?: boolean } = {},
+) {
   const calls: Array<Array<string>> = [];
 
   const byPath = new Map<string, CommandResult>(
     Object.entries({
-      "ls /Applications": ok("Rex.app\nSafari.app\n"),
       "ls /tmp/rex-update.x/mount": ok("Rex.app\n"),
       "plutil /Applications/Rex.app/Contents/Info.plist": ok(info(2165)),
-      "plutil /Applications/Safari.app/Contents/Info.plist": ok(info(1, "com.apple.Safari")),
       "plutil /tmp/rex-update.x/mount/Rex.app/Contents/Info.plist": ok(
         info(options.imageBuild ?? 2181),
       ),
@@ -69,6 +72,7 @@ function fakeMac(options: { running?: boolean; imageBuild?: number; team?: strin
       const key = `${command} ${args.at(-1) ?? ""}`;
 
       const result =
+        (options.swapFails && [command, ...args].join(" ") === swap ? missing : undefined) ??
         byPath.get(key) ??
         byCommand.get(command) ??
         (command === "ls" ? missing : undefined) ??
@@ -96,7 +100,7 @@ test("the newest appcast release wins regardless of order", () => {
 
 test("a stopped, outdated Rex is replaced with the verified newer build", async () => {
   const { calls, runner } = fakeMac();
-  await run(updateRex("/Users/example", true), runner);
+  await run(updateRex(true), runner);
 
   assert.ok(
     calls.some(
@@ -110,9 +114,7 @@ test("a stopped, outdated Rex is replaced with the verified newer build", async 
         call.join(" ") === "ditto /tmp/rex-update.x/mount/Rex.app /Applications/Rex.app.new",
     ),
   );
-  assert.ok(
-    calls.some((call) => call.join(" ") === "mv /Applications/Rex.app.new /Applications/Rex.app"),
-  );
+  assert.ok(calls.some((call) => call.join(" ") === swap));
   assert.ok(
     commands(calls).indexOf("hdiutil detach") >
       commands(calls).indexOf("mv /Applications/Rex.app.new"),
@@ -121,14 +123,14 @@ test("a stopped, outdated Rex is replaced with the verified newer build", async 
 
 test("a running Rex is left to its own updater", async () => {
   const { calls, runner } = fakeMac({ running: true });
-  await run(updateRex("/Users/example", true), runner);
+  await run(updateRex(true), runner);
 
   assert.ok(!commands(calls).includes("hdiutil attach"));
 });
 
 test("check mode never installs", async () => {
   const { calls, runner } = fakeMac();
-  await run(updateRex("/Users/example", false), runner);
+  await run(updateRex(false), runner);
 
   assert.ok(!commands(calls).includes("mktemp -d"));
 });
@@ -139,7 +141,7 @@ for (const [name, options] of [
 ] as const) {
   test(`an image with ${name} is rejected and the installed app kept`, async () => {
     const { calls, runner } = fakeMac(options);
-    const failure = await run(updateRex("/Users/example", true).pipe(Effect.flip), runner);
+    const failure = await run(updateRex(true).pipe(Effect.flip), runner);
 
     assert.ok(isCliFailure(failure));
     assert.ok(!calls.some((call) => call.join(" ") === "rm -rf /Applications/Rex.app"));
@@ -147,3 +149,13 @@ for (const [name, options] of [
     assert.ok(commands(calls).includes("hdiutil detach"));
   });
 }
+
+test("a failed swap puts the installed app back", async () => {
+  const { calls, runner } = fakeMac({ swapFails: true });
+  const failure = await run(updateRex(true).pipe(Effect.flip), runner);
+  const lines = calls.map((call) => call.join(" "));
+
+  assert.ok(isCliFailure(failure));
+  assert.ok(lines.indexOf(restore) > lines.indexOf(swap));
+  assert.ok(!lines.includes("rm -rf /Applications/Rex.app.old"));
+});

@@ -1,6 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Option, Schema } from "effect";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
@@ -79,35 +78,18 @@ export function parseLatestRelease(appcast: string): RexRelease | undefined {
   );
 }
 
-const findRexApp = Effect.fn("findRexApp")(function* (home: string) {
-  const runner = yield* CommandRunner;
-  const candidates: Array<RexApp> = [];
+const managedApp = "/Applications/Rex.app";
 
-  for (const directory of ["/Applications", join(home, "Applications")]) {
-    const listing = yield* runner.run("ls", ["-1", directory], { timeoutMs: commandTimeoutMs });
+const findRexApp = Effect.fn("findRexApp")(function* () {
+  const info = yield* readAppInfo(managedApp);
 
-    for (const name of listing.status === 0 ? listing.stdout.split("\n") : []) {
-      if (!name.endsWith(".app")) {
-        continue;
-      }
-
-      const path = join(directory, name);
-      const info = yield* readAppInfo(path);
-
-      if (Option.isSome(info) && info.value.CFBundleIdentifier === rexBundleId) {
-        candidates.push({ path, build: info.value.CFBundleVersion, feed: info.value.SUFeedURL });
-      }
-    }
-  }
-
-  return candidates.reduce<RexApp | undefined>(
-    (best, app) => (best === undefined || app.build > best.build ? app : best),
-    undefined,
-  );
+  return Option.isSome(info) && info.value.CFBundleIdentifier === rexBundleId
+    ? { path: managedApp, build: info.value.CFBundleVersion, feed: info.value.SUFeedURL }
+    : undefined;
 });
 
-const rexStatus = Effect.fn("rexStatus")(function* (home: string) {
-  const app = yield* findRexApp(home);
+const rexStatus = Effect.fn("rexStatus")(function* () {
+  const app = yield* findRexApp();
 
   if (app === undefined) {
     return { state: "absent" } satisfies RexStatus;
@@ -171,6 +153,7 @@ const installRelease = Effect.fn("installRelease")(function* (release: RexReleas
   const image = join(work, "rex.dmg");
   const mount = join(work, "mount");
   const staged = `${target}.new`;
+  const previous = `${target}.old`;
 
   yield* Effect.gen(function* () {
     yield* runChecked(
@@ -204,9 +187,18 @@ const installRelease = Effect.fn("installRelease")(function* (release: RexReleas
       return yield* fail(`the Rex disk image holds build ${build}, not ${release.build}`);
     }
 
+    yield* runChecked("rm", ["-rf", staged, previous]);
     yield* runChecked("ditto", [join(mount, name), staged], 300_000);
-    yield* runChecked("rm", ["-rf", target]);
-    yield* runChecked("mv", [staged, target]);
+    yield* runChecked("mv", [target, previous]);
+
+    yield* runChecked("mv", [staged, target]).pipe(
+      Effect.onError(() =>
+        runner.run("mv", [previous, target], { timeoutMs: 60_000 }).pipe(Effect.ignore),
+      ),
+      Effect.uninterruptible,
+    );
+
+    yield* runChecked("rm", ["-rf", previous]);
   }).pipe(
     Effect.scoped,
     Effect.ensuring(
@@ -235,8 +227,8 @@ export const RexCheck = Schema.Struct({
   state: Schema.Literals(["absent", "current", "behind"]),
 });
 
-export const updateRex = Effect.fn("updateRex")(function* (home: string, apply: boolean) {
-  const status = yield* rexStatus(home);
+export const updateRex = Effect.fn("updateRex")(function* (apply: boolean) {
+  const status = yield* rexStatus();
 
   if (!apply) {
     yield* Console.log(JSON.stringify(summarizeStatus(status)));
@@ -267,7 +259,7 @@ const main = Effect.gen(function* () {
     return yield* fail("Usage (as the owning macOS user): rex.ts [--check]", 2);
   }
 
-  yield* updateRex(homedir(), !args.includes("--check"));
+  yield* updateRex(!args.includes("--check"));
 }).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
