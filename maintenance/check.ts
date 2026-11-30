@@ -15,6 +15,7 @@ import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import type { ProfileConfig } from "../profiles/model.ts";
 import { collectMacOSUpdateInventory, defaultMacOSUpdateIO } from "./darwin/macos-updates.ts";
 import type { MacOSUpdateIO, MacOSUpdateInventory } from "./darwin/macos-updates.ts";
+import { RexCheck } from "./darwin/rex.ts";
 
 import { probe, runProbe, runProcess } from "./probes.ts";
 import type { Probe, ProbeResult } from "./probes.ts";
@@ -423,6 +424,14 @@ function buildProbes(context: MaintenanceContext): Array<Probe> {
         probe("content_cache", "AssetCacheLocatorUtil", ["-j"], parseContentCaches, {
           required: false,
         }),
+        probe(
+          "rex_update",
+          process.execPath,
+          [join(context.repoRoot, "maintenance/darwin/rex.ts"), "--check"],
+          (result) =>
+            decodeJsonOutput(JsonObject, result.stdout, "Rex check returned no JSON object"),
+          { required: false, timeoutMs: 90_000 },
+        ),
       );
     }
 
@@ -588,6 +597,12 @@ function backlogCount(probes: Record<string, ProbeResult>): number {
 
   if (Option.isSome(mas)) {
     count += mas.value.length;
+  }
+
+  const rex = Schema.decodeUnknownOption(RexCheck)(probes.rex_update?.value);
+
+  if (Option.isSome(rex) && rex.value.state === "behind") {
+    count += 1;
   }
 
   return count;
