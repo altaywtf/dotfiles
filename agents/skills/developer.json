@@ -2,19 +2,19 @@
   "skills": [
     {
       "name": "codebase-design",
-      "source": "https://github.com/mattpocock/skills/tree/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777"
+      "source": "https://github.com/mattpocock/skills/tree/adadb05629fd2a12717e1db6b4aa698116b6c3c9"
     },
     {
       "name": "create-formal-verification-skill",
-      "source": "https://github.com/cursor/plugins/tree/4d5593ed7f5d978ab643800443aad3d8c131d289"
+      "source": "https://github.com/cursor/plugins/tree/eb55343ae3a4756eb49fee9367d1e870992414b4"
     },
     {
       "name": "create-verification-skill",
-      "source": "https://github.com/cursor/plugins/tree/4d5593ed7f5d978ab643800443aad3d8c131d289"
+      "source": "https://github.com/cursor/plugins/tree/eb55343ae3a4756eb49fee9367d1e870992414b4"
     },
     {
       "name": "diagnosing-bugs",
-      "source": "https://github.com/mattpocock/skills/tree/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777"
+      "source": "https://github.com/mattpocock/skills/tree/adadb05629fd2a12717e1db6b4aa698116b6c3c9"
     },
     {
       "name": "effect-ts",
@@ -22,11 +22,11 @@
     },
     {
       "name": "grilling",
-      "source": "https://github.com/mattpocock/skills/tree/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777"
+      "source": "https://github.com/mattpocock/skills/tree/adadb05629fd2a12717e1db6b4aa698116b6c3c9"
     },
     {
       "name": "handoff",
-      "source": "https://github.com/mattpocock/skills/tree/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777"
+      "source": "https://github.com/mattpocock/skills/tree/adadb05629fd2a12717e1db6b4aa698116b6c3c9"
     },
     {
       "name": "install-anti-slop",
@@ -34,11 +34,11 @@
     },
     {
       "name": "maintain-formal-verification-skill",
-      "source": "https://github.com/cursor/plugins/tree/4d5593ed7f5d978ab643800443aad3d8c131d289"
+      "source": "https://github.com/cursor/plugins/tree/eb55343ae3a4756eb49fee9367d1e870992414b4"
     },
     {
       "name": "maintain-verification-skill",
-      "source": "https://github.com/cursor/plugins/tree/4d5593ed7f5d978ab643800443aad3d8c131d289"
+      "source": "https://github.com/cursor/plugins/tree/eb55343ae3a4756eb49fee9367d1e870992414b4"
     },
     {
       "name": "security-audit",
@@ -46,11 +46,11 @@
     },
     {
       "name": "statechart",
-      "source": "https://github.com/cursor/plugins/tree/4d5593ed7f5d978ab643800443aad3d8c131d289"
+      "source": "https://github.com/cursor/plugins/tree/eb55343ae3a4756eb49fee9367d1e870992414b4"
     },
     {
       "name": "writing-for-agents",
-      "source": "https://github.com/mattpocock/skills/tree/255351f0a1d3a3a1b6fcf87200c1110f5e8c5777"
+      "source": "https://github.com/mattpocock/skills/tree/adadb05629fd2a12717e1db6b4aa698116b6c3c9"
     }
   ]
 }
