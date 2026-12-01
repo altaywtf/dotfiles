@@ -30,10 +30,7 @@ const LocalSettings = Schema.fromJsonString(Schema.Record(Schema.String, Scalar)
 
 export type ConfigEdit = { keyPath: string; value: Scalar; mergeStrategy: "replace" | "upsert" };
 
-type UserConfig = {
-  projects: Readonly<Record<string, Schema.Json>>;
-  modelProvider: string | undefined;
-};
+type UserConfig = { projects: Readonly<Record<string, Schema.Json>> };
 
 type PlanEdits = (user: UserConfig) => ReadonlyArray<ConfigEdit>;
 
@@ -44,7 +41,6 @@ const ConfigRead = Schema.Struct({
       version: Schema.String,
       config: Schema.Struct({
         projects: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
-        model_provider: Schema.optional(Schema.NullOr(Schema.String)),
       }),
     }),
   ),
@@ -62,10 +58,7 @@ function userLayer(result: unknown, configPath: string) {
 
   return {
     version: layer?.version,
-    user: {
-      projects: layer?.config.projects ?? {},
-      modelProvider: layer?.config.model_provider ?? undefined,
-    },
+    user: { projects: layer?.config.projects ?? {} },
   };
 }
 
@@ -121,15 +114,6 @@ function localEdits(path: string): Array<ConfigEdit> {
     value,
     mergeStrategy: "upsert",
   }));
-}
-
-function retiredGatewayEdits(user: UserConfig): Array<ConfigEdit> {
-  return [
-    ...(user.modelProvider === "gateway"
-      ? [{ keyPath: "model_provider", value: null, mergeStrategy: "replace" } as const]
-      : []),
-    { keyPath: "model_providers.gateway", value: null, mergeStrategy: "replace" },
-  ];
 }
 
 function codexHomePath(): string {
@@ -265,9 +249,7 @@ export async function configureDefaults(projectRoot?: string): Promise<CodexDefa
   const overridden = new Set(local.map((edit) => edit.keyPath));
 
   const configPath = await writeConfigEdits((user) => [
-    ...[...managedEdits(), ...retiredGatewayEdits(user)].filter(
-      (edit) => !overridden.has(edit.keyPath),
-    ),
+    ...managedEdits().filter((edit) => !overridden.has(edit.keyPath)),
     ...local,
     ...(projectRoot ? projectTrustEdits(projectRoot, checkouts, user.projects) : []),
   ]);

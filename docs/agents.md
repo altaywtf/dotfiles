@@ -15,15 +15,15 @@ start with a `##` heading. Apply renders `~/.agents/AGENTS.md`, which
 `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/GEMINI.md` link to.
 Apply replaces these files without backup, so keep private edits in fragments:
 
-| File                                      | Effect                                                                                                                                                                                                                                                                                                                              |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `~/.config/dotfiles/agents.start.md`      | Markdown before the shared rules                                                                                                                                                                                                                                                                                                    |
-| `~/.config/dotfiles/agents.end.md`        | Markdown after the shared rules                                                                                                                                                                                                                                                                                                     |
-| `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                                                                                                                                                                                                                                                                   |
-| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                                                                                                                                                                                                                                                                        |
-| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                                                                                                                                                                                                                                                                          |
-| `~/.config/dotfiles/codex.rules`          | Renders to `~/.codex/rules/local.rules`                                                                                                                                                                                                                                                                                             |
-| `~/.config/dotfiles/gatewai.json`         | Personal workstations and devboxes: Claude Code (every launch, through `~/.claude/settings.json`) runs on its usual home, plugins and MCPs, but through the `baseUrl` gateway with the `keyCommand` key. The Claude desktop app, Codex and `grok` keep their own logins. `keyCommand` runs without your shell's `PATH` or directory |
+| File                                      | Effect                                                                                                                                                           |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.config/dotfiles/agents.start.md`      | Markdown before the shared rules                                                                                                                                 |
+| `~/.config/dotfiles/agents.end.md`        | Markdown after the shared rules                                                                                                                                  |
+| `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                                                                                                |
+| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                                                                                                     |
+| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                                                                                                       |
+| `~/.config/dotfiles/codex.rules`          | Renders to `~/.codex/rules/local.rules`                                                                                                                          |
+| `~/.config/dotfiles/gatewai.json`         | Personal workstations and devboxes: Claude Code uses the `baseUrl` gateway with the `keyCommand` key. `keyCommand` runs without your shell's `PATH` or directory |
 
 - Each fragment, or its symlink target, must be owned by the user and
   writable by nobody else.
@@ -82,6 +82,13 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   `agents.end.md`, apply renders them as the always-applied `local` rule of
   the `~/.cursor/plugins/local/agent-rules` plugin; the shared rules reach
   Cursor through the ffss plugin. Reload the Cursor window to pick up changes.
+
+## Agent Logins
+
+Sign in once per machine: `codex login`, `grok login` and `agy`. Grok 2.x
+keeps its own login; a 1.x login does not carry over. Over SSH, use
+`codex login --device-auth` and `grok login --device-auth`. On macOS, run
+`agy` from a GUI or Rex session: plain SSH cannot read its keychain login.
 
 ## MCP Authentication
 

@@ -190,26 +190,3 @@ test("rejects a local Codex fragment that is not a key path map", (t) => {
   assert.match(result.stderr, /codex\.json must be a JSON object/);
   assert.equal(readFileSync(config, "utf8"), "");
 });
-
-test("installed Codex drops the retired gateway provider", { skip: !codexInstalled }, (t) => {
-  const { home, config } = codexConfig(
-    t,
-    [
-      'model_provider = "gateway"',
-      "",
-      "[model_providers.gateway]",
-      'name = "Gateway"',
-      'base_url = "https://gateway.test/v1"',
-      "",
-      "[model_providers.gateway.auth]",
-      'command = "/bin/echo key"',
-      "",
-    ].join("\n"),
-  );
-
-  const result = run(home, "personal-workstation", dirname(home));
-  assert.equal(result.status, 0, result.stderr);
-  const contents = readFileSync(config, "utf8");
-  assert.doesNotMatch(contents, /^model_provider\s*=/m);
-  assert.doesNotMatch(contents, /gateway/);
-});
