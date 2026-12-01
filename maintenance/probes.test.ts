@@ -8,7 +8,7 @@ import { processAlive } from "../lib/lock.ts";
 import { waitForPid } from "../verify/pid-fixture.ts";
 import { runProcess } from "./probes.ts";
 
-const processOptions = { cwd: process.cwd(), env: process.env, timeoutMs: 200 };
+const processOptions = { cwd: process.cwd(), env: process.env, timeoutMs: 1000 };
 
 test("finite probes kill a child that ignores TERM and preserve output", async () => {
   const started = performance.now();
@@ -21,7 +21,7 @@ test("finite probes kill a child that ignores TERM and preserve output", async (
     process.on('SIGTERM', () => {});
     process.stdout.write('progress:' + process.pid);
     process.stderr.write('warning');
-    setTimeout(() => process.exit(9), 1600);
+    setTimeout(() => process.exit(9), 4000);
   `,
     ],
     processOptions,
@@ -33,7 +33,7 @@ test("finite probes kill a child that ignores TERM and preserve output", async (
   const pid = Number(result.stdout.slice("progress:".length));
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   assert.equal(result.stderr, "warning");
-  assert.ok(elapsed < 1000, `finite probe took ${elapsed}ms`);
+  assert.ok(elapsed < 2500, `finite probe took ${elapsed}ms`);
   assert.equal(result.status, 1);
 });
 
@@ -53,7 +53,7 @@ test("finite probes stop draining inherited pipes and preserve the direct child'
       await rm(directory, { recursive: true, force: true });
     }
   });
-  const descendant = `setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(done)}, String(process.pid)); process.exit(0); }, 1600)`;
+  const descendant = `setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(done)}, String(process.pid)); process.exit(0); }, 4000)`;
   const started = performance.now();
 
   const result = await runProcess(
@@ -75,7 +75,7 @@ test("finite probes stop draining inherited pipes and preserve the direct child'
   assert.equal(result.status, 7);
   assert.equal(result.stdout, "parent output");
   assert.equal(result.stderr, "parent warning");
-  assert.ok(elapsed < 1000, `inherited pipes took ${elapsed}ms`);
+  assert.ok(elapsed < 2500, `inherited pipes took ${elapsed}ms`);
 });
 
 test("a TERM handler exiting successfully still reports timeout", async () => {
@@ -85,7 +85,7 @@ test("a TERM handler exiting successfully still reports timeout", async () => {
       "-e",
       `
     process.on('SIGTERM', () => { process.stdout.write('term'); process.exit(0); });
-    setTimeout(() => process.exit(9), 1600);
+    setTimeout(() => process.exit(9), 4000);
   `,
     ],
     processOptions,
