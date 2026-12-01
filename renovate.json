@@ -52,9 +52,11 @@
       "schedule": ["at any time"]
     },
     {
-      "description": "Keep repository and installed pnpm together in one push",
+      "description": "Keep repository and installed pnpm together in one push, with no release age: pnpm/pnpm pins each release at once",
       "matchPackageNames": ["pnpm"],
-      "groupName": "pnpm"
+      "groupName": "pnpm",
+      "minimumReleaseAge": null,
+      "schedule": ["at any time"]
     },
     {
       "description": "Keep PyYAML install and live verification together",
