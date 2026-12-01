@@ -42,7 +42,7 @@ jobs:
 
       - name: Scan
         if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@4869bfbde9711108105b6c4f26551d5860b0858e # v4.0.1
+        uses: uinaf/.github/.github/actions/scan@d6bcb0a72d898462876f94df3c1c83b6fe302d76 # v4.0.2
 
   verify-linux:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
