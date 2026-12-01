@@ -30,7 +30,10 @@ const LocalSettings = Schema.fromJsonString(Schema.Record(Schema.String, Scalar)
 
 export type ConfigEdit = { keyPath: string; value: Scalar; mergeStrategy: "replace" | "upsert" };
 
-type UserConfig = { projects: Readonly<Record<string, Schema.Json>> };
+type UserConfig = {
+  projects: Readonly<Record<string, Schema.Json>>;
+  modelProvider: string | undefined;
+};
 
 type PlanEdits = (user: UserConfig) => ReadonlyArray<ConfigEdit>;
 
@@ -41,6 +44,7 @@ const ConfigRead = Schema.Struct({
       version: Schema.String,
       config: Schema.Struct({
         projects: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+        model_provider: Schema.optional(Schema.NullOr(Schema.String)),
       }),
     }),
   ),
@@ -58,7 +62,10 @@ function userLayer(result: unknown, configPath: string) {
 
   return {
     version: layer?.version,
-    user: { projects: layer?.config.projects ?? {} },
+    user: {
+      projects: layer?.config.projects ?? {},
+      modelProvider: layer?.config.model_provider ?? undefined,
+    },
   };
 }
 
@@ -116,42 +123,12 @@ function localEdits(path: string): Array<ConfigEdit> {
   }));
 }
 
-const Gateway = Schema.fromJsonString(
-  Schema.Struct({ baseUrl: Schema.String, keyCommand: Schema.String }),
-);
-
-function gatewayEdits(path: string): Array<ConfigEdit> {
-  if (!existsSync(path)) {
-    return [];
-  }
-
-  let gateway: typeof Gateway.Type;
-
-  try {
-    gateway = Schema.decodeUnknownSync(Gateway)(readFileSync(path, "utf8"));
-  } catch (error) {
-    throw new Error(`${path} must be a JSON object with baseUrl and keyCommand strings`, {
-      cause: error,
-    });
-  }
-
-  const provider = "model_providers.gateway";
-
+function retiredGatewayEdits(user: UserConfig): Array<ConfigEdit> {
   return [
-    { keyPath: "model_provider", value: "gateway", mergeStrategy: "replace" },
-    { keyPath: `${provider}.name`, value: "Gateway", mergeStrategy: "replace" },
-    { keyPath: `${provider}.base_url`, value: gateway.baseUrl, mergeStrategy: "replace" },
-    { keyPath: `${provider}.wire_api`, value: "responses", mergeStrategy: "replace" },
-    { keyPath: `${provider}.requires_openai_auth`, value: false, mergeStrategy: "replace" },
-    { keyPath: `${provider}.supports_websockets`, value: true, mergeStrategy: "replace" },
-    {
-      keyPath: `${provider}.http_headers`,
-      value: { "X-OpenAI-Actor-Authorization": "local-proxy" },
-      mergeStrategy: "replace",
-    },
-    { keyPath: `${provider}.auth.command`, value: gateway.keyCommand, mergeStrategy: "replace" },
-    { keyPath: `${provider}.auth.timeout_ms`, value: 10_000, mergeStrategy: "replace" },
-    { keyPath: `${provider}.auth.refresh_interval_ms`, value: 0, mergeStrategy: "replace" },
+    ...(user.modelProvider === "gateway"
+      ? [{ keyPath: "model_provider", value: null, mergeStrategy: "replace" } as const]
+      : []),
+    { keyPath: "model_providers.gateway", value: null, mergeStrategy: "replace" },
   ];
 }
 
@@ -281,22 +258,16 @@ export async function writeConfigEdits(
 
 export type CodexDefaults = { configPath: string; restricted: ReadonlyArray<string> };
 
-export async function configureDefaults(
-  projectRoot?: string,
-  gateway = false,
-): Promise<CodexDefaults> {
+export async function configureDefaults(projectRoot?: string): Promise<CodexDefaults> {
   const checkouts = projectRoot ? discoverCheckouts(projectRoot) : [];
   const home = process.env.HOME || "";
   const local = localEdits(join(home, ".config/dotfiles/codex.json"));
   const overridden = new Set(local.map((edit) => edit.keyPath));
 
-  const managed = [
-    ...managedEdits(),
-    ...(gateway ? gatewayEdits(join(home, ".config/dotfiles/gatewai.json")) : []),
-  ];
-
   const configPath = await writeConfigEdits((user) => [
-    ...managed.filter((edit) => !overridden.has(edit.keyPath)),
+    ...[...managedEdits(), ...retiredGatewayEdits(user)].filter(
+      (edit) => !overridden.has(edit.keyPath),
+    ),
     ...local,
     ...(projectRoot ? projectTrustEdits(projectRoot, checkouts, user.projects) : []),
   ]);

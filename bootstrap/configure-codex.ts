@@ -25,10 +25,8 @@ if (import.meta.main) {
     const projectRoot =
       capabilities.personal || capabilities.devbox ? join(homedir(), "projects") : undefined;
 
-    const gateway = capabilities.personal && (capabilities.workstation || capabilities.devbox);
-
     const { configPath, restricted } = yield* Effect.tryPromise({
-      try: () => configureDefaults(projectRoot, gateway),
+      try: () => configureDefaults(projectRoot),
       catch: (error) => error,
     });
 
