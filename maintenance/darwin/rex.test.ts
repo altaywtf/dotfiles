@@ -41,13 +41,21 @@ function ok(stdout = "", stderr = ""): CommandResult {
 
 const missing: CommandResult = { status: 1, stdout: "", stderr: "missing" };
 
+const download = `curl -fsSL --continue-at - --max-time 540 -o /tmp/rex-update.x/rex.dmg ${latestUrl}`;
 const swap = "mv /Applications/Rex.app.new /Applications/Rex.app";
 const restore = "mv /Applications/Rex.app.old /Applications/Rex.app";
 
 function fakeMac(
-  options: { running?: boolean; imageBuild?: number; team?: string; swapFails?: boolean } = {},
+  options: {
+    running?: boolean;
+    imageBuild?: number;
+    team?: string;
+    swapFails?: boolean;
+    downloadExits?: Array<number>;
+  } = {},
 ) {
   const calls: Array<Array<string>> = [];
+  const downloadExits = [...(options.downloadExits ?? [])];
 
   const byPath = new Map<string, CommandResult>(
     Object.entries({
@@ -71,7 +79,13 @@ function fakeMac(
       calls.push([command, ...args]);
       const key = `${command} ${args.at(-1) ?? ""}`;
 
+      const downloadExit =
+        command === "curl" && args.includes("-o") ? downloadExits.shift() : undefined;
+
       const result =
+        (downloadExit === undefined
+          ? undefined
+          : { status: downloadExit, stdout: "", stderr: `curl: (${downloadExit}) failed` }) ??
         (options.swapFails && [command, ...args].join(" ") === swap ? missing : undefined) ??
         byPath.get(key) ??
         byCommand.get(command) ??
@@ -102,12 +116,7 @@ test("a stopped, outdated Rex is replaced with the verified newer build", async 
   const { calls, runner } = fakeMac();
   await run(updateRex(true), runner);
 
-  assert.ok(
-    calls.some(
-      (call) =>
-        call.join(" ") === `curl -fsSL --max-time 540 -o /tmp/rex-update.x/rex.dmg ${latestUrl}`,
-    ),
-  );
+  assert.ok(calls.some((call) => call.join(" ") === download));
   assert.ok(
     calls.some(
       (call) =>
@@ -119,6 +128,22 @@ test("a stopped, outdated Rex is replaced with the verified newer build", async 
     commands(calls).indexOf("hdiutil detach") >
       commands(calls).indexOf("mv /Applications/Rex.app.new"),
   );
+});
+
+test("an interrupted download resumes and a hard failure stops", async () => {
+  const resumed = fakeMac({ downloadExits: [28, 56] });
+  await run(updateRex(true), resumed.runner);
+  const lines = resumed.calls.map((call) => call.join(" "));
+
+  assert.equal(lines.filter((line) => line === download).length, 3);
+  assert.ok(lines.includes(swap));
+
+  const refused = fakeMac({ downloadExits: [22] });
+  const failure = await run(updateRex(true).pipe(Effect.flip), refused.runner);
+
+  assert.ok(isCliFailure(failure));
+  assert.equal(failure.exitCode, 1);
+  assert.equal(refused.calls.filter((call) => call.join(" ") === download).length, 1);
 });
 
 test("a running Rex is left to its own updater", async () => {

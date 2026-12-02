@@ -1,9 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, Option, Schema } from "effect";
+import { Console, Effect, Option, Schedule, Schema } from "effect";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
-import { fail, runMain } from "../../lib/program.ts";
+import { fail, isCliFailure, runMain } from "../../lib/program.ts";
 
 const rexBundleId = "com.superlogical.rex";
 export const rexTeamId = "AG92C3PT77";
@@ -33,6 +33,8 @@ export type RexStatus =
 
 const commandTimeoutMs = 30_000;
 const downloadTimeoutMs = 600_000;
+const downloadRetries = 2;
+const transientCurlExits: ReadonlySet<number> = new Set([6, 7, 18, 28, 35, 52, 55, 56]);
 
 const runChecked = Effect.fnUntraced(function* (
   command: string,
@@ -147,6 +149,39 @@ const verifyBundle = Effect.fn("verifyBundle")(function* (app: string) {
   return info.value.CFBundleVersion;
 });
 
+const fetchImage = Effect.fnUntraced(function* (url: string, image: string) {
+  const result = yield* (yield* CommandRunner).run(
+    "curl",
+    ["-fsSL", "--continue-at", "-", "--max-time", "540", "-o", image, url],
+    { timeoutMs: downloadTimeoutMs },
+  );
+
+  if (result.status !== 0) {
+    return yield* fail(
+      `curl -fsSL exited ${result.status}: ${result.stderr.trim()}`,
+      result.status,
+    );
+  }
+});
+
+const isTransientDownloadFailure = (error: unknown) =>
+  isCliFailure(error) && transientCurlExits.has(error.exitCode);
+
+const downloadImage = (url: string, image: string) =>
+  fetchImage(url, image).pipe(
+    Effect.tapError((error) =>
+      isTransientDownloadFailure(error)
+        ? Console.error(`Rex download interrupted: ${error.message}`)
+        : Effect.void,
+    ),
+    Effect.retry({
+      times: downloadRetries,
+      schedule: Schedule.spaced("1 second"),
+      while: isTransientDownloadFailure,
+    }),
+    Effect.catchTag("CliFailure", (error) => fail(error.message)),
+  );
+
 const installRelease = Effect.fn("installRelease")(function* (release: RexRelease, target: string) {
   const runner = yield* CommandRunner;
   const work = (yield* runChecked("mktemp", ["-d", "-t", "rex-update"])).stdout.trim();
@@ -156,11 +191,7 @@ const installRelease = Effect.fn("installRelease")(function* (release: RexReleas
   const previous = `${target}.old`;
 
   yield* Effect.gen(function* () {
-    yield* runChecked(
-      "curl",
-      ["-fsSL", "--max-time", "540", "-o", image, release.url],
-      downloadTimeoutMs,
-    );
+    yield* downloadImage(release.url, image);
 
     yield* Effect.acquireRelease(
       runChecked(
