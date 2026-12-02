@@ -5,20 +5,16 @@
       "source": "https://github.com/mattpocock/skills/tree/fe3b143d813e0d9f0b22531e4e4c5f239745d643"
     },
     {
-      "name": "create-formal-verification-skill",
-      "source": "https://github.com/cursor/plugins/tree/398a4386fc824cb5e5aa538b156fccc93c73857a"
-    },
-    {
-      "name": "create-verification-skill",
-      "source": "https://github.com/cursor/plugins/tree/398a4386fc824cb5e5aa538b156fccc93c73857a"
-    },
-    {
       "name": "diagnosing-bugs",
       "source": "https://github.com/mattpocock/skills/tree/fe3b143d813e0d9f0b22531e4e4c5f239745d643"
     },
     {
       "name": "effect-ts",
       "source": "https://github.com/Effect-TS/skills/tree/155c50c911f9c99c294ef8a4461981c5bbe6453e"
+    },
+    {
+      "name": "formal-verification",
+      "source": "https://github.com/mattzcarey/everystate/tree/c4f6d607b4d45bc2e7deae64b5d0911162d201ee"
     },
     {
       "name": "grilling",
@@ -33,20 +29,8 @@
       "source": "https://github.com/dmmulroy/anti-slop/tree/63dbb09f73438e550a6991dc6d778f979ffbf183"
     },
     {
-      "name": "maintain-formal-verification-skill",
-      "source": "https://github.com/cursor/plugins/tree/398a4386fc824cb5e5aa538b156fccc93c73857a"
-    },
-    {
-      "name": "maintain-verification-skill",
-      "source": "https://github.com/cursor/plugins/tree/398a4386fc824cb5e5aa538b156fccc93c73857a"
-    },
-    {
       "name": "security-audit",
       "source": "https://github.com/cloudflare/security-audit-skill/tree/c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
-    },
-    {
-      "name": "statechart",
-      "source": "https://github.com/cursor/plugins/tree/398a4386fc824cb5e5aa538b156fccc93c73857a"
     },
     {
       "name": "writing-for-agents",
