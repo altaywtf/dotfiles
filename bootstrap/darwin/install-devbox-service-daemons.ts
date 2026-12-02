@@ -178,21 +178,6 @@ const executable = Effect.fn("serviceExecutable")(function* (path: string) {
   return Option.isSome(info) && info.value.type === "File" && (info.value.mode & 0o111) !== 0;
 });
 
-const findExecutable = Effect.fn("findServiceExecutable")(function* (target: Target, name: string) {
-  for (const path of [
-    join(target.home, ".local/bin", name),
-    join(target.home, ".local/share/mise/shims", name),
-    `/opt/homebrew/bin/${name}`,
-    `/usr/local/bin/${name}`,
-  ]) {
-    if (yield* executable(path)) {
-      return path;
-    }
-  }
-
-  return undefined;
-});
-
 const runAsTarget = Effect.fn("runServiceCommandAsTarget")(function* (
   target: Target,
   command: string,
@@ -267,16 +252,15 @@ const program = Effect.gen(function* () {
     join(target.home, ".config/dotfiles/launchd-namespace"),
     target.uid,
   );
-  const node = yield* findExecutable(target, "node");
+  const node = join(target.home, ".local/share/mise/installs/node/latest/bin/node");
 
-  if (!node) {
-    return yield* fail(`missing Node for ${target.user}`);
+  if (!(yield* executable(node))) {
+    return yield* fail(`missing ${node}; install Node with mise for ${target.user}`);
   }
 
-  const resolvedNode = (yield* runAsTarget(target, node, ["-p", "process.execPath"])).stdout.trim();
   yield* installUpdateJobs({
     target,
-    node: resolvedNode,
+    node,
     repository: options.updatesRepository,
     namespace,
     check: options.check,
