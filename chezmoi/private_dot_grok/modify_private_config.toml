@@ -1,0 +1,9 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- $config := dict -}}
+{{- if ne (trim .chezmoi.stdin) "" -}}
+{{- $config = fromToml .chezmoi.stdin -}}
+{{- end -}}
+{{- /* Grok writes this file too; keep its bytes when nothing managed changed. */ -}}
+{{- $before := toJson $config -}}
+{{- $managed := $config | setValueAtPath "compat.claude.skills" false | setValueAtPath "compat.claude.rules" false | setValueAtPath "compat.claude.agents" false | setValueAtPath "compat.claude.mcps" false | setValueAtPath "compat.claude.hooks" false -}}
+{{ if eq (toJson $managed) $before }}{{ .chezmoi.stdin }}{{ else }}{{ $managed | toToml }}{{ end }}

@@ -80,8 +80,16 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   each plugin into `~/.cursor/plugins/local/<name>` for the app. It skips a
   plugin the app installed from a marketplace, which cloud agents also use.
   Reload the app window to pick up changes.
-- The Grok Build CLI reads Claude Code's rules, skills and MCPs itself. It
-  lists Claude Code plugins but keeps them disabled.
+- For a plugin the app installed from a marketplace, sync also runs
+  `grok mcp disable` on its MCP servers: the CLI uses the app's hosted
+  connectors instead.
+- The Grok Build CLI reads the shared rules from `~/.grok/AGENTS.md`.
+  [Its config modifier](../chezmoi/private_dot_grok/modify_private_config.toml)
+  turns off its Claude Code imports.
+- In the Grok Build app, turn off Settings (`Cmd+Shift+J`) → Third-Party
+  Imports → Include Third-Party Plugins, Skills, and Other Configs. Otherwise
+  it loads Claude Code plugins beside its own copies. An unset value shows as
+  off but acts as on: switch it on, then off.
 - The Grok Build app has no global rules file. On workstations with
   `agents.start.md` or `agents.end.md`, apply renders them as the
   always-applied `local` rule of the `~/.cursor/plugins/local/agent-rules`
