@@ -34,6 +34,12 @@ const Marketplace = Schema.Struct({
 
 const PluginManifest = Schema.Struct({ name: Schema.String });
 
+const McpConfig = Schema.Struct({
+  mcpServers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+});
+
+const MCP_FILES = [".mcp.json", "mcp.json"] as const;
+
 export function grokBuildAvailable(runtime: Runtime): boolean {
   return runtime.commandExists(CLI) || appInstalled(runtime);
 }
@@ -121,6 +127,18 @@ function syncCli(
 
     if (failure !== undefined) {
       failures.push(failure);
+    }
+  }
+
+  const pluginsDir = appPluginsDir(runtime);
+
+  for (const plugin of plugins) {
+    for (const server of hostedMcpServers(pluginsDir, plugin.name)) {
+      const failure = commandFailure(runtime, surface, ["mcp", "disable", server]);
+
+      if (failure !== undefined) {
+        failures.push(failure);
+      }
     }
   }
 }
@@ -257,12 +275,38 @@ function childDirs(dir: string): Array<string> {
     : [];
 }
 
-function marketplaceInstalled(pluginsDir: string, name: string): boolean {
-  return childDirs(join(pluginsDir, "cache")).some((marketplace) =>
-    childDirs(join(marketplace, name)).some((version) =>
+function marketplaceVersions(pluginsDir: string, name: string): Array<string> {
+  return childDirs(join(pluginsDir, "cache")).flatMap((marketplace) =>
+    childDirs(join(marketplace, name)).filter((version) =>
       existsSync(join(version, ".cache-complete")),
     ),
   );
+}
+
+function marketplaceInstalled(pluginsDir: string, name: string): boolean {
+  return marketplaceVersions(pluginsDir, name).length > 0;
+}
+
+function hostedMcpServers(pluginsDir: string, name: string): Array<string> {
+  const servers = marketplaceVersions(pluginsDir, name).flatMap((version) =>
+    MCP_FILES.flatMap((file) => {
+      const path = join(version, file);
+
+      if (!existsSync(path)) {
+        return [];
+      }
+
+      const label = `Invalid MCP config at ${path}`;
+
+      const config = decodeOrThrow(McpConfig, readJsonFile(path, label), (detail) => {
+        return `${label}: ${detail}`;
+      });
+
+      return Object.keys(config.mcpServers ?? {});
+    }),
+  );
+
+  return [...new Set(servers)];
 }
 
 function syncApp(

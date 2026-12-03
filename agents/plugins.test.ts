@@ -817,10 +817,18 @@ test("leaves a Grok Build plugin installed from an app marketplace to the app", 
   const cached = join(home, ".cursor", "plugins", "cache", "shared-market", "shared-plugin", "abc");
   mkdirSync(cached, { recursive: true });
   writeFileSync(join(cached, ".cache-complete"), "");
+  writeFileSync(
+    join(cached, ".mcp.json"),
+    JSON.stringify({ mcpServers: { hosted: { type: "http", url: "https://mcp.example.test" } } }),
+  );
   mkdirSync(appPluginDir(home, "shared-plugin"), { recursive: true });
 
   const runtime = grokBuildRuntime(repoDir, home);
   assert.equal(main(["--update"], runtime), 0);
+  assert.deepEqual(
+    harnessCalls(runtime, "grok").filter((call) => call.startsWith("mcp ")),
+    ["mcp disable hosted"],
+  );
   assert.equal(existsSync(appPluginDir(home, "shared-plugin")), false);
   assert.ok(existsSync(join(appPluginDir(home, "second-plugin"), ".cursor-plugin", "plugin.json")));
   assert.match(runtime.stdout.value, /remove shared-plugin, installed from a marketplace/);
