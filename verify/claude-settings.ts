@@ -109,6 +109,10 @@ const fixtures: Array<Fixture> = [
     expected: { theme: "dark" },
   },
   {
+    contents: '{"autoCompactWindow":400000,"theme":"dark"}',
+    expected: { theme: "dark" },
+  },
+  {
     contents: '{"advisorModel":"claude-fable-5-1","theme":"dark"}',
     expected: { theme: "dark" },
   },
@@ -244,7 +248,6 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
               },
             },
             effortLevel: undefined,
-            autoCompactWindow: undefined,
             outputStyle: undefined,
             tui: undefined,
             viewMode: undefined,
@@ -267,7 +270,6 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
               },
             },
             effortLevel: undefined,
-            autoCompactWindow: undefined,
             outputStyle: undefined,
             tui: undefined,
             viewMode: undefined,
@@ -284,7 +286,6 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
         assert.equal(actual.model, "claude-opus-5-5[1m]");
         assert.equal(actual.modelSettings?.["claude-opus-5-5"]?.effortLevel, "medium");
         assert.equal(actual.effortLevel, "medium");
-        assert.equal(actual.autoCompactWindow, 400_000);
         assert.equal(actual.outputStyle, "Concise");
         assert.equal(actual.tui, "fullscreen");
         assert.equal(actual.viewMode, "focus");
