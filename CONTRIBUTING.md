@@ -18,7 +18,7 @@ mise trust
 
 ```zsh
 pnpm exec vp fmt              # format before committing
-pnpm exec vp check
+pnpm run check
 pnpm exec vp test
 pnpm exec knip
 mise run verify:domain config # one domain from verify/checks.json

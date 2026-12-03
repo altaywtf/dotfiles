@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { NodeServices } from "@effect/platform-node";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,7 +69,7 @@ test("verification reports completed checks before a stalled child and cleans it
         ],
         1500,
         3,
-      ).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer)),
+      ).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer))),
     );
 
     assert.equal(result, false);

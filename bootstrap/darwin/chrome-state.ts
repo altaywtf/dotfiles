@@ -14,7 +14,9 @@ type JsonObject = typeof JsonObject.Type;
 
 const decodeObject = (schema: Schema.Codec<JsonObject, unknown>, value: unknown, label: string) =>
   Schema.decodeUnknownEffect(schema)(value).pipe(
-    Effect.mapError(() => new Error(`${label} must be a JSON object`)),
+    Effect.mapError(
+      () => new CliFailure({ exitCode: 1, message: `${label} must be a JSON object` }),
+    ),
   );
 
 const object = (value: unknown, label: string) => decodeObject(JsonObject, value, label);
@@ -35,8 +37,8 @@ const writeAtomically = Effect.fn("writeAtomically")(function* (path: string, co
   yield* fs.makeDirectory(directory, { recursive: true });
 
   const info = yield* fs.stat(path).pipe(
-    Effect.map(Option.some),
-    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(Option.none())),
+    Effect.asSome,
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
   );
 
   const fileMode = Option.isSome(info) ? info.value.mode & 0o7777 : 0o600;
@@ -64,8 +66,8 @@ export const updateChromeStateEffect = Effect.fn("updateChromeState")(function* 
   const fs = yield* FileSystem.FileSystem;
 
   const source = yield* fs.readFileString(path).pipe(
-    Effect.map(Option.some),
-    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(Option.none())),
+    Effect.asSome,
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
   );
 
   const data = Option.isSome(source) ? yield* jsonObject(source.value, `${path} contents`) : {};
@@ -74,7 +76,13 @@ export const updateChromeStateEffect = Effect.fn("updateChromeState")(function* 
   const current = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown))(
     browser.enabled_labs_experiments ?? [],
   ).pipe(
-    Effect.mapError(() => new Error('"browser.enabled_labs_experiments" must be a JSON array')),
+    Effect.mapError(
+      () =>
+        new CliFailure({
+          exitCode: 1,
+          message: '"browser.enabled_labs_experiments" must be a JSON array',
+        }),
+    ),
   );
 
   const prefix = `${flagName}@`;

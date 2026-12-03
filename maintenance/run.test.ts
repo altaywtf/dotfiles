@@ -6,7 +6,7 @@ import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
 import { appendFileSync, closeSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
 import { NodeServices } from "@effect/platform-node";
-import { Effect, Exit, FileSystem, Schema } from "effect";
+import { Effect, Exit, FileSystem, Layer, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
 import { BoundedCommand, BoundedCommandError } from "./bounded-command.ts";
 import { runUpdate } from "./run.ts";
@@ -69,7 +69,7 @@ const receiptPath = (home: string) =>
   join(home, ".local/state/dotfiles/updates/software-update.json");
 
 const readReceipt = async (home: string) =>
-  Schema.decodeUnknownSync(JsonRecord)(await readFile(receiptPath(home), "utf8"));
+  Schema.decodeSync(JsonRecord)(await readFile(receiptPath(home), "utf8"));
 
 async function tempHome(t: TestContext, prefix: string) {
   const home = await mkdtemp(join(tmpdir(), prefix));
@@ -190,7 +190,7 @@ for (const scenario of [
     const records = history
       .trim()
       .split("\n")
-      .map((line) => Schema.decodeUnknownSync(JsonRecord)(line));
+      .map((line) => Schema.decodeSync(JsonRecord)(line));
 
     assert.equal(records.length, 3);
     assert.equal(records[0].state, "running");
@@ -393,9 +393,12 @@ test("alerts follow transitions: one failure email, silence while failing, one r
           ),
         );
       }).pipe(
-        Effect.provide(BoundedCommand.layer),
-        Effect.provide(CommandRunner.layer),
-        Effect.provide(NodeServices.layer),
+        Effect.provide(
+          BoundedCommand.layer.pipe(
+            Layer.provideMerge(CommandRunner.layer),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
       ),
     );
 
@@ -472,9 +475,12 @@ test("a pre-spawn failure remains retryable without removing the receipt", async
   const execute = (command: string, args: Array<string>) =>
     Effect.runPromise(
       runUpdate("software-update", home, command, args).pipe(
-        Effect.provide(BoundedCommand.layer),
-        Effect.provide(CommandRunner.layer),
-        Effect.provide(NodeServices.layer),
+        Effect.provide(
+          BoundedCommand.layer.pipe(
+            Layer.provideMerge(CommandRunner.layer),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
       ),
     );
 

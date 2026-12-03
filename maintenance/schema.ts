@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 export const dropInvalid = <S extends Schema.Top>(schema: S) =>
-  Schema.catchDecoding<S>(() => Effect.succeed(Option.none()))(schema);
+  Schema.catchDecoding<S>(() => Effect.succeedNone)(schema);

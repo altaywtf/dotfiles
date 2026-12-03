@@ -33,7 +33,7 @@ const Renovate = Schema.fromJsonString(
 );
 
 const XcodePin = Schema.fromJsonString(
-  Schema.Struct({ version: Schema.Number, release: Schema.String, build: Schema.String }),
+  Schema.Struct({ version: Schema.Finite, release: Schema.String, build: Schema.String }),
 );
 
 function miseSettings() {
@@ -51,11 +51,11 @@ function miseSettings() {
 
   assert.equal(parsed.status, 0, parsed.stderr);
 
-  return Schema.decodeUnknownSync(MiseSettings)(parsed.stdout);
+  return Schema.decodeSync(MiseSettings)(parsed.stdout);
 }
 
 test("Xcode pin is a dotted release and its build", () => {
-  const xcode = Schema.decodeUnknownSync(XcodePin)(read("chezmoi/.chezmoidata/xcode.json"));
+  const xcode = Schema.decodeSync(XcodePin)(read("chezmoi/.chezmoidata/xcode.json"));
   assert.equal(xcode.version, 1);
   assert.match(xcode.release, /^\d+\.\d+$/);
   assert.match(xcode.build, /^\d+[A-Z]\d+[a-z]?$/);
@@ -108,7 +108,7 @@ test("mise package convergence repeats without runtime installs and stops on fai
 
 test("mise and Renovate agree on CLI age exemptions without exempting runtimes or holds", () => {
   const mise = miseSettings();
-  const renovate = Schema.decodeUnknownSync(Renovate)(read("renovate.json"));
+  const renovate = Schema.decodeSync(Renovate)(read("renovate.json"));
 
   const cliRule = renovate.packageRules.find(
     (rule) => rule.groupName === "mise CLI patch and minor",
@@ -142,7 +142,7 @@ const matches = (names: ReadonlyArray<string> | undefined, name: string) =>
     !names.includes(`!${name}`));
 
 const settle = (manager: string) =>
-  Schema.decodeUnknownSync(Renovate)(read("renovate.json"))
+  Schema.decodeSync(Renovate)(read("renovate.json"))
     .packageRules.filter(
       (rule) =>
         (rule.matchManagers === undefined || rule.matchManagers.includes(manager)) &&

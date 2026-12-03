@@ -9,7 +9,20 @@
     "strict": true,
     "target": "ES2024",
     "types": ["node"],
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "allowedUnstableApis": [
+          "@effect/platform-node",
+          "effect/FileSystem",
+          "effect/PlatformError",
+          "effect/process/ChildProcess",
+          "effect/process/ChildProcessSpawner",
+          "effect/Terminal"
+        ]
+      }
+    ]
   },
   "include": [
     "knip.ts",

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, Schema } from "effect";
+import { Console, Effect, Layer, Schema } from "effect";
 import { CommandRunner } from "../../../lib/command.ts";
-import { fail, runMain } from "../../../lib/program.ts";
+import { CliFailure, fail, runMain } from "../../../lib/program.ts";
 
 const AppId = Schema.String.check(Schema.isPattern(/^\d+$/));
 const uninstallAppIds = ["682658836", "408981434"] as const;
@@ -22,8 +22,14 @@ const parseInstalledIds = Effect.fn("parseInstalledIds")(function* (output: stri
     .filter(Boolean)
     .map((line) => line.split(/\s+/, 1)[0]);
 
-  const ids = yield* Schema.decodeUnknownEffect(Schema.Array(AppId))(candidates).pipe(
-    Effect.mapError((error) => new Error(`mas list returned invalid output: ${error.message}`)),
+  const ids = yield* Schema.decodeEffect(Schema.Array(AppId))(candidates).pipe(
+    Effect.mapError(
+      (error) =>
+        new CliFailure({
+          exitCode: 1,
+          message: `mas list returned invalid output: ${error.message}`,
+        }),
+    ),
   );
 
   return new Set(ids);
@@ -77,6 +83,6 @@ const program = Effect.gen(function* () {
       return yield* fail(`sudo mas uninstall ${appId} exited ${result.status}`);
     }
   }
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

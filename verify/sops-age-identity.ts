@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem } from "effect";
+import { Console, Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
@@ -164,8 +164,7 @@ cat "$input"
           message: error instanceof Error ? error.message : String(error),
         }),
     ),
-    Effect.provide(CommandRunner.layer),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
   ),
 );
 

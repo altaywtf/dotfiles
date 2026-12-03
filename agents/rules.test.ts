@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, vi } from "vite-plus/test";
 import type { FileSystem } from "effect";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { CommandRunner } from "../lib/command.ts";
 import {
@@ -51,11 +51,9 @@ function createFixture(
   return { cache, root };
 }
 
-function run<A>(
-  effect: Effect.Effect<A, unknown, FileSystem.FileSystem | CommandRunner>,
-): Promise<A> {
+function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | CommandRunner>): Promise<A> {
   return Effect.runPromise(
-    effect.pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer)),
+    effect.pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer))),
   );
 }
 
@@ -159,7 +157,7 @@ test("keeps the cache when refresh or secret validation is unavailable", async (
   const runtimes: Array<RuleRuntime> = [
     {
       fetch: (url) => Effect.fail(new RuleRefreshUnavailable({ message: `offline: ${url}` })),
-      scan: () => Effect.succeed(undefined),
+      scan: () => Effect.undefined,
     },
     {
       fetch: () => Effect.succeed("## General guidelines\n\nFetched.\n"),
@@ -228,7 +226,7 @@ test("includes timeout failures in the machine-local cache warning", async () =>
 
   const runtime: RuleRuntime = {
     fetch: () => Effect.fail(timeoutError),
-    scan: () => Effect.succeed(undefined),
+    scan: () => Effect.undefined,
   };
 
   try {
@@ -247,7 +245,7 @@ test("rejects invalid or secret-bearing fetched content without replacing the ca
   const runtimes: Array<RuleRuntime> = [
     {
       fetch: () => Effect.succeed("---\ntitle: rules\n---\n"),
-      scan: () => Effect.succeed(undefined),
+      scan: () => Effect.undefined,
     },
     {
       fetch: () => Effect.succeed("## General guidelines\n\nFetched.\n"),
@@ -275,7 +273,7 @@ test("requires a machine-local cache when offline or refresh is unavailable", as
 
   const runtime: RuleRuntime = {
     fetch: (url) => Effect.fail(new RuleRefreshUnavailable({ message: `offline: ${url}` })),
-    scan: () => Effect.succeed(undefined),
+    scan: () => Effect.undefined,
   };
 
   try {
@@ -304,7 +302,7 @@ test("online refresh replaces an unreadable cache", async (context) => {
 
   const runtime: RuleRuntime = {
     fetch: () => Effect.succeed("## General guidelines\n\nRefreshed rules.\n"),
-    scan: () => Effect.succeed(undefined),
+    scan: () => Effect.undefined,
   };
 
   try {

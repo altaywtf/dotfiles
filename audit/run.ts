@@ -2,11 +2,11 @@
 
 import { spawnSync } from "node:child_process";
 import { NodeServices } from "@effect/platform-node";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../lib/command.ts";
-import { fail, runMain } from "../lib/program.ts";
+import { CliFailure, fail, runMain } from "../lib/program.ts";
 
 export type AuditScope = "repo" | "mscp" | "host" | "workstation" | "devbox";
 
@@ -61,7 +61,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       process.argv.slice(2),
     ).pipe(
       Effect.mapError(
-        () => new Error("Usage: audit/run.ts <repo|mscp|host|workstation|devbox> <text|json>"),
+        () =>
+          new CliFailure({
+            exitCode: 1,
+            message: "Usage: audit/run.ts <repo|mscp|host|workstation|devbox> <text|json>",
+          }),
       ),
     );
 
@@ -77,7 +81,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     if (result.status !== 0) {
       return yield* fail(`${scope} audit exited ${result.status}`, result.status);
     }
-  }).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
   runMain(program);
 }

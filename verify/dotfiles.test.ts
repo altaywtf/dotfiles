@@ -176,7 +176,7 @@ test("fresh checkout launcher prepares dependencies without applying a profile",
     writeFileSync(join(root, ".node-version"), `${nodeVersion}\n`);
     cpSync(join(repoRoot, "package.json"), join(root, "package.json"));
 
-    const pnpmVersion = Schema.decodeUnknownSync(PackageManifest)(
+    const pnpmVersion = Schema.decodeSync(PackageManifest)(
       readFileSync(join(root, "package.json"), "utf8"),
     ).packageManager.replace(/^pnpm@/, "");
 

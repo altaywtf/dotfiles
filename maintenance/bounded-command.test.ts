@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawn } from "node:child_process";
 import { NodeServices } from "@effect/platform-node";
-import { Effect, Exit, Schema } from "effect";
+import { Effect, Exit, Layer, Schema } from "effect";
 import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
 import { CommandRunner } from "../lib/command.ts";
@@ -31,7 +31,7 @@ const bounded = (
       Effect.provide(BoundedCommand.layer),
       Effect.provideService(CommandRunner, CommandRunner.of(wrap(real))),
     );
-  }).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 const execute = (script: string, options: BoundedCommandOptions, wrap?: (real: Runner) => Runner) =>
   bounded(process.execPath, ["-e", script], options, wrap);
@@ -46,7 +46,7 @@ async function diagnostics(t: TestContext, prefix = "dotfiles-bounded-") {
 const clean = { timedOut: false, diagnosticPath: undefined, cleanupComplete: true };
 
 const Diagnostic = Schema.fromJsonString(
-  Schema.Struct({ processes: Schema.Array(Schema.Struct({ pid: Schema.Number })) }),
+  Schema.Struct({ processes: Schema.Array(Schema.Struct({ pid: Schema.Finite })) }),
 );
 
 const untilWorkerExits = `setInterval(()=>{try{process.kill(${process.pid},0)}catch{process.exit(0)}},500)`;
@@ -87,7 +87,7 @@ test("a command that dies before release still returns", { timeout: 10_000 }, as
   const diagnosticDirectory = await diagnostics(t);
   let armed = true;
 
-  const exit = await Effect.runPromise(
+  const exit = await Effect.runPromiseExit(
     bounded(
       "/bin/sh",
       ["-c", "exit 0"],
@@ -109,7 +109,7 @@ test("a command that dies before release still returns", { timeout: 10_000 }, as
               })
             : real.run(command, args, options),
       }),
-    ).pipe(Effect.exit),
+    ),
   );
 
   assert.ok(Exit.isFailure(exit) || exit.value.status !== 0);
@@ -160,9 +160,7 @@ for (const diagnosticFailure of [false, true]) {
     } else {
       assert.ok(result.diagnosticPath);
       const content = await readFile(result.diagnosticPath, "utf8");
-      assert.ok(
-        Schema.decodeUnknownSync(Diagnostic)(content).processes.some((row) => row.pid === child),
-      );
+      assert.ok(Schema.decodeSync(Diagnostic)(content).processes.some((row) => row.pid === child));
       assert.doesNotMatch(content, /setInterval|SIGTERM|child.pid|PATH=/);
 
       if (process.platform === "darwin") {

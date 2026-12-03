@@ -290,7 +290,7 @@ test("another checkout without the overlay keeps overlay-owned plugins", () => {
     harnessCalls(other, "claude").some((call) => call.includes("uninstall -y local@local-market")),
     false,
   );
-  const lock = Schema.decodeUnknownSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8"));
+  const lock = Schema.decodeSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8"));
   assert.ok(lock.plugins.some((plugin) => plugin.name === "local"));
 });
 
@@ -555,12 +555,9 @@ test("prunes dropped plugins on present harnesses and defers absent ones until t
 
   const lockedHarnesses = () =>
     Object.fromEntries(
-      Schema.decodeUnknownSync(LockedPlugins)(
-        readFileSync(pluginLockPath(home), "utf8"),
-      ).plugins.map((plugin) => [
-        `${plugin.name}@${plugin.marketplaceId}`,
-        [...plugin.harnesses].sort(),
-      ]),
+      Schema.decodeSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8")).plugins.map(
+        (plugin) => [`${plugin.name}@${plugin.marketplaceId}`, [...plugin.harnesses].sort()],
+      ),
     );
 
   const withoutCodex = new FixtureRuntime(repoDir, home);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
@@ -53,6 +53,11 @@ function currentBootId(): string | undefined {
     return undefined;
   }
 }
+
+class AlertDeliveryError extends Schema.TaggedError<
+  AlertDeliveryError,
+  { readonly brand: unique symbol }
+>()("AlertDeliveryError", { message: Schema.String }) {}
 
 function describe(error: unknown): string {
   if (!(error instanceof Error)) {
@@ -142,7 +147,7 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
       return yield* fail("alert config must be an owner-only regular file");
     }
 
-    const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(AlertConfig))(
+    const config = yield* Schema.decodeEffect(Schema.fromJsonString(AlertConfig))(
       yield* fs.readFileString(configPath),
     ).pipe(
       Effect.catchTag("SchemaError", () =>
@@ -179,7 +184,7 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
       return false;
     }
 
-    const previous = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PreviousReceipt))(
+    const previous = yield* Schema.decodeEffect(Schema.fromJsonString(PreviousReceipt))(
       yield* fs.readFileString(path),
     );
 
@@ -194,7 +199,7 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
     yield* Console.log("The previous update ended with a reboot; none of its processes remain.");
 
     return false;
-  }).pipe(Effect.catch(() => Effect.succeed(true)));
+  }).pipe(Effect.orElseSucceed(() => true));
 
   if (blocked) {
     yield* Console.error(
@@ -332,15 +337,23 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
         return body.slice(0, 65_536);
       }).pipe(
         Effect.flatMap((body) =>
-          Schema.decodeUnknownEffect(Schema.fromJsonString(SendResult))(body).pipe(
-            Effect.mapError(() => new Error("alert service returned an unexpected response")),
+          Schema.decodeEffect(Schema.fromJsonString(SendResult))(body).pipe(
+            Effect.mapError(
+              () =>
+                new AlertDeliveryError({
+                  message: "alert service returned an unexpected response",
+                }),
+            ),
           ),
         ),
         Effect.filterOrFail(
           ({ result }) =>
             result.permanent_bounces.length === 0 &&
             [...result.delivered, ...result.queued].includes(destination.to),
-          () => new Error(`alert service did not accept delivery to ${destination.to}`),
+          () =>
+            new AlertDeliveryError({
+              message: `alert service did not accept delivery to ${destination.to}`,
+            }),
         ),
         Effect.andThen(
           fs.writeFileString(alertStatePath, `${JSON.stringify({ failing })}\n`, { mode: 0o600 }),
@@ -382,9 +395,12 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
 
     process.exitCode = yield* runUpdate(job, process.env.HOME, command, args);
   }).pipe(
-    Effect.provide(BoundedCommand.layer),
-    Effect.provide(CommandRunner.layer),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(
+      BoundedCommand.layer.pipe(
+        Layer.provideMerge(CommandRunner.layer),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
   );
 
   runMain(program);

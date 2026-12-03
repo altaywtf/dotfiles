@@ -5,7 +5,7 @@ import { Console, Effect } from "effect";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { configureDefaults } from "../agents/codex/config.ts";
-import { runMain } from "../lib/program.ts";
+import { fail, runMain, toCliFailure } from "../lib/program.ts";
 import { profileModelFile, resolveProfile } from "../profiles/current.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
 
@@ -15,7 +15,7 @@ if (import.meta.main) {
     const profileIndex = args.indexOf("--profile");
 
     if (args.length > 2 || (args.length > 0 && (profileIndex !== 0 || !args[1]))) {
-      return yield* Effect.fail(new Error("usage: configure-codex.ts [--profile PROFILE]"));
+      return yield* fail("usage: configure-codex.ts [--profile PROFILE]");
     }
 
     const profile = yield* resolveProfile(profileIndex === 0 ? args[1] : undefined);
@@ -27,7 +27,7 @@ if (import.meta.main) {
 
     const { configPath, restricted } = yield* Effect.tryPromise({
       try: () => configureDefaults(projectRoot),
-      catch: (error) => error,
+      catch: toCliFailure,
     });
 
     yield* Console.log(`configured Codex defaults in ${configPath}`);

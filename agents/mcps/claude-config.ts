@@ -13,7 +13,7 @@ const ClaudeServer = Schema.Struct({
   oauth: Schema.optionalKey(Schema.Unknown),
 });
 
-const ClaudeOAuth = Schema.Struct({ clientId: Schema.String, callbackPort: Schema.Number });
+const ClaudeOAuth = Schema.Struct({ clientId: Schema.String, callbackPort: Schema.Finite });
 
 function claudeConfigPath(env: NodeJS.ProcessEnv): string | undefined {
   const dir = env.CLAUDE_CONFIG_DIR || env.HOME;
@@ -36,7 +36,7 @@ function userEntry(env: NodeJS.ProcessEnv, name: string): typeof ClaudeServer.Ty
     return undefined;
   }
 
-  return Schema.decodeUnknownOption(ClaudeConfig)(contents).pipe(
+  return Schema.decodeOption(ClaudeConfig)(contents).pipe(
     Option.filter(({ mcpServers }) => Object.hasOwn(mcpServers, name)),
     Option.flatMap(({ mcpServers }) => Schema.decodeUnknownOption(ClaudeServer)(mcpServers[name])),
     Option.getOrUndefined,

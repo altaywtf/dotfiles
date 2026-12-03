@@ -1,5 +1,5 @@
 import { Effect, FileSystem, Option } from "effect";
-import { fail } from "../program.ts";
+import { fail, toCliFailure } from "../program.ts";
 
 const component = /^[A-Za-z0-9._-]+$/;
 
@@ -39,7 +39,7 @@ export const resolveLaunchdNamespaceContract = Effect.fn("resolveLaunchdNamespac
     if (requested) {
       requestedNamespace = yield* Effect.try({
         try: () => resolveLaunchdNamespace(requested),
-        catch: (error) => error,
+        catch: toCliFailure,
       });
     }
 
@@ -70,7 +70,7 @@ export const resolveLaunchdNamespaceContract = Effect.fn("resolveLaunchdNamespac
 
       const stored = yield* Effect.try({
         try: () => resolveLaunchdNamespace(contents.trim()),
-        catch: (error) => error,
+        catch: toCliFailure,
       });
 
       if (requestedNamespace && requestedNamespace !== stored) {
@@ -82,7 +82,7 @@ export const resolveLaunchdNamespaceContract = Effect.fn("resolveLaunchdNamespac
 
     return yield* Effect.try({
       try: () => resolveLaunchdNamespace(requestedNamespace),
-      catch: (error) => error,
+      catch: toCliFailure,
     });
   },
 );

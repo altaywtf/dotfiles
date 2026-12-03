@@ -2,7 +2,7 @@
 
 import { ageIdentityPath } from "./age.ts";
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { dirname, join } from "node:path";
 import { CommandRunner, runCommand } from "../lib/command.ts";
 import { commandAvailable } from "../lib/command-available.ts";
@@ -103,7 +103,7 @@ const validateIdentity = Effect.fn("validateSopsAgeIdentity")(function* (identit
     return yield* fail(`age-keygen could not derive a recipient from ${identityFile}`);
   }
 
-  return yield* Schema.decodeUnknownEffect(Recipient)(derived.stdout.trim()).pipe(
+  return yield* Schema.decodeEffect(Recipient)(derived.stdout.trim()).pipe(
     Effect.mapError(
       () =>
         new CliFailure({ exitCode: 1, message: "age-keygen returned an invalid public recipient" }),
@@ -120,7 +120,7 @@ const validateSopsVersion = Effect.fn("validateSopsVersion")(function* () {
 
   const token = result.stdout.split(/\r?\n/, 1)[0]?.trim().split(/\s+/)[1];
 
-  const version = yield* Schema.decodeUnknownEffect(Version)(token).pipe(
+  const version = yield* Schema.decodeEffect(Version)(token).pipe(
     Effect.mapError(
       () =>
         new CliFailure({
@@ -296,6 +296,6 @@ const program = Effect.gen(function* () {
       ? "backup required: save the private identity in the approved human recovery system before use"
       : "ok owner, permissions, recipient, and SOPS round trip",
   );
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

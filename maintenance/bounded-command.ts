@@ -14,13 +14,21 @@ import {
 import { join } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 
-export class BoundedCommandError extends Schema.TaggedError<BoundedCommandError>()(
-  "BoundedCommandError",
-  {
-    cause: Schema.Defect(),
-    cleanupComplete: Schema.Boolean,
-  },
-) {}
+export class BoundedCommandError extends Schema.TaggedError<
+  BoundedCommandError,
+  { readonly brand: unique symbol }
+>()("BoundedCommandError", {
+  cause: Schema.Defect(),
+  cleanupComplete: Schema.Boolean,
+}) {}
+
+class ProcessSnapshotError extends Schema.TaggedError<
+  ProcessSnapshotError,
+  { readonly brand: unique symbol }
+>()("ProcessSnapshotError", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
 
 export type BoundedCommandOptions = {
   readonly diagnosticDirectory: string;
@@ -62,7 +70,7 @@ function parseProcesses(output: string): Array<ProcessRow> {
     .map((line) => {
       const [pid, ppid, uid, day, month, date, time, year, state, cpu] = line.trim().split(/\s+/);
 
-      return Schema.decodeUnknownSync(ProcessRow)({
+      return Schema.decodeSync(ProcessRow)({
         pid: Number(pid),
         ppid: Number(ppid),
         uid: Number(uid),
@@ -104,10 +112,15 @@ export class BoundedCommand extends Context.Service<
               ? Effect.try({
                   try: () => parseProcesses(result.stdout),
                   catch: (cause) =>
-                    new Error(`ps output did not parse: ${String(cause).slice(0, 200)}`, { cause }),
+                    new ProcessSnapshotError({
+                      message: `ps output did not parse: ${String(cause).slice(0, 200)}`,
+                      cause,
+                    }),
                 })
               : Effect.fail(
-                  new Error(`ps exited ${result.status}: ${result.stderr.trim().slice(-200)}`),
+                  new ProcessSnapshotError({
+                    message: `ps exited ${result.status}: ${result.stderr.trim().slice(-200)}`,
+                  }),
                 ),
           ),
           Effect.retry({ times: 2, schedule: Schedule.spaced("50 millis") }),
@@ -238,12 +251,14 @@ export class BoundedCommand extends Context.Service<
             ),
           );
 
-          const outcome = yield* Effect.raceFirst(
-            handle.exitCode.pipe(
-              Effect.map((status) => ({ status: Number(status), timedOut: false })),
-            ),
-            Effect.sleep(timeoutMs).pipe(Effect.as({ status: 124, timedOut: true })),
-          ).pipe(Effect.raceFirst(watcher));
+          const outcome = yield* handle.exitCode.pipe(
+            Effect.map((status) => ({ status: Number(status), timedOut: false })),
+            Effect.timeoutOrElse({
+              duration: timeoutMs,
+              orElse: () => Effect.succeed({ status: 124, timedOut: true }),
+            }),
+            Effect.raceFirst(watcher),
+          );
 
           let diagnosticPath: string | undefined;
 
@@ -329,7 +344,7 @@ export class BoundedCommand extends Context.Service<
               });
             }).pipe(
               Effect.timeout(10_000),
-              Effect.catch(() => Effect.succeed(undefined)),
+              Effect.orElseSucceed(() => undefined),
             );
             yield* cleanup;
           } else {
@@ -347,7 +362,7 @@ export class BoundedCommand extends Context.Service<
           if (!cleanupComplete) {
             const alive = yield* observe.pipe(
               Effect.map((rows) => rows.length),
-              Effect.catch(() => Effect.succeed(-1)),
+              Effect.orElseSucceed(() => -1),
             );
 
             yield* Console.error(

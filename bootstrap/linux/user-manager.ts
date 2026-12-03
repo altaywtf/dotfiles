@@ -16,7 +16,7 @@ export const convergeUserManager = Effect.fn("convergeUserManager")(function* (
 
   const environment = yield* runner
     .run("systemctl", ["--user", "show-environment"], { output: "capture" })
-    .pipe(Effect.catch(() => Effect.succeed(undefined)));
+    .pipe(Effect.orElseSucceed(() => undefined));
 
   if (!environment || environment.status !== 0) {
     return;

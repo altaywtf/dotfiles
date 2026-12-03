@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { validateLocalAgentRules } from "../agents/rules-local.ts";
@@ -75,7 +75,7 @@ const parseArguments = Effect.fn("parseApplyDotfilesArguments")(function* (
     }
   }
 
-  return yield* Schema.decodeUnknownEffect(Arguments)(parsed).pipe(
+  return yield* Schema.decodeEffect(Arguments)(parsed).pipe(
     Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
   );
 });
@@ -232,7 +232,7 @@ const program = Effect.gen(function* () {
   yield* Console.log(
     `dotfiles ${args.dryRun ? "previewed" : "applied"} for ${profile} with chezmoi source ${sourceDir}`,
   );
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   runMain(program);

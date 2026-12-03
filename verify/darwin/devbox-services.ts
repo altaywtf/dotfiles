@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner, runCommand } from "../../lib/command.ts";
@@ -46,7 +46,7 @@ const readConfig = Effect.fn("readDevboxVerificationConfig")(function* () {
         : raw;
   }
 
-  const config = yield* Schema.decodeUnknownEffect(Config)(values).pipe(
+  const config = yield* Schema.decodeEffect(Config)(values).pipe(
     Effect.mapError(
       (error) =>
         new CliFailure({ exitCode: 1, message: `invalid ${configPath}: ${error.message}` }),
@@ -129,6 +129,6 @@ const program = Effect.gen(function* () {
   }
 
   yield* Console.log("\ndevbox verification ok");
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join } from "node:path";
 import { CommandRunner, runChecked, runCommand } from "../../lib/command.ts";
 import {
@@ -9,7 +9,7 @@ import {
   resolveLaunchdNamespace,
   resolveLaunchdNamespaceContract,
 } from "../../lib/darwin/launchd.ts";
-import { CliFailure, fail, runMain } from "../../lib/program.ts";
+import { CliFailure, fail, runMain, toCliFailure } from "../../lib/program.ts";
 import { installUpdateJobs } from "../../maintenance/darwin/devbox.ts";
 
 const usage = `Usage:
@@ -107,7 +107,7 @@ const parseArguments = Effect.fn("parseServiceInstallerArguments")(function* (
     }
   }
 
-  const options = yield* Schema.decodeUnknownEffect(InstallerOptions)(values).pipe(
+  const options = yield* Schema.decodeEffect(InstallerOptions)(values).pipe(
     Effect.mapError((error) => new CliFailure({ exitCode: 1, message: error.message })),
   );
 
@@ -217,7 +217,7 @@ const program = Effect.gen(function* () {
 
   let namespace = yield* Effect.try({
     try: () => resolveLaunchdNamespace(options.namespace),
-    catch: (error) => error,
+    catch: toCliFailure,
   });
 
   if (options.printLabels) {
@@ -276,6 +276,6 @@ const program = Effect.gen(function* () {
 
   yield* persistNamespace({ target, namespace });
   yield* Console.log("devbox service daemon installation ok");
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 import { dirname, join, resolve } from "node:path";
 
 import { runApply } from "./home-fixture.ts";
@@ -353,9 +353,7 @@ async function verifyModeAndIdempotence(root: string): Promise<void> {
   assert.equal(statSync(path, { bigint: true }).mtimeNs, firstMtime);
 
   const reordered = `${JSON.stringify(
-    Object.fromEntries(
-      Object.entries(Schema.decodeUnknownSync(JsonDocument)(firstContents)).toReversed(),
-    ),
+    Object.fromEntries(Object.entries(Schema.decodeSync(JsonDocument)(firstContents)).toReversed()),
   )}\n`;
 
   writeFileSync(path, reordered);
@@ -387,7 +385,7 @@ async function main(): Promise<void> {
 }
 
 runMain(
-  Effect.tryPromise({ try: main, catch: (error) => error }).pipe(
+  Effect.tryPromise({ try: main, catch: toCliFailure }).pipe(
     Effect.tap(() => Console.log("ok Claude user settings preserve unrelated state")),
   ),
 );

@@ -80,7 +80,7 @@ test("mise exposes one validated task graph", () => {
 
   const listing = run("mise", ["tasks", "--hidden", "--json"]);
   assert.equal(listing.status, 0, listing.stderr);
-  const tasks = Schema.decodeUnknownSync(TaskListing)(listing.stdout);
+  const tasks = Schema.decodeSync(TaskListing)(listing.stdout);
   assert.ok(tasks.every((task) => task.source === resolve(repoRoot, "mise.toml")));
   assert.ok(tasks.find((task) => task.name === "verify")?.depends.includes("verify:history"));
 });
@@ -88,9 +88,9 @@ test("mise exposes one validated task graph", () => {
 test("tasks resolve the repository Node and pnpm pins without a global config", () => {
   const listing = run("mise", ["ls", "--current", "--json"]);
   assert.equal(listing.status, 0, listing.stderr);
-  const current = Schema.decodeUnknownSync(CurrentTools)(listing.stdout);
+  const current = Schema.decodeSync(CurrentTools)(listing.stdout);
 
-  const packageManager = Schema.decodeUnknownSync(PackageManifest)(
+  const packageManager = Schema.decodeSync(PackageManifest)(
     readFileSync(resolve(repoRoot, "package.json"), "utf8"),
   ).packageManager;
 

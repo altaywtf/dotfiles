@@ -165,7 +165,7 @@ function codexFinding(runtime: Runtime, mcp: Mcp): Finding {
     };
   }
 
-  const entries = Schema.decodeUnknownResult(CodexMcpList)(result.stdout);
+  const entries = Schema.decodeResult(CodexMcpList)(result.stdout);
 
   if (Result.isFailure(entries)) {
     return {

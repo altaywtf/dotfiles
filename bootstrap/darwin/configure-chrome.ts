@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect } from "effect";
+import { Console, Effect, Layer } from "effect";
 import { dirname, resolve } from "node:path";
 import {
   updateChromeLocalStatePreferencesEffect,
@@ -148,6 +148,6 @@ const program = Effect.gen(function* () {
       ? `configured Chrome flags: ${summary} in ${statePath}`
       : `removed Chrome flag overrides: ${summary} in ${statePath}`,
   );
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

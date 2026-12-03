@@ -7,7 +7,7 @@ import { discoverCheckouts, projectTrustEdits, restrictCodexState } from "./proj
 
 const RpcMessage = Schema.fromJsonString(
   Schema.Struct({
-    id: Schema.optional(Schema.Number),
+    id: Schema.optional(Schema.Finite),
     result: Schema.optional(Schema.Unknown),
     error: Schema.optional(Schema.Struct({ message: Schema.optional(Schema.String) })),
   }),
@@ -18,7 +18,7 @@ type RpcMessage = typeof RpcMessage.Type;
 const Scalar = Schema.Union([
   Schema.Boolean,
   Schema.Null,
-  Schema.Number,
+  Schema.Finite,
   Schema.String,
   Schema.Array(Schema.String),
   Schema.Record(Schema.String, Schema.String),
@@ -104,7 +104,7 @@ function localEdits(path: string): Array<ConfigEdit> {
   let settings: typeof LocalSettings.Type;
 
   try {
-    settings = Schema.decodeUnknownSync(LocalSettings)(readFileSync(path, "utf8"));
+    settings = Schema.decodeSync(LocalSettings)(readFileSync(path, "utf8"));
   } catch (error) {
     throw new Error(`${path} must be a JSON object of Codex key paths to values`, { cause: error });
   }
@@ -173,7 +173,7 @@ export async function writeConfigEdits(
       let message: RpcMessage;
 
       try {
-        message = Schema.decodeUnknownSync(RpcMessage)(line);
+        message = Schema.decodeSync(RpcMessage)(line);
       } catch {
         fail(new Error("Codex app-server returned invalid JSON"));
 

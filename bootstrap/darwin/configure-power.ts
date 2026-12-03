@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect } from "effect";
+import { Console, Effect, Layer } from "effect";
 import { CommandRunner } from "../../lib/command.ts";
-import { fail, runMain } from "../../lib/program.ts";
+import { CliFailure, fail, runMain } from "../../lib/program.ts";
 import { normalizeProfile } from "../../profiles/current.ts";
 
 const usage = `Usage:
@@ -107,7 +107,7 @@ const program = Effect.gen(function* () {
   }
 
   const profile = yield* normalizeProfile(profileInput).pipe(
-    Effect.mapError(() => new Error("unsupported profile")),
+    Effect.mapError(() => new CliFailure({ exitCode: 1, message: "unsupported profile" })),
   );
 
   if (process.platform !== "darwin") {
@@ -140,6 +140,6 @@ const program = Effect.gen(function* () {
 
   yield* checkPolicy();
   yield* Console.log(`plugged-in power policy configured (${profile})`);
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

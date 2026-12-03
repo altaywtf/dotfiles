@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { Console, Effect, Match } from "effect";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 
 type Update = {
   localRef: string;
@@ -170,12 +170,12 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   const program = Effect.gen(function* () {
     const input = yield* Effect.try({
       try: () => readFileSync(0, "utf8"),
-      catch: (error) => error,
+      catch: toCliFailure,
     });
 
     const count = yield* Effect.try({
       try: () => verifyOutgoingCommits(input, process.argv[2] ?? "", process.argv[3] ?? ""),
-      catch: (error) => error,
+      catch: toCliFailure,
     });
 
     yield* Console.log(`ok outgoing commit hygiene (${count} commit${count === 1 ? "" : "s"})`);

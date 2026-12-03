@@ -1,3 +1,4 @@
+import { correctness, strict } from "@effect/tsgo/oxlint-presets";
 import shared, { env, ignorePatterns } from "@uinaf/oxlint-config/effect/vite-plus";
 import { defineConfig } from "vite-plus";
 
@@ -24,7 +25,7 @@ export default defineConfig({
     ignorePatterns: ["chezmoi/**/*.tmpl", "chezmoi/**/modify_*", "chezmoi/**/symlink_*"],
   },
   lint: {
-    extends: [shared],
+    extends: [shared, correctness, strict],
     env,
     ignorePatterns: [...ignorePatterns, "chezmoi/**"],
     rules: {

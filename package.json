@@ -4,11 +4,11 @@
   "type": "module",
   "scripts": {
     "knip": "knip",
-    "check": "vp check",
+    "check": "effect-tsgo vp check",
     "fmt": "vp fmt",
-    "lint": "vp lint --deny-warnings",
+    "lint": "effect-tsgo vp lint --deny-warnings",
     "test": "vp test",
-    "typecheck": "vp check --no-fmt --no-lint"
+    "typecheck": "effect-tsgo vp check --no-fmt --no-lint"
   },
   "dependencies": {
     "@effect/platform-node": "4.1.4",
@@ -16,6 +16,7 @@
     "smol-toml": "1.9.1"
   },
   "devDependencies": {
+    "@effect/tsgo": "0.74.1",
     "@types/node": "26.6.11",
     "@uinaf/oxlint-config": "1.0.5",
     "knip": "6.49.0",

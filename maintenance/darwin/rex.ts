@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, Option, Schedule, Schema } from "effect";
+import { Console, Effect, Layer, Option, Schedule, Schema } from "effect";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
@@ -63,7 +63,7 @@ const readAppInfo = Effect.fn("readAppInfo")(function* (app: string) {
     return Option.none();
   }
 
-  return Schema.decodeUnknownOption(Schema.fromJsonString(AppInfo))(result.stdout);
+  return Schema.decodeOption(Schema.fromJsonString(AppInfo))(result.stdout);
 });
 
 export function parseLatestRelease(appcast: string): RexRelease | undefined {
@@ -291,7 +291,7 @@ const main = Effect.gen(function* () {
   }
 
   yield* updateRex(!args.includes("--check"));
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   runMain(main);

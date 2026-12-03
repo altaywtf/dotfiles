@@ -3,7 +3,7 @@
 import { configureExternalCapabilities } from "./external-capabilities.ts";
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect } from "effect";
+import { Console, Effect, Layer } from "effect";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CommandRunner, runCommand } from "../lib/command.ts";
@@ -245,6 +245,6 @@ const program = Effect.gen(function* () {
     const env = { ...external, HOMEBREW_BUNDLE_DOTFILES_PROFILE: profile };
     yield* execute("brew", ["bundle", "cleanup", "--force", "--file", composed], env);
   }).pipe(Effect.ensuring(removeComposedBrewfile(repoRoot, composed).pipe(Effect.orDie)));
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

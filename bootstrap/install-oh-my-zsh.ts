@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem } from "effect";
+import { Console, Effect, FileSystem, Layer } from "effect";
 import { join } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 import { fail, runMain } from "../lib/program.ts";
@@ -74,6 +74,6 @@ const program = Effect.gen(function* () {
   if (!(yield* fs.exists(join(target, "oh-my-zsh.sh")))) {
     return yield* fail(`${target} does not contain oh-my-zsh.sh after checkout`);
   }
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

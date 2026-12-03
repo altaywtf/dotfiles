@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Clock, Console, Effect, FileSystem, Schema } from "effect";
+import { Clock, Console, Effect, FileSystem, Layer, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { availableParallelism } from "node:os";
 import { CommandRunner } from "../lib/command.ts";
@@ -291,7 +291,7 @@ const program = Effect.gen(function* () {
 
   const finished = yield* Clock.currentTimeMillis;
   yield* Console.log(`verification ok (${((finished - started) / 1000).toFixed(2)}s)`);
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 if (import.meta.main) {
   runMain(program);

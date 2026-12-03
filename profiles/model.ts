@@ -35,7 +35,7 @@ const ProfileConfig = Schema.Struct({
   agentLayers: Schema.Array(AgentLayer).pipe(
     Schema.check(
       Schema.makeFilter(
-        (layers: ReadonlyArray<typeof AgentLayer.Type>) =>
+        (layers: ReadonlyArray<AgentLayer>) =>
           layers.includes("developer") || "must include developer",
       ),
     ),
@@ -65,7 +65,10 @@ export type ProfileConfig = typeof ProfileConfig.Type;
 
 export type ProfileModel = typeof ProfileModel.Type;
 
-class ProfileModelError extends Schema.TaggedError<ProfileModelError>()("ProfileModelError", {
+class ProfileModelError extends Schema.TaggedError<
+  ProfileModelError,
+  { readonly brand: unique symbol }
+>()("ProfileModelError", {
   message: Schema.String,
 }) {}
 

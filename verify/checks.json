@@ -88,7 +88,7 @@
     {
       "id": "toolchain",
       "domain": "static",
-      "command": ["pnpm", "exec", "vp", "check"],
+      "command": ["pnpm", "exec", "effect-tsgo", "vp", "check"],
       "output": "Oxfmt formatting, Oxlint type-aware lint, and strict TypeScript checks"
     },
     {

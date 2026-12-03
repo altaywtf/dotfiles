@@ -5,13 +5,13 @@ import { readProfileModelEffect, requireProfile } from "./model.ts";
 const repoRoot = resolve(import.meta.dirname, "..");
 const profileModelPath = resolve(repoRoot, "chezmoi/.chezmoidata/profiles.json");
 
-export class ProfileResolutionError extends Schema.TaggedError<ProfileResolutionError>()(
-  "ProfileResolutionError",
-  {
-    exitCode: Schema.Int,
-    message: Schema.String,
-  },
-) {}
+export class ProfileResolutionError extends Schema.TaggedError<
+  ProfileResolutionError,
+  { readonly brand: unique symbol }
+>()("ProfileResolutionError", {
+  exitCode: Schema.Int,
+  message: Schema.String,
+}) {}
 
 function resolutionFailure(message: string, exitCode: number): ProfileResolutionError {
   return new ProfileResolutionError({ exitCode, message });

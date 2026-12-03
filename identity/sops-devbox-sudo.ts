@@ -2,7 +2,7 @@
 
 import { ageIdentityPath } from "./age.ts";
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner, runCommand } from "../lib/command.ts";
@@ -312,6 +312,6 @@ const program = Effect.gen(function* () {
   if (result.status !== 0) {
     return yield* fail(`sops exec-env exited ${result.status}`, result.status);
   }
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

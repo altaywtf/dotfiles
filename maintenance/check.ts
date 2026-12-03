@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { managedLockLocation } from "../agents/lock.ts";
 import { readLayeredSkills, readSkillLock } from "../agents/skills/catalog.ts";
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import type { ProfileConfig } from "../profiles/model.ts";
@@ -73,7 +73,7 @@ function decodeJsonOutput<S extends Schema.Decoder<unknown>>(
   message: string,
 ): S["Type"] {
   try {
-    return Schema.decodeUnknownSync(Schema.fromJsonString(schema))(contents);
+    return Schema.decodeSync(Schema.fromJsonString(schema))(contents);
   } catch (error) {
     throw new Error(message, { cause: error });
   }
@@ -137,9 +137,7 @@ function miseConvergence(context: MaintenanceContext, result: RawCommandResult) 
   let inventory: typeof MiseInstallInventory.Type;
 
   try {
-    inventory = Schema.decodeUnknownSync(Schema.fromJsonString(MiseInstallInventory))(
-      result.stdout,
-    );
+    inventory = Schema.decodeSync(Schema.fromJsonString(MiseInstallInventory))(result.stdout);
   } catch (error) {
     throw new Error("mise returned an invalid installed pin inventory", { cause: error });
   }
@@ -294,7 +292,7 @@ function parseContentCaches(result: RawCommandResult) {
   let locator: typeof CacheLocator.Type;
 
   try {
-    locator = Schema.decodeUnknownSync(Schema.fromJsonString(CacheLocator))(result.stdout);
+    locator = Schema.decodeSync(Schema.fromJsonString(CacheLocator))(result.stdout);
   } catch (error) {
     throw new Error("AssetCacheLocatorUtil returned an invalid cache inventory", { cause: error });
   }
@@ -547,7 +545,7 @@ async function runBrewBacklogProbe(
           "brew_cask_apps",
           "brew",
           ["info", "--json=v2", "--cask", ...value.casks.map((item) => item.name)],
-          (result) => Schema.decodeUnknownSync(Schema.fromJsonString(CaskInventory))(result.stdout),
+          (result) => Schema.decodeSync(Schema.fromJsonString(CaskInventory))(result.stdout),
         ),
         context,
         runner,
@@ -748,7 +746,7 @@ export const collectMaintenanceSnapshotEffect = Effect.fn("collectMaintenanceSna
 
       return pending;
     },
-    catch: (error) => error,
+    catch: toCliFailure,
   });
 }, Effect.scoped);
 

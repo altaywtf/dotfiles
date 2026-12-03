@@ -549,7 +549,7 @@ test("rendered profiles keep updater scope, scheduling, and paths valid", async 
       });
 
       assert.equal(parsed.status, 0, parsed.stderr);
-      const job = Schema.decodeUnknownSync(RenderedJob)(parsed.stdout);
+      const job = Schema.decodeSync(RenderedJob)(parsed.stdout);
       assert.equal(job.Label, "local.dotfiles.software-update");
       assert.equal(job.Disabled, true, "applying dotfiles alone must not enroll a scheduler");
       assert.equal(job.RunAtLoad, true);

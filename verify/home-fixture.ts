@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 
 import { readProfileModel } from "../profiles/model.ts";
 
@@ -162,7 +162,7 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   runMain(
     Effect.tryPromise({
       try: () => Promise.all([verifyProfiles(), verifyTemporarySource()]),
-      catch: (error) => error,
+      catch: toCliFailure,
     }).pipe(Effect.tap(() => Console.log("ok all profiles apply in disposable homes"))),
   );
 }

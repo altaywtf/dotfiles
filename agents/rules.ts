@@ -9,20 +9,20 @@ const RuleSourceConfig = Schema.Struct({
   sources: Schema.NonEmptyArray(HttpsUrl),
 });
 
-class RuleConfigurationFailure extends Schema.TaggedError<RuleConfigurationFailure>()(
-  "RuleConfigurationFailure",
-  { message: Schema.String },
-) {}
+class RuleConfigurationFailure extends Schema.TaggedError<
+  RuleConfigurationFailure,
+  { readonly brand: unique symbol }
+>()("RuleConfigurationFailure", { message: Schema.String }) {}
 
-export class RuleContentFailure extends Schema.TaggedError<RuleContentFailure>()(
-  "RuleContentFailure",
-  { message: Schema.String },
-) {}
+export class RuleContentFailure extends Schema.TaggedError<
+  RuleContentFailure,
+  { readonly brand: unique symbol }
+>()("RuleContentFailure", { message: Schema.String }) {}
 
-export class RuleRefreshUnavailable extends Schema.TaggedError<RuleRefreshUnavailable>()(
-  "RuleRefreshUnavailable",
-  { message: Schema.String },
-) {}
+export class RuleRefreshUnavailable extends Schema.TaggedError<
+  RuleRefreshUnavailable,
+  { readonly brand: unique symbol }
+>()("RuleRefreshUnavailable", { message: Schema.String }) {}
 
 export type RuleRuntime = {
   readonly fetch: (url: string) => Effect.Effect<string, RuleRefreshUnavailable>;
@@ -38,7 +38,7 @@ export type RuleRuntime = {
 export const parseRuleSourceConfig = Effect.fn("parseRuleSourceConfig")(function* (
   contents: string,
 ) {
-  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(RuleSourceConfig), {
+  return yield* Schema.decodeEffect(Schema.fromJsonString(RuleSourceConfig), {
     errors: "all",
     onExcessProperty: "error",
   })(contents).pipe(
@@ -107,14 +107,15 @@ const fetchRuleSource = Effect.fn("fetchRuleSource")((url: string) =>
         message: `cannot fetch agent rule source: ${url}: ${error instanceof Error ? error.message : String(error)}`,
       }),
   }).pipe(
-    Effect.timeout("10 seconds"),
-    Effect.catchTag("TimeoutError", () =>
-      Effect.fail(
-        new RuleRefreshUnavailable({
-          message: `cannot fetch agent rule source: ${url}: timed out after 10 seconds`,
-        }),
-      ),
-    ),
+    Effect.timeoutOrElse({
+      duration: "10 seconds",
+      orElse: () =>
+        Effect.fail(
+          new RuleRefreshUnavailable({
+            message: `cannot fetch agent rule source: ${url}: timed out after 10 seconds`,
+          }),
+        ),
+    }),
   ),
 );
 
@@ -190,7 +191,7 @@ const readCachedRules = Effect.fn("readCachedAgentRules")(function* (path: strin
 
   const symlink = yield* fs.readLink(path).pipe(
     Effect.as(true),
-    Effect.catch(() => Effect.succeed(false)),
+    Effect.orElseSucceed(() => false),
   );
 
   if (symlink) {
@@ -318,7 +319,7 @@ export const refreshAgentRules = Effect.fn("refreshAgentRules")(function* (
   const fetched = yield* Effect.forEach(config.sources, (source) =>
     runtime.fetch(source).pipe(Effect.map((contents) => ({ source, contents }))),
   ).pipe(
-    Effect.map(Option.some),
+    Effect.asSome,
     Effect.catchTag("RuleRefreshUnavailable", (error) =>
       useCache(error).pipe(Effect.as(Option.none())),
     ),

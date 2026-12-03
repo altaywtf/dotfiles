@@ -595,7 +595,7 @@ function parseCache(contents: string | undefined): ParsedRecord<CacheRecord> {
   }
 
   try {
-    return { record: Schema.decodeUnknownSync(Schema.fromJsonString(CacheRecord))(contents) };
+    return { record: Schema.decodeSync(Schema.fromJsonString(CacheRecord))(contents) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -607,7 +607,7 @@ function parseLiveScanRecord(contents: string | undefined): ParsedRecord<LiveSca
   }
 
   try {
-    return { record: Schema.decodeUnknownSync(Schema.fromJsonString(LiveScanRecord))(contents) };
+    return { record: Schema.decodeSync(Schema.fromJsonString(LiveScanRecord))(contents) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -686,7 +686,7 @@ async function appleSource(
     };
   } else {
     try {
-      payload = Schema.decodeUnknownSync(JsonPayload)(response.body);
+      payload = Schema.decodeSync(JsonPayload)(response.body);
     } catch (error) {
       failure = {
         error: error instanceof Error ? error.message : String(error),
@@ -806,7 +806,7 @@ async function sofaSource(
   try {
     return selectPayload(
       source,
-      Schema.decodeUnknownSync(JsonPayload)(response.body),
+      Schema.decodeSync(JsonPayload)(response.body),
       nowIso,
       "live",
       select,
@@ -872,19 +872,18 @@ function runCommand(
   args: ReadonlyArray<string>,
   timeoutMs: number | null,
 ) {
-  return Effect.tryPromise({
-    try: () => runner(command, args, { cwd: options.cwd, env: options.env, timeoutMs }),
-    catch: (error) => error,
-  }).pipe(
-    Effect.catch((error) =>
-      Effect.succeed({
+  return Effect.promise(async () => {
+    try {
+      return await runner(command, args, { cwd: options.cwd, env: options.env, timeoutMs });
+    } catch (error) {
+      return {
         status: 1,
         stdout: "",
         stderr: "",
         error: error instanceof Error ? error : new Error(String(error)),
-      }),
-    ),
-  );
+      };
+    }
+  });
 }
 
 const collectMacOSUpdateInventoryEffect = Effect.fn("collectMacOSUpdateInventory")(function* (

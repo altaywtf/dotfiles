@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect } from "effect";
+import { Console, Effect, Layer } from "effect";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 import { saveAgentSource } from "../agents/agent-source.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
 import { resolveProfile } from "../profiles/current.ts";
-import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
+import { readProfileModelEffect } from "../profiles/model.ts";
 
 const sourceRoot = resolve(import.meta.dirname, "..");
 const repoRoot = process.env.DOTFILES_OPERATOR_REPO_ROOT || sourceRoot;
@@ -95,17 +95,14 @@ const program = Effect.gen(function* () {
     resolve(repoRoot, "chezmoi/.chezmoidata/profiles.json"),
   );
 
-  let profile: string;
-
-  try {
-    requireProfile(model, requestedProfile);
-    profile = requestedProfile;
-  } catch {
+  if (!Object.hasOwn(model.profiles, requestedProfile)) {
     yield* Console.error(`unsupported profile: ${requestedProfile}`);
     yield* Console.error(usage);
 
     return yield* fail("unsupported profile", 2);
   }
+
+  const profile = requestedProfile;
 
   yield* Console.error(
     "Not included: Homebrew packages, identities, secrets, or host-wide settings.",
@@ -147,6 +144,6 @@ const program = Effect.gen(function* () {
 
       return yield* fail("unsupported command", 2);
   }
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

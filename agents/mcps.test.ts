@@ -525,9 +525,10 @@ test("prunes dropped mcps on present harnesses and defers absent ones until thei
 
   const lockedHarnesses = () =>
     Object.fromEntries(
-      Schema.decodeUnknownSync(LockedMcps)(readFileSync(mcpLockPath(home), "utf8")).mcps.map(
-        (mcp) => [mcp.name, [...mcp.harnesses].sort()],
-      ),
+      Schema.decodeSync(LockedMcps)(readFileSync(mcpLockPath(home), "utf8")).mcps.map((mcp) => [
+        mcp.name,
+        [...mcp.harnesses].sort(),
+      ]),
     );
 
   const outputs = new Map(
@@ -580,7 +581,7 @@ test("prunes from a lock written under the old servers key and rewrites it as mc
 
   assert.equal(main([], runtime), 0);
   assert.ok(harnessCalls(runtime, "claude").includes("mcp remove -s user retired-mcp"));
-  const raw = Schema.decodeUnknownSync(JsonRecord)(readFileSync(mcpLockPath(home), "utf8"));
+  const raw = Schema.decodeSync(JsonRecord)(readFileSync(mcpLockPath(home), "utf8"));
   assert.equal("servers" in raw, false);
   assert.deepEqual(
     Schema.decodeUnknownSync(LockedMcps.to)(raw).mcps.map((mcp) => mcp.name),
@@ -686,7 +687,7 @@ test("another checkout without the overlay keeps overlay-owned mcps", () => {
     false,
   );
   assert.ok(
-    Schema.decodeUnknownSync(LockedMcps)(readFileSync(mcpLockPath(home), "utf8")).mcps.some(
+    Schema.decodeSync(LockedMcps)(readFileSync(mcpLockPath(home), "utf8")).mcps.some(
       (mcp) => mcp.name === "machine-mcp",
     ),
   );
@@ -719,9 +720,9 @@ test("a checkout selecting another checkout's overlay mcp keeps both harness set
   assert.equal(main([], runtime), 0);
   assert.equal(harnessCalls(runtime, "claude").includes("mcp remove -s user machine-mcp"), false);
 
-  const locked = Schema.decodeUnknownSync(LockedMcps)(
-    readFileSync(mcpLockPath(home), "utf8"),
-  ).mcps.find((mcp) => mcp.name === "machine-mcp");
+  const locked = Schema.decodeSync(LockedMcps)(readFileSync(mcpLockPath(home), "utf8")).mcps.find(
+    (mcp) => mcp.name === "machine-mcp",
+  );
 
   assert.deepEqual(locked?.harnesses, ["claude", "codex"]);
 });

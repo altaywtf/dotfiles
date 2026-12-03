@@ -4,7 +4,7 @@ import { configureExternalCapabilities } from "../homebrew/external-capabilities
 
 import { checkDevboxPhotoAnalysis } from "../bootstrap/darwin/photo-analysis.ts";
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem } from "effect";
+import { Console, Effect, FileSystem, Layer } from "effect";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../lib/command.ts";
@@ -15,7 +15,7 @@ import {
   runHomebrewRaw,
   withLocalBrewfile,
 } from "../homebrew/homebrew.ts";
-import { fail, runMain } from "../lib/program.ts";
+import { CliFailure, fail, runMain } from "../lib/program.ts";
 import { checkMiseDoctor, resolveZsh, runCleanZsh } from "./shell-probe.ts";
 import { resolveProfile } from "../profiles/current.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
@@ -54,7 +54,10 @@ const program = Effect.gen(function* () {
     }
   }
 
-  const profile = yield* resolveProfile(requested).pipe(Effect.mapError(() => new Error(usage)));
+  const profile = yield* resolveProfile(requested).pipe(
+    Effect.mapError(() => new CliFailure({ exitCode: 1, message: usage })),
+  );
+
   const model = yield* readProfileModelEffect(join(repoRoot, "chezmoi/.chezmoidata/profiles.json"));
   const config = requireProfile(model, profile);
 
@@ -354,7 +357,20 @@ const program = Effect.gen(function* () {
   });
 
   const groups: ReadonlyArray<
-    [string, Effect.Effect<void, unknown, CommandRunner | FileSystem.FileSystem>]
+    [
+      string,
+      Effect.Effect<
+        void,
+        Effect.Error<
+          | typeof environment
+          | typeof commonTools
+          | typeof homebrew
+          | typeof configuration
+          | typeof host
+        >,
+        CommandRunner | FileSystem.FileSystem
+      >,
+    ]
   > = [
     ["environment", environment],
     ["runtime", runtime],
@@ -388,6 +404,6 @@ const program = Effect.gen(function* () {
   yield* Console.log(
     `bootstrap verification ok (${profile}, ${Math.floor((Date.now() - started) / 1000)}s)`,
   );
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { NodeServices } from "@effect/platform-node";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Layer, Predicate, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
 import { cacheCleanup } from "./cache-cleanup.ts";
 import { acquireDirectoryLock } from "../lib/lock.ts";
@@ -16,11 +16,11 @@ type Entry = { target: string; result: string };
 const interval = 3 * 86_400_000;
 
 const State = Schema.Struct({
-  lastRun: Schema.Number,
-  lastCache: Schema.Number,
+  lastRun: Schema.Finite,
+  lastCache: Schema.Finite,
   candidates: Schema.Record(
     Schema.String,
-    Schema.Struct({ head: Schema.String, since: Schema.Number }),
+    Schema.Struct({ head: Schema.String, since: Schema.Finite }),
   ),
 });
 
@@ -44,7 +44,7 @@ export function readState(statePath: string): LoadedState {
 
   try {
     return {
-      state: Schema.decodeUnknownSync(Schema.fromJsonString(State))(text),
+      state: Schema.decodeSync(Schema.fromJsonString(State))(text),
       recovered: false,
     };
   } catch {
@@ -114,8 +114,7 @@ export async function hygiene(
     const cache = cacheDue
       ? await Effect.runPromise(
           cacheCleanup(home, apply).pipe(
-            Effect.provide(CommandRunner.layer),
-            Effect.provide(NodeServices.layer),
+            Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
           ),
           { signal },
         )

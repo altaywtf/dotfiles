@@ -4,7 +4,7 @@ import { Schema } from "effect";
 const Location = Schema.Struct({
   commit: Schema.String,
   file: Schema.String,
-  line: Schema.Number,
+  line: Schema.Finite,
   detector: Schema.String,
 });
 
@@ -18,7 +18,7 @@ const Finding = Schema.Struct({
   Verified: Schema.Boolean,
   SourceMetadata: Schema.Struct({
     Data: Schema.Struct({
-      Git: Schema.Struct({ commit: Schema.String, file: Schema.String, line: Schema.Number }),
+      Git: Schema.Struct({ commit: Schema.String, file: Schema.String, line: Schema.Finite }),
     }),
   }),
 });

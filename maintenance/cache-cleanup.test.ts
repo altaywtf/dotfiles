@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
 import { NodeServices } from "@effect/platform-node";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { CommandError, CommandRunner } from "../lib/command.ts";
 import { cacheCleanup, cacheCleanupTimeoutMs } from "./cache-cleanup.ts";
 
@@ -99,7 +99,7 @@ async function fixture(t: TestContext) {
         });
 
         return yield* cacheCleanup(home, apply).pipe(Effect.provideService(CommandRunner, runner));
-      }).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer)),
+      }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer))),
     );
 
   return { home, bin, file, calls, run };

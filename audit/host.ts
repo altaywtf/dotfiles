@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 import { AuditReport } from "./report.ts";
 import type { AuditFormat } from "./report.ts";
 import { canAccess, runCommand } from "./runtime.ts";
@@ -290,7 +290,7 @@ function main(args: ReadonlyArray<string>): number {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   runMain(
-    Effect.try({ try: () => main(process.argv.slice(2)), catch: (error) => error }).pipe(
+    Effect.try({ try: () => main(process.argv.slice(2)), catch: toCliFailure }).pipe(
       Effect.tap((status) =>
         Effect.sync(() => {
           process.exitCode = status;

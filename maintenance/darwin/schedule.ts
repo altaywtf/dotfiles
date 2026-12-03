@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner, runChecked } from "../../lib/command.ts";
@@ -116,7 +116,7 @@ export function receiptWarning(receipt: string | undefined, now: number): string
     return "no update receipt exists; if the job has been loaded past a schedule slot, the wrapper may be failing before it starts (inspect the log and the node shim)";
   }
 
-  const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(UpdateReceipt))(receipt);
+  const parsed = Schema.decodeOption(Schema.fromJsonString(UpdateReceipt))(receipt);
 
   const raw = Option.flatMapNullishOr(
     parsed,
@@ -254,7 +254,7 @@ export const manageSchedule = Effect.fn("manageSoftwareUpdateSchedule")(function
 
       const parsed =
         rendered.status === 0
-          ? Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(rendered.stdout)
+          ? Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))(rendered.stdout)
           : Option.none();
 
       const comparison = Option.isSome(parsed)
@@ -384,7 +384,7 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
     }
 
     yield* manageSchedule(process.argv[2], process.env.HOME || "", process.getuid?.() ?? -1);
-  }).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
   runMain(program);
 }

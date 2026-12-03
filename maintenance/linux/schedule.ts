@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem } from "effect";
+import { Console, Effect, FileSystem, Layer } from "effect";
 import { join, resolve } from "node:path";
 import { CommandRunner } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
@@ -174,5 +174,7 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
       ? manageSchedule(process.argv[2] ?? "", process.env.HOME || "", process.getuid?.() ?? -1)
       : fail(usage, 2);
 
-  runMain(program.pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer)));
+  runMain(
+    program.pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer))),
+  );
 }

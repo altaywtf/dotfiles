@@ -247,13 +247,9 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
         continue;
       }
 
-      yield* fs.remove(directory, { recursive: true }).pipe(
-        Effect.catch(() =>
-          Effect.gen(function* () {
-            yield* warn(`could not remove ${directory}`);
-          }),
-        ),
-      );
+      yield* fs
+        .remove(directory, { recursive: true })
+        .pipe(Effect.catch(() => warn(`could not remove ${directory}`)));
     }
 
     const inUse = Effect.fn("cacheCleanup.inUse")(function* (path: string) {
@@ -312,13 +308,9 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
             continue;
           }
 
-          yield* fs.remove(path, { recursive: true }).pipe(
-            Effect.catch(() =>
-              Effect.gen(function* () {
-                yield* warn(`could not remove ${path}`);
-              }),
-            ),
-          );
+          yield* fs
+            .remove(path, { recursive: true })
+            .pipe(Effect.catch(() => warn(`could not remove ${path}`)));
         }
       }
     }
@@ -363,12 +355,10 @@ export const cacheCleanup = Effect.fn("cacheCleanup")(function* (
   });
 
   yield* cleanup.pipe(
-    Effect.timeout(timeoutMs),
-    Effect.catchTag("TimeoutError", () =>
-      Effect.gen(function* () {
-        yield* warn(`timed out after ${timeoutMs}ms`);
-      }),
-    ),
+    Effect.timeoutOrElse({
+      duration: timeoutMs,
+      orElse: () => warn(`timed out after ${timeoutMs}ms`),
+    }),
   );
 
   return { status: failures.length > 0 ? 1 : 0, stdout: lines.join("\n") + "\n", failures };

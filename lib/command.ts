@@ -3,7 +3,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { CliFailure, fail } from "./program.ts";
 
-export class CommandError extends Schema.TaggedError<CommandError>()("CommandError", {
+export class CommandError extends Schema.TaggedError<
+  CommandError,
+  { readonly brand: unique symbol }
+>()("CommandError", {
   command: Schema.NonEmptyString,
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
@@ -100,14 +103,15 @@ export class CommandRunner extends Context.Service<
           options.timeoutMs === undefined
             ? execution
             : execution.pipe(
-                Effect.timeout(options.timeoutMs),
-                Effect.catchTag("TimeoutError", () =>
-                  Effect.succeed({
-                    status: 124,
-                    stderr: `${decode(stderr)}\ncommand timed out after ${options.timeoutMs}ms\n`,
-                    stdout: decode(stdout),
-                  }),
-                ),
+                Effect.timeoutOrElse({
+                  duration: options.timeoutMs,
+                  orElse: () =>
+                    Effect.succeed({
+                      status: 124,
+                      stderr: `${decode(stderr)}\ncommand timed out after ${options.timeoutMs}ms\n`,
+                      stdout: decode(stdout),
+                    }),
+                }),
               );
 
         return yield* bounded.pipe(

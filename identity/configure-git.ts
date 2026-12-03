@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Option, Schema, Terminal } from "effect";
+import { Console, Effect, FileSystem, Layer, Option, Schema, Terminal } from "effect";
 import { dirname, join } from "node:path";
 import { CommandRunner, runCommand } from "../lib/command.ts";
 import {
@@ -161,7 +161,7 @@ const validatePrivateKey = Effect.fn("validateLocalSshPrivateKey")(function* (
   }
 
   const firstLine = (yield* fs.readFileString(path)).split(/\r?\n/, 1)[0];
-  const header = yield* Schema.decodeUnknownEffect(PrivateKeyHeader)(firstLine).pipe(Effect.option);
+  const header = yield* Schema.decodeEffect(PrivateKeyHeader)(firstLine).pipe(Effect.option);
 
   if (Option.isNone(header)) {
     return yield* fail(`cannot configure ${purpose}; key file is not an SSH private key: ${path}`);
@@ -619,6 +619,6 @@ const program = Effect.gen(function* () {
     }),
   );
   yield* Console.log(`wrote ${gitconfig}`);
-}).pipe(Effect.provide(CommandRunner.layer), Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);
