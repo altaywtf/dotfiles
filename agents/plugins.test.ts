@@ -732,7 +732,7 @@ test("the executable TypeScript entrypoint runs the CLI", () => {
 function grokBuildRuntime(repoDir: string, home: string): FixtureRuntime {
   const runtime = new FixtureRuntime(repoDir, home);
   runtime.installedCommands.add("grok");
-  runtime.installedCommands.add("cursor");
+  runtime.installedCommands.add("grok-build");
 
   return runtime;
 }

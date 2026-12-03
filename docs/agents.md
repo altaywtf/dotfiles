@@ -77,7 +77,7 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   Antigravity: `~/projects` (in-repo worktrees), `~/.worktrees` (fleet
   lanes) and `~/.codex/worktrees`. It only adds entries.
 - The `grok-build` plugin harness covers the Grok Build CLI (`grok`) and app
-  (`cursor`). Sync runs `grok plugin install --trust` for the CLI and copies
+  (`grok-build`). Sync runs `grok plugin install --trust` for the CLI and copies
   each plugin into `~/.cursor/plugins/local/<name>` for the app. Reload the
   app window to pick up changes.
 - The Grok Build CLI reads Claude Code's rules, skills and MCPs itself. It

@@ -11,7 +11,7 @@ import type { Runtime } from "./runtime.ts";
 export const GROK_BUILD_LABEL = "Grok Build";
 
 const CLI = "grok";
-const APP = "cursor";
+const APP_COMMANDS = ["grok-build", "cursor"] as const;
 const GITHUB_SHORTHAND = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MANIFEST_DIRS = [".cursor-plugin", ".claude-plugin"] as const;
 const ALREADY_UNINSTALLED = /not found|not installed/i;
@@ -27,7 +27,11 @@ const Marketplace = Schema.Struct({
 const PluginManifest = Schema.Struct({ name: Schema.String });
 
 export function grokBuildAvailable(runtime: Runtime): boolean {
-  return runtime.commandExists(CLI) || runtime.commandExists(APP);
+  return runtime.commandExists(CLI) || appInstalled(runtime);
+}
+
+function appInstalled(runtime: Runtime): boolean {
+  return APP_COMMANDS.some((command) => runtime.commandExists(command));
 }
 
 function homeDir(runtime: Runtime): string {
@@ -245,8 +249,8 @@ function syncApp(
 ): void {
   const surface = `${GROK_BUILD_LABEL} app`;
 
-  if (!runtime.commandExists(APP)) {
-    writeLine(runtime.stdout, `Skipping ${surface} plugins: '${APP}' is not installed`);
+  if (!appInstalled(runtime)) {
+    writeLine(runtime.stdout, `Skipping ${surface} plugins: '${APP_COMMANDS[0]}' is not installed`);
 
     return;
   }
