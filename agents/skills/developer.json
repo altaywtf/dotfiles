@@ -25,10 +25,6 @@
       "source": "https://github.com/mattpocock/skills/tree/fe3b143d813e0d9f0b22531e4e4c5f239745d643"
     },
     {
-      "name": "install-anti-slop",
-      "source": "https://github.com/dmmulroy/anti-slop/tree/63dbb09f73438e550a6991dc6d778f979ffbf183"
-    },
-    {
       "name": "security-audit",
       "source": "https://github.com/cloudflare/security-audit-skill/tree/c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
     },
