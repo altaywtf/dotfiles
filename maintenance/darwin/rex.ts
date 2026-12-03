@@ -1,5 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
@@ -81,6 +82,7 @@ export function parseLatestRelease(appcast: string): RexRelease | undefined {
 }
 
 const managedApp = "/Applications/Rex.app";
+export const rexCli = join(homedir(), ".local/bin/rex");
 
 const findRexApp = Effect.fn("findRexApp")(function* () {
   const info = yield* readAppInfo(managedApp);
@@ -254,6 +256,21 @@ function summarizeStatus(status: RexStatus) {
   }
 }
 
+const setUpTerminfo = Effect.fn("setUpTerminfo")(function* () {
+  const cli = yield* (yield* CommandRunner).run("test", ["-x", rexCli], {
+    timeoutMs: commandTimeoutMs,
+  });
+
+  if (cli.status !== 0) {
+    yield* Console.log(`Rex terminfo skipped: ${rexCli} is missing until Rex first opens`);
+
+    return;
+  }
+
+  const setup = yield* runChecked(rexCli, ["terminfo", "setup", "--color", "never"]);
+  yield* Console.log(setup.stdout.trim());
+});
+
 export const RexCheck = Schema.Struct({
   state: Schema.Literals(["absent", "current", "behind"]),
 });
@@ -269,12 +286,14 @@ export const updateRex = Effect.fn("updateRex")(function* (apply: boolean) {
 
   yield* Console.log(describeStatus(status));
 
-  if (status.state !== "behind" || status.running) {
-    return status;
+  if (status.state === "behind" && !status.running) {
+    yield* installRelease(status.latest, status.app.path);
+    yield* Console.log(`Installed Rex build ${status.latest.build} at ${status.app.path}`);
   }
 
-  yield* installRelease(status.latest, status.app.path);
-  yield* Console.log(`Installed Rex build ${status.latest.build} at ${status.app.path}`);
+  if (status.state !== "absent") {
+    yield* setUpTerminfo();
+  }
 
   return status;
 });

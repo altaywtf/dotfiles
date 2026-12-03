@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { CommandRunner } from "../../lib/command.ts";
 import type { CommandResult } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
-import { parseLatestRelease, rexTeamId, updateRex } from "./rex.ts";
+import { parseLatestRelease, rexCli, rexTeamId, updateRex } from "./rex.ts";
 
 const feed = "https://blob.superlogical.com/public/rex-app/preview-arm64/appcast.xml";
 
@@ -52,6 +52,7 @@ function fakeMac(
     team?: string;
     swapFails?: boolean;
     downloadExits?: Array<number>;
+    cliMissing?: boolean;
   } = {},
 ) {
   const calls: Array<Array<string>> = [];
@@ -70,6 +71,7 @@ function fakeMac(
   const byCommand = new Map<string, CommandResult>(
     Object.entries({
       pgrep: { status: options.running ? 0 : 1, stdout: "", stderr: "" },
+      test: options.cliMissing ? missing : ok(),
       mktemp: ok("/tmp/rex-update.x\n"),
     }),
   );
@@ -183,4 +185,23 @@ test("a failed swap puts the installed app back", async () => {
   assert.ok(isCliFailure(failure));
   assert.ok(lines.indexOf(restore) > lines.indexOf(swap));
   assert.ok(!lines.includes("rm -rf /Applications/Rex.app.old"));
+});
+
+const terminfoSetup = `${rexCli} terminfo setup --color never`;
+
+test("terminfo setup runs on every apply and never in check mode", async () => {
+  for (const running of [false, true]) {
+    const { calls, runner } = fakeMac({ running });
+    await run(updateRex(true), runner);
+
+    assert.equal(calls.at(-1)?.join(" "), terminfoSetup);
+  }
+
+  const checked = fakeMac();
+  await run(updateRex(false), checked.runner);
+  assert.ok(!checked.calls.some((call) => call.join(" ") === terminfoSetup));
+
+  const unopened = fakeMac({ cliMissing: true });
+  await run(updateRex(true), unopened.runner);
+  assert.ok(!unopened.calls.some((call) => call[0] === rexCli));
 });
