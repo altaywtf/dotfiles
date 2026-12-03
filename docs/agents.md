@@ -78,8 +78,9 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   lanes) and `~/.codex/worktrees`. It only adds entries.
 - The `grok-build` plugin harness covers the Grok Build CLI (`grok`) and app
   (`grok-build`). Sync runs `grok plugin install --trust` for the CLI and copies
-  each plugin into `~/.cursor/plugins/local/<name>` for the app. Reload the
-  app window to pick up changes.
+  each plugin into `~/.cursor/plugins/local/<name>` for the app. It skips a
+  plugin the app installed from a marketplace, which cloud agents also use.
+  Reload the app window to pick up changes.
 - The Grok Build CLI reads Claude Code's rules, skills and MCPs itself. It
   lists Claude Code plugins but keeps them disabled.
 - The Grok Build app has no global rules file. On workstations with

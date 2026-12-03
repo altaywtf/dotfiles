@@ -1,4 +1,12 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { Schema } from "effect";
 
@@ -241,6 +249,22 @@ function installAppPlugin(runtime: Runtime, plugin: GrokBuildPlugin): void {
   }
 }
 
+function childDirs(dir: string): Array<string> {
+  return existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => join(dir, entry.name))
+    : [];
+}
+
+function marketplaceInstalled(pluginsDir: string, name: string): boolean {
+  return childDirs(join(pluginsDir, "cache")).some((marketplace) =>
+    childDirs(join(marketplace, name)).some((version) =>
+      existsSync(join(version, ".cache-complete")),
+    ),
+  );
+}
+
 function syncApp(
   runtime: Runtime,
   plugins: ReadonlyArray<GrokBuildPlugin>,
@@ -255,10 +279,25 @@ function syncApp(
     return;
   }
 
-  const localDir = join(appPluginsDir(runtime), "local");
+  const pluginsDir = appPluginsDir(runtime);
+  const localDir = join(pluginsDir, "local");
 
   for (const plugin of plugins) {
-    if (!update && existsSync(join(localDir, plugin.name))) {
+    const target = join(localDir, plugin.name);
+
+    if (marketplaceInstalled(pluginsDir, plugin.name)) {
+      if (existsSync(target)) {
+        writeLine(
+          runtime.stdout,
+          `${surface}: remove ${plugin.name}, installed from a marketplace`,
+        );
+        rmSync(target, { force: true, recursive: true });
+      }
+
+      continue;
+    }
+
+    if (!update && existsSync(target)) {
       continue;
     }
 

@@ -811,3 +811,17 @@ test("removes a dropped Grok Build plugin from its CLI and its app", () => {
     ["shared-plugin", "second-plugin"],
   );
 });
+
+test("leaves a Grok Build plugin installed from an app marketplace to the app", () => {
+  const { repoDir, home } = createFixture();
+  const cached = join(home, ".cursor", "plugins", "cache", "shared-market", "shared-plugin", "abc");
+  mkdirSync(cached, { recursive: true });
+  writeFileSync(join(cached, ".cache-complete"), "");
+  mkdirSync(appPluginDir(home, "shared-plugin"), { recursive: true });
+
+  const runtime = grokBuildRuntime(repoDir, home);
+  assert.equal(main(["--update"], runtime), 0);
+  assert.equal(existsSync(appPluginDir(home, "shared-plugin")), false);
+  assert.ok(existsSync(join(appPluginDir(home, "second-plugin"), ".cursor-plugin", "plugin.json")));
+  assert.match(runtime.stdout.value, /remove shared-plugin, installed from a marketplace/);
+});
