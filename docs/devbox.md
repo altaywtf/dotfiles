@@ -48,16 +48,18 @@ A narrow sudoers allowlist stays the authorization boundary.
 
 ## Rex
 
-Rex has no Homebrew cask. Copy `/Applications/Rex.app` from a workstation with
-`ditto`, open it once, then apply the profile. A devbox then opens Rex at login,
-and `~/.local/bin/rex` links the CLI so `ssh://` clients find it. Add the host
-in each Rex app under Settings > Remote Hosts.
+Personal profiles install the `rex-app` cask. Open Rex once, then apply the
+profile again. A devbox then opens Rex at login, and `~/.local/bin/rex` links
+the CLI so `ssh://` clients find it. Add the host in each Rex app under
+Settings > Remote Hosts. A Rex installed outside Homebrew needs
+`brew install --cask --adopt rex-app` once.
 
-After that first copy, the [scheduled updater](software-updates.md) keeps Rex
-current. A running app updates itself; a stopped one gets the newest
-Superlogical-signed build from the app's own update feed
-([rex.ts](../maintenance/darwin/rex.ts)). The Rex server takes the new build at
-the app's next launch.
+The cask updates itself, so `brew upgrade` skips it. A running app updates
+itself; for a stopped one, the [scheduled updater](software-updates.md)
+installs the newest Superlogical-signed build from the app's own update feed
+([rex.ts](../maintenance/darwin/rex.ts)). The same run installs the `xterm-rex`
+terminfo entry and ssh guard. The Rex server takes a new build when it next
+starts with no clients attached.
 
 ## Updates and Cleanup
 
