@@ -10,6 +10,10 @@ export const Harness = Schema.Literals(HARNESSES);
 
 export type Harness = typeof Harness.Type;
 
+export const PLUGIN_HARNESSES = [...HARNESSES, "grok-build"] as const;
+
+export type PluginHarness = (typeof PLUGIN_HARNESSES)[number];
+
 export const HARNESS_INFO: Record<Harness, { binary: string; label: string }> = {
   claude: { binary: "claude", label: "Claude Code" },
   codex: { binary: "codex", label: "Codex" },
@@ -27,32 +31,50 @@ export function safeName(message: string) {
 
 export const SafeName = safeName("must be a safe name");
 
-function harnessSet(message: string) {
-  return Schema.Array(Harness.annotate({ message }))
+function harnessSet<const H extends string>(harnesses: readonly [H, ...Array<H>], message: string) {
+  const literal = Schema.Literals(harnesses);
+
+  return Schema.Array(literal.annotate({ message }))
     .annotate({ message })
     .check(Schema.isMinLength(1, { message }), Schema.isUnique({ message }))
     .pipe(
       Schema.decodeTo(
-        Schema.Array(Harness),
+        Schema.Array(literal),
         SchemaTransformation.transform({
-          decode: (selected: ReadonlyArray<Harness>): ReadonlyArray<Harness> =>
-            HARNESSES.filter((harness) => selected.includes(harness)),
-          encode: (harnesses: ReadonlyArray<Harness>) => harnesses,
+          decode: (selected: ReadonlyArray<H>): ReadonlyArray<H> =>
+            harnesses.filter((harness) => selected.includes(harness)),
+          encode: (selected: ReadonlyArray<H>) => selected,
         }),
       ),
     )
     .annotateKey({ messageMissingKey: message });
 }
 
-const HARNESS_LIST = HARNESSES.join(", ");
+function harnessSchemas<const H extends string>(harnesses: readonly [H, ...Array<H>]) {
+  const list = harnesses.join(", ");
 
-export const ManifestHarnesses = harnessSet(
-  `harnesses must be a unique non-empty subset of ${HARNESS_LIST}`,
-).pipe(Schema.withDecodingDefaultKey(Effect.succeed(HARNESSES)));
+  return {
+    manifest: harnessSet(harnesses, `harnesses must be a unique non-empty subset of ${list}`).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(harnesses)),
+    ),
+    locked: harnessSet(
+      harnesses,
+      `harnesses must be an explicit unique non-empty subset of ${list}`,
+    ),
+  };
+}
 
-export const LockedHarnesses = harnessSet(
-  `harnesses must be an explicit unique non-empty subset of ${HARNESS_LIST}`,
-);
+const agentHarnesses = harnessSchemas(HARNESSES);
+
+export const ManifestHarnesses = agentHarnesses.manifest;
+
+export const LockedHarnesses = agentHarnesses.locked;
+
+const pluginHarnesses = harnessSchemas(PLUGIN_HARNESSES);
+
+export const PluginManifestHarnesses = pluginHarnesses.manifest;
+
+export const PluginLockedHarnesses = pluginHarnesses.locked;
 
 export function harnessPresent(runtime: Runtime): boolean {
   return HARNESSES.some((harness) => runtime.commandExists(HARNESS_INFO[harness].binary));

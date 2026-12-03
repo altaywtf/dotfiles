@@ -1,7 +1,4 @@
-import { HARNESSES } from "./harness.ts";
-import type { Harness } from "./harness.ts";
-
-type HarnessOwned = { harnesses: ReadonlyArray<Harness> };
+type HarnessOwned<H extends string = string> = { harnesses: ReadonlyArray<H> };
 
 function staleEntries<P extends HarnessOwned, C extends HarnessOwned>(
   previous: ReadonlyArray<P>,
@@ -30,7 +27,7 @@ function staleEntries<P extends HarnessOwned, C extends HarnessOwned>(
 }
 
 function presentHarnessEntries<T extends HarnessOwned>(
-  available: ReadonlyArray<Harness>,
+  available: ReadonlyArray<string>,
   entries: ReadonlyArray<T>,
 ): Array<T> {
   return entries.flatMap((entry) => {
@@ -41,7 +38,7 @@ function presentHarnessEntries<T extends HarnessOwned>(
 }
 
 function retainAbsentEntries<P extends HarnessOwned, C extends HarnessOwned>(
-  available: ReadonlyArray<Harness>,
+  available: ReadonlyArray<string>,
   previous: ReadonlyArray<P>,
   current: ReadonlyArray<C>,
   keyOf: (entry: P | C) => string,
@@ -68,7 +65,8 @@ function retainAbsentEntries<P extends HarnessOwned, C extends HarnessOwned>(
   return leftover;
 }
 
-function mergeLockEntries<T extends HarnessOwned>(
+function mergeLockEntries<H extends string, T extends HarnessOwned<H>>(
+  order: ReadonlyArray<H>,
   current: ReadonlyArray<T>,
   leftover: ReadonlyArray<T>,
   keyOf: (entry: T) => string,
@@ -85,7 +83,7 @@ function mergeLockEntries<T extends HarnessOwned>(
       continue;
     }
 
-    existing.harnesses = HARNESSES.filter(
+    existing.harnesses = order.filter(
       (harness) => existing.harnesses.includes(harness) || extra.harnesses.includes(harness),
     );
   }
@@ -95,18 +93,19 @@ function mergeLockEntries<T extends HarnessOwned>(
 
 type OwnershipPlan<T> = { removals: Array<T>; nextLock: (deferred: ReadonlyArray<T>) => Array<T> };
 
-export function planOwnership<T extends HarnessOwned>(options: {
+export function planOwnership<H extends string, T extends HarnessOwned<H>>(options: {
+  order: ReadonlyArray<H>;
   previous: ReadonlyArray<T>;
   selected: ReadonlyArray<T>;
-  available: ReadonlyArray<Harness>;
+  available: ReadonlyArray<H>;
   keyOf: (entry: T) => string;
 }): OwnershipPlan<T> {
-  const { previous, selected, available, keyOf } = options;
+  const { order, previous, selected, available, keyOf } = options;
   const applied = presentHarnessEntries(available, selected);
   const retained = retainAbsentEntries(available, previous, selected, keyOf);
 
   return {
     removals: staleEntries(previous, selected, keyOf),
-    nextLock: (deferred) => mergeLockEntries(applied, [...deferred, ...retained], keyOf),
+    nextLock: (deferred) => mergeLockEntries(order, applied, [...deferred, ...retained], keyOf),
   };
 }

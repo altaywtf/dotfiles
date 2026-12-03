@@ -3,7 +3,7 @@
     {
       "marketplace": "uinaf/ffss",
       "name": "ffss",
-      "harnesses": ["claude", "codex"]
+      "harnesses": ["claude", "codex", "grok-build"]
     }
   ]
 }

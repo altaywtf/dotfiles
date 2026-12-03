@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 
+import { HARNESSES } from "./harness.ts";
 import type { Harness } from "./harness.ts";
 import { planOwnership } from "./ownership.ts";
 
@@ -103,7 +104,13 @@ function forEveryCase(property: (input: Case) => void, withDeferral = false): vo
 const sorted = (values: ReadonlyArray<string>) => [...values].sort();
 
 const plan = (input: Case, previous: ReadonlyArray<Entry> = input.previous) =>
-  planOwnership({ previous, selected: input.selected, available: input.available, keyOf });
+  planOwnership({
+    order: HARNESSES,
+    previous,
+    selected: input.selected,
+    available: input.available,
+    keyOf,
+  });
 
 test("removals are exactly the owned (name, harness) pairs no longer selected, never a selected pair", () => {
   forEveryCase((input) => {

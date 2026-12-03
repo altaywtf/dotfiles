@@ -76,12 +76,16 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
 - On personal and devbox profiles, sync also trusts the worktree roots for
   Antigravity: `~/projects` (in-repo worktrees), `~/.worktrees` (fleet
   lanes) and `~/.codex/worktrees`. It only adds entries.
-- `grok` reads Claude Code's rules, skills, plugins and MCPs itself; sync
-  installs nothing for it.
-- Cursor has no global rules file. On workstations with `agents.start.md` or
-  `agents.end.md`, apply renders them as the always-applied `local` rule of
-  the `~/.cursor/plugins/local/agent-rules` plugin; the shared rules reach
-  Cursor through the ffss plugin. Reload the Cursor window to pick up changes.
+- The `grok-build` plugin harness covers the Grok Build CLI (`grok`) and app
+  (`cursor`). Sync runs `grok plugin install --trust` for the CLI and copies
+  each plugin into `~/.cursor/plugins/local/<name>` for the app. Reload the
+  app window to pick up changes.
+- The Grok Build CLI reads Claude Code's rules, skills and MCPs itself. It
+  lists Claude Code plugins but keeps them disabled.
+- The Grok Build app has no global rules file. On workstations with
+  `agents.start.md` or `agents.end.md`, apply renders them as the
+  always-applied `local` rule of the `~/.cursor/plugins/local/agent-rules`
+  plugin; the shared rules reach the app through the ffss plugin.
 
 ## Agent Logins
 

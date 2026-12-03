@@ -372,6 +372,7 @@ function apply(runtime: Runtime, options: McpOptions): number {
   const keptOverlay = (previouslyManaged ?? []).filter((mcp) => overlay.kept.has(mcp.name));
 
   const ownership = planOwnership({
+    order: HARNESSES,
     previous: (previouslyManaged ?? []).filter((mcp) => !keptOverlay.includes(mcp)),
     selected: mcps.map((mcp) => ({ name: mcp.name, harnesses: mcp.harnesses })),
     available: HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),

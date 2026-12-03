@@ -13,14 +13,21 @@ import {
   composeLayers,
   HARNESS_INFO,
   HARNESSES,
-  LockedHarnesses,
-  ManifestHarnesses,
   parseSyncArgs,
+  PLUGIN_HARNESSES,
+  PluginLockedHarnesses,
+  PluginManifestHarnesses,
   reportSyncFailures,
   SafeName,
   safeName,
 } from "./harness.ts";
-import type { Harness, SyncFailure } from "./harness.ts";
+import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
+import {
+  GROK_BUILD_LABEL,
+  grokBuildAvailable,
+  removeGrokBuildPlugin,
+  syncGrokBuildPlugins,
+} from "./grok-build.ts";
 import { readLocalOverlay } from "./local.ts";
 import { planOwnership } from "./ownership.ts";
 import { writeAgentTrust } from "./agent-trust.ts";
@@ -36,7 +43,7 @@ import type { OverlayOwnership } from "./lock.ts";
 import { createRuntime, errorMessage, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 
-export { HARNESSES } from "./harness.ts";
+export { PLUGIN_HARNESSES } from "./harness.ts";
 
 const GITHUB_MARKETPLACE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SCP_MARKETPLACE = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/;
@@ -72,7 +79,7 @@ const PluginEntry = Schema.Struct({
   marketplace: MarketplaceSource,
   name: SafeName,
   marketplaceId: Schema.optionalKey(MarketplaceId),
-  harnesses: ManifestHarnesses,
+  harnesses: PluginManifestHarnesses,
 });
 
 const LockedPluginIdentity = Schema.Struct({
@@ -86,7 +93,7 @@ const Plugin = Schema.Struct({
   marketplace: MarketplaceSource,
   marketplaceId: SafeName,
   name: SafeName,
-  harnesses: LockedHarnesses,
+  harnesses: PluginLockedHarnesses,
 });
 
 export type Plugin = typeof Plugin.Type;
@@ -326,7 +333,7 @@ function withKept(next: ReadonlyArray<Plugin>, kept: ReadonlyArray<Plugin>): Arr
     const current = merged.get(pluginRef(plugin));
     merged.set(pluginRef(plugin), {
       ...plugin,
-      harnesses: HARNESSES.filter(
+      harnesses: PLUGIN_HARNESSES.filter(
         (harness) => plugin.harnesses.includes(harness) || current?.harnesses.includes(harness),
       ),
     });
@@ -354,15 +361,29 @@ function alreadyUninstalled(harness: Harness, output: string): boolean {
 function removeStalePlugins(
   runtime: Runtime,
   stale: ReadonlyArray<Plugin>,
-  available: ReadonlyArray<Harness>,
+  available: ReadonlyArray<PluginHarness>,
   failures: Array<PluginFailure>,
 ): Array<Plugin> {
   const leftover: Array<Plugin> = [];
 
   for (const plugin of stale) {
-    const leftoverHarnesses: Array<Harness> = [];
+    const leftoverHarnesses: Array<PluginHarness> = [];
 
     for (const harness of plugin.harnesses) {
+      if (harness === "grok-build") {
+        if (!available.includes(harness)) {
+          leftoverHarnesses.push(harness);
+          writeLine(
+            runtime.stdout,
+            `Skipping ${GROK_BUILD_LABEL} plugin removal: neither its CLI nor its app is installed`,
+          );
+        } else if (!removeGrokBuildPlugin(runtime, plugin, failures)) {
+          leftoverHarnesses.push(harness);
+        }
+
+        continue;
+      }
+
       const spec = HARNESS_SPECS[harness];
 
       if (!runtime.commandExists(spec.binary)) {
@@ -480,7 +501,7 @@ function applyHarness(
   runtime: Runtime,
   harness: Harness,
   plugins: ReadonlyArray<Plugin>,
-  available: ReadonlyArray<Harness>,
+  available: ReadonlyArray<PluginHarness>,
   failures: Array<PluginFailure>,
   update: boolean,
 ): void {
@@ -618,9 +639,10 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     writeLine(runtime.stdout, `Local overlay: ${layered.localPath}`);
   }
 
-  const available = HARNESSES.filter((harness) =>
-    runtime.commandExists(HARNESS_INFO[harness].binary),
-  );
+  const available: Array<PluginHarness> = [
+    ...HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),
+    ...(grokBuildAvailable(runtime) ? (["grok-build"] as const) : []),
+  ];
 
   const plugins = layered.plugins;
 
@@ -633,6 +655,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
   );
 
   const ownership = planOwnership({
+    order: PLUGIN_HARNESSES,
     previous: (previouslyManaged ?? []).filter((plugin) => !keptOverlay.includes(plugin)),
     selected: plugins,
     available,
@@ -645,6 +668,12 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     applyHarness(runtime, harness, plugins, available, failures, options.update);
   }
 
+  syncGrokBuildPlugins(
+    runtime,
+    plugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
+    failures,
+    options.update,
+  );
   syncAgyPlugins(runtime, plugins, failures, options.update);
   writeAgentTrust(runtime, profile.capabilities);
 
