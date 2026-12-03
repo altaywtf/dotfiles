@@ -14,11 +14,28 @@ provisioning; elsewhere:
 ```sh
 sudo apt-get install -y git curl zsh tmux lynis age
 # sops has no Ubuntu package; install the release binary on a fixed path the
-# sudo wrapper resolves.
+# sudo wrapper resolves. Both downloads stop on a checksum mismatch.
 sops_version=3.13.3
-sudo curl -fsSLo /usr/local/bin/sops "https://github.com/getsops/sops/releases/download/v${sops_version}/sops-v${sops_version}.linux.$(dpkg --print-architecture)"
-sudo chmod 0755 /usr/local/bin/sops
-curl https://mise.run | sh   # installs ~/.local/bin/mise
+mise_version=2026.12.0
+arch=$(dpkg --print-architecture)
+case "$arch" in
+  amd64)
+    sops_sha256=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
+    mise_arch=x64
+    mise_sha256=b917962e5d89fb23b9b7ae313bcae836b8270f52a8627b2c62451bb36db0615c
+    ;;
+  arm64)
+    sops_sha256=53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77
+    mise_arch=arm64
+    mise_sha256=bb784e9341029db819b14cbcd18ab3b9ae3741e3b9d8cd7a1eefcbb3c0a9767e
+    ;;
+esac
+curl -fsSLo /tmp/sops "https://github.com/getsops/sops/releases/download/v${sops_version}/sops-v${sops_version}.linux.${arch}"
+echo "${sops_sha256}  /tmp/sops" | sha256sum --check --status &&
+  sudo install -m 0755 /tmp/sops /usr/local/bin/sops
+curl -fsSLo /tmp/mise "https://github.com/jdx/mise/releases/download/v${mise_version}/mise-v${mise_version}-linux-${mise_arch}"
+echo "${mise_sha256}  /tmp/mise" | sha256sum --check --status &&
+  install -D -m 0755 /tmp/mise ~/.local/bin/mise   # installs ~/.local/bin/mise
 export PATH="$HOME/.local/bin:$PATH"
 sudo chsh -s /usr/bin/zsh "$USER"
 mkdir -p ~/projects
