@@ -12,7 +12,7 @@ fetch that auto mode, Remote Control, and cross-machine messaging need.
 
 [rules/shared.json](../agents/rules/shared.json) lists the shared rule sources; the text must
 start with a `##` heading. Apply renders `~/.agents/AGENTS.md`, which
-`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/GEMINI.md` link to.
+`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, and `~/.grok/AGENTS.md` link to.
 Apply replaces these files without backup, so keep private edits in fragments:
 
 | File                                      | Effect                                                                                                                                                           |
@@ -28,10 +28,9 @@ Apply replaces these files without backup, so keep private edits in fragments:
 - Each fragment, or its symlink target, must be owned by the user and
   writable by nobody else.
 - To keep fragments in a private directory, run
-  `./dotfiles apply PROFILE --agent-source DIR` once. Apply then links
-  `agents.start.md` to `DIR/rules/agents.md`, `agents.end.md` to
-  `DIR/rules/agents.<short hostname>.md`, and the other fragments to the same
-  name in `DIR/settings/`.
+  `./dotfiles apply PROFILE --agent-source DIR` once. [agent-source.ts](../agents/agent-source.ts)
+  links `agents.start.md`, `agents.end.md`, and the `DIR/settings/` fragments;
+  `gatewai.json` is provisioned per host outside `--agent-source`.
 - An agent source provides only `rules/` and `settings/`. Ship its skills and
   MCPs as a plugin, and list that plugin in a [plugins/](../agents/plugins/)
   layer.
@@ -85,8 +84,7 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
 - For a plugin the app installed from a marketplace, sync also runs
   `grok mcp disable` on its MCP servers: the CLI uses the app's hosted
   connectors instead.
-- The Grok Build CLI reads the shared rules from `~/.grok/AGENTS.md`.
-  [Its config modifier](../chezmoi/private_dot_grok/modify_private_config.toml)
+- [Grok Build CLI's config modifier](../chezmoi/private_dot_grok/modify_private_config.toml)
   turns off its Claude Code imports.
 - In the Grok Build app, turn off Settings (`Cmd+Shift+J`) → Third-Party
   Imports → Include Third-Party Plugins, Skills, and Other Configs. Otherwise

@@ -1,7 +1,14 @@
 import { chmodSync, existsSync, lstatSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { Predicate } from "effect";
 import type { ConfigEdit } from "./config.ts";
 import type { Schema } from "effect";
+
+function isMissingPathError(error: unknown): boolean {
+  return (
+    Predicate.hasProperty(error, "code") && (error.code === "ENOENT" || error.code === "ENOTDIR")
+  );
+}
 
 export const codexPrivateDirectories = [
   "",
@@ -18,8 +25,12 @@ export const codexPrivateFilePattern = /(?:[.]sqlite3?|[.]db(?:-.*)?|[.]log)$|\/
 function isDirectory(path: string): boolean {
   try {
     return lstatSync(path).isDirectory();
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return false;
+    }
+
+    throw error;
   }
 }
 
@@ -28,8 +39,12 @@ function childDirectories(path: string): Array<string> {
     return readdirSync(path, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
       .map((entry) => join(path, entry.name));
-  } catch {
-    return [];
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return [];
+    }
+
+    throw error;
   }
 }
 
@@ -38,8 +53,12 @@ function isCheckout(path: string, gitFiles: boolean): boolean {
     const stat = lstatSync(join(path, ".git"));
 
     return stat.isDirectory() || (gitFiles && stat.isFile());
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return false;
+    }
+
+    throw error;
   }
 }
 
@@ -100,8 +119,12 @@ function walkFiles(path: string, depth: number): Array<string> {
 
       return entry.isFile() ? [child] : [];
     });
-  } catch {
-    return [];
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return [];
+    }
+
+    throw error;
   }
 }
 

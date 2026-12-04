@@ -94,8 +94,14 @@ const program = Effect.gen(function* () {
 
   const claudeTarget = yield* fs.readLink(claudePath).pipe(Effect.option);
 
-  if (Option.isNone(claudeTarget) || claudeTarget.value !== "AGENTS.md") {
-    return yield* fail("CLAUDE.md must be a symlink to AGENTS.md");
+  if (Option.isSome(claudeTarget)) {
+    return yield* fail("CLAUDE.md must be a regular file containing @AGENTS.md, not a symlink");
+  }
+
+  const claudeContent = yield* fs.readFileString(claudePath).pipe(Effect.option);
+
+  if (Option.isNone(claudeContent) || claudeContent.value.trim() !== "@AGENTS.md") {
+    return yield* fail("CLAUDE.md must contain only @AGENTS.md");
   }
 
   yield* Console.log("ok static repository checks");

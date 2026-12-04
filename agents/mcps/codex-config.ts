@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import { parse as parseToml } from "smol-toml";
 
 import type { McpOAuth } from "./catalog.ts";
@@ -33,13 +33,22 @@ function configuredOAuth<S extends Schema.ConstraintDecoder<unknown>>(
     return Option.none();
   }
 
-  let parsed: unknown;
+  let contents: string;
 
   try {
-    parsed = parseToml(readFileSync(join(home, "config.toml"), "utf8"));
-  } catch {
-    return Option.none();
+    contents = readFileSync(join(home, "config.toml"), "utf8");
+  } catch (error) {
+    if (
+      Predicate.hasProperty(error, "code") &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    ) {
+      return Option.none();
+    }
+
+    throw error;
   }
+
+  const parsed: unknown = parseToml(contents);
 
   return Schema.decodeUnknownOption(CodexConfig)(parsed).pipe(
     Option.filter(({ mcp_servers }) => Object.hasOwn(mcp_servers, name)),

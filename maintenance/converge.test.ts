@@ -390,3 +390,40 @@ for (const failure of [false, true]) {
     }
   });
 }
+
+test("converge.ts and its transitive runtime imports use only Node built-ins", () => {
+  const entry = resolve(import.meta.dirname, "converge.ts");
+  const seen = new Set<string>();
+  const queue = [entry];
+
+  const importPattern =
+    /(?:^|\n)\s*(?:import|export)\s+(?!type\b)[\s\S]*?\bfrom\s+["']([^"']+)["']/g;
+
+  while (queue.length > 0) {
+    const file = queue.pop();
+
+    if (file === undefined || seen.has(file)) {
+      continue;
+    }
+
+    seen.add(file);
+    const source = readFileSync(file, "utf8");
+
+    for (const match of source.matchAll(importPattern)) {
+      const specifier = match[1];
+
+      if (specifier === undefined) {
+        continue;
+      }
+
+      if (specifier.startsWith(".")) {
+        queue.push(resolve(file, "..", specifier));
+      } else {
+        assert.ok(
+          specifier.startsWith("node:"),
+          `${file} imports non-builtin ${specifier}; converge runs before dependencies install`,
+        );
+      }
+    }
+  }
+});

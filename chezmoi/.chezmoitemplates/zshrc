@@ -3,15 +3,12 @@ export ZSH="$HOME/.oh-my-zsh"
 
 ZSH_THEME="robbyrussell"
 plugins=(git)
-# ./dotfiles maintain updates the checkout; the built-in updater stays quiet.
 zstyle ':omz:update' mode disabled
 
 {{ if $profile.capabilities.devbox -}}
 DISABLE_AUTO_TITLE="true"
 {{ end -}}
 
-# oh-my-zsh runs compinit and rebuilds its dump whenever fpath differs from the
-# last shell's, so Homebrew completions join fpath first in every shell kind.
 typeset -U fpath FPATH
 if [ -d /opt/homebrew/share/zsh/site-functions ]; then
   fpath=(/opt/homebrew/share/zsh/site-functions $fpath)
@@ -22,8 +19,6 @@ if [ -f "$ZSH/oh-my-zsh.sh" ]; then
 fi
 
 {{ if $profile.capabilities.devbox -}}
-# A devbox is reached over SSH, so the prompt names the user and host and the
-# terminal title follows the working directory.
 setopt prompt_subst
 
 devbox_git_prompt_info() {
@@ -53,8 +48,6 @@ fi
 export EDITOR="vim"
 export VISUAL="vim"
 
-# SSH does not forward COLORTERM unless the server explicitly accepts it.
-# Keep truecolor TUIs consistent when using Ghostty or another truecolor term.
 if [ -n "$TERM" ] && [ -z "$COLORTERM" ]; then
   case "$TERM" in
     *-ghostty|*-direct|*-truecolor|*-24bit|xterm-256color|tmux-256color)
@@ -63,16 +56,13 @@ if [ -n "$TERM" ] && [ -z "$COLORTERM" ]; then
   esac
 fi
 
-# Login shells already ran brew shellenv in .zprofile.
 if [[ ! -o login ]] && [ -x /opt/homebrew/bin/brew ]; then
   eval "$(/opt/homebrew/bin/brew shellenv zsh)"
 fi
 
 typeset -U path PATH
 
-# brew shellenv re-fronts Homebrew ahead of the login-shell mise shims,
-# and interactive command shells (zsh -ic) never fire the activation hook that
-# would repair PATH. Keep the shims ahead of Homebrew.
+# SAFETY: Keep mise shims ahead of brew shellenv in non-prompt interactive shells (zsh -ic).
 if command -v mise >/dev/null 2>&1; then
   mise_shims="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"
   path=("$mise_shims" ${path:#$mise_shims})
@@ -81,7 +71,6 @@ fi
 
 path+=("$HOME/.local/bin")
 
-# Prefer a user Android SDK when present. Otherwise use Homebrew command-line tools.
 if [ -d "$HOME/Library/Android/sdk" ]; then
   export ANDROID_HOME="$HOME/Library/Android/sdk"
 elif [ -d "$HOME/Android/Sdk" ]; then
@@ -101,10 +90,7 @@ fi
 
 typeset -U path PATH
 
-# mise refreshes a full activation only from its prompt hook. A shell run with
-# -c never draws a prompt, and agent harnesses replay its environment from a
-# snapshot, so that state would pin every later directory to the first one.
-# Shims resolve each command against its own directory instead.
+# SAFETY: Non-prompt/command shells use shims so agent harnesses never snapshot a pinned directory env.
 if command -v mise >/dev/null 2>&1; then
   if [[ -o interactive && -z ${ZSH_EXECUTION_STRING-} ]]; then
     eval "$(mise activate zsh)"
@@ -115,9 +101,6 @@ else
   echo "mise not found; see docs/bootstrap.md" >&2
 fi
 
-# The updater rewrites this receipt whenever a run starts or finishes, so an old
-# receipt means scheduled runs stopped before they could report anything, unless
-# maintenance:disable stopped them on purpose.
 dotfiles_update_receipt=("$HOME"/.local/state/dotfiles/updates/software-update.json(N.mm+780))
 if (( $#dotfiles_update_receipt )) && [[ ! -e "$HOME/.local/state/dotfiles/updates/software-update.disabled" ]]; then
   echo "dotfiles: no software update has run for 13 hours; see mise run maintenance:status" >&2

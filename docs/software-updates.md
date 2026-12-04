@@ -52,9 +52,8 @@ git config --local dotfiles.hygiene skip # exclude this owning clone
 git config --local --unset dotfiles.hygiene # include it again
 ```
 
-The [cache sweep](../maintenance/cache-cleanup.ts) also runs `mise prune`,
-permanently deletes aged Codex session history, and removes Claude app remote
-installs older than the newest one unless a process still runs them.
+The [cache sweep](../maintenance/cache-cleanup.ts) also deletes aged caches,
+sessions, and idle build outputs.
 
 ## Logs and Alerts
 
@@ -144,15 +143,8 @@ and current use before stopping anything.
 
 ## CLI Pins
 
-Renovate advances the plain TOML pins; `mise latest` only reports. Once a pin
-change lands, apply it from a clean default-branch checkout:
-
-```sh
-node maintenance/converge.ts
-mise exec -- claude --version
-```
-
-For a fresh lookup without changing pins:
+Apply landed pin updates with `node maintenance/converge.ts`. For a fresh
+lookup without changing pins:
 `mise cache clear github:anthropics/claude-code && mise latest github:anthropics/claude-code`.
 
 ### GitHub Authentication
