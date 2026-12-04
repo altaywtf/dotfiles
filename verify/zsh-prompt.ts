@@ -94,6 +94,11 @@ const program = Effect.scoped(
       ["-dfc"],
     );
     yield* check(
+      'source "$1" 2>/dev/null; [[ "$COLORTERM" == truecolor ]]',
+      { HOME: home, PATH: "/usr/bin:/bin", TERM: "xterm-rex" },
+      ["-dfc"],
+    );
+    yield* check(
       'source "$1" 2>/dev/null; expected="$HOME/Library/Android/sdk"; [[ "$ANDROID_HOME" == "$expected" ]]; [[ "$path[1]" == "$expected/platform-tools" ]]; [[ "$path[2]" == "$expected/emulator" ]]; [[ "$path[3]" == "$expected/cmdline-tools/latest/bin" ]]; [[ -z "${ANDROID_SDK_ROOT:-}" ]]',
       { HOME: home, PATH: "/usr/bin:/bin" },
       ["-dfc"],

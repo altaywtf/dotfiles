@@ -3,9 +3,6 @@
 {{ if not (and $profile.capabilities.workstation (or (stat (joinPath .chezmoi.homeDir ".config/dotfiles/agents.start.md")) (stat (joinPath .chezmoi.homeDir ".config/dotfiles/agents.end.md")))) }}
 .cursor
 {{ end }}
-{{ if not $profile.capabilities.workstation }}
-Library/Application Support/com.mitchellh.ghostty
-{{ end }}
 {{ if ne .chezmoi.os "darwin" }}
 Library
 {{ end }}

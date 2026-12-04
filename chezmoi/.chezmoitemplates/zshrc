@@ -50,7 +50,7 @@ export VISUAL="vim"
 
 if [ -n "$TERM" ] && [ -z "$COLORTERM" ]; then
   case "$TERM" in
-    *-ghostty|*-direct|*-truecolor|*-24bit|xterm-256color|tmux-256color)
+    xterm-rex|*-direct|*-truecolor|*-24bit|xterm-256color|tmux-256color)
       export COLORTERM="truecolor"
       ;;
   esac

@@ -126,16 +126,14 @@ const program = Effect.gen(function* () {
     }
 
     const truecolor = yield* runner.run("/usr/bin/env", [
-      "TERM=xterm-ghostty",
+      "TERM=xterm-rex",
       zsh,
       "-ic",
       '[[ "$COLORTERM" = truecolor ]]',
     ]);
 
     if (truecolor.status !== 0) {
-      return yield* fail(
-        "interactive zsh does not set COLORTERM=truecolor for Ghostty SSH sessions",
-      );
+      return yield* fail("interactive zsh does not set COLORTERM=truecolor for Rex SSH sessions");
     }
 
     if (config.capabilities.devbox) {
@@ -149,16 +147,6 @@ const program = Effect.gen(function* () {
         return yield* fail(
           "devbox shells do not show user@host in PROMPT with oh-my-zsh installed",
         );
-      }
-    }
-
-    if (config.capabilities.workstation && darwin) {
-      const ghostty = yield* fs.readFileString(
-        join(home, "Library/Application Support/com.mitchellh.ghostty/config"),
-      );
-
-      if (!ghostty.split(/\r?\n/).includes("shell-integration-features = ssh-env,ssh-terminfo")) {
-        return yield* fail("Ghostty SSH integration is not configured");
       }
     }
   });
@@ -308,10 +296,6 @@ const program = Effect.gen(function* () {
       join(home, ".gitconfig.local"),
       join(home, ".ssh/config"),
     ];
-
-    if (config.capabilities.workstation) {
-      paths.push(join(home, "Library/Application Support/com.mitchellh.ghostty/config"));
-    }
 
     for (const path of paths) {
       if (!(yield* fs.exists(path))) {

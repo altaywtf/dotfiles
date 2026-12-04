@@ -203,10 +203,6 @@ const program = Effect.scoped(
       "devbox",
     );
 
-    for (const rejected of ["Library/Application Support/com.mitchellh.ghostty"]) {
-      assert.equal(yield* fs.exists(join(appliedHome, rejected)), false);
-    }
-
     const gitconfig = yield* fs.readFileString(join(appliedHome, ".gitconfig"));
     assert.match(gitconfig, /^\[core\]$/m);
     assert.match(gitconfig, /^\[gpg\]$/m);

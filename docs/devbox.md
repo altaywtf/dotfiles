@@ -48,7 +48,7 @@ A narrow sudoers allowlist stays the authorization boundary.
 
 ## Rex
 
-Personal profiles install the `rex-app` cask. Open Rex once, then apply the
+All macOS profiles install the `rex-app` cask. Open Rex once, then apply the
 profile again. A devbox then opens Rex at login, and `~/.local/bin/rex` links
 the CLI so `ssh://` clients find it. Add the host in each Rex app under
 Settings > Remote Hosts. A Rex installed outside Homebrew needs

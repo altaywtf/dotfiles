@@ -120,7 +120,6 @@ Profile checks fail while Spotlight indexes. To keep indexing, skip
 
 ### Workstation Options
 
-- Install licensed Berkeley Mono Variable manually; Ghostty falls back to Menlo.
 - On `personal-workstation`, `./bootstrap/darwin/app-store/personal.ts`
   removes unused bundled App Store apps; it may prompt for a password.
 - Quit Chrome, then run `./bootstrap/darwin/configure-chrome.ts`. Rerun it
