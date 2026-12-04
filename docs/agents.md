@@ -73,8 +73,9 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
 - When `agy` is installed, plugin sync installs Claude-layer plugins into
   `~/.gemini/config/plugins/`.
 - When `project-roots` is on, sync trusts `~/projects`, `~/.worktrees`, and
-  `~/.codex/worktrees` for Antigravity, and the checkouts under those
-  directories for Codex. It only adds Antigravity entries. Every profile
+  `~/.codex/worktrees` for Antigravity, and the checkouts under `~/projects`,
+  `~/.worktrees`, and `$CODEX_HOME/worktrees` for Codex. An unset `CODEX_HOME`
+  uses `~/.codex/worktrees`. It only adds Antigravity entries. Every profile
   turns this on.
 - The `grok-build` plugin harness covers the Grok Build CLI (`grok`) and app
   (`grok-build`). Sync runs `grok plugin install --trust` for the CLI and copies

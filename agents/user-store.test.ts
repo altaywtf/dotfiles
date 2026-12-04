@@ -318,6 +318,64 @@ test("does not report a changed skill as published until the index is pushed aga
     ),
     true,
   );
+
+  const db = new DatabaseSync(join(store, ".sync/index.sqlite"));
+
+  const upsert = db.prepare(
+    "INSERT INTO files (rel_path, state, direction, last_synced_ms) VALUES (?, 'live', 'pushed', 1)",
+  );
+
+  for (const file of ["SKILL.md", "note.txt", "alias.txt"]) {
+    upsert.run(`skills/demo/${file}`);
+  }
+
+  db.close();
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+  assert.equal(requests(store).length, 1);
+});
+
+test("requests a file removed from a managed skill", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root, [{ name: "demo", source: "https://example.com/demo" }]);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  skillSource(home, "demo", "---\nname: demo\n---\n");
+  writeFileSync(join(home, ".agents/skills/demo/obsolete.txt"), "old\n");
+  const store = storePath(home);
+  seedIndex(store).close();
+
+  syncUserStore(runtime(repoDir, home), "workstation", {
+    appInstalled: () => true,
+    afterEnqueue: () => markPublished(store),
+  });
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+  rmSync(join(home, ".agents/skills/demo/obsolete.txt"));
+
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+  const [request] = requests(store);
+  assert.ok(request);
+  assert.ok(
+    readRequest(join(store, ".sync/path-sync-requests", request)).relPaths.includes(
+      "skills/demo/obsolete.txt",
+    ),
+  );
+  assert.equal(existsSync(join(store, "files/skills/demo/obsolete.txt")), false);
 });
 
 test("removes a managed skill and refuses a symlink that escapes the skill", () => {

@@ -49,9 +49,15 @@ const IndexRow = Schema.Struct({
   last_synced_ms: Schema.NullOr(Schema.Finite),
 });
 
+const Publication = Schema.Struct({
+  digest: Schema.String,
+  requestedAt: Schema.Finite,
+});
+
 const UserStoreLock = Schema.Struct({
   version: Schema.Literal(1),
   skills: Schema.Array(Schema.String.check(Schema.isPattern(SKILL_NAME))),
+  publications: Schema.optional(Schema.Record(Schema.String, Publication)),
 });
 
 type SkillSource = {
@@ -361,24 +367,30 @@ function stageSkill(source: string, staging: string, maxFileBytes: number): stri
   return dest;
 }
 
-function readOwnedSkills(lockPath: string): Array<string> {
+function readUserStoreLock(lockPath: string): typeof UserStoreLock.Type | undefined {
   const parsed = readLockFile(lockPath, "user store");
 
   if (parsed === undefined) {
-    return [];
+    return undefined;
   }
 
-  const { skills } = decodeOrThrow(
+  const decoded = decodeOrThrow(
     UserStoreLock,
     parsed,
     (detail) => `Invalid managed user store lock at ${lockPath}: ${detail}`,
   );
 
-  if (new Set(skills).size !== skills.length) {
+  if (new Set(decoded.skills).size !== decoded.skills.length) {
     throw new Error(`Invalid managed user store lock at ${lockPath}: skill names must be unique`);
   }
 
-  return [...skills];
+  return decoded;
+}
+
+function digestOf(root: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify(snapshot(root)))
+    .digest("hex");
 }
 
 function skillFiles(directory: string): Array<string> {
@@ -441,12 +453,8 @@ function readIndex(
   }
 }
 
-function settled(
-  store: string,
-  indexPath: string,
-  relPaths: ReadonlyArray<string>,
-  requestedAt: number,
-): boolean {
+function settled(store: string, indexPath: string, pending: ReadonlyMap<string, number>): boolean {
+  const relPaths = [...pending.keys()];
   const rows = readIndex(indexPath, relPaths);
 
   if (rows === undefined) {
@@ -454,8 +462,13 @@ function settled(
   }
 
   return relPaths.every((relPath) => {
+    const requestedAt = pending.get(relPath);
     const row = rows.get(relPath);
     const onDisk = existsSync(join(store, "files", relPath));
+
+    if (requestedAt === undefined) {
+      return false;
+    }
 
     if (row === undefined) {
       return !onDisk;
@@ -491,12 +504,11 @@ function enqueue(store: string, relPaths: ReadonlyArray<string>): void {
 
 function waitUntilPublished(
   store: string,
-  relPaths: ReadonlyArray<string>,
-  requestedAt: number,
+  pending: ReadonlyMap<string, number>,
   timeoutMs: number,
   pollMs: number,
 ): void {
-  if (relPaths.length === 0) {
+  if (pending.size === 0) {
     return;
   }
 
@@ -504,7 +516,7 @@ function waitUntilPublished(
   const deadline = Date.now() + timeoutMs;
 
   for (;;) {
-    if (settled(store, indexPath, relPaths, requestedAt)) {
+    if (settled(store, indexPath, pending)) {
       return;
     }
 
@@ -566,7 +578,9 @@ function publish(
   const skillsDir = join(store, "files", "skills");
   mkdirSync(skillsDir, { recursive: true });
   const lockPath = managedLockLocation(runtime.env, "user-store");
-  const owned = new Set(readOwnedSkills(lockPath));
+  const stored = readUserStoreLock(lockPath);
+  const owned = new Set(stored?.skills ?? []);
+  const priorPublications = stored?.publications ?? {};
 
   const profile = requireProfile(
     readProfileModel(join(repoDir, "chezmoi", ".chezmoidata", "profiles.json")),
@@ -598,12 +612,17 @@ function publish(
     return true;
   });
 
-  const forced = new Set<string>();
   const stagingParent = join(home, ".local", "state", "dotfiles", "agents");
   mkdirSync(stagingParent, { recursive: true, mode: 0o700 });
   const staging = mkdtempSync(join(stagingParent, ".user-store-"));
-  const relPaths: Array<string> = [];
-  const stagedSkills: Array<{ name: string; staged: string; changed: boolean }> = [];
+
+  const plans: Array<{
+    name: string;
+    digest: string;
+    paths: Array<string>;
+  }> = [];
+
+  const pruned: Array<string> = [];
 
   try {
     for (const source of kept) {
@@ -615,33 +634,26 @@ function publish(
         maxFileBytes,
       );
 
-      stagedSkills.push({
-        name: source.name,
-        staged,
-        changed:
-          !existsSync(dest) || JSON.stringify(snapshot(dest)) !== JSON.stringify(snapshot(staged)),
-      });
-    }
+      const previous = new Set(skillFiles(dest).map((file) => `skills/${source.name}/${file}`));
 
-    for (const source of stagedSkills) {
-      const dest = join(skillsDir, source.name);
+      const changed =
+        !existsSync(dest) || JSON.stringify(snapshot(dest)) !== JSON.stringify(snapshot(staged));
 
-      if (source.changed) {
+      if (changed) {
         rmSync(dest, { recursive: true, force: true });
-        renameSync(source.staged, dest);
+        renameSync(staged, dest);
         writeLine(runtime.stdout, `Staged ${source.name} into the Grok Build user store`);
       } else {
-        rmSync(source.staged, { recursive: true, force: true });
+        rmSync(staged, { recursive: true, force: true });
       }
 
-      for (const file of skillFiles(dest)) {
-        const relPath = `skills/${source.name}/${file}`;
-        relPaths.push(relPath);
+      const current = skillFiles(dest).map((file) => `skills/${source.name}/${file}`);
 
-        if (source.changed) {
-          forced.add(relPath);
-        }
-      }
+      plans.push({
+        name: source.name,
+        digest: digestOf(dest),
+        paths: [...new Set([...previous, ...current])],
+      });
     }
 
     for (const name of owned) {
@@ -652,9 +664,7 @@ function publish(
       const dest = join(skillsDir, name);
 
       for (const file of skillFiles(dest)) {
-        const relPath = `skills/${name}/${file}`;
-        relPaths.push(relPath);
-        forced.add(relPath);
+        pruned.push(`skills/${name}/${file}`);
       }
 
       rmSync(dest, { recursive: true, force: true });
@@ -669,44 +679,52 @@ function publish(
     ...[...owned].filter((name) => !desired.has(name) && overlay.kept.has(name)),
   ].sort();
 
+  const publications: Record<string, { digest: string; requestedAt: number }> = {};
+  const pending = new Map<string, number>();
+  const now = Date.now();
+
+  for (const plan of plans) {
+    const previous = priorPublications[plan.name];
+    const requestedAt = previous?.digest === plan.digest ? previous.requestedAt : now;
+    publications[plan.name] = { digest: plan.digest, requestedAt };
+
+    if (
+      settled(
+        store,
+        join(store, ".sync", "index.sqlite"),
+        new Map(plan.paths.map((path) => [path, requestedAt])),
+      )
+    ) {
+      continue;
+    }
+
+    for (const path of plan.paths) {
+      pending.set(path, requestedAt);
+    }
+  }
+
+  for (const path of pruned) {
+    pending.set(path, now);
+  }
+
   const lock = { version: 1 as const, skills: managed };
+  const recorded = Object.keys(publications).length === 0 ? lock : { ...lock, publications };
 
-  writeLockFile(lockPath, overlay.next === undefined ? lock : { ...lock, overlays: overlay.next });
+  writeLockFile(
+    lockPath,
+    overlay.next === undefined ? recorded : { ...recorded, overlays: overlay.next },
+  );
 
-  const pending = [...new Set(relPaths)].sort().filter((relPath) => {
-    if (forced.has(relPath)) {
-      return true;
-    }
-
-    const onDisk = existsSync(join(store, "files", relPath));
-    const rows = readIndex(join(store, ".sync", "index.sqlite"), [relPath]);
-
-    if (rows === undefined) {
-      return true;
-    }
-
-    const row = rows.get(relPath);
-
-    return onDisk
-      ? row?.state !== "live" || row.direction !== "pushed"
-      : row !== undefined && !(row.state === "tombstoned" && row.direction === "pushed");
-  });
-
-  if (pending.length > 0) {
-    const requestedAt = Date.now();
-    enqueue(store, pending);
+  if (pending.size > 0) {
+    enqueue(store, [...pending.keys()].sort());
     limits.afterEnqueue?.();
-    writeLine(runtime.stdout, `Asked the Grok Build app to publish ${pending.length} paths`);
+    writeLine(runtime.stdout, `Asked the Grok Build app to publish ${pending.size} paths`);
     waitUntilPublished(
       store,
       pending,
-      requestedAt,
       limits.publishTimeoutMs ?? PUBLISH_TIMEOUT_MS,
       limits.pollMs ?? PUBLISH_POLL_MS,
     );
-  }
-
-  if (pending.length > 0) {
     writeLine(runtime.stdout, "Grok Build user store skills are published");
   }
 }

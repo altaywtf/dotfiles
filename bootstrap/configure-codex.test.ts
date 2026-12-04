@@ -181,11 +181,15 @@ test(
   },
 );
 
-test("project roots follow the profile switch", () => {
-  assert.deepEqual(codexProjectRoots("/home/user", false), []);
+test("project roots follow the profile switch and CODEX_HOME", () => {
+  assert.deepEqual(codexProjectRoots("/home/user", false, {}), []);
   assert.deepEqual(
-    codexProjectRoots("/home/user", true).map((root) => root.root),
+    codexProjectRoots("/home/user", true, {}).map((root) => root.root),
     ["/home/user/projects", "/home/user/.worktrees", "/home/user/.codex/worktrees"],
+  );
+  assert.deepEqual(
+    codexProjectRoots("/home/user", true, { CODEX_HOME: "/codex-home" }).map((root) => root.root),
+    ["/home/user/projects", "/home/user/.worktrees", "/codex-home/worktrees"],
   );
 });
 
