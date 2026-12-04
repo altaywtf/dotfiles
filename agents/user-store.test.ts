@@ -376,6 +376,95 @@ test("requests a file removed from a managed skill", () => {
     ),
   );
   assert.equal(existsSync(join(store, "files/skills/demo/obsolete.txt")), false);
+
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+  const [retry] = requests(store);
+  assert.ok(retry);
+  assert.ok(
+    readRequest(join(store, ".sync/path-sync-requests", retry)).relPaths.includes(
+      "skills/demo/obsolete.txt",
+    ),
+  );
+});
+
+test("keeps requesting a removed skill until its tombstone is pushed", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root, [{ name: "demo", source: "https://example.com/demo" }]);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  skillSource(home, "demo", "---\nname: demo\n---\n");
+  const store = storePath(home);
+  seedIndex(store).close();
+
+  syncUserStore(runtime(repoDir, home), "workstation", {
+    appInstalled: () => true,
+    afterEnqueue: () => markPublished(store),
+  });
+  writeFileSync(join(repoDir, "agents/skills/developer.json"), JSON.stringify({ skills: [] }));
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+  assert.equal(existsSync(join(store, "files/skills/demo")), false);
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+  const [request] = requests(store);
+  assert.ok(request);
+  assert.ok(
+    readRequest(join(store, ".sync/path-sync-requests", request)).relPaths.includes(
+      "skills/demo/SKILL.md",
+    ),
+  );
+});
+
+test("leaves the store untouched when a later skill fails validation", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+
+  const repoDir = fixtureRepo(root, [
+    { name: "demo", source: "https://example.com/demo" },
+    { name: "extra", source: "https://example.com/extra" },
+  ]);
+
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  skillSource(home, "demo", "---\nname: demo\n---\n");
+  const extra = join(home, ".agents/skills/extra");
+  mkdirSync(extra, { recursive: true });
+  writeFileSync(join(extra, "SKILL.md"), "---\nname: extra\n---\n");
+  writeFileSync(join(root, "outside"), "nope\n");
+  symlinkSync(join(root, "outside"), join(extra, "secret.txt"));
+  const store = storePath(home);
+  seedIndex(store).close();
+
+  assert.throws(
+    () => syncUserStore(runtime(repoDir, home), "workstation", { appInstalled: () => true }),
+    /escapes the skill root/,
+  );
+  assert.equal(existsSync(join(store, "files/skills/demo")), false);
+  assert.equal(existsSync(join(home, ".local/state/dotfiles/agents/user-store.lock.json")), false);
 });
 
 test("removes a managed skill and refuses a symlink that escapes the skill", () => {
@@ -385,7 +474,11 @@ test("removes a managed skill and refuses a symlink that escapes the skill", () 
   const repoDir = fixtureRepo(root);
   writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
   const store = storePath(home);
-  seedIndex(store).close();
+  const db = seedIndex(store);
+  db.prepare(
+    "INSERT INTO files (rel_path, state, direction, last_synced_ms) VALUES ('skills/stale/SKILL.md', 'live', 'pushed', 1)",
+  ).run();
+  db.close();
   mkdirSync(join(store, "files/skills/stale"), { recursive: true });
   writeFileSync(join(store, "files/skills/stale/SKILL.md"), "stale\n");
   mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });

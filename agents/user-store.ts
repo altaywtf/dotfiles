@@ -52,12 +52,19 @@ const IndexRow = Schema.Struct({
 const Publication = Schema.Struct({
   digest: Schema.String,
   requestedAt: Schema.Finite,
+  paths: Schema.Array(Schema.String),
+});
+
+const Deletion = Schema.Struct({
+  requestedAt: Schema.Finite,
+  paths: Schema.Array(Schema.String),
 });
 
 const UserStoreLock = Schema.Struct({
   version: Schema.Literal(1),
   skills: Schema.Array(Schema.String.check(Schema.isPattern(SKILL_NAME))),
   publications: Schema.optional(Schema.Record(Schema.String, Publication)),
+  deletions: Schema.optional(Schema.Record(Schema.String, Deletion)),
 });
 
 type SkillSource = {
@@ -619,40 +626,55 @@ function publish(
   const plans: Array<{
     name: string;
     digest: string;
+    current: Array<string>;
     paths: Array<string>;
+    changed: boolean;
+    staged: string;
+    dest: string;
   }> = [];
 
-  const pruned: Array<string> = [];
+  const removals: Array<{
+    name: string;
+    dest: string;
+    paths: Array<string>;
+    requestedAt?: number;
+  }> = [];
 
   try {
+    const stagedSkills: Array<{ name: string; staged: string; dest: string }> = [];
+
     for (const source of kept) {
-      const dest = join(skillsDir, source.name);
+      stagedSkills.push({
+        name: source.name,
+        dest: join(skillsDir, source.name),
+        staged: stageSkill(source.directory, mkdtempSync(join(staging, "skill-")), maxFileBytes),
+      });
+    }
 
-      const staged = stageSkill(
-        source.directory,
-        mkdtempSync(join(staging, "skill-")),
-        maxFileBytes,
-      );
+    for (const source of stagedSkills) {
+      const current = skillFiles(source.staged).map((file) => `skills/${source.name}/${file}`);
 
-      const previous = new Set(skillFiles(dest).map((file) => `skills/${source.name}/${file}`));
-
-      const changed =
-        !existsSync(dest) || JSON.stringify(snapshot(dest)) !== JSON.stringify(snapshot(staged));
-
-      if (changed) {
-        rmSync(dest, { recursive: true, force: true });
-        renameSync(staged, dest);
-        writeLine(runtime.stdout, `Staged ${source.name} into the Grok Build user store`);
-      } else {
-        rmSync(staged, { recursive: true, force: true });
-      }
-
-      const current = skillFiles(dest).map((file) => `skills/${source.name}/${file}`);
+      const remembered = [
+        ...(priorPublications[source.name]?.paths ?? []),
+        ...(stored?.deletions?.[source.name]?.paths ?? []),
+      ];
 
       plans.push({
         name: source.name,
-        digest: digestOf(dest),
-        paths: [...new Set([...previous, ...current])],
+        digest: digestOf(source.staged),
+        current,
+        paths: [
+          ...new Set([
+            ...current,
+            ...skillFiles(source.dest).map((file) => `skills/${source.name}/${file}`),
+            ...remembered,
+          ]),
+        ].sort(),
+        changed:
+          !existsSync(source.dest) ||
+          JSON.stringify(snapshot(source.dest)) !== JSON.stringify(snapshot(source.staged)),
+        staged: source.staged,
+        dest: source.dest,
       });
     }
 
@@ -662,13 +684,50 @@ function publish(
       }
 
       const dest = join(skillsDir, name);
+      const prior = stored?.deletions?.[name];
 
-      for (const file of skillFiles(dest)) {
-        pruned.push(`skills/${name}/${file}`);
+      removals.push({
+        name,
+        dest,
+        paths: [...(prior?.paths ?? skillFiles(dest).map((file) => `skills/${name}/${file}`))],
+        requestedAt: prior?.requestedAt,
+      });
+    }
+
+    for (const [name, prior] of Object.entries(stored?.deletions ?? {})) {
+      if (desired.has(name) || removals.some((removal) => removal.name === name)) {
+        continue;
       }
 
-      rmSync(dest, { recursive: true, force: true });
-      writeLine(runtime.stdout, `Removed managed skill ${name} from the Grok Build user store`);
+      removals.push({
+        name,
+        dest: join(skillsDir, name),
+        paths: [...prior.paths],
+        requestedAt: prior.requestedAt,
+      });
+    }
+
+    for (const plan of plans) {
+      if (!plan.changed) {
+        rmSync(plan.staged, { recursive: true, force: true });
+        continue;
+      }
+
+      rmSync(plan.dest, { recursive: true, force: true });
+      renameSync(plan.staged, plan.dest);
+      writeLine(runtime.stdout, `Staged ${plan.name} into the Grok Build user store`);
+    }
+
+    for (const removal of removals) {
+      if (!existsSync(removal.dest)) {
+        continue;
+      }
+
+      rmSync(removal.dest, { recursive: true, force: true });
+      writeLine(
+        runtime.stdout,
+        `Removed managed skill ${removal.name} from the Grok Build user store`,
+      );
     }
   } finally {
     rmSync(staging, { recursive: true, force: true });
@@ -679,36 +738,61 @@ function publish(
     ...[...owned].filter((name) => !desired.has(name) && overlay.kept.has(name)),
   ].sort();
 
-  const publications: Record<string, { digest: string; requestedAt: number }> = {};
+  const publications: Record<
+    string,
+    { digest: string; requestedAt: number; paths: Array<string> }
+  > = {};
+
+  const deletions: Record<string, { requestedAt: number; paths: Array<string> }> = {};
+
   const pending = new Map<string, number>();
   const now = Date.now();
+  const indexPath = join(store, ".sync", "index.sqlite");
 
   for (const plan of plans) {
     const previous = priorPublications[plan.name];
     const requestedAt = previous?.digest === plan.digest ? previous.requestedAt : now;
-    publications[plan.name] = { digest: plan.digest, requestedAt };
 
-    if (
-      settled(
-        store,
-        join(store, ".sync", "index.sqlite"),
-        new Map(plan.paths.map((path) => [path, requestedAt])),
-      )
-    ) {
-      continue;
-    }
+    const outstanding = plan.paths.filter(
+      (path) => !settled(store, indexPath, new Map([[path, requestedAt]])),
+    );
 
-    for (const path of plan.paths) {
+    publications[plan.name] = {
+      digest: plan.digest,
+      requestedAt,
+      paths: outstanding.length === 0 ? plan.current : plan.paths,
+    };
+
+    for (const path of outstanding) {
       pending.set(path, requestedAt);
     }
   }
 
-  for (const path of pruned) {
-    pending.set(path, now);
+  for (const removal of removals) {
+    const requestedAt = removal.requestedAt ?? now;
+
+    const outstanding = removal.paths.filter(
+      (path) => !settled(store, indexPath, new Map([[path, requestedAt]])),
+    );
+
+    if (outstanding.length === 0) {
+      continue;
+    }
+
+    deletions[removal.name] = { requestedAt, paths: removal.paths };
+
+    for (const path of outstanding) {
+      pending.set(path, requestedAt);
+    }
   }
 
   const lock = { version: 1 as const, skills: managed };
-  const recorded = Object.keys(publications).length === 0 ? lock : { ...lock, publications };
+
+  const withPublications =
+    Object.keys(publications).length === 0 ? lock : { ...lock, publications };
+
+  const recorded =
+    Object.keys(deletions).length === 0 ? withPublications : { ...withPublications, deletions };
 
   writeLockFile(
     lockPath,
