@@ -1,15 +1,15 @@
 {{- if not (kindIs "map" .profileModel) -}}
 {{- fail "profile model must be an object" -}}
 {{- end -}}
-{{- if ne .profileModel.version 1 -}}
-{{- fail "profile model version must be 1" -}}
+{{- if ne .profileModel.version 2 -}}
+{{- fail "profile model version must be 2" -}}
 {{- end -}}
 {{- if not (kindIs "map" .profileModel.profiles) -}}
 {{- fail "profile model profiles must be an object" -}}
 {{- end -}}
 {{- range $name, $candidate := .profileModel.profiles -}}
-{{- if or (not (kindIs "map" $candidate)) (ne (len (omit $candidate "externalHomebrew")) 4) -}}
-{{- fail (printf "profile %s must contain capabilities, brewfiles, agentLayers, and installSteps" $name) -}}
+{{- if or (not (kindIs "map" $candidate)) (ne (len (omit $candidate "externalHomebrew")) 5) -}}
+{{- fail (printf "profile %s must contain capabilities, options, brewfiles, agentLayers, and installSteps" $name) -}}
 {{- end -}}
 {{- if hasKey $candidate "externalHomebrew" -}}
 {{- if not (kindIs "slice" $candidate.externalHomebrew) -}}
@@ -31,6 +31,17 @@
 {{- if or (not (hasKey $candidate.capabilities $capability)) (not (kindIs "bool" (index $candidate.capabilities $capability))) -}}
 {{- fail (printf "profile %s capability %s must be boolean" $name $capability) -}}
 {{- end -}}
+{{- end -}}
+{{- $options := $candidate.options -}}
+{{- if or (not (kindIs "map" $options)) (ne (len $options) 2) -}}
+{{- fail (printf "profile %s options must contain grok-build and project-roots" $name) -}}
+{{- end -}}
+{{- if or (not (hasKey $options "project-roots")) (not (kindIs "bool" (index $options "project-roots"))) -}}
+{{- fail (printf "profile %s option project-roots must be boolean" $name) -}}
+{{- end -}}
+{{- $grok := index $options "grok-build" -}}
+{{- if or (not (kindIs "map" $grok)) (ne (len $grok) 1) (not (hasKey $grok "sync-local-skills")) (not (kindIs "bool" (index $grok "sync-local-skills"))) -}}
+{{- fail (printf "profile %s grok-build.sync-local-skills must be boolean" $name) -}}
 {{- end -}}
 {{- range $field := list "brewfiles" "agentLayers" "installSteps" -}}
 {{- $values := index $candidate $field -}}

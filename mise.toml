@@ -97,11 +97,16 @@ run = './bootstrap/apply-dotfiles.ts --profile "$usage_profile" --dry-run --verb
 
 [tasks."agents:sync"]
 description = "Sync selected global coding-agent skills, plugins, and MCPs"
-run = ["./agents/sync.ts", "./agents/plugins.ts", "./agents/mcps.ts"]
+run = ["./agents/sync.ts", "./agents/plugins.ts", "./agents/user-store.ts", "./agents/mcps.ts"]
 
 [tasks."agents:update"]
 description = "Update selected global coding-agent skills and plugins, then sync MCPs"
-run = ["./agents/sync.ts --update", "./agents/plugins.ts --update", "./agents/mcps.ts"]
+run = [
+  "./agents/sync.ts --update",
+  "./agents/plugins.ts --update",
+  "./agents/user-store.ts",
+  "./agents/mcps.ts",
+]
 
 [tasks."agents:doctor"]
 description = "Report MCP authentication state per harness with the repair command"

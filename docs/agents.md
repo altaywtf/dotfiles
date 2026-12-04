@@ -72,9 +72,11 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   absolute path. Sources other than `owner/repo` need a `marketplaceId`.
 - When `agy` is installed, plugin sync installs Claude-layer plugins into
   `~/.gemini/config/plugins/`.
-- On personal and devbox profiles, sync also trusts the worktree roots for
-  Antigravity: `~/projects` (in-repo worktrees), `~/.worktrees` (fleet
-  lanes) and `~/.codex/worktrees`. It only adds entries.
+- When `project-roots` is on, sync trusts `~/projects`, `~/.worktrees`, and
+  `~/.codex/worktrees` for Antigravity, and the checkouts under `~/projects`,
+  `~/.worktrees`, and `$CODEX_HOME/worktrees` for Codex. An unset `CODEX_HOME`
+  uses `~/.codex/worktrees`. It only adds Antigravity entries. Every profile
+  turns this on.
 - The `grok-build` plugin harness covers the Grok Build CLI (`grok`) and app
   (`grok-build`). Sync runs `grok plugin install --trust` for the CLI and copies
   each plugin into `~/.cursor/plugins/local/<name>` for the app. It skips a
@@ -90,6 +92,14 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   Imports → Include Third-Party Plugins, Skills, and Other Configs. Otherwise
   it loads Claude Code plugins beside its own copies. An unset value shows as
   off but acts as on: switch it on, then off.
+- On the workstation profile, `grok-build.sync-local-skills` copies manifest
+  and plugin skills into the Grok Build app's user store as real files, then
+  asks the running app to upload those paths. A skill is published when that
+  store's index row is live and pushed. The next Cloud Agent mounts it at
+  `/cursor/stores/user/skills/<name>`. The Application Support checkout is the
+  mirror, not the upload source. Sync leaves a skill in place when its lock
+  file does not own it, and fails if the switch is on and the app is absent.
+  Other profiles leave the store alone.
 - The Grok Build app has no global rules file. On workstations with
   `agents.start.md` or `agents.end.md`, apply renders them as the
   always-applied `local` rule of the `~/.cursor/plugins/local/agent-rules`

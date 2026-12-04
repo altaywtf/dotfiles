@@ -316,7 +316,8 @@
         "vp",
         "test",
         "agents/sync.test.ts",
-        "agents/skills/catalog.test.ts"
+        "agents/skills/catalog.test.ts",
+        "agents/user-store.test.ts"
       ],
       "output": "External agent skill installation and ownership"
     },
@@ -329,7 +330,8 @@
         "vp",
         "test",
         "agents/plugins.test.ts",
-        "agents/ownership.test.ts"
+        "agents/ownership.test.ts",
+        "agents/agent-trust.test.ts"
       ],
       "output": "Declarative coding-agent plugin marketplaces, per-harness install planning, and agent project trust"
     },

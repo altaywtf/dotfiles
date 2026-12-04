@@ -675,7 +675,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     options.update,
   );
   syncAgyPlugins(runtime, plugins, failures, options.update);
-  writeAgentTrust(runtime, profile.capabilities);
+  writeAgentTrust(runtime, profile.options["project-roots"]);
 
   if (failures.length > 0) {
     return reportPluginFailures(runtime, failures);

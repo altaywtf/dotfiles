@@ -242,8 +242,11 @@ export async function writeConfigEdits(
 
 export type CodexDefaults = { configPath: string; restricted: ReadonlyArray<string> };
 
-export async function configureDefaults(projectRoot?: string): Promise<CodexDefaults> {
-  const checkouts = projectRoot ? discoverCheckouts(projectRoot) : [];
+export type CodexProjectRoot = { root: string; gitFiles?: boolean };
+
+export async function configureDefaults(
+  projectRoots: ReadonlyArray<CodexProjectRoot> = [],
+): Promise<CodexDefaults> {
   const home = process.env.HOME || "";
   const local = localEdits(join(home, ".config/dotfiles/codex.json"));
   const overridden = new Set(local.map((edit) => edit.keyPath));
@@ -251,7 +254,9 @@ export async function configureDefaults(projectRoot?: string): Promise<CodexDefa
   const configPath = await writeConfigEdits((user) => [
     ...managedEdits().filter((edit) => !overridden.has(edit.keyPath)),
     ...local,
-    ...(projectRoot ? projectTrustEdits(projectRoot, checkouts, user.projects) : []),
+    ...projectRoots.flatMap(({ root, gitFiles }) =>
+      projectTrustEdits(root, discoverCheckouts(root, { gitFiles }), user.projects),
+    ),
   ]);
 
   return { configPath, restricted: restrictCodexState(codexHomePath()) };

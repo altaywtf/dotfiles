@@ -42,7 +42,7 @@ export function managedLockLocation(env: NodeJS.ProcessEnv, kind: LockKind): str
   return join(env.HOME, ".local/state/dotfiles/agents", `${kind}.lock.json`);
 }
 
-type LockKind = "skills" | "plugins" | "mcps";
+type LockKind = "skills" | "plugins" | "mcps" | "user-store";
 
 export function withManagedLock<T>(env: NodeJS.ProcessEnv, kind: LockKind, sync: () => T): T {
   const directory = dirname(managedLockLocation(env, kind));

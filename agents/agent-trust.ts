@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
 
-import type { ProfileConfig } from "../profiles/model.ts";
 import { decodeOrThrow, readJsonFile } from "./decode.ts";
 import { writeLockFile } from "./lock.ts";
 import { writeLine } from "./runtime.ts";
@@ -40,11 +39,8 @@ function writeAgyTrust(runtime: Runtime, home: string, roots: ReadonlyArray<stri
   writeLine(runtime.stdout, `Antigravity: trusted ${missing.join(", ")} in ${settingsPath}`);
 }
 
-export function writeAgentTrust(
-  runtime: Runtime,
-  capabilities: ProfileConfig["capabilities"],
-): void {
-  if (!(capabilities.personal || capabilities.devbox)) {
+export function writeAgentTrust(runtime: Runtime, projectRoots: boolean): void {
+  if (!projectRoots) {
     return;
   }
 

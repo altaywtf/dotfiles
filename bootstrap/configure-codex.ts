@@ -5,9 +5,26 @@ import { Console, Effect } from "effect";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { configureDefaults } from "../agents/codex/config.ts";
+import type { CodexProjectRoot } from "../agents/codex/config.ts";
 import { fail, runMain, toCliFailure } from "../lib/program.ts";
 import { profileModelFile, resolveProfile } from "../profiles/current.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
+
+export function codexProjectRoots(
+  home: string,
+  projectRoots: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): Array<CodexProjectRoot> {
+  if (!projectRoots) {
+    return [];
+  }
+
+  return [
+    { root: join(home, "projects") },
+    { root: join(home, ".worktrees"), gitFiles: true },
+    { root: join(env.CODEX_HOME || join(home, ".codex"), "worktrees"), gitFiles: true },
+  ];
+}
 
 if (import.meta.main) {
   const program = Effect.gen(function* () {
@@ -20,13 +37,14 @@ if (import.meta.main) {
 
     const profile = yield* resolveProfile(profileIndex === 0 ? args[1] : undefined);
     const model = yield* readProfileModelEffect(profileModelFile());
-    const { capabilities } = requireProfile(model, profile);
 
-    const projectRoot =
-      capabilities.personal || capabilities.devbox ? join(homedir(), "projects") : undefined;
+    const projectRoots = codexProjectRoots(
+      homedir(),
+      requireProfile(model, profile).options["project-roots"],
+    );
 
     const { configPath, restricted } = yield* Effect.tryPromise({
-      try: () => configureDefaults(projectRoot),
+      try: () => configureDefaults(projectRoots),
       catch: toCliFailure,
     });
 
