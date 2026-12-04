@@ -90,6 +90,7 @@ preview with `mise run dotfiles:diff <profile>`, and run `mise run verify`.
 [mise-tasks.toml](chezmoi/.chezmoitemplates/mise-tasks.toml) owns packages
 installed inside runtimes.
 
+- Apply landed pin updates with `node maintenance/converge.ts`.
 - [renovate.json](renovate.json) owns holds and pins that move together.
 - Package-only pin changes converge through `./dotfiles apply`; a plain
   `mise install` skips the `dotfiles:runtime-packages` task.
