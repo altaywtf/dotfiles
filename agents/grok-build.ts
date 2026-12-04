@@ -256,7 +256,7 @@ function installAppPlugin(runtime: Runtime, plugin: GrokBuildPlugin): void {
     const root = pluginRoot(checkout, plugin.name);
     const next = join(staging, "plugin");
     const gitDir = join(root, ".git");
-    cpSync(root, next, { recursive: true, filter: (path) => path !== gitDir });
+    cpSync(root, next, { dereference: true, recursive: true, filter: (path) => path !== gitDir });
     writeAppManifest(next);
 
     const target = join(localDir, plugin.name);

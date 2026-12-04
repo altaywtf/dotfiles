@@ -42,6 +42,11 @@ test("discovers primary checkouts one and two levels under the root", () => {
   symlinkSync(join(root, "owner/repo"), join(root, "owner/link"));
 
   assert.deepEqual(discoverCheckouts(root), [join(root, "owner/repo"), join(root, "solo")]);
+  assert.deepEqual(discoverCheckouts(root, { gitFiles: true }), [
+    join(root, "owner/repo"),
+    join(root, "owner/worktree"),
+    join(root, "solo"),
+  ]);
   assert.deepEqual(discoverCheckouts(join(root, "missing")), []);
 });
 

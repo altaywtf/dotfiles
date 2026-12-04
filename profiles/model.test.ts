@@ -94,6 +94,16 @@ function renderProfile(profile: string, profileData?: string) {
   return result;
 }
 
+test("profile options keep project roots on and local skill sync on the workstation only", () => {
+  const model = readProfileModel(modelPath);
+
+  for (const profile of profileNames) {
+    const options = model.profiles[profile].options;
+    assert.equal(options["project-roots"], true);
+    assert.equal(options["grok-build"]["sync-local-skills"], profile === "workstation");
+  }
+});
+
 test("canonical model covers every profile and renders through chezmoi", () => {
   const model = readProfileModel(modelPath);
   assert.deepEqual(Object.keys(model.profiles).sort(), profileNames);
@@ -112,7 +122,15 @@ const workstation = (model: RawModel) => model.profiles.workstation;
 const capabilities = (model: RawModel) => workstation(model).capabilities;
 
 const invalidModels: Array<[string, (model: RawModel) => void, RegExp?]> = [
-  ["unsupported version", (model) => (model.version = 2), /Expected 1/],
+  ["unsupported version", (model) => (model.version = 1), /Expected 2/],
+  ["missing options", (model) => delete workstation(model).options, /Missing key/],
+  [
+    "unknown option",
+    (model) => {
+      workstation(model).options = { extra: true };
+    },
+    /excess property/,
+  ],
   ["missing key", (model) => delete capabilities(model).devbox, /Missing key/],
   ["wrong type", (model) => (capabilities(model).devbox = "yes"), /Expected boolean/],
   [

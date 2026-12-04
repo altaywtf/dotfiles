@@ -33,9 +33,19 @@ function childDirectories(path: string): Array<string> {
   }
 }
 
-const checkout = (path: string) => isDirectory(join(path, ".git"));
+function isCheckout(path: string, gitFiles: boolean): boolean {
+  try {
+    const stat = lstatSync(join(path, ".git"));
 
-export function discoverCheckouts(root: string): Array<string> {
+    return stat.isDirectory() || (gitFiles && stat.isFile());
+  } catch {
+    return false;
+  }
+}
+
+export function discoverCheckouts(root: string, options?: { gitFiles?: boolean }): Array<string> {
+  const checkout = (path: string) => isCheckout(path, options?.gitFiles === true);
+
   return childDirectories(root)
     .flatMap((path) => [path, ...childDirectories(path)])
     .filter(checkout)

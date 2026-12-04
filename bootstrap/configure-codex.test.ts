@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
+import { codexProjectRoots } from "./configure-codex.ts";
 
 const script = resolve(import.meta.dirname, "configure-codex.ts");
 const codexInstalled = spawnSync("codex", ["--version"], { stdio: "ignore" }).status === 0;
@@ -122,16 +123,19 @@ test("installed Codex does not overwrite malformed input", { skip: !codexInstall
 });
 
 test(
-  "installed Codex trusts project checkouts on personal and devbox profiles only",
+  "installed Codex trusts project checkouts and worktrees on every profile",
   { skip: !codexInstalled },
   () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "dotfiles-codex-trust-")));
     const home = join(root, ".codex");
     const config = join(home, "config.toml");
     const repo = join(root, "projects/owner/repo");
+    const worktree = join(root, ".codex/worktrees/lane");
 
     try {
       mkdirSync(join(repo, ".git"), { recursive: true });
+      mkdirSync(worktree, { recursive: true });
+      writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n");
       mkdirSync(join(home, "sessions"), { recursive: true });
       chmodSync(home, 0o755);
       chmodSync(join(home, "sessions"), 0o755);
@@ -139,19 +143,16 @@ test(
       const gone = `[projects."${root}/projects/owner/gone"]\ntrust_level = "trusted"\n`;
       writeFileSync(config, `${kept}\n${gone}`);
 
-      const skipped = run(home, "workstation", root);
-      assert.equal(skipped.status, 0, skipped.stderr);
-      assert.ok(!readFileSync(config, "utf8").includes(repo));
-
-      const first = run(home, "personal-devbox", root);
+      const first = run(home, "workstation", root);
       assert.equal(first.status, 0, first.stderr);
       const contents = readFileSync(config, "utf8");
       assert.ok(contents.includes(kept));
       assert.ok(contents.includes(`[projects."${repo}"]\ntrust_level = "trusted"\n`));
+      assert.ok(contents.includes(`[projects."${worktree}"]\ntrust_level = "trusted"\n`));
       assert.ok(!contents.includes("owner/gone"));
       assert.equal(statSync(join(home, "sessions")).mode & 0o777, 0o700);
 
-      const second = run(home, "personal-devbox", root);
+      const second = run(home, "developer", root);
       assert.equal(second.status, 0, second.stderr);
       assert.equal(readFileSync(config, "utf8"), contents);
     } finally {
@@ -179,6 +180,14 @@ test(
     assert.match(root, /^model_reasoning_effort = "medium"$/m);
   },
 );
+
+test("project roots follow the profile switch", () => {
+  assert.deepEqual(codexProjectRoots("/home/user", false), []);
+  assert.deepEqual(
+    codexProjectRoots("/home/user", true).map((root) => root.root),
+    ["/home/user/projects", "/home/user/.worktrees", "/home/user/.codex/worktrees"],
+  );
+});
 
 test("rejects a local Codex fragment that is not a key path map", (t) => {
   const { home, config } = codexConfig(t, "");
