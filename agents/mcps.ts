@@ -99,8 +99,6 @@ function writeMcpLock(
   writeLockFile(lockPath, lock);
 }
 
-const mcpName = (mcp: { name: string; harnesses: ReadonlyArray<Harness> }) => mcp.name;
-
 function withKept(
   next: ReadonlyArray<LockedMcp>,
   kept: ReadonlyArray<LockedMcp>,
@@ -376,7 +374,7 @@ function apply(runtime: Runtime, options: McpOptions): number {
     previous: (previouslyManaged ?? []).filter((mcp) => !keptOverlay.includes(mcp)),
     selected: mcps.map((mcp) => ({ name: mcp.name, harnesses: mcp.harnesses })),
     available: HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),
-    keyOf: mcpName,
+    keyOf: (mcp) => mcp.name,
   });
 
   const failures: Array<McpFailure> = [];

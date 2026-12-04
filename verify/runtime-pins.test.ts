@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const tools = `${read("chezmoi/.chezmoitemplates/mise.toml")}\n${read("chezmoi/.chezmoitemplates/mise-tasks.toml")}`;
@@ -168,4 +168,52 @@ const settle = (manager: string) =>
 test("both pnpm pins share one Renovate release gate and schedule", () => {
   assert.deepEqual(settle("mise"), settle("npm"));
   assert.equal(settle("mise").groupName, "pnpm");
+});
+
+const MiseTools = Schema.fromJsonString(
+  Schema.Struct({
+    tools: Schema.Record(
+      Schema.String,
+      Schema.Union([Schema.String, Schema.Struct({ version: Schema.String })]),
+    ),
+  }),
+);
+
+test("mise templates declare exact pins without floating or range versions", () => {
+  const files = [
+    "chezmoi/.chezmoitemplates/mise.toml",
+    "chezmoi/.chezmoitemplates/darwin/mise.toml",
+    "chezmoi/.chezmoitemplates/linux/mise.toml",
+  ];
+
+  for (const file of files) {
+    const parsed = spawnSync(
+      "python3",
+      ["-c", "import sys,tomllib,json; print(json.dumps(tomllib.loads(sys.stdin.read())))"],
+      { input: read(file), encoding: "utf8" },
+    );
+
+    assert.equal(parsed.status, 0, `${file}: ${parsed.stderr}`);
+    const { tools: entries } = Schema.decodeSync(MiseTools)(parsed.stdout);
+
+    for (const [name, entry] of Object.entries(entries)) {
+      const version = Predicate.isString(entry) ? entry : entry.version;
+      assert.ok(version.length > 0, `${file}: ${name} has an empty version`);
+      assert.notEqual(version, "latest", `${file}: ${name} must pin an exact version`);
+      assert.doesNotMatch(
+        version,
+        /^[~^<>=*]|[*xX]$|\s/,
+        `${file}: ${name} version ${version} must be an exact pin`,
+      );
+    }
+  }
+});
+
+test("bootstrap guide mise_version matches verify workflow MISE_VERSION", () => {
+  const bootstrapMatch = read("docs/bootstrap.md").match(/^mise_version=(\S+)$/m);
+  const workflowMatch = read(".github/workflows/verify.yml").match(/MISE_VERSION:\s*"v([^"]+)"/);
+
+  assert.ok(bootstrapMatch?.[1], "docs/bootstrap.md must define mise_version");
+  assert.ok(workflowMatch?.[1], ".github/workflows/verify.yml must define MISE_VERSION");
+  assert.equal(bootstrapMatch[1], workflowMatch[1]);
 });

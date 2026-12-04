@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 
 import type { McpOAuth } from "./catalog.ts";
 
@@ -32,8 +32,15 @@ function userEntry(env: NodeJS.ProcessEnv, name: string): typeof ClaudeServer.Ty
 
   try {
     contents = readFileSync(path, "utf8");
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (
+      Predicate.hasProperty(error, "code") &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    ) {
+      return undefined;
+    }
+
+    throw error;
   }
 
   return Schema.decodeOption(ClaudeConfig)(contents).pipe(

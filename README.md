@@ -90,8 +90,8 @@ preview with `mise run dotfiles:diff <profile>`, and run `mise run verify`.
 [mise-tasks.toml](chezmoi/.chezmoitemplates/mise-tasks.toml) owns packages
 installed inside runtimes.
 
-- Keep the templates plain TOML with exact versions so Renovate can parse
-  them. [renovate.json](renovate.json) owns holds and pins that move together.
+- Apply landed pin updates with `node maintenance/converge.ts`.
+- [renovate.json](renovate.json) owns holds and pins that move together.
 - Package-only pin changes converge through `./dotfiles apply`; a plain
   `mise install` skips the `dotfiles:runtime-packages` task.
 - A checkout's `rust-toolchain.toml` overrides the rust pin; a project's

@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { gitIdentitiesPath } from "../lib/git-identities.ts";
 import { runMain, toCliFailure } from "../lib/program.ts";
 import { runPolicy } from "./engine.ts";
-import type { AuditFormat, AuditPolicy } from "./engine.ts";
+import type { AuditPolicy } from "./engine.ts";
 
 const homeDotfiles = {
   kind: "home-dotfiles",
@@ -166,10 +166,6 @@ export const workstationPolicy = (systemRoot = "/") =>
     ],
   }) satisfies AuditPolicy;
 
-function runWorkstation(format: AuditFormat): number {
-  return runPolicy(workstationPolicy(), format).status;
-}
-
 function main(args: Array<string>): number {
   if (args.length > 1 || (args[0] !== undefined && args[0] !== "--json")) {
     process.stderr.write("Usage: audit/workstation.ts [--json]\n");
@@ -177,7 +173,7 @@ function main(args: Array<string>): number {
     return 2;
   }
 
-  return runWorkstation(args[0] === "--json" ? "json" : "text");
+  return runPolicy(workstationPolicy(), args[0] === "--json" ? "json" : "text").status;
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
