@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -155,9 +156,22 @@ function readRequest(path: string) {
   return Schema.decodeUnknownSync(SyncRequest)(JSON.parse(readFileSync(path, "utf8")));
 }
 
+const PublicationRecord = Schema.Struct({
+  digest: Schema.String,
+  requestedAt: Schema.Finite,
+  paths: Schema.Array(Schema.String),
+});
+
+const DeletionRecord = Schema.Struct({
+  requestedAt: Schema.Finite,
+  paths: Schema.Array(Schema.String),
+});
+
 const UserStoreLock = Schema.Struct({
   version: Schema.Literal(1),
   skills: Schema.Array(Schema.String),
+  publications: Schema.optional(Schema.Record(Schema.String, PublicationRecord)),
+  deletions: Schema.optional(Schema.Record(Schema.String, DeletionRecord)),
 });
 
 function readLock(path: string) {
@@ -515,6 +529,124 @@ test("removes a managed skill and refuses a symlink that escapes the skill", () 
     /escapes the skill root/,
   );
   assert.equal(existsSync(join(store, "files/skills/demo")), false);
+});
+
+test("rejects a symlinked plugin skill directory", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root, [{ name: "demo", source: "https://example.com/demo" }]);
+  skillSource(home, "demo", "---\nname: demo\n---\n");
+  pluginSkill(home);
+  const target = join(root, "linked-skill");
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, "SKILL.md"), "---\nname: linked\n---\n");
+  symlinkSync(target, join(home, ".cursor/plugins/local/example/skills/linked"));
+  const store = storePath(home);
+  seedIndex(store).close();
+
+  assert.throws(
+    () => syncUserStore(runtime(repoDir, home), "workstation", { appInstalled: () => true }),
+    /plugin example skill linked cannot be copied/,
+  );
+  assert.equal(existsSync(join(store, "files/skills/demo")), false);
+  assert.equal(existsSync(join(store, "files/skills/extra")), false);
+  assert.equal(existsSync(join(store, "files/skills/linked")), false);
+});
+
+test("keeps an overlay skill's publication when this checkout does not own it", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  const other = join(root, "other");
+  mkdirSync(other);
+  const store = storePath(home);
+  seedIndex(store).close();
+  mkdirSync(join(store, "files/skills/kept"), { recursive: true });
+  writeFileSync(join(store, "files/skills/kept/SKILL.md"), "kept\n");
+
+  const publication = {
+    digest: "abc",
+    requestedAt: 10,
+    paths: ["skills/kept/SKILL.md"],
+  };
+
+  mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
+  writeFileSync(
+    join(home, ".local/state/dotfiles/agents/user-store.lock.json"),
+    JSON.stringify({
+      version: 1,
+      skills: ["kept"],
+      publications: { kept: publication },
+      overlays: { [realpathSync(other)]: ["kept"] },
+    }),
+  );
+
+  syncUserStore(runtime(repoDir, home), "workstation", { appInstalled: () => true });
+
+  const lock = readLock(join(home, ".local/state/dotfiles/agents/user-store.lock.json"));
+  assert.deepEqual(lock.skills, ["kept"]);
+  assert.deepEqual(lock.publications?.kept, publication);
+  assert.equal(lock.deletions, undefined);
+  assert.equal(readFileSync(join(store, "files/skills/kept/SKILL.md"), "utf8"), "kept\n");
+  assert.deepEqual(requests(store), []);
+});
+
+test("tombstones a removed skill from its publication when the directory is already gone", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  const store = storePath(home);
+  const db = seedIndex(store);
+
+  const insert = db.prepare(
+    "INSERT INTO files (rel_path, state, direction, last_synced_ms) VALUES (?, 'live', 'pushed', 1)",
+  );
+
+  for (const relPath of ["skills/gone/SKILL.md", "skills/gone/note.txt"]) {
+    insert.run(relPath);
+  }
+
+  db.close();
+  mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
+  writeFileSync(
+    join(home, ".local/state/dotfiles/agents/user-store.lock.json"),
+    JSON.stringify({
+      version: 1,
+      skills: ["gone"],
+      publications: {
+        gone: {
+          digest: "abc",
+          requestedAt: 10,
+          paths: ["skills/gone/note.txt", "skills/gone/SKILL.md"],
+        },
+      },
+    }),
+  );
+
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+
+  const [request] = requests(store);
+  assert.ok(request);
+  assert.deepEqual(readRequest(join(store, ".sync/path-sync-requests", request)).relPaths, [
+    "skills/gone/SKILL.md",
+    "skills/gone/note.txt",
+  ]);
+
+  const lock = readLock(join(home, ".local/state/dotfiles/agents/user-store.lock.json"));
+  assert.deepEqual(lock.skills, []);
+  assert.deepEqual(lock.deletions?.gone.paths, ["skills/gone/SKILL.md", "skills/gone/note.txt"]);
 });
 
 test("rejects a skill file over 100MB before writing the store", () => {

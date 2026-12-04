@@ -227,11 +227,15 @@ function collectSkills(home: string, repoDir: string, profileName: string): Arra
     }
 
     for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) {
+        throw new Error(`plugin ${plugin.name} skill ${entry.name} cannot be copied`);
+      }
+
       if (!entry.isDirectory()) {
         continue;
       }
 
-      if (entry.isSymbolicLink() || !SKILL_NAME.test(entry.name)) {
+      if (!SKILL_NAME.test(entry.name)) {
         throw new Error(`plugin ${plugin.name} skill ${entry.name} cannot be copied`);
       }
 
@@ -689,7 +693,13 @@ function publish(
       removals.push({
         name,
         dest,
-        paths: [...(prior?.paths ?? skillFiles(dest).map((file) => `skills/${name}/${file}`))],
+        paths: [
+          ...new Set([
+            ...(prior?.paths ?? []),
+            ...(priorPublications[name]?.paths ?? []),
+            ...skillFiles(dest).map((file) => `skills/${name}/${file}`),
+          ]),
+        ].sort(),
         requestedAt: prior?.requestedAt,
       });
     }
@@ -766,6 +776,24 @@ function publish(
     for (const path of outstanding) {
       pending.set(path, requestedAt);
     }
+  }
+
+  for (const name of managed) {
+    if (publications[name] !== undefined || !overlay.kept.has(name)) {
+      continue;
+    }
+
+    const previous = priorPublications[name];
+
+    if (previous === undefined) {
+      continue;
+    }
+
+    publications[name] = {
+      digest: previous.digest,
+      requestedAt: previous.requestedAt,
+      paths: [...previous.paths],
+    };
   }
 
   for (const removal of removals) {
