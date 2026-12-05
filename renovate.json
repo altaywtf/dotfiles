@@ -64,6 +64,11 @@
       "groupName": "PyYAML"
     },
     {
+      "description": "Keep CI and Linux bootstrap mise pins together",
+      "matchPackageNames": ["jdx/mise"],
+      "groupName": "mise"
+    },
+    {
       "description": "Agent skill digests merge after checks in their own group",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["agents/skills/*.json"],
@@ -150,6 +155,17 @@
         "\\n +(?<depName>@semantic-release/[a-z-]+|conventional-changelog-conventionalcommits)@(?<currentValue>[0-9.]+)"
       ],
       "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Pinned mise release binaries and SHA-256 digests in the Linux bootstrap guide",
+      "managerFilePatterns": ["/^docs/bootstrap\\.md$/"],
+      "matchStrings": [
+        "mise_version=(?<currentValue>v[0-9.]+)\\n\\s*mise_arch=[a-z0-9]+\\n\\s*mise_sha256=(?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "jdx/mise",
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
     }
   ]
 }
