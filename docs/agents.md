@@ -18,7 +18,6 @@ Apply replaces these files without backup, so keep private edits in fragments:
 | File                                      | Effect                                                                                                                                                           |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `~/.config/dotfiles/agents.start.md`      | Markdown before the shared rules                                                                                                                                 |
-| `~/.config/dotfiles/agents.end.md`        | Markdown after the shared rules                                                                                                                                  |
 | `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                                                                                                |
 | `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                                                                                                     |
 | `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                                                                                                       |
@@ -29,9 +28,8 @@ Apply replaces these files without backup, so keep private edits in fragments:
   writable by nobody else.
 - To keep fragments in a private directory, run
   `./dotfiles apply PROFILE --agent-source DIR` once. [agent-source.ts](../agents/agent-source.ts)
-  links `agents.start.md` from `rules/altay.md` and the `DIR/settings/` fragments,
-  and removes an `agents.end.md` symlink; `gatewai.json` is provisioned per host
-  outside `--agent-source`.
+  links `agents.start.md` from `rules/altay.md` and the `DIR/settings/` fragments;
+  `gatewai.json` is provisioned per host outside `--agent-source`.
 - An agent source provides only `rules/` and `settings/`. Ship its skills and
   MCPs as a plugin, and list that plugin in a [plugins/](../agents/plugins/)
   layer.
@@ -101,7 +99,7 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   Other profiles leave the store alone.
 - The Grok Build app has no global rules file. Personal rules load from the
   installed plugin's `rules/altay.mdc`. Shared rules load from the ffss plugin.
-  `agents.start.md` and `agents.end.md` feed the other harnesses through
+  `agents.start.md` feeds the other harnesses through
   `~/.agents/AGENTS.md`.
 
 ## Agent Logins

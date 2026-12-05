@@ -249,7 +249,7 @@ for (const state of ["clean", "dirty", "unreachable"] as const) {
     const rules = fixture(t);
     const home = join(root, "home");
     mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
-    symlinkSync(join(rules.repo, "policy"), join(home, ".config/dotfiles/agents.end.md"));
+    symlinkSync(join(rules.repo, "policy"), join(home, ".config/dotfiles/agents.start.md"));
     chmodSync(join(rules.repo, "policy"), 0o600);
     const next = rules.advance();
 
@@ -265,7 +265,7 @@ for (const state of ["clean", "dirty", "unreachable"] as const) {
     const rendered = join(root, "AGENTS.md");
     const previous = { RULES: process.env.RULES, RENDERED: process.env.RENDERED };
     Object.assign(process.env, {
-      RULES: join(home, ".config/dotfiles/agents.end.md"),
+      RULES: join(home, ".config/dotfiles/agents.start.md"),
       RENDERED: rendered,
     });
     const umask = process.umask(0o022);

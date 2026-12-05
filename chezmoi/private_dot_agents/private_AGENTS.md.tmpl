@@ -16,26 +16,9 @@
 {{- end -}}
 {{- $privateStart = trim (include $privateStartPath) -}}
 {{- end -}}
-{{- $privateEndPath := joinPath .chezmoi.homeDir ".config/dotfiles/agents.end.md" -}}
-{{- $privateEndLink := lstat $privateEndPath -}}
-{{- $privateEndFile := stat $privateEndPath -}}
-{{- $privateEnd := "" -}}
-{{- if and $privateEndLink (not $privateEndFile) -}}
-{{- fail (printf "%s is a broken link" $privateEndPath) -}}
-{{- end -}}
-{{- if $privateEndFile -}}
-{{- if ne $privateEndFile.type "file" -}}
-{{- fail (printf "%s must resolve to a regular file" $privateEndPath) -}}
-{{- end -}}
-{{- $privateEnd = trim (include $privateEndPath) -}}
-{{- end -}}
 {{- if ne $privateStart "" -}}
 {{ $privateStart }}
 
 {{ end -}}
 {{ $sharedRules }}
-{{- if ne $privateEnd "" }}
-
-{{ $privateEnd }}
-{{- end -}}
-{{ "\n" -}}
+{{- "\n" -}}

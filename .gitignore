@@ -8,7 +8,6 @@ agents/local.json
 chezmoi.toml
 **/.config/chezmoi/
 **/.config/dotfiles/agents.start.md
-**/.config/dotfiles/agents.end.md
 **/.config/dotfiles/claude-automode.json
 **/.config/dotfiles/claude-settings.json
 **/.config/dotfiles/codex.json

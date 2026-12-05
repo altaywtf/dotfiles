@@ -26,23 +26,21 @@ function linkReadableCheckout(name: string) {
 }
 
 test("restricts linked local Markdown that a checkout update left group and other readable", () => {
-  for (const name of ["agents.start.md", "agents.end.md"]) {
-    const { home, target } = linkReadableCheckout(name);
+  const { home, target } = linkReadableCheckout("agents.start.md");
 
-    const result = runWrapperResult(home);
+  const result = runWrapperResult(home);
 
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stderr, /restricted local agent rules to owner-only access/);
-    assert.equal(statSync(target).mode & 0o777, 0o600);
-    assert.match(
-      readFileSync(join(home, ".agents/AGENTS.md"), "utf8"),
-      /Shared checkout fixture rule/,
-    );
-  }
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /restricted local agent rules to owner-only access/);
+  assert.equal(statSync(target).mode & 0o777, 0o600);
+  assert.match(
+    readFileSync(join(home, ".agents/AGENTS.md"), "utf8"),
+    /Shared checkout fixture rule/,
+  );
 });
 
 test("a preview reports a readable local Markdown target without changing it", () => {
-  const { home, target } = linkReadableCheckout("agents.end.md");
+  const { home, target } = linkReadableCheckout("agents.start.md");
 
   const result = runWrapperResult(home, "workstation", ["--dry-run"]);
 
@@ -52,12 +50,9 @@ test("a preview reports a readable local Markdown target without changing it", (
 });
 
 test("rejects local Markdown granting group or other write access", () => {
-  for (const [name, mode] of [
-    ["agents.start.md", 0o660],
-    ["agents.end.md", 0o602],
-  ] as const) {
+  for (const mode of [0o660, 0o602]) {
     const { home } = createFixture();
-    const privateRules = join(home, ".config/dotfiles", name);
+    const privateRules = join(home, ".config/dotfiles/agents.start.md");
     mkdirSync(dirname(privateRules), { recursive: true });
     writeFileSync(privateRules, "### Permissive fixture rule\n");
     chmodSync(privateRules, mode);
@@ -70,14 +65,11 @@ test("rejects local Markdown granting group or other write access", () => {
 });
 
 test("rejects a broken local Markdown link", () => {
-  for (const [name, profile] of [
-    ["agents.start.md", "workstation"],
-    ["agents.end.md", "personal-devbox"],
-  ] as const) {
+  for (const profile of ["workstation", "personal-devbox"]) {
     const { home } = createFixture();
-    const privateRules = join(home, ".config/dotfiles", name);
+    const privateRules = join(home, ".config/dotfiles/agents.start.md");
     mkdirSync(dirname(privateRules), { recursive: true });
-    symlinkSync(join(home, `missing-${name}`), privateRules);
+    symlinkSync(join(home, "missing-agents.start.md"), privateRules);
 
     const result = runWrapperResult(home, profile);
 
@@ -94,7 +86,7 @@ test("rejects local Markdown owned by another user", (context) => {
   }
 
   const { home } = createFixture();
-  const privateRules = join(home, ".config/dotfiles/agents.end.md");
+  const privateRules = join(home, ".config/dotfiles/agents.start.md");
   mkdirSync(dirname(privateRules), { recursive: true });
   symlinkSync("/usr/bin/true", privateRules);
 
@@ -105,23 +97,18 @@ test("rejects local Markdown owned by another user", (context) => {
 });
 
 test("rejects a local Markdown symlink resolving to a directory", () => {
-  for (const name of ["agents.start.md", "agents.end.md"]) {
-    const { config, home, root } = createFixture();
-    const privateRules = join(home, ".config/dotfiles", name);
-    const directory = join(root, "private/rules");
-    mkdirSync(dirname(privateRules), { recursive: true });
-    mkdirSync(directory, { recursive: true });
-    symlinkSync(directory, privateRules);
+  const { config, home, root } = createFixture();
+  const privateRules = join(home, ".config/dotfiles/agents.start.md");
+  const directory = join(root, "private/rules");
+  mkdirSync(dirname(privateRules), { recursive: true });
+  mkdirSync(directory, { recursive: true });
+  symlinkSync(directory, privateRules);
 
-    const wrapperResult = runWrapperResult(home);
-    const chezmoiResult = runChezmoiResult(home, config, "apply");
+  const wrapperResult = runWrapperResult(home);
+  const chezmoiResult = runChezmoiResult(home, config, "apply");
 
-    assert.notEqual(wrapperResult.status, 0);
-    assert.match(wrapperResult.stderr, /local agent rules must resolve to a regular file/);
-    assert.notEqual(chezmoiResult.status, 0);
-    assert.match(
-      chezmoiResult.stderr,
-      new RegExp(`${name.replaceAll(".", String.raw`\.`)} must resolve to a regular file`),
-    );
-  }
+  assert.notEqual(wrapperResult.status, 0);
+  assert.match(wrapperResult.stderr, /local agent rules must resolve to a regular file/);
+  assert.notEqual(chezmoiResult.status, 0);
+  assert.match(chezmoiResult.stderr, /agents\.start\.md must resolve to a regular file/);
 });

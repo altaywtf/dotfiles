@@ -44,48 +44,58 @@ test("applies public rules and links without private output", () => {
   assert.equal(runChezmoi(home, config, "diff"), "");
 });
 
-test("composes optional private Markdown around the shared rules", () => {
+test("composes optional private Markdown before the shared rules", () => {
   const { home } = createFixture();
   const privateStart = join(home, ".config/dotfiles/agents.start.md");
-  const privateEnd = join(home, ".config/dotfiles/agents.end.md");
   mkdirSync(dirname(privateStart), { recursive: true });
   writeFileSync(privateStart, "# Private fixture context\n\nLoad this first.\n");
-  writeFileSync(privateEnd, "## Private fixture end\n\nLoad this last.\n");
   chmodSync(privateStart, 0o600);
-  chmodSync(privateEnd, 0o600);
 
   runWrapper(home);
   const rules = assertManagedRules(home);
 
   assert.match(rules, /^# Private fixture context\n\nLoad this first\.\n\n## General guidelines/);
-  assert.match(
-    rules,
-    /Shared fixture delivery rule\.\n\n## Private fixture end\n\nLoad this last\.\n$/,
-  );
+  assert.match(rules, /Shared fixture delivery rule\.\n$/);
+});
+
+test("ignores a leftover agents.end.md", () => {
+  for (const kind of ["file", "broken link"] as const) {
+    const { home } = createFixture();
+    const privateEnd = join(home, ".config/dotfiles/agents.end.md");
+    mkdirSync(dirname(privateEnd), { recursive: true });
+
+    if (kind === "file") {
+      writeFileSync(privateEnd, "## Private fixture end\n", { mode: 0o666 });
+      chmodSync(privateEnd, 0o666);
+    } else {
+      symlinkSync(join(home, "missing-agents.end.md"), privateEnd);
+    }
+
+    runWrapper(home);
+
+    assert.equal(assertManagedRules(home), sharedFixtureRules);
+  }
 });
 
 test("reads machine-local Markdown through a symlink", () => {
   const { home, root } = createFixture();
-  const privateEnd = join(home, ".config/dotfiles/agents.end.md");
-  const externalEnd = join(root, "private/agents.end.md");
-  mkdirSync(dirname(privateEnd), { recursive: true });
-  mkdirSync(dirname(externalEnd), { recursive: true });
-  writeFileSync(externalEnd, "## Symlinked fixture rule\n");
-  chmodSync(externalEnd, 0o600);
-  symlinkSync(externalEnd, privateEnd);
+  const privateStart = join(home, ".config/dotfiles/agents.start.md");
+  const externalStart = join(root, "private/agents.start.md");
+  mkdirSync(dirname(privateStart), { recursive: true });
+  mkdirSync(dirname(externalStart), { recursive: true });
+  writeFileSync(externalStart, "## Symlinked fixture rule\n");
+  chmodSync(externalStart, 0o600);
+  symlinkSync(externalStart, privateStart);
 
   runWrapper(home);
 
-  assert.match(assertManagedRules(home), /## Symlinked fixture rule\n$/);
+  assert.match(assertManagedRules(home), /^## Symlinked fixture rule\n/);
 });
 
 test("omits private layers for blank Markdown", () => {
   const { home } = createFixture();
   mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
-
-  for (const name of ["agents.start.md", "agents.end.md"]) {
-    writeFileSync(join(home, ".config/dotfiles", name), " \n\t\n", { mode: 0o600 });
-  }
+  writeFileSync(join(home, ".config/dotfiles/agents.start.md"), " \n\t\n", { mode: 0o600 });
 
   runWrapper(home);
 
@@ -155,7 +165,6 @@ test("links the stored agent source before rendering what reads it", () => {
 
   const local = join(home, ".config/dotfiles");
   assert.equal(readlinkSync(join(local, "agents.start.md")), join(source, "rules/altay.md"));
-  assert.equal(existsSync(join(local, "agents.end.md")), false);
   assert.equal(
     readlinkSync(join(local, "claude-automode.json")),
     join(source, "settings/claude-automode.json"),
@@ -172,26 +181,10 @@ test("links the stored agent source before rendering what reads it", () => {
   assert.equal(runChezmoi(home, config, "diff"), "");
 });
 
-test("drops a link left by a previous agent source", () => {
-  const { home } = createFixture();
-  const stale = join(home, "old-source/rules/altay-altay-ws.md");
-  mkdirSync(dirname(stale), { recursive: true });
-  writeFileSync(stale, "## Old host\n", { mode: 0o600 });
-  mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
-  symlinkSync(stale, join(home, ".config/dotfiles/agents.end.md"));
-  agentSourceFixture(home, { "rules/altay.md": "## Source start rule\n" });
-
-  runWrapper(home);
-
-  assert.equal(existsSync(join(home, ".config/dotfiles/agents.end.md")), false);
-  assert.doesNotMatch(assertManagedRules(home), /Old host/);
-});
-
 test("drops an agent source link whose file is gone", () => {
   const { home } = createFixture();
   const source = agentSourceFixture(home, { "rules/altay.md": "## Source start rule\n" });
   runWrapper(home);
-  assert.equal(existsSync(join(home, ".config/dotfiles/agents.end.md")), false);
 
   rmSync(join(source, "rules/altay.md"));
   runWrapper(home);

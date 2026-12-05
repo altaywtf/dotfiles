@@ -11,8 +11,6 @@ const ruleLinks = [
   ["codex.rules", "settings/codex.rules"],
 ] as const;
 
-const retiredLinks = ["agents.end.md"] as const;
-
 const settingName = "agent-source";
 
 const expandHome = (path: string) =>
@@ -85,20 +83,6 @@ export const linkAgentSource = Effect.fn("linkAgentSource")(function* (
 
   if (!dryRun) {
     yield* fs.makeDirectory(configDir, { recursive: true, mode: 0o700 });
-  }
-
-  for (const name of retiredLinks) {
-    const destination = join(configDir, name);
-
-    if (Option.isNone(yield* fs.readLink(destination).pipe(Effect.option))) {
-      continue;
-    }
-
-    if (dryRun) {
-      yield* Console.log(`would remove retired rule link ${destination}`);
-    } else {
-      yield* fs.remove(destination);
-    }
   }
 
   for (const [name, sourceName] of ruleLinks) {

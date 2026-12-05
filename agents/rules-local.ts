@@ -10,7 +10,6 @@ export const validateLocalAgentRules = Effect.fn("validateLocalAgentRules")(func
 
   for (const path of [
     join(configDir, "agents.start.md"),
-    join(configDir, "agents.end.md"),
     join(configDir, "claude-automode.json"),
     join(configDir, "claude-settings.json"),
     join(configDir, "codex.json"),

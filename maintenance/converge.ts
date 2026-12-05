@@ -172,7 +172,7 @@ export function acquireCheckoutLock(repo: string, options: LockOptions = {}): ()
 function ruleSourceCheckouts(home: string, repo: string): Array<string> {
   const checkouts = new Set<string>();
 
-  for (const name of ["agents.start.md", "agents.end.md"]) {
+  for (const name of ["agents.start.md"]) {
     const fragment = join(home, ".config/dotfiles", name);
     let target: string;
 
