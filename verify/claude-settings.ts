@@ -295,7 +295,7 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
         assert.equal(actual.syncClaudeAiPlugins, false);
         assert.equal(actual.autoMemoryEnabled, false);
         assert.equal(actual.autoMemoryDirectory, memoryDirectory);
-        assert.deepEqual(actual.attribution, { commit: "", pr: "", sessionUrl: false });
+        assert.deepEqual(actual.attribution, { sessionUrl: false });
         assert.equal(actual.permissions?.[managedMode], "auto");
         assert.deepEqual({ ...actual.env, ...managedEnv }, actual.env);
         finish();
