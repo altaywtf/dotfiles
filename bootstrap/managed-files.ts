@@ -147,20 +147,29 @@ const removeLegacyAgentRules = Effect.fn("removeLegacyAgentRules")(function* (
   context: ChezmoiContext,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const legacy = join(context.home, "AGENTS.md");
+  const homeRules = join(context.home, "AGENTS.md");
+  const geminiLink = join(context.home, ".gemini/GEMINI.md");
+  const legacy: Array<string> = [];
 
-  if (!(yield* fs.exists(legacy))) {
-    return;
+  if (yield* fs.exists(homeRules)) {
+    legacy.push(homeRules);
   }
 
-  if (context.dryRun) {
-    yield* Console.log(`would remove legacy agent rules at ${legacy}`);
+  const geminiTarget = yield* fs.readLink(geminiLink).pipe(Effect.option);
 
-    return;
+  if (Option.isSome(geminiTarget) && geminiTarget.value === "../.agents/AGENTS.md") {
+    legacy.push(geminiLink);
   }
 
-  yield* fs.remove(legacy, { force: true });
-  yield* Console.log(`removed legacy agent rules at ${legacy}`);
+  for (const path of legacy) {
+    if (context.dryRun) {
+      yield* Console.log(`would remove legacy agent rules at ${path}`);
+      continue;
+    }
+
+    yield* fs.remove(path, { force: true });
+    yield* Console.log(`removed legacy agent rules at ${path}`);
+  }
 });
 
 const managedTargets = Effect.fn("managedTargets")(function* (
@@ -193,8 +202,7 @@ export const backupPreexistingTargets = Effect.fn("backupPreexistingTargets")(fu
   for (const target of yield* managedTargets(context, "symlinks")) {
     if (
       target === join(context.home, ".claude/CLAUDE.md") ||
-      target === join(context.home, ".codex/AGENTS.md") ||
-      target === join(context.home, ".gemini/GEMINI.md")
+      target === join(context.home, ".codex/AGENTS.md")
     ) {
       yield* replaceAgentPath(context, target, "symlink");
     } else {

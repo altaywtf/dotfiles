@@ -5,11 +5,12 @@ import { Console, Effect } from "effect";
 import { spawn } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -107,7 +108,7 @@ export function runApply(
       ).trim();
 
       assert.equal(storedProfile, profile);
-      assert.equal(readlinkSync(join(paths.home, ".gemini/GEMINI.md")), "../.agents/AGENTS.md");
+      assert.equal(existsSync(join(paths.home, ".gemini/GEMINI.md")), false);
       assert.equal(readlinkSync(join(paths.home, ".gemini/config/skills")), "../../.agents/skills");
       assert.ok(realpathSync(paths.home).startsWith(`${realpathSync(fixtureRoot)}/`));
       finish();

@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "vite-plus/test";
 
@@ -34,9 +41,7 @@ test.each([
     (home: string) => {
       mkdirSync(join(home, ".claude"), { recursive: true });
       mkdirSync(join(home, ".codex"), { recursive: true });
-      mkdirSync(join(home, ".gemini"), { recursive: true });
       writeFileSync(join(home, ".claude/CLAUDE.md"), "unmanaged fixture rules\n");
-      writeFileSync(join(home, ".gemini/GEMINI.md"), "unmanaged fixture rules\n");
       mkdirSync(join(home, ".agents"), { recursive: true });
       writeFileSync(join(home, ".agents/AGENTS.md"), "unmanaged fixture rules\n");
       symlinkSync("../missing/AGENTS.md", join(home, ".codex/AGENTS.md"));
@@ -49,11 +54,9 @@ test.each([
       mkdirSync(dirname(externalRules), { recursive: true });
       mkdirSync(join(home, ".claude"), { recursive: true });
       mkdirSync(join(home, ".codex"), { recursive: true });
-      mkdirSync(join(home, ".gemini"), { recursive: true });
       writeFileSync(externalRules, "external fixture rules\n");
       symlinkSync(externalRules, join(home, ".claude/CLAUDE.md"));
       symlinkSync(externalRules, join(home, ".codex/AGENTS.md"));
-      symlinkSync(externalRules, join(home, ".gemini/GEMINI.md"));
     },
   ],
 ])("replaces conflicting %s without backups", (_name, conflict) => {
@@ -86,4 +89,22 @@ test("removes rules rendered at the old home-root path", () => {
   assertManagedRules(home);
   assert.equal(existsSync(join(home, "AGENTS.md")), false);
   assertNoBackups(home);
+});
+
+test("removes the managed Gemini rules link and keeps a Gemini file of your own", () => {
+  const linked = createFixture();
+  mkdirSync(join(linked.home, ".gemini"), { recursive: true });
+  symlinkSync("../.agents/AGENTS.md", join(linked.home, ".gemini/GEMINI.md"));
+
+  runWrapper(linked.home);
+
+  assert.equal(existsSync(join(linked.home, ".gemini/GEMINI.md")), false);
+
+  const owned = createFixture();
+  mkdirSync(join(owned.home, ".gemini"), { recursive: true });
+  writeFileSync(join(owned.home, ".gemini/GEMINI.md"), "own fixture rules\n");
+
+  runWrapper(owned.home);
+
+  assert.equal(readFileSync(join(owned.home, ".gemini/GEMINI.md"), "utf8"), "own fixture rules\n");
 });
