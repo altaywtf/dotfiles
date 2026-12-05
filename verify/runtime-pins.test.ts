@@ -29,6 +29,16 @@ const Renovate = Schema.fromJsonString(
         schedule: Schema.optionalKey(Schema.Json),
       }),
     ),
+    customManagers: Schema.Array(
+      Schema.Struct({
+        customType: Schema.String,
+        managerFilePatterns: Schema.Array(Schema.String),
+        matchStrings: Schema.Array(Schema.String),
+        depNameTemplate: Schema.optionalKey(Schema.String),
+        datasourceTemplate: Schema.optionalKey(Schema.String),
+        versioningTemplate: Schema.optionalKey(Schema.String),
+      }),
+    ),
   }),
 );
 
@@ -209,11 +219,55 @@ test("mise templates declare exact pins without floating or range versions", () 
   }
 });
 
-test("bootstrap guide mise_version matches verify workflow MISE_VERSION", () => {
-  const bootstrapMatch = read("docs/bootstrap.md").match(/^mise_version=(\S+)$/m);
-  const workflowMatch = read(".github/workflows/verify.yml").match(/MISE_VERSION:\s*"v([^"]+)"/);
+test("bootstrap guide mise_version matches verify workflow MISE_VERSION and Renovate tracking", () => {
+  const bootstrap = read("docs/bootstrap.md");
+  const workflowMatch = read(".github/workflows/verify.yml").match(/MISE_VERSION:\s*"(v[^"]+)"/);
+  const workflowVersion = workflowMatch?.[1];
 
-  assert.ok(bootstrapMatch?.[1], "docs/bootstrap.md must define mise_version");
-  assert.ok(workflowMatch?.[1], ".github/workflows/verify.yml must define MISE_VERSION");
-  assert.equal(bootstrapMatch[1], workflowMatch[1]);
+  assert.ok(workflowVersion, ".github/workflows/verify.yml must define MISE_VERSION");
+
+  const bootstrapVersions = [...bootstrap.matchAll(/^\s*mise_version=(\S+)$/gm)].map(
+    (match) => match[1],
+  );
+
+  assert.equal(bootstrapVersions.length, 2, "docs/bootstrap.md must pin amd64 and arm64 mise");
+
+  for (const version of bootstrapVersions) {
+    assert.equal(version, workflowVersion);
+  }
+
+  const renovate = Schema.decodeSync(Renovate)(read("renovate.json"));
+
+  const bootstrapManager = renovate.customManagers.find(
+    (manager) =>
+      manager.customType === "regex" &&
+      manager.depNameTemplate === "jdx/mise" &&
+      manager.managerFilePatterns.includes(String.raw`/^docs/bootstrap\.md$/`),
+  );
+
+  assert.ok(bootstrapManager, "renovate.json must track docs/bootstrap.md mise pins");
+  assert.equal(bootstrapManager.datasourceTemplate, "github-release-attachments");
+  assert.equal(bootstrapManager.versioningTemplate, "semver");
+
+  const matches = bootstrapManager.matchStrings.flatMap((pattern) => [
+    ...bootstrap.matchAll(new RegExp(pattern, "g")),
+  ]);
+
+  assert.equal(matches.length, 2, "Renovate regex must match both amd64 and arm64 mise entries");
+
+  const digests = new Set<string>();
+
+  for (const match of matches) {
+    assert.equal(match.groups?.currentValue, workflowVersion);
+    assert.match(match.groups?.currentDigest ?? "", /^[0-9a-f]{64}$/);
+    digests.add(match.groups?.currentDigest ?? "");
+  }
+
+  assert.equal(digests.size, 2, "amd64 and arm64 mise digests must be distinct");
+
+  const miseGroup = renovate.packageRules.find(
+    (rule) => rule.groupName === "mise" && rule.matchPackageNames?.includes("jdx/mise"),
+  );
+
+  assert.ok(miseGroup, "renovate.json must group jdx/mise across CI and bootstrap");
 });
