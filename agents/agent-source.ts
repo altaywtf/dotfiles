@@ -3,15 +3,15 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { CliFailure, fail, isCliFailure } from "../lib/program.ts";
 
-const ruleLinks = (host: string) =>
-  [
-    ["agents.start.md", "rules/altay.md"],
-    ["agents.end.md", `rules/altay.${host}.md`],
-    ["claude-automode.json", "settings/claude-automode.json"],
-    ["claude-settings.json", "settings/claude-settings.json"],
-    ["codex.json", "settings/codex.json"],
-    ["codex.rules", "settings/codex.rules"],
-  ] as const;
+const ruleLinks = [
+  ["agents.start.md", "rules/altay.md"],
+  ["claude-automode.json", "settings/claude-automode.json"],
+  ["claude-settings.json", "settings/claude-settings.json"],
+  ["codex.json", "settings/codex.json"],
+  ["codex.rules", "settings/codex.rules"],
+] as const;
+
+const retiredLinks = ["agents.end.md"] as const;
 
 const settingName = "agent-source";
 
@@ -74,7 +74,6 @@ const readAgentSource = Effect.fn("readAgentSource")(function* (configDir: strin
 
 export const linkAgentSource = Effect.fn("linkAgentSource")(function* (
   configDir: string,
-  host: string,
   dryRun: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -88,7 +87,21 @@ export const linkAgentSource = Effect.fn("linkAgentSource")(function* (
     yield* fs.makeDirectory(configDir, { recursive: true, mode: 0o700 });
   }
 
-  for (const [name, sourceName] of ruleLinks(host)) {
+  for (const name of retiredLinks) {
+    const destination = join(configDir, name);
+
+    if (Option.isNone(yield* fs.readLink(destination).pipe(Effect.option))) {
+      continue;
+    }
+
+    if (dryRun) {
+      yield* Console.log(`would remove retired rule link ${destination}`);
+    } else {
+      yield* fs.remove(destination);
+    }
+  }
+
+  for (const [name, sourceName] of ruleLinks) {
     const destination = join(configDir, name);
     const target = join(source.value, sourceName);
     const current = yield* fs.readLink(destination).pipe(Effect.option);

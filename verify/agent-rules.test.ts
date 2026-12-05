@@ -155,7 +155,7 @@ test("links the stored agent source before rendering what reads it", () => {
 
   const local = join(home, ".config/dotfiles");
   assert.equal(readlinkSync(join(local, "agents.start.md")), join(source, "rules/altay.md"));
-  assert.equal(readlinkSync(join(local, "agents.end.md")), join(source, `rules/altay.${host}.md`));
+  assert.equal(existsSync(join(local, "agents.end.md")), false);
   assert.equal(
     readlinkSync(join(local, "claude-automode.json")),
     join(source, "settings/claude-automode.json"),
@@ -163,7 +163,7 @@ test("links the stored agent source before rendering what reads it", () => {
   assert.equal(readlinkSync(join(local, "codex.rules")), join(source, "settings/codex.rules"));
   const rules = assertManagedRules(home);
   assert.match(rules, /^## Source start rule\n/);
-  assert.match(rules, /## Source host rule\n$/);
+  assert.doesNotMatch(rules, /Source host rule/);
   const settings = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
   assert.deepEqual(settings.autoMode, {});
   assert.equal(settings.model, "local-model");
@@ -187,7 +187,7 @@ test("drops a link left by a previous agent source", () => {
   assert.doesNotMatch(assertManagedRules(home), /Old host/);
 });
 
-test("drops a agent source link whose file is gone and skips missing host rules", () => {
+test("drops an agent source link whose file is gone", () => {
   const { home } = createFixture();
   const source = agentSourceFixture(home, { "rules/altay.md": "## Source start rule\n" });
   runWrapper(home);

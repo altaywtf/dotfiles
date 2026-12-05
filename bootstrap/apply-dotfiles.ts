@@ -2,7 +2,6 @@
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
-import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { validateLocalAgentRules } from "../agents/rules-local.ts";
 import { linkAgentSource } from "../agents/agent-source.ts";
@@ -209,7 +208,7 @@ const program = Effect.gen(function* () {
     dryRun: args.dryRun,
   };
 
-  yield* linkAgentSource(configDir, hostname().split(".")[0] ?? "", args.dryRun);
+  yield* linkAgentSource(configDir, args.dryRun);
   yield* validateLocalAgentRules(configDir, args.dryRun);
   yield* refreshAgentRules(repoRoot, agentRulesPath, {
     offline: process.env.DOTFILES_AGENT_RULES_OFFLINE === "1",

@@ -29,9 +29,9 @@ Apply replaces these files without backup, so keep private edits in fragments:
   writable by nobody else.
 - To keep fragments in a private directory, run
   `./dotfiles apply PROFILE --agent-source DIR` once. [agent-source.ts](../agents/agent-source.ts)
-  links `agents.start.md` from `rules/altay.md`, `agents.end.md` from
-  `rules/altay.<host>.md` when that file exists, and the `DIR/settings/` fragments;
-  `gatewai.json` is provisioned per host outside `--agent-source`.
+  links `agents.start.md` from `rules/altay.md` and the `DIR/settings/` fragments,
+  and removes an `agents.end.md` symlink; `gatewai.json` is provisioned per host
+  outside `--agent-source`.
 - An agent source provides only `rules/` and `settings/`. Ship its skills and
   MCPs as a plugin, and list that plugin in a [plugins/](../agents/plugins/)
   layer.
