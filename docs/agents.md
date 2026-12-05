@@ -11,8 +11,8 @@ fetch that auto mode, Remote Control, and cross-machine messaging need.
 ## Global Rules
 
 [rules/shared.json](../agents/rules/shared.json) lists the shared rule sources; apply drops
-leading YAML frontmatter, and the text must then start with a `##` heading. Apply renders `~/.agents/AGENTS.md`, which
-`~/.codex/AGENTS.md` links to. The other harnesses load rules from the installed plugins:
+leading YAML frontmatter, and the text must then start with a `##` heading. Apply renders `~/.codex/AGENTS.md` for Codex,
+which can't load plugin rules. The other harnesses load rules from the installed plugins:
 
 | Harness        | Rules                                                                                |
 | -------------- | ------------------------------------------------------------------------------------ |
@@ -23,7 +23,8 @@ leading YAML frontmatter, and the text must then start with a `##` heading. Appl
 
 [claude-rules.ts](../agents/claude-rules.ts) removes only links into Claude's marketplace checkouts and
 refuses to replace your own rule files. Apply removes the retired `~/.claude/CLAUDE.md`,
-`~/.gemini/GEMINI.md`, and `~/.grok/AGENTS.md` links to `~/.agents/AGENTS.md` and keeps files of your own there.
+`~/.gemini/GEMINI.md`, and `~/.grok/AGENTS.md` links and the old `~/.agents/AGENTS.md`, which Antigravity
+read as a workspace rule from `~`, and keeps files of your own at the link paths.
 Apply replaces the composed file without backup, so keep private edits in fragments:
 
 | File                                      | Effect                                                                                                                                                           |
@@ -110,8 +111,7 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   Other profiles leave the store alone.
 - The Grok Build app has no global rules file. Personal rules load from the
   installed plugin's `rules/altay.mdc`. Shared rules load from the ffss plugin.
-  `agents.start.md` feeds the other harnesses through
-  `~/.agents/AGENTS.md`.
+  `agents.start.md` feeds only Codex, through `~/.codex/AGENTS.md`.
 
 ## Agent Logins
 

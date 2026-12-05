@@ -37,12 +37,16 @@ function assertNoBackups(home: string): void {
 
 test.each([
   [
-    "unmanaged files and a broken link",
+    "an unmanaged file",
     (home: string) => {
-      mkdirSync(join(home, ".claude"), { recursive: true });
       mkdirSync(join(home, ".codex"), { recursive: true });
-      mkdirSync(join(home, ".agents"), { recursive: true });
-      writeFileSync(join(home, ".agents/AGENTS.md"), "unmanaged fixture rules\n");
+      writeFileSync(join(home, ".codex/AGENTS.md"), "unmanaged fixture rules\n");
+    },
+  ],
+  [
+    "a broken link",
+    (home: string) => {
+      mkdirSync(join(home, ".codex"), { recursive: true });
       symlinkSync("../missing/AGENTS.md", join(home, ".codex/AGENTS.md"));
     },
   ],
@@ -51,7 +55,6 @@ test.each([
     (home: string, root: string) => {
       const externalRules = join(root, "external/rules.md");
       mkdirSync(dirname(externalRules), { recursive: true });
-      mkdirSync(join(home, ".claude"), { recursive: true });
       mkdirSync(join(home, ".codex"), { recursive: true });
       writeFileSync(externalRules, "external fixture rules\n");
       symlinkSync(externalRules, join(home, ".codex/AGENTS.md"));
@@ -91,6 +94,8 @@ test("removes rules rendered at the old home-root path", () => {
 
 test("removes the retired rules links and keeps a Gemini file of your own", () => {
   const linked = createFixture();
+  mkdirSync(join(linked.home, ".agents"), { recursive: true });
+  writeFileSync(join(linked.home, ".agents/AGENTS.md"), "old composed fixture rules\n");
 
   for (const link of [".claude/CLAUDE.md", ".gemini/GEMINI.md", ".grok/AGENTS.md"]) {
     mkdirSync(dirname(join(linked.home, link)), { recursive: true });
@@ -99,7 +104,12 @@ test("removes the retired rules links and keeps a Gemini file of your own", () =
 
   runWrapper(linked.home);
 
-  for (const link of [".claude/CLAUDE.md", ".gemini/GEMINI.md", ".grok/AGENTS.md"]) {
+  for (const link of [
+    ".agents/AGENTS.md",
+    ".claude/CLAUDE.md",
+    ".gemini/GEMINI.md",
+    ".grok/AGENTS.md",
+  ]) {
     assert.equal(existsSync(join(linked.home, link)), false);
   }
 

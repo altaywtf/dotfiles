@@ -147,11 +147,14 @@ const removeLegacyAgentRules = Effect.fn("removeLegacyAgentRules")(function* (
   context: ChezmoiContext,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const homeRules = join(context.home, "AGENTS.md");
   const legacy: Array<string> = [];
 
-  if (yield* fs.exists(homeRules)) {
-    legacy.push(homeRules);
+  for (const file of ["AGENTS.md", ".agents/AGENTS.md"]) {
+    const path = join(context.home, file);
+
+    if (yield* fs.exists(path)) {
+      legacy.push(path);
+    }
   }
 
   for (const link of [".claude/CLAUDE.md", ".gemini/GEMINI.md", ".grok/AGENTS.md"]) {
@@ -194,7 +197,7 @@ export const backupPreexistingTargets = Effect.fn("backupPreexistingTargets")(fu
   yield* removeLegacyAgentRules(context);
 
   for (const target of yield* managedTargets(context, "files")) {
-    if (target === join(context.home, ".agents/AGENTS.md")) {
+    if (target === join(context.home, ".codex/AGENTS.md")) {
       yield* replaceAgentPath(context, target, "file");
     } else {
       yield* backupPath(context, target, "file");
@@ -202,10 +205,6 @@ export const backupPreexistingTargets = Effect.fn("backupPreexistingTargets")(fu
   }
 
   for (const target of yield* managedTargets(context, "symlinks")) {
-    if (target === join(context.home, ".codex/AGENTS.md")) {
-      yield* replaceAgentPath(context, target, "symlink");
-    } else {
-      yield* backupPath(context, target, "symlink");
-    }
+    yield* backupPath(context, target, "symlink");
   }
 });
