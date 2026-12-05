@@ -21,6 +21,7 @@ import {
   SafeName,
   safeName,
 } from "./harness.ts";
+import { syncClaudeRules } from "./claude-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
 import {
   GROK_BUILD_LABEL,
@@ -666,6 +667,14 @@ function apply(runtime: Runtime, options: PluginOptions): number {
 
   for (const harness of HARNESSES) {
     applyHarness(runtime, harness, plugins, available, failures, options.update);
+  }
+
+  if (available.includes("claude")) {
+    syncClaudeRules(
+      runtime,
+      plugins.filter((plugin) => plugin.harnesses.includes("claude")),
+      failures,
+    );
   }
 
   syncGrokBuildPlugins(

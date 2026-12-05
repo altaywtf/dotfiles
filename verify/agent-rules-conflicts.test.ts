@@ -41,7 +41,6 @@ test.each([
     (home: string) => {
       mkdirSync(join(home, ".claude"), { recursive: true });
       mkdirSync(join(home, ".codex"), { recursive: true });
-      writeFileSync(join(home, ".claude/CLAUDE.md"), "unmanaged fixture rules\n");
       mkdirSync(join(home, ".agents"), { recursive: true });
       writeFileSync(join(home, ".agents/AGENTS.md"), "unmanaged fixture rules\n");
       symlinkSync("../missing/AGENTS.md", join(home, ".codex/AGENTS.md"));
@@ -55,7 +54,6 @@ test.each([
       mkdirSync(join(home, ".claude"), { recursive: true });
       mkdirSync(join(home, ".codex"), { recursive: true });
       writeFileSync(externalRules, "external fixture rules\n");
-      symlinkSync(externalRules, join(home, ".claude/CLAUDE.md"));
       symlinkSync(externalRules, join(home, ".codex/AGENTS.md"));
     },
   ],
@@ -91,14 +89,19 @@ test("removes rules rendered at the old home-root path", () => {
   assertNoBackups(home);
 });
 
-test("removes the managed Gemini rules link and keeps a Gemini file of your own", () => {
+test("removes the retired rules links and keeps a Gemini file of your own", () => {
   const linked = createFixture();
-  mkdirSync(join(linked.home, ".gemini"), { recursive: true });
-  symlinkSync("../.agents/AGENTS.md", join(linked.home, ".gemini/GEMINI.md"));
+
+  for (const link of [".claude/CLAUDE.md", ".gemini/GEMINI.md", ".grok/AGENTS.md"]) {
+    mkdirSync(dirname(join(linked.home, link)), { recursive: true });
+    symlinkSync("../.agents/AGENTS.md", join(linked.home, link));
+  }
 
   runWrapper(linked.home);
 
-  assert.equal(existsSync(join(linked.home, ".gemini/GEMINI.md")), false);
+  for (const link of [".claude/CLAUDE.md", ".gemini/GEMINI.md", ".grok/AGENTS.md"]) {
+    assert.equal(existsSync(join(linked.home, link)), false);
+  }
 
   const owned = createFixture();
   mkdirSync(join(owned.home, ".gemini"), { recursive: true });

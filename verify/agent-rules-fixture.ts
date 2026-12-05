@@ -130,11 +130,11 @@ export function assertManagedRules(home: string): string {
   const rules = join(home, ".agents/AGENTS.md");
   assert.equal(lstatSync(rules).isFile(), true);
   assert.equal(lstatSync(rules).mode & 0o777, 0o600);
-  assert.equal(lstatSync(join(home, ".claude/CLAUDE.md")).isSymbolicLink(), true);
+  assert.equal(existsSync(join(home, ".claude/CLAUDE.md")), false);
+  assert.equal(existsSync(join(home, ".grok/AGENTS.md")), false);
   assert.equal(lstatSync(join(home, ".codex/AGENTS.md")).isSymbolicLink(), true);
   assert.equal(existsSync(join(home, ".gemini/GEMINI.md")), false);
   assert.equal(lstatSync(join(home, ".gemini/config/skills")).isSymbolicLink(), true);
-  assert.equal(readlinkSync(join(home, ".claude/CLAUDE.md")), "../.agents/AGENTS.md");
   assert.equal(readlinkSync(join(home, ".codex/AGENTS.md")), "../.agents/AGENTS.md");
   assert.equal(readlinkSync(join(home, ".gemini/config/skills")), "../../.agents/skills");
 

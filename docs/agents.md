@@ -12,10 +12,19 @@ fetch that auto mode, Remote Control, and cross-machine messaging need.
 
 [rules/shared.json](../agents/rules/shared.json) lists the shared rule sources; apply drops
 leading YAML frontmatter, and the text must then start with a `##` heading. Apply renders `~/.agents/AGENTS.md`, which
-`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.grok/AGENTS.md` link to.
-Antigravity loads the rules from its installed plugins instead, so apply removes
-a `~/.gemini/GEMINI.md` link to that file and keeps a `GEMINI.md` of your own.
-Apply replaces these files without backup, so keep private edits in fragments:
+`~/.codex/AGENTS.md` links to. The other harnesses load rules from the installed plugins:
+
+| Harness        | Rules                                                                                |
+| -------------- | ------------------------------------------------------------------------------------ |
+| Claude Code    | Plugin sync links each plugin's `rules/*.md` to `~/.claude/rules/<plugin>-<rule>.md` |
+| Grok Build CLI | The same links, through `compat.claude.rules`                                        |
+| Grok Build app | The plugin's `.mdc` rules                                                            |
+| Antigravity    | The plugin's `rules/*.md`, which set `trigger: always_on`                            |
+
+[claude-rules.ts](../agents/claude-rules.ts) removes only links into Claude's marketplace checkouts and
+refuses to replace your own rule files. Apply removes the retired `~/.claude/CLAUDE.md`,
+`~/.gemini/GEMINI.md`, and `~/.grok/AGENTS.md` links to `~/.agents/AGENTS.md` and keeps files of your own there.
+Apply replaces the composed file without backup, so keep private edits in fragments:
 
 | File                                      | Effect                                                                                                                                                           |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
