@@ -3,7 +3,7 @@
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join, resolve } from "node:path";
-import { validateLocalAgentRules } from "../agents/rules-local.ts";
+import { renderAgentStart, validateLocalAgentRules } from "../agents/rules-local.ts";
 import { linkAgentSource } from "../agents/agent-source.ts";
 import { backupPreexistingTargets } from "./managed-files.ts";
 import type { ChezmoiContext } from "./managed-files.ts";
@@ -20,10 +20,9 @@ const sourceDir = join(repoRoot, "chezmoi");
 const home = process.env.HOME || "";
 const configDir = join(home, ".config/dotfiles");
 
-const agentRulesPath = join(
-  process.env.XDG_STATE_HOME || join(home, ".local/state"),
-  "dotfiles/agent-rules.md",
-);
+const stateDir = join(process.env.XDG_STATE_HOME || join(home, ".local/state"), "dotfiles");
+const agentRulesPath = join(stateDir, "agent-rules.md");
+const agentStartPath = join(stateDir, "agent-start.md");
 
 const usage = `Usage:
   bootstrap/apply-dotfiles.ts [--profile PROFILE] [--dry-run] [--verbose]
@@ -201,6 +200,7 @@ const program = Effect.gen(function* () {
       "--override-data",
       JSON.stringify({
         agentRulesPath,
+        agentStartPath,
         dotfilesProfile: profile,
         temporarySource,
       }),
@@ -210,6 +210,7 @@ const program = Effect.gen(function* () {
 
   yield* linkAgentSource(configDir, args.dryRun);
   yield* validateLocalAgentRules(configDir, args.dryRun);
+  yield* renderAgentStart(configDir, agentStartPath);
   yield* refreshAgentRules(repoRoot, agentRulesPath, {
     offline: process.env.DOTFILES_AGENT_RULES_OFFLINE === "1",
   });

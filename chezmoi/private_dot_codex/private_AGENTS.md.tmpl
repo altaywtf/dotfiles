@@ -3,18 +3,10 @@
 {{- if eq $sharedRules "" -}}
 {{- fail (printf "%s must not be empty" $sharedRulesPath) -}}
 {{- end -}}
-{{- $privateStartPath := joinPath .chezmoi.homeDir ".config/dotfiles/agents.start.md" -}}
-{{- $privateStartLink := lstat $privateStartPath -}}
-{{- $privateStartFile := stat $privateStartPath -}}
+{{- $privateStartPath := index . "agentStartPath" | default "" -}}
 {{- $privateStart := "" -}}
-{{- if and $privateStartLink (not $privateStartFile) -}}
-{{- fail (printf "%s is a broken link" $privateStartPath) -}}
-{{- end -}}
-{{- if $privateStartFile -}}
-{{- if ne $privateStartFile.type "file" -}}
-{{- fail (printf "%s must resolve to a regular file" $privateStartPath) -}}
-{{- end -}}
-{{- $privateStart = regexReplaceAll "(?s)\\A\\s*---\\n.*?\\n---(?:\\n|\\z)" (include $privateStartPath | replace "\r\n" "\n") "" | trim -}}
+{{- if and $privateStartPath (stat $privateStartPath) -}}
+{{- $privateStart = trim (include $privateStartPath) -}}
 {{- end -}}
 {{- if ne $privateStart "" -}}
 {{ $privateStart }}

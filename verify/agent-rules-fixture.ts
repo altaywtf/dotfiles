@@ -61,7 +61,11 @@ export function runChezmoiResult(
     "--destination",
     home,
     "--override-data",
-    JSON.stringify({ agentRulesPath: agentRulesCache(home), dotfilesProfile: profile }),
+    JSON.stringify({
+      agentRulesPath: agentRulesCache(home),
+      agentStartPath: join(home, ".local/state/dotfiles/agent-start.md"),
+      dotfilesProfile: profile,
+    }),
   ];
 
   if (command === "apply") {

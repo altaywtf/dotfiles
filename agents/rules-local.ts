@@ -1,6 +1,7 @@
 import { Console, Effect, FileSystem, Option } from "effect";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CliFailure, fail } from "../lib/program.ts";
+import { stripFrontmatter } from "./rules.ts";
 
 export const validateLocalAgentRules = Effect.fn("validateLocalAgentRules")(function* (
   configDir: string,
@@ -65,4 +66,27 @@ export const validateLocalAgentRules = Effect.fn("validateLocalAgentRules")(func
       yield* Console.warn(`restricted local agent rules to owner-only access: ${path}`);
     }
   }
+});
+
+export const renderAgentStart = Effect.fn("renderAgentStart")(function* (
+  configDir: string,
+  outputPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const sourcePath = join(configDir, "agents.start.md");
+
+  const contents = (yield* fs.exists(sourcePath))
+    ? yield* fs.readFileString(sourcePath).pipe(
+        Effect.flatMap((text) => stripFrontmatter(sourcePath, text)),
+        Effect.mapError((error) => new CliFailure({ exitCode: 1, message: error.message })),
+      )
+    : "";
+
+  yield* Effect.gen(function* () {
+    yield* fs.makeDirectory(dirname(outputPath), { recursive: true, mode: 0o700 });
+    yield* fs.writeFileString(outputPath, contents, { mode: 0o600 });
+    yield* fs.chmod(outputPath, 0o600);
+  }).pipe(
+    Effect.mapError(() => new CliFailure({ exitCode: 1, message: `cannot write ${outputPath}` })),
+  );
 });

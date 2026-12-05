@@ -133,6 +133,18 @@ test("composes normalized source fragments in configured order", async () => {
     ),
     /unterminated frontmatter/,
   );
+  assert.equal(
+    await Effect.runPromise(
+      composeRuleSources([{ source: "empty", contents: "---\n---\n## Rules\n\n---\n\nMore.\n" }]),
+    ),
+    "## Rules\n\n---\n\nMore.\n",
+  );
+  await assert.rejects(
+    Effect.runPromise(
+      composeRuleSources([{ source: "invalid", contents: "---\ntitle: [rules\n---\n## Rules\n" }]),
+    ),
+    /invalid frontmatter/,
+  );
   await assert.rejects(
     Effect.runPromise(composeRuleSources([{ source: "heading", contents: "# Agent rules\n" }])),
     /must start with a ## heading/,

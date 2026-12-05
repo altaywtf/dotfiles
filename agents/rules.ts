@@ -1,4 +1,5 @@
 import { Console, Effect, FileSystem, Option, Schema } from "effect";
+import parseFrontmatter from "front-matter";
 import { dirname, join } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 
@@ -51,21 +52,36 @@ export const parseRuleSourceConfig = Effect.fn("parseRuleSourceConfig")(function
   );
 });
 
-const normalizeRuleSource = Effect.fn("normalizeRuleSource")(function* (
+export const stripFrontmatter = Effect.fn("stripFrontmatter")(function* (
   source: string,
   contents: string,
 ) {
   const text = contents.replaceAll(/\r\n?/g, "\n").trim();
-  const opensFrontmatter = text === "---" || text.startsWith("---\n");
-  const frontmatter = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(text);
 
-  if (opensFrontmatter && frontmatter === null) {
+  if (text !== "---" && !text.startsWith("---\n")) {
+    return text;
+  }
+
+  if (!parseFrontmatter.test(text)) {
     return yield* new RuleContentFailure({
       message: `agent rule source has unterminated frontmatter: ${source}`,
     });
   }
 
-  const normalized = (frontmatter === null ? text : text.slice(frontmatter[0].length)).trim();
+  return yield* Effect.try({
+    try: () => parseFrontmatter(text).body.trim(),
+    catch: (error) =>
+      new RuleContentFailure({
+        message: `agent rule source has invalid frontmatter: ${source}: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+  });
+});
+
+const normalizeRuleSource = Effect.fn("normalizeRuleSource")(function* (
+  source: string,
+  contents: string,
+) {
+  const normalized = yield* stripFrontmatter(source, contents);
 
   if (normalized.length === 0) {
     return yield* new RuleContentFailure({ message: `agent rule source is empty: ${source}` });
