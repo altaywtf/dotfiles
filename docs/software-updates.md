@@ -128,7 +128,7 @@ sudo launchctl bootout system/local.dotfiles.software-update.example
 ## Check Available Updates
 
 ```sh
-mise run maintenance:check        # pending macOS, Homebrew, mise, npm, agent, and Rex updates; macOS content caches
+mise run maintenance:check        # pending updates
 node maintenance/check.ts --fresh # force a live macOS scan
 mise run maintenance:verify       # adds bootstrap verification
 ```
@@ -143,8 +143,7 @@ and current use before stopping anything.
 
 ## CLI Pins
 
-Apply landed pin updates with `node maintenance/converge.ts`. For a fresh
-lookup without changing pins:
+For a fresh pin lookup without changing pins:
 `mise cache clear github:anthropics/claude-code && mise latest github:anthropics/claude-code`.
 
 ### GitHub Authentication

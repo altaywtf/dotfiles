@@ -3,7 +3,7 @@
 A profile configures one Unix user; host permissions provide isolation.
 [profiles.json](../chezmoi/.chezmoidata/profiles.json) owns each profile's
 capabilities, Homebrew layers, agent selections, install steps, and required
-`options` (see [Skill sync](agents.md#skill-sync) for agent option behavior).
+`options`.
 
 ## Choose a Profile
 
