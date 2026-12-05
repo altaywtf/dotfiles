@@ -95,7 +95,7 @@ export const linkAgentSource = Effect.fn("linkAgentSource")(function* (
     const targetExists = yield* fs.exists(target);
 
     if (!targetExists) {
-      if (Option.isSome(current) && current.value.startsWith(`${source.value}/`)) {
+      if (Option.isSome(current)) {
         if (dryRun) {
           yield* Console.log(`would remove stale rule link ${destination}`);
         } else {

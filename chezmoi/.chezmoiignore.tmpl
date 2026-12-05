@@ -1,8 +1,6 @@
 {{ $profile := includeTemplate "profile" . | fromJson }}
 .config/dotfiles/zshenv.local
-{{ if not (and $profile.capabilities.workstation (or (stat (joinPath .chezmoi.homeDir ".config/dotfiles/agents.start.md")) (stat (joinPath .chezmoi.homeDir ".config/dotfiles/agents.end.md")))) }}
 .cursor
-{{ end }}
 {{ if ne .chezmoi.os "darwin" }}
 Library
 {{ end }}

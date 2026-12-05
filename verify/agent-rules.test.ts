@@ -172,6 +172,21 @@ test("links the stored agent source before rendering what reads it", () => {
   assert.equal(runChezmoi(home, config, "diff"), "");
 });
 
+test("drops a link left by a previous agent source", () => {
+  const { home } = createFixture();
+  const stale = join(home, "old-source/rules/altay-altay-ws.md");
+  mkdirSync(dirname(stale), { recursive: true });
+  writeFileSync(stale, "## Old host\n", { mode: 0o600 });
+  mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
+  symlinkSync(stale, join(home, ".config/dotfiles/agents.end.md"));
+  agentSourceFixture(home, { "rules/altay.md": "## Source start rule\n" });
+
+  runWrapper(home);
+
+  assert.equal(existsSync(join(home, ".config/dotfiles/agents.end.md")), false);
+  assert.doesNotMatch(assertManagedRules(home), /Old host/);
+});
+
 test("drops a agent source link whose file is gone and skips missing host rules", () => {
   const { home } = createFixture();
   const source = agentSourceFixture(home, { "rules/altay.md": "## Source start rule\n" });
