@@ -144,8 +144,8 @@ test("links the stored agent source before rendering what reads it", () => {
   const { config, home } = createFixture();
 
   const source = agentSourceFixture(home, {
-    "rules/agents.md": "## Source start rule\n",
-    [`rules/agents.${host}.md`]: "## Source host rule\n",
+    "rules/altay.md": "## Source start rule\n",
+    [`rules/altay.${host}.md`]: "## Source host rule\n",
     "settings/claude-automode.json": "{}\n",
     "settings/codex.rules": "",
     "settings/claude-settings.json": '{"model":"local-model","env":{"LOCAL":"1"}}\n',
@@ -154,8 +154,8 @@ test("links the stored agent source before rendering what reads it", () => {
   runWrapper(home);
 
   const local = join(home, ".config/dotfiles");
-  assert.equal(readlinkSync(join(local, "agents.start.md")), join(source, "rules/agents.md"));
-  assert.equal(readlinkSync(join(local, "agents.end.md")), join(source, `rules/agents.${host}.md`));
+  assert.equal(readlinkSync(join(local, "agents.start.md")), join(source, "rules/altay.md"));
+  assert.equal(readlinkSync(join(local, "agents.end.md")), join(source, `rules/altay.${host}.md`));
   assert.equal(
     readlinkSync(join(local, "claude-automode.json")),
     join(source, "settings/claude-automode.json"),
@@ -174,11 +174,11 @@ test("links the stored agent source before rendering what reads it", () => {
 
 test("drops a agent source link whose file is gone and skips missing host rules", () => {
   const { home } = createFixture();
-  const source = agentSourceFixture(home, { "rules/agents.md": "## Source start rule\n" });
+  const source = agentSourceFixture(home, { "rules/altay.md": "## Source start rule\n" });
   runWrapper(home);
   assert.equal(existsSync(join(home, ".config/dotfiles/agents.end.md")), false);
 
-  rmSync(join(source, "rules/agents.md"));
+  rmSync(join(source, "rules/altay.md"));
   runWrapper(home);
 
   assert.equal(existsSync(join(home, ".config/dotfiles/agents.start.md")), false);
@@ -187,7 +187,7 @@ test("drops a agent source link whose file is gone and skips missing host rules"
 
 test("refuses to replace a hand-written fragment with a agent source link", () => {
   const { home } = createFixture();
-  agentSourceFixture(home, { "rules/agents.md": "## Source start rule\n" });
+  agentSourceFixture(home, { "rules/altay.md": "## Source start rule\n" });
   writeFileSync(join(home, ".config/dotfiles/agents.start.md"), "## Mine\n", { mode: 0o600 });
 
   const result = runWrapperResult(home);

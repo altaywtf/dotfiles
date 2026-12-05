@@ -5,8 +5,8 @@ import { CliFailure, fail, isCliFailure } from "../lib/program.ts";
 
 const ruleLinks = (host: string) =>
   [
-    ["agents.start.md", "rules/agents.md"],
-    ["agents.end.md", `rules/agents.${host}.md`],
+    ["agents.start.md", "rules/altay.md"],
+    ["agents.end.md", `rules/altay.${host}.md`],
     ["claude-automode.json", "settings/claude-automode.json"],
     ["claude-settings.json", "settings/claude-settings.json"],
     ["codex.json", "settings/codex.json"],

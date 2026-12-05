@@ -29,7 +29,8 @@ Apply replaces these files without backup, so keep private edits in fragments:
   writable by nobody else.
 - To keep fragments in a private directory, run
   `./dotfiles apply PROFILE --agent-source DIR` once. [agent-source.ts](../agents/agent-source.ts)
-  links `agents.start.md`, `agents.end.md`, and the `DIR/settings/` fragments;
+  links `agents.start.md` from `rules/altay.md`, `agents.end.md` from
+  `rules/altay.<host>.md` when that file exists, and the `DIR/settings/` fragments;
   `gatewai.json` is provisioned per host outside `--agent-source`.
 - An agent source provides only `rules/` and `settings/`. Ship its skills and
   MCPs as a plugin, and list that plugin in a [plugins/](../agents/plugins/)
@@ -98,10 +99,10 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   mirror, not the upload source. Sync leaves a skill in place when its lock
   file does not own it, and fails if the switch is on and the app is absent.
   Other profiles leave the store alone.
-- The Grok Build app has no global rules file. On workstations with
-  `agents.start.md` or `agents.end.md`, apply renders them as the
-  always-applied `local` rule of the `~/.cursor/plugins/local/agent-rules`
-  plugin; the shared rules reach the app through the ffss plugin.
+- The Grok Build app has no global rules file. Personal rules load from the
+  installed plugin's `rules/altay.mdc`. Shared rules load from the ffss plugin.
+  `agents.start.md` and `agents.end.md` feed the other harnesses through
+  `~/.agents/AGENTS.md`.
 
 ## Agent Logins
 
