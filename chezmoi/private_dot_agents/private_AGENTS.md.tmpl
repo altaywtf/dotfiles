@@ -14,7 +14,7 @@
 {{- if ne $privateStartFile.type "file" -}}
 {{- fail (printf "%s must resolve to a regular file" $privateStartPath) -}}
 {{- end -}}
-{{- $privateStart = trim (include $privateStartPath) -}}
+{{- $privateStart = regexReplaceAll "(?s)\\A\\s*---\\n.*?\\n---(?:\\n|\\z)" (include $privateStartPath | replace "\r\n" "\n") "" | trim -}}
 {{- end -}}
 {{- if ne $privateStart "" -}}
 {{ $privateStart }}

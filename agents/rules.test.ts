@@ -110,11 +110,28 @@ test("composes normalized source fragments in configured order", async () => {
     Effect.runPromise(composeRuleSources([{ source: "empty", contents: " \n" }])),
     /source is empty/,
   );
+  assert.equal(
+    await Effect.runPromise(
+      composeRuleSources([
+        {
+          source: "frontmatter",
+          contents: "---\r\ntrigger: always_on\r\ndescription: Rules\r\n---\r\n\r\n## Rules\r\n",
+        },
+      ]),
+    ),
+    "## Rules\n",
+  );
   await assert.rejects(
     Effect.runPromise(
       composeRuleSources([{ source: "frontmatter", contents: "---\ntitle: rules\n---\n" }]),
     ),
-    /has frontmatter/,
+    /source is empty/,
+  );
+  await assert.rejects(
+    Effect.runPromise(
+      composeRuleSources([{ source: "unterminated", contents: "---\ntitle: rules\n## Rules\n" }]),
+    ),
+    /unterminated frontmatter/,
   );
   await assert.rejects(
     Effect.runPromise(composeRuleSources([{ source: "heading", contents: "# Agent rules\n" }])),
@@ -259,7 +276,7 @@ test("rejects invalid or secret-bearing fetched content without replacing the ca
     try {
       await assert.rejects(
         run(refreshAgentRules(root, cache, { runtime })),
-        /frontmatter|possible secret/,
+        /source is empty|possible secret/,
       );
       assert.equal(readFileSync(cache, "utf8"), originalRules);
     } finally {

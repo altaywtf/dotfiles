@@ -58,6 +58,21 @@ test("composes optional private Markdown before the shared rules", () => {
   assert.match(rules, /Shared fixture delivery rule\.\n$/);
 });
 
+test("drops frontmatter from the private Markdown", () => {
+  const { home } = createFixture();
+  const privateStart = join(home, ".config/dotfiles/agents.start.md");
+  mkdirSync(dirname(privateStart), { recursive: true });
+  writeFileSync(
+    privateStart,
+    "---\r\ntrigger: always_on\r\ndescription: Private fixture\r\n---\r\n\r\n# Private fixture context\r\n",
+  );
+  chmodSync(privateStart, 0o600);
+
+  runWrapper(home);
+
+  assert.match(assertManagedRules(home), /^# Private fixture context\n\n## General guidelines/);
+});
+
 test("ignores a leftover agents.end.md", () => {
   for (const kind of ["file", "broken link"] as const) {
     const { home } = createFixture();

@@ -10,8 +10,8 @@ fetch that auto mode, Remote Control, and cross-machine messaging need.
 
 ## Global Rules
 
-[rules/shared.json](../agents/rules/shared.json) lists the shared rule sources; the text must
-start with a `##` heading. Apply renders `~/.agents/AGENTS.md`, which
+[rules/shared.json](../agents/rules/shared.json) lists the shared rule sources; apply drops
+leading YAML frontmatter, and the text must then start with a `##` heading. Apply renders `~/.agents/AGENTS.md`, which
 `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, and `~/.grok/AGENTS.md` link to.
 Apply replaces these files without backup, so keep private edits in fragments:
 

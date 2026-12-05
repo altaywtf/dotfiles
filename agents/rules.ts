@@ -55,16 +55,20 @@ const normalizeRuleSource = Effect.fn("normalizeRuleSource")(function* (
   source: string,
   contents: string,
 ) {
-  const normalized = contents.replaceAll(/\r\n?/g, "\n").trim();
+  const text = contents.replaceAll(/\r\n?/g, "\n").trim();
+  const opensFrontmatter = text === "---" || text.startsWith("---\n");
+  const frontmatter = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(text);
+
+  if (opensFrontmatter && frontmatter === null) {
+    return yield* new RuleContentFailure({
+      message: `agent rule source has unterminated frontmatter: ${source}`,
+    });
+  }
+
+  const normalized = (frontmatter === null ? text : text.slice(frontmatter[0].length)).trim();
 
   if (normalized.length === 0) {
     return yield* new RuleContentFailure({ message: `agent rule source is empty: ${source}` });
-  }
-
-  if (normalized === "---" || normalized.startsWith("---\n")) {
-    return yield* new RuleContentFailure({
-      message: `agent rule source has frontmatter: ${source}`,
-    });
   }
 
   return normalized;
