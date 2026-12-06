@@ -20,15 +20,15 @@ arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)
     sops_sha256=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
-    mise_version=v2026.12.2
+    mise_version=v2026.12.3
     mise_arch=x64
-    mise_sha256=dac16fb5eb713f043378f016d1c0b62119e19023e6a469e56504f0f10cb1bab5
+    mise_sha256=81d651c94870c76e34958b41ddf9b8ff5fa7aec0bd0a496b2c141c1d1cb75640
     ;;
   arm64)
     sops_sha256=53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77
-    mise_version=v2026.12.2
+    mise_version=v2026.12.3
     mise_arch=arm64
-    mise_sha256=66c361edebb8c9d348db2772b6d585fbe1d8aaf28bf35786773a5fbe012420f7
+    mise_sha256=6bb0706a6a4b227ea8e8994b160e7ee9659ebc5c2d1105c5eb28f9300fa5cdec
     ;;
 esac
 curl -fsSLo /tmp/sops "https://github.com/getsops/sops/releases/download/v${sops_version}/sops-v${sops_version}.linux.${arch}"
