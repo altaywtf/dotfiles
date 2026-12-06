@@ -2,7 +2,7 @@
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Layer, Option } from "effect";
-import { resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 import { fail, runMain } from "../lib/program.ts";
 
@@ -14,6 +14,42 @@ const agentlessSigner = resolve(
 );
 
 const blackWallpaper = resolve(repoRoot, "bootstrap/darwin/assets/black-wallpaper.plist");
+
+const findEmptyDirectories = Effect.fn("findEmptyDirectories")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const empty: Array<string> = [];
+  const pending = [root];
+
+  while (true) {
+    const directory = pending.pop();
+
+    if (directory === undefined) {
+      break;
+    }
+
+    const entries = yield* fs.readDirectory(directory);
+
+    if (entries.length === 0) {
+      empty.push(directory);
+      continue;
+    }
+
+    for (const entry of entries) {
+      const path = join(directory, entry);
+      const link = yield* fs.readLink(path).pipe(Effect.option);
+
+      if (Option.isSome(link)) {
+        continue;
+      }
+
+      if ((yield* fs.stat(path)).type === "Directory") {
+        pending.push(path);
+      }
+    }
+  }
+
+  return empty.sort();
+});
 
 const runRequired = Effect.fn("runRequired")(function* (
   command: string,
@@ -102,6 +138,14 @@ const program = Effect.gen(function* () {
 
   if (Option.isNone(claudeContent) || claudeContent.value.trim() !== "@AGENTS.md") {
     return yield* fail("CLAUDE.md must contain only @AGENTS.md");
+  }
+
+  const emptyChezmoiDirs = yield* findEmptyDirectories(resolve(repoRoot, "chezmoi"));
+
+  if (emptyChezmoiDirs.length > 0) {
+    const listedDirs = emptyChezmoiDirs.map((path) => relative(repoRoot, path)).join(", ");
+
+    return yield* fail(`empty chezmoi source directories diverge from clean clones: ${listedDirs}`);
   }
 
   yield* Console.log("ok static repository checks");

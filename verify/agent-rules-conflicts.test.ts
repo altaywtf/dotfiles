@@ -26,7 +26,12 @@ function assertNoBackups(home: string): void {
     join(home, ".claude"),
     join(home, ".codex"),
     join(home, ".gemini"),
+    join(home, ".grok"),
   ]) {
+    if (!existsSync(directory)) {
+      continue;
+    }
+
     assert.deepEqual(
       readdirSync(directory).filter((name) => name.includes(".backup.")),
       [],
@@ -113,6 +118,8 @@ test("removes the retired rules links and keeps a Gemini file of your own", () =
     assert.equal(existsSync(join(linked.home, link)), false);
   }
 
+  assertNoBackups(linked.home);
+
   const owned = createFixture();
   mkdirSync(join(owned.home, ".gemini"), { recursive: true });
   writeFileSync(join(owned.home, ".gemini/GEMINI.md"), "own fixture rules\n");
@@ -120,4 +127,5 @@ test("removes the retired rules links and keeps a Gemini file of your own", () =
   runWrapper(owned.home);
 
   assert.equal(readFileSync(join(owned.home, ".gemini/GEMINI.md"), "utf8"), "own fixture rules\n");
+  assertNoBackups(owned.home);
 });
