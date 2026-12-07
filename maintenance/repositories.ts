@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
+import { isInside } from "../lib/paths.ts";
 
 const gracePeriod = 3 * 86_400_000;
 
@@ -90,12 +91,8 @@ export function discoverRepositories(root: string, depth = 2): Array<string> {
     .flatMap((entry) => discoverRepositories(join(root, entry.name), depth - 1));
 }
 
-function inside(path: string, root: string): boolean {
-  return path === root || path.startsWith(root + sep);
-}
-
 function busy(path: string, openPaths: ReadonlyArray<string>): boolean {
-  return openPaths.some((open) => inside(open, path));
+  return openPaths.some((open) => isInside(path, open));
 }
 
 export function openFiles(home: string, runner: Runner = run): Array<string> {
@@ -180,7 +177,7 @@ export function candidates(
         !longLived(tree.branch) &&
         !tree.locked &&
         !tree.prunable &&
-        roots.some((root) => tree.path !== root && inside(tree.path, root)),
+        roots.some((root) => tree.path !== root && isInside(root, tree.path)),
     );
 
   const possibleBranch = refs.some((row) => {
@@ -250,7 +247,7 @@ export function candidates(
   const worktreeReason = (tree: Worktree): string | undefined => {
     if (
       tree.path === repo ||
-      !roots.some((root) => inside(tree.path, root) && tree.path !== root)
+      !roots.some((root) => isInside(root, tree.path) && tree.path !== root)
     ) {
       return "outside cleanup roots";
     }

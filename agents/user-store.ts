@@ -35,6 +35,7 @@ import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import { runMain } from "../lib/program.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
+import { isInside } from "../lib/paths.ts";
 
 const STORE_ID = /^(?:t[1-9][0-9]*-)?u[1-9][0-9]*$/;
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -299,9 +300,7 @@ function assertCopyable(root: string, dir: string, maxFileBytes: number, seen: S
         throw new Error(`dangling symlink in skill file ${rel}`);
       }
 
-      const offset = relative(realpathSync(root), target);
-
-      if (offset.startsWith("..") || isAbsolute(offset)) {
+      if (!isInside(realpathSync(root), target)) {
         throw new Error(`symlink escapes the skill root: ${rel}`);
       }
 

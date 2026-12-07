@@ -7,7 +7,7 @@ import {
   rmSync,
   symlinkSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Schema } from "effect";
 
 import { decodeOrThrow, readJsonFile } from "./decode.ts";
@@ -15,6 +15,7 @@ import type { SyncFailure } from "./harness.ts";
 import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
+import { isInside } from "../lib/paths.ts";
 
 const KnownMarketplaces = Schema.Record(
   Schema.String,
@@ -28,12 +29,6 @@ const MarketplaceCatalog = Schema.Struct({
 type RulePlugin = { readonly name: string; readonly marketplaceId: string };
 
 type RuleLink = { readonly path: string; readonly target: string };
-
-function inside(root: string, path: string): boolean {
-  const offset = relative(root, path);
-
-  return offset === "" || (!offset.startsWith("..") && !offset.startsWith("/"));
-}
 
 function pluginRulesDir(installLocation: string, plugin: RulePlugin): string | undefined {
   const catalogPath = join(installLocation, ".claude-plugin/marketplace.json");
@@ -60,7 +55,7 @@ function pluginRulesDir(installLocation: string, plugin: RulePlugin): string | u
 
   const root = resolve(installLocation, entry.source);
 
-  if (!inside(installLocation, root)) {
+  if (!isInside(installLocation, root)) {
     throw new Error(`${catalogPath}: ${plugin.name} source escapes the marketplace`);
   }
 
@@ -184,7 +179,7 @@ export function syncClaudeRules(
       runtime,
       label,
       rulesHome,
-      (target) => roots.some((root) => inside(root, target)),
+      (target) => roots.some((root) => isInside(root, target)),
       links,
     );
   } catch (error) {
@@ -245,7 +240,7 @@ export function syncGrokRules(
       runtime,
       label,
       rulesHome,
-      (target) => roots.some((root) => inside(root, target)),
+      (target) => roots.some((root) => isInside(root, target)),
       links,
     );
   } catch (error) {

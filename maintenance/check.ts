@@ -2,6 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { parse as parseToml } from "smol-toml";
+import { NodeServices } from "@effect/platform-node";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -12,6 +13,7 @@ import { readLayeredSkills, readSkillLock } from "../agents/skills/catalog.ts";
 import { runMain, toCliFailure } from "../lib/program.ts";
 
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
+import { readPersistedProfile } from "../profiles/current.ts";
 import type { ProfileConfig } from "../profiles/model.ts";
 import { collectMacOSUpdateInventory, defaultMacOSUpdateIO } from "./darwin/macos-updates.ts";
 import type { MacOSUpdateIO, MacOSUpdateInventory } from "./darwin/macos-updates.ts";
@@ -765,9 +767,10 @@ const main = Effect.fn("maintenanceCheck")(function* () {
   const repoRoot = resolve(import.meta.dirname, "..");
   const home = process.env.HOME || homedir();
 
-  const profile = yield* Effect.try(() =>
-    readFileSync(join(home, ".config/dotfiles/profile"), "utf8").trim(),
-  );
+  const profile = yield* readPersistedProfile(
+    join(home, ".config/dotfiles/profile"),
+    process.getuid?.(),
+  ).pipe(Effect.provide(NodeServices.layer));
 
   const model = yield* Effect.try(() =>
     readProfileModel(join(repoRoot, "chezmoi/.chezmoidata/profiles.json")),

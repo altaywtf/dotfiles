@@ -7,7 +7,7 @@ import {
   renameSync,
   rmSync,
 } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { Schema } from "effect";
 
 import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
@@ -15,6 +15,7 @@ import { decodeOrThrow, readJsonFile } from "./decode.ts";
 import type { SyncFailure } from "./harness.ts";
 import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
+import { isInside } from "../lib/paths.ts";
 
 export const GROK_BUILD_LABEL = "Grok Build";
 
@@ -143,12 +144,6 @@ function syncCli(
   }
 }
 
-function insideDir(dir: string, path: string): boolean {
-  const offset = relative(dir, path);
-
-  return offset === "" || (!offset.startsWith("..") && !isAbsolute(offset));
-}
-
 function readManifestName(path: string): string | undefined {
   return existsSync(path)
     ? decodeOrThrow(
@@ -185,7 +180,7 @@ function pluginRoot(checkout: string, name: string): string {
 
     const root = resolve(checkout, source);
 
-    if (!insideDir(checkout, root)) {
+    if (!isInside(checkout, root)) {
       throw new Error(`${label}: ${name} source escapes the marketplace`);
     }
 

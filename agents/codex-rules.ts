@@ -69,16 +69,6 @@ function currentContents(path: string): string | undefined {
   }
 }
 
-function exists(path: string): boolean {
-  try {
-    lstatSync(path);
-
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function syncCodexRules(
   runtime: Runtime,
   plugins: ReadonlyArray<RulePlugin>,
@@ -139,7 +129,7 @@ export function syncCodexRules(
     });
 
     if (fragments.length === 0) {
-      if (exists(target)) {
+      if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) {
         rmSync(target, { force: true });
         writeLine(runtime.stdout, `${LABEL}: removed ${target}; no Codex plugin ships rules`);
       }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { NodeServices } from "@effect/platform-node";
 import { Effect } from "effect";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -14,6 +15,7 @@ import { runMain, toCliFailure } from "../lib/program.ts";
 import { readSettingsFile, runPolicy } from "./engine.ts";
 import type { AuditFormat, AuditPolicy } from "./engine.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
+import { readPersistedProfile } from "../profiles/current.ts";
 import { compromisedRoots, projectEnvFiles } from "./workstation.ts";
 
 const homeDotfiles = {
@@ -173,6 +175,7 @@ export function devboxPolicy(
 
 function runDevbox(
   format: AuditFormat,
+  profileName: string,
   explicitConfig = "",
   env: NodeJS.ProcessEnv = process.env,
 ): number {
@@ -184,7 +187,6 @@ function runDevbox(
 
   const config = existsSync(configPath) ? readSettingsFile(configPath) : {};
   const devboxUser = config.DEVBOX_USER || env.DEVBOX_USER || user;
-  const profileName = readFileSync(join(home, ".config/dotfiles/profile"), "utf8").trim();
 
   return runPolicy(devboxPolicy(user, devboxUser, configPath, "/", profileName), format, {
     home,
@@ -192,7 +194,7 @@ function runDevbox(
   }).status;
 }
 
-function main(args: Array<string>): number {
+function main(args: Array<string>, profileName: string): number {
   let format: AuditFormat = "text";
   let config = "";
 
@@ -208,12 +210,20 @@ function main(args: Array<string>): number {
     }
   }
 
-  return runDevbox(format, config);
+  return runDevbox(format, profileName, config);
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   runMain(
-    Effect.try({ try: () => main(process.argv.slice(2)), catch: toCliFailure }).pipe(
+    readPersistedProfile(
+      join(process.env.HOME || "", ".config/dotfiles/profile"),
+      process.getuid?.(),
+    ).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.mapError(toCliFailure),
+      Effect.flatMap((profile) =>
+        Effect.try({ try: () => main(process.argv.slice(2), profile), catch: toCliFailure }),
+      ),
       Effect.tap((status) =>
         Effect.sync(() => {
           process.exitCode = status;
