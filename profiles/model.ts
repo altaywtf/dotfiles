@@ -19,6 +19,8 @@ const InstallStep = Schema.Literals([
   "install-repository-dependencies",
   "configure-codex",
   "sync-agents",
+  "install-clearly",
+  "configure-default-apps",
 ]);
 
 const GrokBuildOptions = Schema.Struct({

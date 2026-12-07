@@ -1,5 +1,8 @@
 # Run through brew-bundle.ts so the shared Brewfile installs first.
 
+# Desktop defaults
+brew "duti"
+
 # Human desktop
 cask "1password"
 cask "1password-cli"
