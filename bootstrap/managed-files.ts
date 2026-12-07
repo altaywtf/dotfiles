@@ -121,40 +121,6 @@ const backupPath = Effect.fn("backupPath")(function* (
   yield* pruneOlderBackups(target, backup);
 });
 
-const removeLegacyAgentRules = Effect.fn("removeLegacyAgentRules")(function* (
-  context: ChezmoiContext,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const legacy: Array<string> = [];
-
-  for (const file of ["AGENTS.md", ".agents/AGENTS.md"]) {
-    const path = join(context.home, file);
-
-    if (yield* fs.exists(path)) {
-      legacy.push(path);
-    }
-  }
-
-  for (const link of [".claude/CLAUDE.md", ".gemini/GEMINI.md", ".grok/AGENTS.md"]) {
-    const path = join(context.home, link);
-    const target = yield* fs.readLink(path).pipe(Effect.option);
-
-    if (Option.isSome(target) && target.value === "../.agents/AGENTS.md") {
-      legacy.push(path);
-    }
-  }
-
-  for (const path of legacy) {
-    if (context.dryRun) {
-      yield* Console.log(`would remove legacy agent rules at ${path}`);
-      continue;
-    }
-
-    yield* fs.remove(path, { force: true });
-    yield* Console.log(`removed legacy agent rules at ${path}`);
-  }
-});
-
 const managedTargets = Effect.fn("managedTargets")(function* (
   context: ChezmoiContext,
   include: "files" | "symlinks",
@@ -172,8 +138,6 @@ const managedTargets = Effect.fn("managedTargets")(function* (
 export const backupPreexistingTargets = Effect.fn("backupPreexistingTargets")(function* (
   context: ChezmoiContext,
 ) {
-  yield* removeLegacyAgentRules(context);
-
   for (const target of yield* managedTargets(context, "files")) {
     yield* backupPath(context, target, "file");
   }

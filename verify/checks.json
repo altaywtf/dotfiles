@@ -155,10 +155,9 @@
         "vp",
         "test",
         "verify/agent-source.test.ts",
-        "verify/agent-fragments-safety.test.ts",
-        "verify/legacy-agent-rules.test.ts"
+        "verify/agent-fragments-safety.test.ts"
       ],
-      "output": "Agent source links, local fragment permissions and symlinks, and retired rule cleanup"
+      "output": "Agent source links and local fragment permissions and symlinks"
     },
     {
       "id": "agent-worktree-trust",

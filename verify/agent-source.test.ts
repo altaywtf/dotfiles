@@ -4,7 +4,6 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "vite-plus/test";
 
 import {
-  assertManagedLinks,
   cleanupFixtures,
   createFixture,
   runWrapper,
@@ -45,7 +44,6 @@ test("links the stored agent source before rendering what reads it", () => {
     join(source, "settings/claude-automode.json"),
   );
   assert.equal(readlinkSync(join(local, "codex.rules")), join(source, "settings/codex.rules"));
-  assertManagedLinks(home);
   const settings = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
   assert.deepEqual(settings.autoMode, {});
   assert.equal(settings.model, "local-model");

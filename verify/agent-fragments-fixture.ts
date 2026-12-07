@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -52,13 +52,4 @@ export function runWrapper(home: string, profile = "workstation"): string {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 
   return result.stdout;
-}
-
-export function assertManagedLinks(home: string): void {
-  assert.equal(existsSync(join(home, ".claude/CLAUDE.md")), false);
-  assert.equal(existsSync(join(home, ".grok/AGENTS.md")), false);
-  assert.equal(existsSync(join(home, ".gemini/GEMINI.md")), false);
-  assert.equal(existsSync(join(home, ".agents/AGENTS.md")), false);
-  assert.equal(lstatSync(join(home, ".gemini/config/skills")).isSymbolicLink(), true);
-  assert.equal(readlinkSync(join(home, ".gemini/config/skills")), "../../.agents/skills");
 }
