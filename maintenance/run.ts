@@ -11,6 +11,7 @@ import { fail, runMain } from "../lib/program.ts";
 import { BoundedCommand } from "./bounded-command.ts";
 import { awaitFullWake } from "./darwin/wake.ts";
 import { dailyLog, logDirectory, rotateUpdateLog, updateFailures } from "./logs.ts";
+import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
 
 const Job = Schema.Literal("software-update");
 
@@ -117,9 +118,7 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
         ),
       );
       yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
-      const temporary = `${path}.${process.pid}.tmp`;
-      yield* fs.writeFileString(temporary, record, { mode: 0o600 });
-      yield* fs.rename(temporary, path);
+      yield* writeFileAtomicEffect(path, record);
 
       return true;
     },

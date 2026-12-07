@@ -1,14 +1,4 @@
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Schema } from "effect";
 import parseFrontmatter from "front-matter";
@@ -18,6 +8,7 @@ import { decodeOrThrow } from "./decode.ts";
 import type { SyncFailure } from "./harness.ts";
 import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
+import { writeFileAtomic } from "../lib/atomic-write.ts";
 
 const LABEL = "Codex rules";
 
@@ -143,12 +134,7 @@ export function syncCodexRules(
       return;
     }
 
-    mkdirSync(codexHome, { recursive: true, mode: 0o700 });
-    const temporary = join(codexHome, `.AGENTS.md.${process.pid}`);
-    writeFileSync(temporary, contents, { mode: 0o600 });
-    chmodSync(temporary, 0o600);
-    rmSync(target, { force: true });
-    renameSync(temporary, target);
+    writeFileAtomic(target, contents);
     writeLine(runtime.stdout, `${LABEL}: wrote ${target}`);
   } catch (error) {
     failures.push({ summary: LABEL, diagnostic: errorMessage(error) });

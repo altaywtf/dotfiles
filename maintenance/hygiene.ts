@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { NodeServices } from "@effect/platform-node";
@@ -10,6 +10,7 @@ import { cacheCleanup } from "./cache-cleanup.ts";
 import { acquireDirectoryLock } from "../lib/lock.ts";
 import { capLogs, dailyLog, logDirectory } from "./logs.ts";
 import { cleanRepository, discoverRepositories, openFiles } from "./repositories.ts";
+import { writeFileAtomic } from "../lib/atomic-write.ts";
 
 type Entry = { target: string; result: string };
 
@@ -149,17 +150,14 @@ export async function hygiene(
         flag: "a",
         mode: 0o600,
       });
-      const temporary = `${statePath}.${process.pid}.tmp`;
-      writeFileSync(
-        temporary,
+      writeFileAtomic(
+        statePath,
         JSON.stringify({
           lastRun: failures.length > 0 ? 0 : now,
           lastCache: cacheDue && cache.status === 0 ? now : state.lastCache,
           candidates: next,
         }),
-        { mode: 0o600 },
       );
-      renameSync(temporary, statePath);
     }
 
     for (const failure of failures) {

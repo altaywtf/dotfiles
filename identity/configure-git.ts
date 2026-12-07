@@ -2,7 +2,7 @@
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Layer, Option, Schema, Terminal } from "effect";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { CommandRunner, runCommand } from "../lib/command.ts";
 import {
   gitIdentitiesPath,
@@ -14,6 +14,7 @@ import { CliFailure, fail, runMain } from "../lib/program.ts";
 import { normalizeProfile, profileModelFile, resolveProfile } from "../profiles/current.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
 import type { ProfileConfig } from "../profiles/model.ts";
+import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
 
 const usage = `usage: identity/configure-git.ts [--profile developer|devbox|workstation|personal-devbox|personal-workstation] [--non-interactive]
 
@@ -331,9 +332,8 @@ const writeGithubSshConfig = Effect.fn("writeGithubSshConfig")(function* (
   const target = join(sshDir, "github.config");
   yield* fs.makeDirectory(sshDir, { recursive: true });
   yield* fs.chmod(sshDir, 0o700);
-  const temporary = yield* fs.makeTempFile({ directory: sshDir, prefix: ".github.config." });
-  yield* fs.writeFileString(
-    temporary,
+  yield* writeFileAtomicEffect(
+    target,
     `# dotfiles: github-ssh begin
 Host github.com
   HostName github.com
@@ -345,8 +345,6 @@ Host github.com
 # dotfiles: github-ssh end
 `,
   );
-  yield* fs.chmod(temporary, 0o600);
-  yield* fs.rename(temporary, target);
   yield* Console.log(`wrote ${target}`);
 });
 
@@ -595,16 +593,7 @@ const program = Effect.gen(function* () {
       }
 
       if (allowedSigners.length > 0) {
-        yield* fs.makeDirectory(dirname(signers), { recursive: true });
-
-        const temporarySigners = yield* fs.makeTempFileScoped({
-          directory: dirname(signers),
-          prefix: ".allowed-signers.",
-        });
-
-        yield* fs.writeFileString(temporarySigners, `${allowedSigners.join("\n")}\n`);
-        yield* fs.chmod(temporarySigners, 0o600);
-        yield* fs.rename(temporarySigners, signers);
+        yield* writeFileAtomicEffect(signers, `${allowedSigners.join("\n")}\n`);
         yield* Console.log(`wrote ${signers}`);
       }
 

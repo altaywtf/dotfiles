@@ -3,8 +3,9 @@
 import { realpathSync } from "node:fs";
 import { NodeServices } from "@effect/platform-node";
 import { Effect, FileSystem, Option, Predicate, Schema } from "effect";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { CliFailure, runMain } from "../../lib/program.ts";
+import { writeFileAtomicEffect } from "../../lib/atomic-write.ts";
 
 type Mode = "enable" | "disable";
 
@@ -42,19 +43,7 @@ const writeAtomically = Effect.fn("writeAtomically")(function* (path: string, co
   );
 
   const fileMode = Option.isSome(info) ? info.value.mode & 0o7777 : 0o600;
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      const temporaryDirectory = yield* fs.makeTempDirectoryScoped({
-        directory,
-        prefix: ".chrome-state.",
-      });
-
-      const temporaryPath = join(temporaryDirectory, basename(path));
-      yield* fs.writeFileString(temporaryPath, contents, { mode: fileMode });
-      yield* fs.chmod(temporaryPath, fileMode);
-      yield* fs.rename(temporaryPath, path);
-    }),
-  );
+  yield* writeFileAtomicEffect(path, contents, fileMode);
 });
 
 export const updateChromeStateEffect = Effect.fn("updateChromeState")(function* (

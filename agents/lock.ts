@@ -1,17 +1,10 @@
-import {
-  existsSync,
-  realpathSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, realpathSync, mkdirSync } from "node:fs";
 import { acquireDirectoryLock } from "../lib/lock.ts";
 import { dirname, join } from "node:path";
 import { Option, Schema } from "effect";
 
 import { decodeOr, readJsonFile } from "./decode.ts";
+import { writeFileAtomic } from "../lib/atomic-write.ts";
 
 export function readLockFile(lockPath: string, label: string): Schema.Json | undefined {
   if (!existsSync(lockPath)) {
@@ -22,16 +15,7 @@ export function readLockFile(lockPath: string, label: string): Schema.Json | und
 }
 
 export function writeLockFile(lockPath: string, value: unknown): void {
-  mkdirSync(dirname(lockPath), { recursive: true });
-  const temporaryDirectory = mkdtempSync(join(dirname(lockPath), ".lock-"));
-  const temporaryLock = join(temporaryDirectory, "lock.json");
-
-  try {
-    writeFileSync(temporaryLock, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporaryLock, lockPath);
-  } finally {
-    rmSync(temporaryDirectory, { force: true, recursive: true });
-  }
+  writeFileAtomic(lockPath, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export function managedLockLocation(env: NodeJS.ProcessEnv, kind: LockKind): string {

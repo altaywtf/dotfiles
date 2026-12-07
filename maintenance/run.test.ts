@@ -503,7 +503,11 @@ test("a transient initial receipt failure does not leave a cleanup block for an 
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
             writeFileString: (path, content, options) => {
-              if (rejectInitialWrite && path.endsWith(`software-update.json.${process.pid}.tmp`)) {
+              if (
+                rejectInitialWrite &&
+                path.includes("/.atomic-") &&
+                path.endsWith("/software-update.json")
+              ) {
                 rejectInitialWrite = false;
 
                 return fs.writeFileString(home, content, options);
