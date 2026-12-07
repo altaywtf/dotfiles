@@ -242,14 +242,14 @@ for (const state of ["clean", "dirty", "unreachable"] as const) {
     Match.exhaustive,
   );
 
-  test(`agent rule checkout ${outcome}`, (t) => {
+  test(`agent source checkout ${outcome}`, (t) => {
     const f = fixture(t);
     const { root, repo } = f;
     publishBootstrap(t, f, 'cat "$RULES" > "$RENDERED"');
     const rules = fixture(t);
     const home = join(root, "home");
     mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
-    symlinkSync(join(rules.repo, "policy"), join(home, ".config/dotfiles/agents.start.md"));
+    symlinkSync(join(rules.repo, "policy"), join(home, ".config/dotfiles/codex.rules"));
     chmodSync(join(rules.repo, "policy"), 0o600);
     const next = rules.advance();
 
@@ -265,7 +265,7 @@ for (const state of ["clean", "dirty", "unreachable"] as const) {
     const rendered = join(root, "AGENTS.md");
     const previous = { RULES: process.env.RULES, RENDERED: process.env.RENDERED };
     Object.assign(process.env, {
-      RULES: join(home, ".config/dotfiles/agents.start.md"),
+      RULES: join(home, ".config/dotfiles/codex.rules"),
       RENDERED: rendered,
     });
     const umask = process.umask(0o022);
@@ -285,7 +285,7 @@ for (const state of ["clean", "dirty", "unreachable"] as const) {
       withWarnings(() =>
         assert.throws(
           () => converge(repo, { sleep: () => {} }, home),
-          /agent rule checkouts not updated/,
+          /agent source checkouts not updated/,
         ),
       );
       assert.equal(git(rules.repo, "rev-parse", "HEAD"), before);

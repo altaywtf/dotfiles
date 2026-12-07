@@ -11,11 +11,11 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "vite-plus/test";
 
 import {
-  assertManagedRules,
+  assertManagedLinks,
   cleanupFixtures,
   createFixture,
   runWrapper,
-} from "./agent-rules-fixture.ts";
+} from "./agent-fragments-fixture.ts";
 
 afterEach(cleanupFixtures);
 
@@ -40,59 +40,13 @@ function assertNoBackups(home: string): void {
   }
 }
 
-test.each([
-  [
-    "an unmanaged file",
-    (home: string) => {
-      mkdirSync(join(home, ".codex"), { recursive: true });
-      writeFileSync(join(home, ".codex/AGENTS.md"), "unmanaged fixture rules\n");
-    },
-  ],
-  [
-    "a broken link",
-    (home: string) => {
-      mkdirSync(join(home, ".codex"), { recursive: true });
-      symlinkSync("../missing/AGENTS.md", join(home, ".codex/AGENTS.md"));
-    },
-  ],
-  [
-    "links to external rules",
-    (home: string, root: string) => {
-      const externalRules = join(root, "external/rules.md");
-      mkdirSync(dirname(externalRules), { recursive: true });
-      mkdirSync(join(home, ".codex"), { recursive: true });
-      writeFileSync(externalRules, "external fixture rules\n");
-      symlinkSync(externalRules, join(home, ".codex/AGENTS.md"));
-    },
-  ],
-])("replaces conflicting %s without backups", (_name, conflict) => {
-  const { home, root } = createFixture();
-  conflict(home, root);
-
-  runWrapper(home);
-
-  assertManagedRules(home);
-  assertNoBackups(home);
-});
-
-test("does not replace managed rule paths again", () => {
-  const { home } = createFixture();
-
-  runWrapper(home);
-  const output = runWrapper(home);
-
-  assertManagedRules(home);
-  assert.doesNotMatch(output, /removed conflicting generated agent rules/);
-  assertNoBackups(home);
-});
-
 test("removes rules rendered at the old home-root path", () => {
   const { home } = createFixture();
   writeFileSync(join(home, "AGENTS.md"), "previously rendered rules\n");
 
   runWrapper(home);
 
-  assertManagedRules(home);
+  assertManagedLinks(home);
   assert.equal(existsSync(join(home, "AGENTS.md")), false);
   assertNoBackups(home);
 });

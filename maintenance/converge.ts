@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { agentSourceLinks } from "../agents/agent-source-links.ts";
 import { defaultBranchFromRemoteHead } from "../lib/git-checkout.ts";
 import { acquireDirectoryLock, sleepSync } from "../lib/lock.ts";
 import type { LockOptions } from "../lib/lock.ts";
@@ -169,10 +170,10 @@ export function acquireCheckoutLock(repo: string, options: LockOptions = {}): ()
   }
 }
 
-function ruleSourceCheckouts(home: string, repo: string): Array<string> {
+function agentSourceCheckouts(home: string, repo: string): Array<string> {
   const checkouts = new Set<string>();
 
-  for (const name of ["agents.start.md"]) {
+  for (const [name] of agentSourceLinks) {
     const fragment = join(home, ".config/dotfiles", name);
     let target: string;
 
@@ -231,13 +232,13 @@ export function converge(repo: string, options: LockOptions = {}, home = homedir
 
     const failed: Array<string> = [];
 
-    for (const checkout of ruleSourceCheckouts(home, repo)) {
+    for (const checkout of agentSourceCheckouts(home, repo)) {
       try {
         const advanced = privately(() =>
-          syncCheckout(checkout, "agent rule checkout", options.sleep),
+          syncCheckout(checkout, "agent source checkout", options.sleep),
         );
 
-        process.stdout.write(`Agent rule checkout ${checkout} at ${advanced}\n`);
+        process.stdout.write(`Agent source checkout ${checkout} at ${advanced}\n`);
       } catch (error) {
         if (isLocalWork(error)) {
           process.stderr.write(`Kept ${checkout}: ${error.message}\n`);
@@ -255,7 +256,7 @@ export function converge(repo: string, options: LockOptions = {}, home = homedir
     process.stdout.write(`Dotfiles converged at ${revision}\n`);
 
     if (failed.length > 0) {
-      throw new UpdateFailure(`agent rule checkouts not updated:\n${failed.join("\n")}`);
+      throw new UpdateFailure(`agent source checkouts not updated:\n${failed.join("\n")}`);
     }
   } finally {
     release();

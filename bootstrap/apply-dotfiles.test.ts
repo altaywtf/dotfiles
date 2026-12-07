@@ -14,17 +14,11 @@ function applyFixture(t: TestContext, prefix: string, tool: string, shim: string
   const bin = join(root, "bin");
   const home = join(root, "home");
   mkdirSync(bin);
-  mkdirSync(join(home, ".local/state/dotfiles"), { recursive: true });
-  writeFileSync(
-    join(home, ".local/state/dotfiles/agent-rules.md"),
-    "## General guidelines\n\nFixture rule.\n",
-    { mode: 0o600 },
-  );
+  mkdirSync(home, { recursive: true });
   writeFileSync(join(bin, tool), shim, { mode: 0o755 });
 
   const env = {
     HOME: home,
-    DOTFILES_AGENT_RULES_OFFLINE: "1",
     PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
   };
 

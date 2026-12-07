@@ -55,6 +55,7 @@ class FixtureRuntime implements Runtime {
   readonly installedCommands = new Set(["claude", "codex"]);
   grokPlugins: Array<string> = [];
   agyPlugins: Array<string> = [];
+  codexPlugins: Array<string> = [];
   readonly failures: ReadonlyMap<string, FixtureFailure>;
   readonly profile: string;
   readonly repoDir: string;
@@ -110,6 +111,22 @@ class FixtureRuntime implements Runtime {
 
     if (command === "git" && args[0] === "clone") {
       writeFixtureMarketplace(args.at(-1) ?? "");
+    }
+
+    if (command === "codex" && args.join(" ") === "plugin list --json") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          available: [],
+          installed: this.codexPlugins.map((name) => ({
+            name,
+            marketplaceName: "shared-market",
+            version: "1.0.0",
+            installed: true,
+          })),
+        }),
+        stderr: "",
+      };
     }
 
     if (command === "agy" && args.join(" ") === "plugin list --json") {
@@ -377,6 +394,7 @@ test("applies the developer layer across every installed harness", () => {
     "plugin marketplace add fixture/shared-market",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
+    "plugin list --json",
   ]);
   assert.match(runtime.stdout.value, /Plugin layers: developer/);
   assert.match(runtime.stdout.value, /Done\./);
@@ -399,6 +417,7 @@ test("refreshes installed plugins and marketplaces on --update", () => {
     "plugin marketplace upgrade shared-market",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
+    "plugin list --json",
   ]);
 });
 
@@ -420,6 +439,7 @@ test("skips refresh commands after their marketplace add or plugin install fails
     "plugin marketplace add fixture/shared-market",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
+    "plugin list --json",
   ]);
   assert.deepEqual(harnessCalls(runtime, "claude"), [
     "plugin marketplace add fixture/shared-market",
@@ -924,4 +944,23 @@ test("links Grok Build plugin rules into the Grok rules directory, independent o
   runtime.grokPlugins = ["shared-plugin", "claude-plugin"];
   assert.equal(main([], runtime), 0, runtime.stderr.value);
   assert.deepEqual(readdirSync(join(home, ".grok/rules")), ["shared-plugin-comms.md"]);
+});
+
+test("builds Codex rules only from plugins selected for Codex", () => {
+  const { repoDir, home } = createFixture();
+  writeManifest(repoDir, "developer", [
+    { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["codex"] },
+    { marketplace: "fixture/shared-market", name: "second-plugin", harnesses: ["claude"] },
+  ]);
+
+  for (const name of ["shared-plugin", "second-plugin"]) {
+    const rules = join(home, ".codex/plugins/cache/shared-market", name, "1.0.0/rules");
+    mkdirSync(rules, { recursive: true });
+    writeFileSync(join(rules, "rule.md"), `## ${name}\n`);
+  }
+
+  const runtime = new FixtureRuntime(repoDir, home);
+  runtime.codexPlugins = ["shared-plugin", "second-plugin"];
+  assert.equal(main([], runtime), 0, runtime.stderr.value);
+  assert.equal(readFileSync(join(home, ".codex/AGENTS.md"), "utf8"), "## shared-plugin\n");
 });

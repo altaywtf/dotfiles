@@ -48,7 +48,7 @@ mise run dotfiles:apply workstation
 | `~/.ssh/config.local`             | Host-specific SSH directives                                   |
 | `~/.ssh/config.d/*.conf`          | Fragments written by other tools                               |
 | `~/.config/dotfiles/zshenv.local` | Machine-specific, non-secret shell exports                     |
-| Agent rule fragments              | [Private agent rules](docs/agents.md#global-rules)             |
+| Agent settings fragments          | [Local settings](docs/agents.md#local-settings)                |
 | `~/.config/dotfiles/devbox.env`   | [Per-user devbox settings](docs/devbox.md#local-configuration) |
 
 - Point tools that write SSH config at their own `config.d` fragment, not

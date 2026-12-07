@@ -8,14 +8,18 @@ fetch that auto mode, Remote Control, and cross-machine messaging need.
 
 ## Global Rules
 
-Apply overwrites `~/.codex/AGENTS.md` and the managed
+Each harness gets the `rules/*.md` of the plugins selected for it. Plugin sync
+rewrites `~/.codex/AGENTS.md`; change rules in the plugin.
+
+## Local Settings
+
+Apply overwrites the managed
 [Claude](../chezmoi/private_dot_claude/modify_private_settings.json) and
 [Codex](../agents/codex/config.ts) settings. Put private changes in these
 fragments instead:
 
 | File                                      | Effect                                                                                  |
 | ----------------------------------------- | --------------------------------------------------------------------------------------- |
-| `~/.config/dotfiles/agents.start.md`      | Codex only: Markdown before the shared rules                                            |
 | `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                       |
 | `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                            |
 | `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                              |
@@ -29,8 +33,6 @@ fragments instead:
   `./dotfiles apply PROFILE --agent-source DIR` once
   ([agent-source.ts](../agents/agent-source.ts)). Ship that checkout's skills
   and MCPs as a plugin listed in a [plugins/](../agents/plugins/) layer.
-- When the rule fetch fails, apply needs a valid cache.
-  `DOTFILES_AGENT_RULES_OFFLINE=1` uses the cache without fetching.
 
 ## Skill Sync
 

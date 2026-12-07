@@ -14,10 +14,9 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { runMain, toCliFailure } from "../lib/program.ts";
 
 import { readProfileModel } from "../profiles/model.ts";
@@ -46,9 +45,6 @@ export function runApply(
 
   mkdirSync(paths.home, { recursive: true });
   mkdirSync(paths.temp, { recursive: true });
-  const agentRulesPath = join(paths.state, "dotfiles/agent-rules.md");
-  mkdirSync(dirname(agentRulesPath), { recursive: true });
-  writeFileSync(agentRulesPath, "## General guidelines\n\nFixture shared rule.\n", { mode: 0o600 });
 
   for (const path of Object.values(paths)) {
     assert.ok(resolve(path).startsWith(`${resolve(fixtureRoot)}/`));
@@ -56,7 +52,6 @@ export function runApply(
 
   return new Promise((finish, reject) => {
     const data = JSON.stringify({
-      agentRulesPath,
       dotfilesProfile: profile,
       temporarySource: options.temporarySource ?? false,
     });

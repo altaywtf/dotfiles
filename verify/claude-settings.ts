@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { runMain, toCliFailure } from "../lib/program.ts";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { runApply } from "./home-fixture.ts";
 
@@ -126,12 +126,12 @@ const fixtures: Array<Fixture> = [
     expected: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", KEEP: "yes" } },
   },
   {
-    contents: '{"enabledPlugins":{"altaywtf@altaywtf":true,"ffss@ffss":false,"kept@inline":true}}',
+    contents: '{"enabledPlugins":{"kit@kit":true,"other@other":false,"kept@inline":true}}',
     expected: {
       enabledPlugins: {
-        "altaywtf@altaywtf": true,
-        "altaywtf@inline": false,
-        "ffss@ffss": false,
+        "kit@kit": true,
+        "kit@inline": false,
+        "other@other": false,
         "kept@inline": true,
       },
     },
@@ -172,13 +172,8 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
   return new Promise((finish, reject) => {
     const home = join(root, "home");
     const temp = join(root, "tmp");
-    const agentRulesPath = join(root, "xdg/state/dotfiles/agent-rules.md");
     mkdirSync(home, { recursive: true });
     mkdirSync(temp, { recursive: true });
-    mkdirSync(dirname(agentRulesPath), { recursive: true });
-    writeFileSync(agentRulesPath, "## General guidelines\n\nFixture shared rule.\n", {
-      mode: 0o600,
-    });
 
     if (fixture.gateway !== undefined) {
       mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
@@ -191,7 +186,7 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
         "--source",
         sourceDir,
         "--override-data",
-        JSON.stringify({ agentRulesPath, dotfilesProfile: fixture.profile ?? "workstation" }),
+        JSON.stringify({ dotfilesProfile: fixture.profile ?? "workstation" }),
         "execute-template",
         "--with-stdin",
         "--file",

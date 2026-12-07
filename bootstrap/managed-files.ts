@@ -121,28 +121,6 @@ const backupPath = Effect.fn("backupPath")(function* (
   yield* pruneOlderBackups(target, backup);
 });
 
-const replaceAgentPath = Effect.fn("replaceAgentPath")(function* (
-  context: ChezmoiContext,
-  target: string,
-  expectedType: "file" | "symlink",
-) {
-  const matches = yield* matchesManagedTarget(context, target, expectedType);
-
-  if (matches) {
-    return;
-  }
-
-  if (context.dryRun) {
-    yield* Console.log(`would replace generated agent rules at ${target}`);
-
-    return;
-  }
-
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.remove(target, { force: true });
-  yield* Console.log(`removed conflicting generated agent rules at ${target}`);
-});
-
 const removeLegacyAgentRules = Effect.fn("removeLegacyAgentRules")(function* (
   context: ChezmoiContext,
 ) {
@@ -197,11 +175,7 @@ export const backupPreexistingTargets = Effect.fn("backupPreexistingTargets")(fu
   yield* removeLegacyAgentRules(context);
 
   for (const target of yield* managedTargets(context, "files")) {
-    if (target === join(context.home, ".codex/AGENTS.md")) {
-      yield* replaceAgentPath(context, target, "file");
-    } else {
-      yield* backupPath(context, target, "file");
-    }
+    yield* backupPath(context, target, "file");
   }
 
   for (const target of yield* managedTargets(context, "symlinks")) {

@@ -2,14 +2,7 @@ import { Console, Effect, FileSystem, Option } from "effect";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { CliFailure, fail, isCliFailure } from "../lib/program.ts";
-
-const ruleLinks = [
-  ["agents.start.md", "rules/altay.md"],
-  ["claude-automode.json", "settings/claude-automode.json"],
-  ["claude-settings.json", "settings/claude-settings.json"],
-  ["codex.json", "settings/codex.json"],
-  ["codex.rules", "settings/codex.rules"],
-] as const;
+import { agentSourceLinks } from "./agent-source-links.ts";
 
 const settingName = "agent-source";
 
@@ -85,7 +78,7 @@ export const linkAgentSource = Effect.fn("linkAgentSource")(function* (
     yield* fs.makeDirectory(configDir, { recursive: true, mode: 0o700 });
   }
 
-  for (const [name, sourceName] of ruleLinks) {
+  for (const [name, sourceName] of agentSourceLinks) {
     const destination = join(configDir, name);
     const target = join(source.value, sourceName);
     const current = yield* fs.readLink(destination).pipe(Effect.option);

@@ -28,7 +28,7 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 ## Dotfiles Convergence
 
 [converge.ts](../maintenance/converge.ts) skips a dirty, ahead, detached, or
-diverged checkout, or [rule-fragment](agents.md#global-rules) checkout, with
+diverged checkout, or [agent source](agents.md#local-settings) checkout, with
 only a warning. Push or discard local work.
 
 ## Host Hygiene

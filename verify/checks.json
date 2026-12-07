@@ -147,24 +147,18 @@
       "output": "Codex typed atomic edits, project trust, and private state modes plus native write integration when Codex is installed"
     },
     {
-      "id": "agent-rule-sources",
-      "domain": "agents",
-      "command": ["pnpm", "exec", "vp", "test", "agents/rules.test.ts"],
-      "output": "Ordered remote rule validation, atomic machine-local cache updates, and offline fallback"
-    },
-    {
-      "id": "agent-rules",
+      "id": "agent-fragments",
       "domain": "agents",
       "command": [
         "pnpm",
         "exec",
         "vp",
         "test",
-        "verify/agent-rules.test.ts",
-        "verify/agent-rules-conflicts.test.ts",
-        "verify/agent-rules-safety.test.ts"
+        "verify/agent-source.test.ts",
+        "verify/agent-fragments-safety.test.ts",
+        "verify/legacy-agent-rules.test.ts"
       ],
-      "output": "Global agent rules, local Markdown and symlinks, permissions, links, conflicts, and explicit apply behavior"
+      "output": "Agent source links, local fragment permissions and symlinks, and retired rule cleanup"
     },
     {
       "id": "agent-worktree-trust",
@@ -331,6 +325,7 @@
         "test",
         "agents/plugins.test.ts",
         "agents/rule-links.test.ts",
+        "agents/codex-rules.test.ts",
         "agents/ownership.test.ts",
         "agents/agent-trust.test.ts"
       ],

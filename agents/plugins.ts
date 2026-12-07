@@ -23,6 +23,7 @@ import {
   safeName,
 } from "./harness.ts";
 import { syncClaudeRules, syncGrokRules } from "./rule-links.ts";
+import { syncCodexRules } from "./codex-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
 import {
   GROK_BUILD_LABEL,
@@ -731,6 +732,12 @@ function apply(runtime: Runtime, options: PluginOptions): number {
       failures,
     );
   }
+
+  syncCodexRules(
+    runtime,
+    plugins.filter((plugin) => plugin.harnesses.includes("codex")),
+    failures,
+  );
 
   const grokBuildPlugins = plugins.filter((plugin) => plugin.harnesses.includes("grok-build"));
   syncGrokBuildPlugins(runtime, grokBuildPlugins, failures, options.update);
