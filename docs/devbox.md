@@ -6,10 +6,7 @@ state.
 
 ## Photos Analysis on macOS
 
-Devbox profiles disable `com.apple.photoanalysisd` for the user, and
-`./dotfiles check` fails while it is enabled. iCloud Photos syncing is
-separate: System Settings → Apple Account → iCloud → Photos. After leaving a
-devbox profile, restore analysis if wanted:
+After leaving a devbox profile, re-enable photo analysis:
 
 ```sh
 launchctl enable gui/$(id -u)/com.apple.photoanalysisd
@@ -50,9 +47,7 @@ A narrow sudoers allowlist stays the authorization boundary.
 
 Open Rex once after the first apply, then apply the profile again. Add the
 host in each Rex app under Settings > Remote Hosts. A Rex installed outside
-Homebrew needs `brew install --cask --adopt rex-app` once. The
-[scheduled updater](software-updates.md) updates a stopped app
-([rex.ts](../maintenance/darwin/rex.ts)).
+Homebrew needs `brew install --cask --adopt rex-app` once.
 
 ## Updates and Cleanup
 

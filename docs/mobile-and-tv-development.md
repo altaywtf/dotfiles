@@ -6,7 +6,7 @@ packages, emulator images, and first-run GUI setup stay manual.
 ## Xcode and tvOS Simulator
 
 Install the [pinned release](../chezmoi/.chezmoidata/xcode.json) as the
-Homebrew prefix owner; the scheduled updater never installs Xcode.
+Homebrew prefix owner.
 
 ```zsh
 mise run xcode:install
@@ -20,7 +20,6 @@ xcodebuild -downloadPlatform tvOS
 - Selecting the release needs sudo: devbox hosts with a
   [sudo config](devbox.md#sudo-without-a-plaintext-password-file) use it,
   others get the exact `sudo` command to run.
-- Run the app's build afterward to verify its Xcode and runtime combination.
 
 ## Android TV
 

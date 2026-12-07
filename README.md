@@ -38,7 +38,6 @@ mise run dotfiles:apply workstation
 - `./dotfiles apply <profile>` also runs the remaining
   [bootstrap steps](docs/bootstrap.md).
 - Apply backs up conflicting files, keeping the newest backup per target.
-  Generated agent rule files get no backup.
 - Use `private_` for owner-only files. `exact_` at home-directory scope deletes
   unmanaged files; keep live app and auth state out of `chezmoi add`.
 

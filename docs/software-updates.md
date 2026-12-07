@@ -27,10 +27,9 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 
 ## Dotfiles Convergence
 
-[converge.ts](../maintenance/converge.ts) fast-forwards the checkout and
-applies the profile, without rollback. A dirty, ahead, detached, or diverged
-checkout, or [rule-fragment](agents.md#global-rules) checkout, skips with only
-a warning, so push or discard local work.
+[converge.ts](../maintenance/converge.ts) skips a dirty, ahead, detached, or
+diverged checkout, or [rule-fragment](agents.md#global-rules) checkout, with
+only a warning. Push or discard local work.
 
 ## Host Hygiene
 
@@ -41,9 +40,8 @@ mise run maintenance:hygiene
 mise run maintenance:clean # apply with the updater idle
 ```
 
-Cleanup removes merged worktrees and branches after a grace period, never
-owning clones, and keeps dirty, locked, active, or unproven work. Read-only
-activity may leave no timestamps, so lock active work or exclude a clone:
+Read-only activity may leave no timestamps, so lock active work or exclude an
+owning clone:
 
 ```sh
 git worktree lock --reason "active agent task" <path>
@@ -51,9 +49,6 @@ git worktree unlock <path> # when finished
 git config --local dotfiles.hygiene skip # exclude this owning clone
 git config --local --unset dotfiles.hygiene # include it again
 ```
-
-The [cache sweep](../maintenance/cache-cleanup.ts) also deletes aged caches,
-sessions, and idle build outputs.
 
 ## Logs and Alerts
 
@@ -68,7 +63,6 @@ journalctl --user -u dotfiles-software-update   # Linux; other logs in ~/.local/
   receipt does not prove the process is alive; compare it with the scheduler.
 - The latest timeout report is
   `~/.local/state/dotfiles/updates/diagnostics/software-update-timeout.json`.
-- macOS GUI failures post a notification; success stays silent.
 
 For failure email on always-on hosts, provision an owner-only
 `~/.config/dotfiles/update-alerts.json` through the host's secret owner. `AlertConfig` in [run.ts](../maintenance/run.ts) owns
@@ -107,9 +101,9 @@ sudo node bootstrap/darwin/install-devbox-service-daemons.ts \
 - The user must own the Homebrew prefix and the checkout.
 - `maintenance:disable` fails while the system updater is loaded; only an
   administrator can stop it.
-- `maintenance:update` starts the system updater when no GUI job is loaded,
-  through the [devbox sudo](devbox.md#sudo-without-a-plaintext-password-file)
-  helper or a sudo prompt. `kickstart` without `-k` preserves active runs:
+- `maintenance:update` needs the
+  [devbox sudo](devbox.md#sudo-without-a-plaintext-password-file) helper or a
+  sudo prompt. `kickstart` without `-k` preserves active runs:
 
 ```sh
 launchctl print system/local.dotfiles.software-update.example
@@ -141,12 +135,7 @@ On macOS, as the development user, `node maintenance/workloads.ts` lists
 candidate test workers, daemons, and VM helpers read-only. Confirm ownership
 and current use before stopping anything.
 
-## CLI Pins
-
-For a fresh pin lookup without changing pins:
-`mise cache clear github:anthropics/claude-code && mise latest github:anthropics/claude-code`.
-
-### GitHub Authentication
+## GitHub Authentication
 
 Mise reads GitHub credentials from `gh auth token` through the
 [credential helper](../chezmoi/private_dot_local/private_libexec/private_dotfiles/private_executable_mise-github-token).

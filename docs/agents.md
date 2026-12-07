@@ -1,28 +1,17 @@
 # Agent Setup
 
 The selected [profile](profiles.md) picks the agent layers in
-[profiles.json](../chezmoi/.chezmoidata/profiles.json) (`agentLayers`). Each
-apply resets drifted harness settings from the
-[Claude settings modifier](../chezmoi/private_dot_claude/modify_private_settings.json)
-and the [Codex configuration](../agents/codex/config.ts).
+[profiles.json](../chezmoi/.chezmoidata/profiles.json) (`agentLayers`).
 
 Keep Claude telemetry on. `DISABLE_TELEMETRY` also stops the feature-flag
 fetch that auto mode, Remote Control, and cross-machine messaging need.
 
 ## Global Rules
 
-Plugins ship the rules. Each harness reads them its own way:
-
-| Harness        | Reads rules from                                                                                           |
-| -------------- | ---------------------------------------------------------------------------------------------------------- |
-| Claude Code    | `~/.claude/rules/` links that [claude-rules.ts](../agents/claude-rules.ts) creates                         |
-| Grok Build CLI | The same links, through [its config modifier](../chezmoi/private_dot_grok/modify_private_config.toml)      |
-| Grok Build app | The plugin's `.mdc` rules                                                                                  |
-| Antigravity    | The plugin's `rules/*.md`                                                                                  |
-| Codex          | `~/.codex/AGENTS.md`, rendered from [rules/shared.json](../agents/rules/shared.json) and `agents.start.md` |
-
-Apply overwrites `~/.codex/AGENTS.md` and the managed settings. Put private
-changes in these fragments instead:
+Apply overwrites `~/.codex/AGENTS.md` and the managed
+[Claude](../chezmoi/private_dot_claude/modify_private_settings.json) and
+[Codex](../agents/codex/config.ts) settings. Put private changes in these
+fragments instead:
 
 | File                                      | Effect                                                                                  |
 | ----------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -56,8 +45,6 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
 - Keep stack-specific skills in the consuming repository. The `slopskills`
   skill from the [workflow plugin](../agents/plugins/developer.json) installs
   them.
-- Sync removes only what its locks under `~/.local/state/dotfiles/agents/`
-  record, so manual installs survive.
 - Put machine-specific skills, MCPs, and plugins in a gitignored
   `agents/local.json` ([local.ts](../agents/local.ts)). Keep credentials out
   of it.
