@@ -94,12 +94,11 @@ function renderProfile(profile: string, profileData?: string) {
   return result;
 }
 
-test("profile options keep project roots on and local skill sync on the workstation only", () => {
+test("profile options keep local skill sync on the workstation only", () => {
   const model = readProfileModel(modelPath);
 
   for (const profile of profileNames) {
     const options = model.profiles[profile].options;
-    assert.equal(options["project-roots"], true);
     assert.equal(options["grok-build"]["sync-local-skills"], profile === "workstation");
   }
 });

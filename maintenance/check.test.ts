@@ -27,7 +27,6 @@ const profileConfig = {
   },
   options: {
     "grok-build": { "sync-local-skills": false },
-    "project-roots": true,
   },
   brewfiles: ["homebrew/Brewfile"],
   agentLayers: ["developer"],

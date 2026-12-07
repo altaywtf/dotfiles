@@ -39,11 +39,7 @@ function writeAgyTrust(runtime: Runtime, home: string, roots: ReadonlyArray<stri
   writeLine(runtime.stdout, `Antigravity: trusted ${missing.join(", ")} in ${settingsPath}`);
 }
 
-export function writeAgentTrust(runtime: Runtime, projectRoots: boolean): void {
-  if (!projectRoots) {
-    return;
-  }
-
+export function writeAgentTrust(runtime: Runtime): void {
   const home = runtime.env.HOME;
 
   if (!home) {

@@ -748,7 +748,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     failures,
     options.update,
   );
-  writeAgentTrust(runtime, profile.options["project-roots"]);
+  writeAgentTrust(runtime);
 
   if (failures.length > 0) {
     return reportPluginFailures(runtime, failures);

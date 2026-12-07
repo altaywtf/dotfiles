@@ -27,22 +27,19 @@ function runtime(home: string, agy: boolean): Runtime {
   };
 }
 
-test("trusts project and worktree roots when project-roots is on and agy is installed", () => {
+test("trusts project and worktree roots when agy is installed", () => {
   const home = mkdtempSync(join(tmpdir(), "dotfiles-agent-trust-"));
   directories.push(home);
   const settings = join(home, ".gemini/antigravity-cli/settings.json");
   const roots = [join(home, "projects"), join(home, ".worktrees"), join(home, ".codex/worktrees")];
 
-  writeAgentTrust(runtime(home, false), true);
+  writeAgentTrust(runtime(home, false));
   assert.equal(existsSync(settings), false);
 
-  writeAgentTrust(runtime(home, true), false);
-  assert.equal(existsSync(settings), false);
-
-  writeAgentTrust(runtime(home, true), true);
+  writeAgentTrust(runtime(home, true));
   const expected = `${JSON.stringify({ trustedWorkspaces: roots }, null, 2)}\n`;
   assert.equal(readFileSync(settings, "utf8"), expected);
 
-  writeAgentTrust(runtime(home, true), true);
+  writeAgentTrust(runtime(home, true));
   assert.equal(readFileSync(settings, "utf8"), expected);
 });

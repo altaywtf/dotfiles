@@ -27,7 +27,6 @@ const GrokBuildOptions = Schema.Struct({
 
 const ProfileOptions = Schema.Struct({
   "grok-build": GrokBuildOptions,
-  "project-roots": Schema.Boolean,
 });
 
 const ProfileConfig = Schema.Struct({

@@ -21,8 +21,8 @@ import { codexProjectRoots } from "./configure-codex.ts";
 const script = resolve(import.meta.dirname, "configure-codex.ts");
 const codexInstalled = spawnSync("codex", ["--version"], { stdio: "ignore" }).status === 0;
 
-function run(home: string, profile = "workstation", userHome = process.env.HOME) {
-  return spawnSync(script, ["--profile", profile], {
+function run(home: string, userHome = process.env.HOME) {
+  return spawnSync(script, [], {
     encoding: "utf8",
     env: { ...process.env, CODEX_HOME: home, HOME: userHome },
   });
@@ -109,7 +109,7 @@ test(
       'service_tier = "fast"\n\n[features]\nfast_mode = true\n',
     );
 
-    const result = run(home, "personal-workstation");
+    const result = run(home);
     assert.equal(result.status, 0, result.stderr);
     assertDefaults(readFileSync(config, "utf8"));
   },
@@ -143,7 +143,7 @@ test(
       const gone = `[projects."${root}/projects/owner/gone"]\ntrust_level = "trusted"\n`;
       writeFileSync(config, `${kept}\n${gone}`);
 
-      const first = run(home, "workstation", root);
+      const first = run(home, root);
       assert.equal(first.status, 0, first.stderr);
       const contents = readFileSync(config, "utf8");
       assert.ok(contents.includes(kept));
@@ -152,7 +152,7 @@ test(
       assert.ok(!contents.includes("owner/gone"));
       assert.equal(statSync(join(home, "sessions")).mode & 0o777, 0o700);
 
-      const second = run(home, "developer", root);
+      const second = run(home, root);
       assert.equal(second.status, 0, second.stderr);
       assert.equal(readFileSync(config, "utf8"), contents);
     } finally {
@@ -172,7 +172,7 @@ test(
       join(userHome, ".config/dotfiles/codex.json"),
       JSON.stringify({ model: "openai/gpt-6.1-sol", model_provider: "gateway" }),
     );
-    const result = run(home, "workstation", userHome);
+    const result = run(home, userHome);
     assert.equal(result.status, 0, result.stderr);
     const root = readFileSync(config, "utf8").split(/^\[/m)[0];
     assert.match(root, /^model = "openai\/gpt-6\.1-sol"$/m);
@@ -181,14 +181,13 @@ test(
   },
 );
 
-test("project roots follow the profile switch and CODEX_HOME", () => {
-  assert.deepEqual(codexProjectRoots("/home/user", false, {}), []);
+test("project roots follow CODEX_HOME", () => {
   assert.deepEqual(
-    codexProjectRoots("/home/user", true, {}).map((root) => root.root),
+    codexProjectRoots("/home/user", {}).map((root) => root.root),
     ["/home/user/projects", "/home/user/.worktrees", "/home/user/.codex/worktrees"],
   );
   assert.deepEqual(
-    codexProjectRoots("/home/user", true, { CODEX_HOME: "/codex-home" }).map((root) => root.root),
+    codexProjectRoots("/home/user", { CODEX_HOME: "/codex-home" }).map((root) => root.root),
     ["/home/user/projects", "/home/user/.worktrees", "/codex-home/worktrees"],
   );
 });
@@ -198,7 +197,7 @@ test("rejects a local Codex fragment that is not a key path map", (t) => {
   const userHome = dirname(home);
   mkdirSync(join(userHome, ".config/dotfiles"), { recursive: true });
   writeFileSync(join(userHome, ".config/dotfiles/codex.json"), '{"model": {"nested": 1}}');
-  const result = run(home, "workstation", userHome);
+  const result = run(home, userHome);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /codex\.json must be a JSON object/);
   assert.equal(readFileSync(config, "utf8"), "");

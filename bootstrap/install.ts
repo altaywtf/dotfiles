@@ -74,7 +74,7 @@ const runStep = Effect.fn("runInstallStep")(function* (
         "--frozen-lockfile",
       ]);
     case "configure-codex":
-      return yield* execute(step, bootstrap("configure-codex.ts"), ["--profile", profile]);
+      return yield* execute(step, bootstrap("configure-codex.ts"), []);
     case "sync-agents":
       for (const name of ["sync.ts", "plugins.ts", "user-store.ts", "mcps.ts"]) {
         yield* execute(`${step} ${name}`, resolve(repoRoot, "agents", name), [
