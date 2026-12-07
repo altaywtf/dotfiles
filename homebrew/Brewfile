@@ -3,9 +3,6 @@ brew "git"
 brew "mise"
 brew "tmux"
 
-# Terminal
-cask "rex-app"
-
 # Called by fixed path from privileged flows (sudo askpass, Xcode selection),
 # so they stay under the root-controlled prefix rather than a user shim.
 brew "age"
