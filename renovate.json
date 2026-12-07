@@ -19,6 +19,7 @@
       "matchManagers": ["mise"],
       "matchDepNames": [
         "npm:@openai/codex",
+        "aqua:google-antigravity/antigravity-cli",
         "gh",
         "jq",
         "ripgrep",
@@ -95,7 +96,7 @@
       "customType": "regex",
       "description": "Grok CLI, which Renovate's mise manager does not resolve",
       "managerFilePatterns": ["/^chezmoi/\\.chezmoitemplates/mise\\.toml$/"],
-      "matchStrings": ["\\ngrok = \\{ version = \"(?<currentValue>[0-9.]+)\""],
+      "matchStrings": ["\\ngrok = \"(?<currentValue>[0-9.]+)\""],
       "depNameTemplate": "grok",
       "datasourceTemplate": "custom.grok"
     },

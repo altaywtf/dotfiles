@@ -4,9 +4,8 @@ import { configureExternalCapabilities } from "./external-capabilities.ts";
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Layer } from "effect";
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { CommandRunner, runCommand } from "../lib/command.ts";
+import { resolve } from "node:path";
+import { CommandRunner } from "../lib/command.ts";
 import { commandAvailable } from "../lib/command-available.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
 import {
@@ -19,7 +18,7 @@ import {
   withLocalBrewfile,
 } from "./homebrew.ts";
 import { normalizeProfile, profileModelFile } from "../profiles/current.ts";
-import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
+import { readProfileModelEffect } from "../profiles/model.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 
@@ -120,40 +119,6 @@ const execute = Effect.fn("executeBrewBundleCommand")(function* (
   }
 });
 
-const headlessCasks = ["antigravity-cli"];
-
-const releaseHeadlessCasks = Effect.fn("releaseHeadlessCasks")(function* () {
-  const caskroom = yield* runCommand("brew", ["--caskroom"]);
-
-  if (caskroom.status !== 0) {
-    return yield* fail(`brew --caskroom exited ${caskroom.status}`);
-  }
-
-  for (const cask of headlessCasks) {
-    const path = join(caskroom.stdout.trim(), cask);
-
-    if (!existsSync(path)) {
-      continue;
-    }
-
-    const result = yield* runCommand("/usr/bin/find", [
-      path,
-      "-xattrname",
-      "com.apple.quarantine",
-      "-exec",
-      "/usr/bin/xattr",
-      "-d",
-      "com.apple.quarantine",
-      "{}",
-      "+",
-    ]);
-
-    if (result.status !== 0) {
-      return yield* fail(`clearing quarantine on ${path} exited ${result.status}`);
-    }
-  }
-});
-
 const program = Effect.gen(function* () {
   const raw = process.argv.slice(2);
 
@@ -188,7 +153,6 @@ const program = Effect.gen(function* () {
   }
 
   const external = yield* configureExternalCapabilities(repoRoot, model, profile);
-  const headless = !args.sharedOnly && requireProfile(model, profile).capabilities.devbox;
 
   if (args.maintenance) {
     const checks = yield* Effect.forEach(files, (file) =>
@@ -208,10 +172,6 @@ const program = Effect.gen(function* () {
     if (checks.every((result) => result.status === 0)) {
       yield* Console.log("All declared Homebrew packages are installed.");
 
-      if (headless) {
-        yield* releaseHeadlessCasks();
-      }
-
       return;
     }
   }
@@ -224,10 +184,6 @@ const program = Effect.gen(function* () {
     const env = { ...external, HOMEBREW_BUNDLE_DOTFILES_PROFILE: profile };
     const bundleArgs = ["bundle", ...(args.maintenance ? ["--no-upgrade"] : []), "--file", path];
     yield* execute("brew", bundleArgs, env);
-  }
-
-  if (headless) {
-    yield* releaseHeadlessCasks();
   }
 
   if (!args.cleanup) {
