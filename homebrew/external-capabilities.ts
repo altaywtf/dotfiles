@@ -39,20 +39,10 @@ const parsePlist = Effect.fn("parseExternalHomebrewPlist")(function* (path: stri
     );
   }
 
-  const json = yield* Effect.try({
-    // SAFETY: JSON.parse returns any; unknown forces the schema decode below.
-    try: () => JSON.parse(converted.stdout) as unknown,
-    catch: () =>
-      new CliFailure({
-        exitCode: 1,
-        message: `invalid external Homebrew capability: ${path} is not a valid property list`,
-      }),
-  });
-
-  return yield* Schema.decodeUnknownEffect(ExternalHomebrew, {
+  return yield* Schema.decodeEffect(Schema.fromJsonString(ExternalHomebrew), {
     errors: "all",
     onExcessProperty: "error",
-  })(json).pipe(
+  })(converted.stdout).pipe(
     Effect.mapError(
       (error) =>
         new CliFailure({

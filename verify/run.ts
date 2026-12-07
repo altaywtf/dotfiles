@@ -110,20 +110,10 @@ const readRegistry = Effect.fn("readRegistry")(function* () {
       ),
     );
 
-  const json = yield* Effect.try({
-    // SAFETY: JSON.parse returns any; unknown forces the schema decode below.
-    try: () => JSON.parse(contents) as unknown,
-    catch: (error) =>
-      new CliFailure({
-        exitCode: 1,
-        message: `${registryPath} is not valid JSON: ${String(error)}`,
-      }),
-  });
-
-  const registry = yield* Schema.decodeUnknownEffect(Registry, {
+  const registry = yield* Schema.decodeEffect(Schema.fromJsonString(Registry), {
     errors: "all",
     onExcessProperty: "error",
-  })(json).pipe(
+  })(contents).pipe(
     Effect.mapError(
       (error) =>
         new CliFailure({ exitCode: 1, message: `${registryPath} is invalid: ${error.message}` }),

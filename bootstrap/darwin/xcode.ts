@@ -7,7 +7,6 @@ import { CommandRunner } from "../../lib/command.ts";
 import type { CommandResult } from "../../lib/command.ts";
 import { requirePrefixOwner } from "../../homebrew/homebrew.ts";
 import { CliFailure, fail, runMain } from "../../lib/program.ts";
-import { errorMessage } from "../../lib/diagnostics.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const defaultPinPath = join(repoRoot, "chezmoi/.chezmoidata/xcode.json");
@@ -105,17 +104,7 @@ const readPin = Effect.fn("readXcodePin")(function* () {
     ),
   );
 
-  const parsed = yield* Effect.try({
-    // SAFETY: JSON.parse returns any; unknown forces the schema decode below.
-    try: () => JSON.parse(contents) as unknown,
-    catch: (error) =>
-      new CliFailure({
-        exitCode: 1,
-        message: `Xcode pin ${path} is not valid JSON: ${errorMessage(error)}`,
-      }),
-  });
-
-  return yield* Schema.decodeUnknownEffect(XcodePin)(parsed).pipe(
+  return yield* Schema.decodeEffect(Schema.fromJsonString(XcodePin))(contents).pipe(
     Effect.mapError(
       (error) =>
         new CliFailure({ exitCode: 1, message: `Xcode pin ${path} is invalid: ${error.message}` }),

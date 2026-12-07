@@ -191,7 +191,7 @@ test.each(invalidModels)(
 );
 
 test("both consumers reject malformed JSON and unknown profiles", () => {
-  assert.throws(() => parseProfileModel('{"profileModel":'), /not valid JSON/);
+  assert.throws(() => parseProfileModel('{"profileModel":'), /valid JSON/);
   const model = readProfileModel(modelPath);
   assert.throws(() => requireProfile(model, "unknown"), /unknown profile/);
   assert.throws(() => requireProfile(model, "constructor"), /unknown profile/);

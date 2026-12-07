@@ -1,6 +1,5 @@
 import { Effect, FileSystem, Schema } from "effect";
 import { readFileSync } from "node:fs";
-import { errorMessage } from "../lib/diagnostics.ts";
 
 const Capabilities = Schema.Struct({
   requiresSopsIdentity: Schema.Boolean,
@@ -115,19 +114,10 @@ const validateProfile = Effect.fn("validateProfile")(function* (
 });
 
 const parseProfileModelEffect = Effect.fn("parseProfileModel")(function* (contents: string) {
-  const parsed = yield* Effect.try({
-    // SAFETY: JSON.parse returns any; unknown forces the schema decode below.
-    try: () => JSON.parse(contents) as unknown,
-    catch: (error) =>
-      new ProfileModelError({
-        message: `profile model is not valid JSON: ${errorMessage(error)}`,
-      }),
-  });
-
-  const document = yield* Schema.decodeUnknownEffect(ProfileDocument, {
+  const document = yield* Schema.decodeEffect(Schema.fromJsonString(ProfileDocument), {
     errors: "all",
     onExcessProperty: "error",
-  })(parsed).pipe(
+  })(contents).pipe(
     Effect.mapError(
       (error) =>
         new ProfileModelError({ message: `profile model has an invalid shape: ${error.message}` }),
