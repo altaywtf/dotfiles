@@ -50,7 +50,9 @@
           "trust-agent-worktrees",
           "install-gh-extensions",
           "configure-codex",
-          "sync-agents"
+          "sync-agents",
+          "install-clearly",
+          "configure-default-apps"
         ]
       },
       "personal-devbox": {
@@ -100,7 +102,9 @@
           "trust-agent-worktrees",
           "install-gh-extensions",
           "configure-codex",
-          "sync-agents"
+          "sync-agents",
+          "install-clearly",
+          "configure-default-apps"
         ]
       },
       "devbox": {
