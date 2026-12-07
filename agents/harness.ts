@@ -10,7 +10,7 @@ export const Harness = Schema.Literals(HARNESSES);
 
 export type Harness = typeof Harness.Type;
 
-export const PLUGIN_HARNESSES = [...HARNESSES, "grok-build"] as const;
+export const PLUGIN_HARNESSES = [...HARNESSES, "grok-build", "antigravity"] as const;
 
 export type PluginHarness = (typeof PLUGIN_HARNESSES)[number];
 

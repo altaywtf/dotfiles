@@ -54,6 +54,7 @@ class FixtureRuntime implements Runtime {
   readonly calls: Array<CommandCall> = [];
   readonly installedCommands = new Set(["claude", "codex"]);
   grokPlugins: Array<string> = [];
+  agyPlugins: Array<string> = [];
   readonly failures: ReadonlyMap<string, FixtureFailure>;
   readonly profile: string;
   readonly repoDir: string;
@@ -106,7 +107,11 @@ class FixtureRuntime implements Runtime {
     }
 
     if (command === "agy" && args.join(" ") === "plugin list --json") {
-      return { status: 0, stdout: "[]", stderr: "" };
+      return {
+        status: 0,
+        stdout: JSON.stringify(this.agyPlugins.map((name) => ({ name }))),
+        stderr: "",
+      };
     }
 
     return { status: 0, stdout: "", stderr: "" };
@@ -793,7 +798,7 @@ test("refreshes installed Grok Build plugins only on --update", () => {
 test("removes a dropped Grok Build plugin from its CLI and its app", () => {
   const { repoDir, home } = createFixture();
   const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
-  const harnesses = [...PLUGIN_HARNESSES];
+  const harnesses = PLUGIN_HARNESSES.filter((harness) => harness !== "antigravity");
   writePluginLock(home, [
     ...fixtureSharedPlugins.map((plugin) => ({ ...plugin, harnesses })),
     { ...retired, harnesses },
@@ -832,4 +837,63 @@ test("leaves a Grok Build plugin installed from an app marketplace to the app", 
   assert.equal(existsSync(appPluginDir(home, "shared-plugin")), false);
   assert.ok(existsSync(join(appPluginDir(home, "second-plugin"), ".cursor-plugin", "plugin.json")));
   assert.match(runtime.stdout.value, /remove shared-plugin, installed from a marketplace/);
+});
+
+test("installs only Antigravity-selected plugins into agy and skips sources it cannot install", () => {
+  const { repoDir, home } = createFixture();
+  const local = join(home, "local-market");
+  mkdirSync(local);
+  writeManifest(repoDir, "developer", [
+    { marketplace: "fixture/shared-market", name: "shared-plugin" },
+    { marketplace: "fixture/claude-market", name: "claude-plugin", harnesses: ["claude"] },
+    {
+      marketplace: local,
+      marketplaceId: "local",
+      name: "local-plugin",
+      harnesses: ["antigravity"],
+    },
+    {
+      marketplace: "ssh://git@git.example.test/private/market.git",
+      marketplaceId: "private",
+      name: "private-plugin",
+      harnesses: ["claude", "antigravity"],
+    },
+  ]);
+
+  const runtime = new FixtureRuntime(repoDir, home);
+  runtime.installedCommands.add("agy");
+  assert.equal(main([], runtime), 0, runtime.stderr.value);
+  assert.deepEqual(harnessCalls(runtime, "agy"), [
+    "plugin list --json",
+    "plugin install https://github.com/fixture/shared-market",
+    `plugin install ${local}`,
+  ]);
+  assert.match(
+    runtime.stdout.value,
+    /Skipping Antigravity plugin private-plugin@private: agy installs only GitHub or local directory sources/,
+  );
+});
+
+test("removes a dropped Antigravity plugin with agy", () => {
+  const { repoDir, home } = createFixture();
+  const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
+  const harnesses = ["claude", "antigravity"];
+  writePluginLock(home, [
+    ...fixtureSharedPlugins.map((plugin) => ({ ...plugin, harnesses })),
+    { ...retired, harnesses },
+  ]);
+
+  const runtime = new FixtureRuntime(repoDir, home);
+  runtime.installedCommands.add("agy");
+  runtime.agyPlugins = ["shared-plugin", "second-plugin"];
+  assert.equal(main([], runtime), 0);
+  assert.deepEqual(harnessCalls(runtime, "agy"), [
+    "plugin list --json",
+    "plugin uninstall retired-plugin",
+  ]);
+  const lock = Schema.decodeSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8"));
+  assert.deepEqual(
+    lock.plugins.map((plugin) => plugin.name),
+    ["shared-plugin", "second-plugin"],
+  );
 });

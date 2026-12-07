@@ -4,13 +4,13 @@
       "marketplace": "altaywtf/altaywtf-agent-plugin",
       "marketplaceId": "altaywtf",
       "name": "altaywtf",
-      "harnesses": ["claude", "codex", "grok-build"]
+      "harnesses": ["claude", "codex", "grok-build", "antigravity"]
     },
     {
       "marketplace": "putdotio/putio-dev-agent-plugin",
       "marketplaceId": "putio",
       "name": "putio-dev",
-      "harnesses": ["claude", "codex", "grok-build"]
+      "harnesses": ["claude", "codex", "grok-build", "antigravity"]
     }
   ]
 }

@@ -2,6 +2,7 @@
 
 import { sanitizeDiagnostic } from "../lib/diagnostics.ts";
 
+import { statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { Effect, Schema } from "effect";
 
@@ -371,6 +372,17 @@ function removeStalePlugins(
     const leftoverHarnesses: Array<PluginHarness> = [];
 
     for (const harness of plugin.harnesses) {
+      if (harness === "antigravity") {
+        if (!available.includes(harness)) {
+          leftoverHarnesses.push(harness);
+          writeLine(runtime.stdout, "Skipping Antigravity plugin removal: 'agy' is not installed");
+        } else if (!removeAgyPlugin(runtime, plugin, failures)) {
+          leftoverHarnesses.push(harness);
+        }
+
+        continue;
+      }
+
       if (harness === "grok-build") {
         if (!available.includes(harness)) {
           leftoverHarnesses.push(harness);
@@ -561,10 +573,40 @@ function applyHarness(
 
 const AgyPluginList = Schema.Array(Schema.Struct({ name: Schema.String }));
 
-function agyPluginSource(plugin: Plugin): string {
-  return GITHUB_MARKETPLACE.test(plugin.marketplace)
-    ? `https://github.com/${plugin.marketplace}`
-    : plugin.marketplace;
+function agyPluginSource(plugin: Plugin): string | undefined {
+  if (GITHUB_MARKETPLACE.test(plugin.marketplace)) {
+    return `https://github.com/${plugin.marketplace}`;
+  }
+
+  if (plugin.marketplace.startsWith("https://github.com/")) {
+    return plugin.marketplace;
+  }
+
+  return isAbsolute(plugin.marketplace) &&
+    statSync(plugin.marketplace, { throwIfNoEntry: false })?.isDirectory()
+    ? plugin.marketplace
+    : undefined;
+}
+
+function removeAgyPlugin(
+  runtime: Runtime,
+  plugin: Plugin,
+  failures: Array<PluginFailure>,
+): boolean {
+  const args = ["plugin", "uninstall", plugin.name];
+  writeLine(runtime.stdout, `Removing stale managed plugin: ${pluginRef(plugin)} from Antigravity`);
+  const result = runtime.run("agy", args, { stdout: "capture", stderr: "capture" });
+
+  if (result.status !== 0) {
+    failures.push({
+      diagnostic: sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`),
+      summary: `Antigravity: ${args.join(" ")} (exit ${result.status})`,
+    });
+
+    return false;
+  }
+
+  return true;
 }
 
 function syncAgyPlugins(
@@ -573,6 +615,10 @@ function syncAgyPlugins(
   failures: Array<PluginFailure>,
   update: boolean,
 ): void {
+  if (plugins.length === 0) {
+    return;
+  }
+
   if (!runtime.commandExists("agy")) {
     writeLine(runtime.stdout, "Skipping Antigravity plugins: 'agy' is not installed");
 
@@ -599,12 +645,20 @@ function syncAgyPlugins(
     ).map((plugin) => plugin.name),
   );
 
-  const selected = plugins.filter(
-    (plugin) => plugin.harnesses.includes("claude") && (update || !installed.has(plugin.name)),
-  );
+  const selected = plugins.filter((plugin) => update || !installed.has(plugin.name));
 
   for (const plugin of selected) {
-    const args = ["plugin", "install", agyPluginSource(plugin)];
+    const source = agyPluginSource(plugin);
+
+    if (source === undefined) {
+      writeLine(
+        runtime.stdout,
+        `Skipping Antigravity plugin ${pluginRef(plugin)}: agy installs only GitHub or local directory sources`,
+      );
+      continue;
+    }
+
+    const args = ["plugin", "install", source];
     writeLine(runtime.stdout, `Antigravity: agy ${args.join(" ")}`);
     const result = runtime.run("agy", args, { stdout: "capture", stderr: "capture" });
 
@@ -643,6 +697,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
   const available: Array<PluginHarness> = [
     ...HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),
     ...(grokBuildAvailable(runtime) ? (["grok-build"] as const) : []),
+    ...(runtime.commandExists("agy") ? (["antigravity"] as const) : []),
   ];
 
   const plugins = layered.plugins;
@@ -683,7 +738,12 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     failures,
     options.update,
   );
-  syncAgyPlugins(runtime, plugins, failures, options.update);
+  syncAgyPlugins(
+    runtime,
+    plugins.filter((plugin) => plugin.harnesses.includes("antigravity")),
+    failures,
+    options.update,
+  );
   writeAgentTrust(runtime, profile.options["project-roots"]);
 
   if (failures.length > 0) {
