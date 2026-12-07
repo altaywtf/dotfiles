@@ -22,7 +22,7 @@ import {
   SafeName,
   safeName,
 } from "./harness.ts";
-import { syncClaudeRules } from "./claude-rules.ts";
+import { syncClaudeRules, syncGrokRules } from "./rule-links.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
 import {
   GROK_BUILD_LABEL,
@@ -732,12 +732,9 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     );
   }
 
-  syncGrokBuildPlugins(
-    runtime,
-    plugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
-    failures,
-    options.update,
-  );
+  const grokBuildPlugins = plugins.filter((plugin) => plugin.harnesses.includes("grok-build"));
+  syncGrokBuildPlugins(runtime, grokBuildPlugins, failures, options.update);
+  syncGrokRules(runtime, grokBuildPlugins, failures);
   syncAgyPlugins(
     runtime,
     plugins.filter((plugin) => plugin.harnesses.includes("antigravity")),

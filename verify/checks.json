@@ -330,7 +330,7 @@
         "vp",
         "test",
         "agents/plugins.test.ts",
-        "agents/claude-rules.test.ts",
+        "agents/rule-links.test.ts",
         "agents/ownership.test.ts",
         "agents/agent-trust.test.ts"
       ],

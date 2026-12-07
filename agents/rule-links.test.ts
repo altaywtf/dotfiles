@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "vite-plus/test";
 
-import { syncClaudeRules } from "./claude-rules.ts";
+import { syncClaudeRules } from "./rule-links.ts";
 import type { SyncFailure } from "./harness.ts";
 import type { Runtime } from "./runtime.ts";
 
