@@ -1,10 +1,16 @@
 import { NodeServices } from "@effect/platform-node";
-import { Console, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { Console, Effect, Layer, Option, Schema } from "effect";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
-import { fail, isCliFailure, runMain } from "../../lib/program.ts";
+import {
+  HttpsUrl,
+  installAppFromDmg,
+  readAppBundleInfo,
+  runChecked,
+} from "../../lib/darwin/dmg-app.ts";
+import { fail, runMain } from "../../lib/program.ts";
 
 const rexBundleId = "com.superlogical.rex";
 export const rexTeamId = "AG92C3PT77";
@@ -12,14 +18,6 @@ export const rexTeamId = "AG92C3PT77";
 const BuildNumber = Schema.NumberFromString.pipe(
   Schema.check(Schema.isInt(), Schema.isGreaterThan(0)),
 );
-
-const HttpsUrl = Schema.String.pipe(Schema.check(Schema.isPattern(/^https:\/\/[^\s"]+$/)));
-
-const AppInfo = Schema.Struct({
-  CFBundleIdentifier: Schema.String,
-  CFBundleVersion: BuildNumber,
-  SUFeedURL: Schema.optional(HttpsUrl),
-});
 
 const Release = Schema.Struct({ build: BuildNumber, url: HttpsUrl });
 
@@ -33,39 +31,6 @@ export type RexStatus =
   | { state: "behind"; app: RexApp; latest: RexRelease; running: boolean };
 
 const commandTimeoutMs = 30_000;
-const downloadTimeoutMs = 600_000;
-const downloadRetries = 2;
-const transientCurlExits: ReadonlySet<number> = new Set([6, 7, 18, 28, 35, 52, 55, 56]);
-
-const runChecked = Effect.fnUntraced(function* (
-  command: string,
-  args: ReadonlyArray<string>,
-  timeoutMs: number = commandTimeoutMs,
-) {
-  const result = yield* (yield* CommandRunner).run(command, args, { timeoutMs });
-
-  if (result.status !== 0) {
-    return yield* fail(
-      `${command} ${args[0] ?? ""} exited ${result.status}: ${result.stderr.trim()}`.trim(),
-    );
-  }
-
-  return result;
-});
-
-const readAppInfo = Effect.fn("readAppInfo")(function* (app: string) {
-  const result = yield* (yield* CommandRunner).run(
-    "plutil",
-    ["-convert", "json", "-o", "-", join(app, "Contents/Info.plist")],
-    { timeoutMs: commandTimeoutMs },
-  );
-
-  if (result.status !== 0) {
-    return Option.none();
-  }
-
-  return Schema.decodeOption(Schema.fromJsonString(AppInfo))(result.stdout);
-});
 
 export function parseLatestRelease(appcast: string): RexRelease | undefined {
   const releases = [...appcast.matchAll(/<item>([\s\S]*?)<\/item>/g)].flatMap(([, item]) =>
@@ -84,11 +49,20 @@ export function parseLatestRelease(appcast: string): RexRelease | undefined {
 const managedApp = "/Applications/Rex.app";
 export const rexCli = join(homedir(), ".local/bin/rex");
 
-const findRexApp = Effect.fn("findRexApp")(function* () {
-  const info = yield* readAppInfo(managedApp);
+const parseBuild = (raw: string | undefined) =>
+  raw === undefined ? Option.none() : Schema.decodeOption(BuildNumber)(raw);
 
-  return Option.isSome(info) && info.value.CFBundleIdentifier === rexBundleId
-    ? { path: managedApp, build: info.value.CFBundleVersion, feed: info.value.SUFeedURL }
+const findRexApp = Effect.fn("findRexApp")(function* () {
+  const info = yield* readAppBundleInfo(managedApp);
+
+  if (Option.isNone(info) || info.value.CFBundleIdentifier !== rexBundleId) {
+    return undefined;
+  }
+
+  const build = parseBuild(info.value.CFBundleVersion);
+
+  return Option.isSome(build)
+    ? { path: managedApp, build: build.value, feed: info.value.SUFeedURL }
     : undefined;
 });
 
@@ -134,110 +108,28 @@ function describeStatus(status: RexStatus): string {
   }
 }
 
-const verifyBundle = Effect.fn("verifyBundle")(function* (app: string) {
-  const info = yield* readAppInfo(app);
-
-  if (Option.isNone(info) || info.value.CFBundleIdentifier !== rexBundleId) {
-    return yield* fail(`the Rex disk image holds an app that is not ${rexBundleId}`);
-  }
-
-  yield* runChecked("codesign", ["--verify", "--deep", "--strict", app], 120_000);
-  const details = yield* runChecked("codesign", ["-dv", app]);
-
-  if (!new RegExp(`^TeamIdentifier=${rexTeamId}$`, "m").test(details.stderr)) {
-    return yield* fail("the Rex disk image is not signed by Superlogical");
-  }
-
-  return info.value.CFBundleVersion;
-});
-
-const fetchImage = Effect.fnUntraced(function* (url: string, image: string) {
-  const result = yield* (yield* CommandRunner).run(
-    "curl",
-    ["-fsSL", "--continue-at", "-", "--max-time", "540", "-o", image, url],
-    { timeoutMs: downloadTimeoutMs },
-  );
-
-  if (result.status !== 0) {
-    return yield* fail(
-      `curl -fsSL exited ${result.status}: ${result.stderr.trim()}`,
-      result.status,
-    );
-  }
-});
-
-const isTransientDownloadFailure = (error: unknown) =>
-  isCliFailure(error) && transientCurlExits.has(error.exitCode);
-
-const downloadImage = (url: string, image: string) =>
-  fetchImage(url, image).pipe(
-    Effect.tapError((error) =>
-      isTransientDownloadFailure(error)
-        ? Console.error(`Rex download interrupted: ${error.message}`)
-        : Effect.void,
-    ),
-    Effect.retry({
-      times: downloadRetries,
-      schedule: Schedule.spaced("1 second"),
-      while: isTransientDownloadFailure,
-    }),
-    Effect.catchTag("CliFailure", (error) => fail(error.message)),
-  );
-
 const installRelease = Effect.fn("installRelease")(function* (release: RexRelease, target: string) {
-  const runner = yield* CommandRunner;
-  const work = (yield* runChecked("mktemp", ["-d", "-t", "rex-update"])).stdout.trim();
-  const image = join(work, "rex.dmg");
-  const mount = join(work, "mount");
-  const staged = `${target}.new`;
-  const previous = `${target}.old`;
+  yield* installAppFromDmg({
+    url: release.url,
+    target,
+    tempPrefix: "rex-update",
+    dmgName: "rex.dmg",
+    label: "Rex",
+    bundleId: rexBundleId,
+    teamId: rexTeamId,
+    signer: "Superlogical",
+    replaceExisting: true,
+    verifyInfo: (info) =>
+      Effect.gen(function* () {
+        const build = parseBuild(info.CFBundleVersion);
 
-  yield* Effect.gen(function* () {
-    yield* downloadImage(release.url, image);
-
-    yield* Effect.acquireRelease(
-      runChecked(
-        "hdiutil",
-        ["attach", "-nobrowse", "-readonly", "-quiet", "-mountpoint", mount, image],
-        120_000,
-      ),
-      () =>
-        runner
-          .run("hdiutil", ["detach", "-quiet", "-force", mount], { timeoutMs: 60_000 })
-          .pipe(Effect.ignore),
-    );
-
-    const listing = yield* runChecked("ls", ["-1", mount]);
-    const name = listing.stdout.split("\n").find((entry) => entry.endsWith(".app"));
-
-    if (name === undefined) {
-      return yield* fail("the Rex disk image holds no app");
-    }
-
-    const build = yield* verifyBundle(join(mount, name));
-
-    if (build !== release.build) {
-      return yield* fail(`the Rex disk image holds build ${build}, not ${release.build}`);
-    }
-
-    yield* runChecked("rm", ["-rf", staged, previous]);
-    yield* runChecked("ditto", [join(mount, name), staged], 300_000);
-    yield* runChecked("mv", [target, previous]);
-
-    yield* runChecked("mv", [staged, target]).pipe(
-      Effect.onError(() =>
-        runner.run("mv", [previous, target], { timeoutMs: 60_000 }).pipe(Effect.ignore),
-      ),
-      Effect.uninterruptible,
-    );
-
-    yield* runChecked("rm", ["-rf", previous]);
-  }).pipe(
-    Effect.scoped,
-    Effect.ensuring(
-      runner.run("rm", ["-rf", work, staged], { timeoutMs: 60_000 }).pipe(Effect.ignore),
-    ),
-  );
+        if (Option.isNone(build) || build.value !== release.build) {
+          return yield* fail(
+            `the Rex disk image holds build ${Option.isSome(build) ? build.value : "unknown"}, not ${release.build}`,
+          );
+        }
+      }),
+  });
 });
 
 function summarizeStatus(status: RexStatus) {
