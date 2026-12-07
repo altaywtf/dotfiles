@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Option, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
-
-import { errorMessage } from "./runtime.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 

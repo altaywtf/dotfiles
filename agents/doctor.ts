@@ -12,8 +12,9 @@ import type { Harness } from "./harness.ts";
 import { expandHeadersHelper, readLayeredMcps } from "./mcps/catalog.ts";
 import type { Mcp } from "./mcps/catalog.ts";
 import { claudeAuthMatches } from "./mcps/claude-config.ts";
-import { createRuntime, errorMessage, resolveProfileName, writeLine } from "./runtime.ts";
+import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const USAGE = `Usage: ./agents/doctor.ts [--profile PROFILE]
 

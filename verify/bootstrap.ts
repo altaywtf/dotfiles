@@ -19,6 +19,7 @@ import { CliFailure, fail, runMain } from "../lib/program.ts";
 import { checkMiseDoctor, resolveZsh, runCleanZsh } from "./shell-probe.ts";
 import { resolveProfile } from "../profiles/current.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const usage = "Usage:\n  verify/bootstrap.ts [--profile PROFILE] [--desktop] [--verbose]";
@@ -372,11 +373,7 @@ const program = Effect.gen(function* () {
     ([name, effect]) =>
       effect.pipe(
         Effect.tap(() => Console.log(`ok ${name}`)),
-        Effect.tapError((error) =>
-          Console.error(
-            `FAILED: ${name}: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        ),
+        Effect.tapError((error) => Console.error(`FAILED: ${name}: ${errorMessage(error)}`)),
       ),
     { concurrency: "unbounded", discard: true },
   );

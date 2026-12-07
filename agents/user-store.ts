@@ -31,9 +31,10 @@ import {
   withManagedLock,
   writeLockFile,
 } from "./lock.ts";
-import { createRuntime, errorMessage, resolveProfileName, writeLine } from "./runtime.ts";
+import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import { runMain } from "../lib/program.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const STORE_ID = /^(?:t[1-9][0-9]*-)?u[1-9][0-9]*$/;
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

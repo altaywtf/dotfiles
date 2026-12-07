@@ -1,6 +1,6 @@
 import { Predicate } from "effect";
 import type { Schema } from "effect";
-import { sanitizeDiagnostic } from "../lib/diagnostics.ts";
+import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { spawn } from "node:child_process";
 import type { CommandRunner, RawCommandResult } from "./command.ts";
 
@@ -93,7 +93,7 @@ export async function runProbe(
       status: "failed",
       required: spec.required,
       duration_ms,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
     };
   }
 }

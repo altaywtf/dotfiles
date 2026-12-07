@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { sanitizeDiagnostic } from "../lib/diagnostics.ts";
+import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 
 import { statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -43,7 +43,7 @@ import {
   writeLockFile,
 } from "./lock.ts";
 import type { OverlayOwnership } from "./lock.ts";
-import { createRuntime, errorMessage, resolveProfileName, writeLine } from "./runtime.ts";
+import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 
 export { PLUGIN_HARNESSES } from "./harness.ts";

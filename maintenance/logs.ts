@@ -13,6 +13,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const day = 86_400_000;
 
@@ -153,7 +154,7 @@ export function capLogs(
     } catch (error) {
       entries.push({
         target: path,
-        result: `log cap failed: ${error instanceof Error ? error.message : String(error)}`,
+        result: `log cap failed: ${errorMessage(error)}`,
       });
     }
   }

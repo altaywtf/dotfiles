@@ -12,8 +12,9 @@ import { Schema } from "effect";
 
 import { decodeOrThrow, readJsonFile } from "./decode.ts";
 import type { SyncFailure } from "./harness.ts";
-import { errorMessage, writeLine } from "./runtime.ts";
+import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const KnownMarketplaces = Schema.Record(
   Schema.String,

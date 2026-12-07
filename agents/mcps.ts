@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { sanitizeDiagnostic } from "../lib/diagnostics.ts";
+import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 
 import { resolve } from "node:path";
 import { Effect, Schema } from "effect";
@@ -32,7 +32,7 @@ import {
   writeLockFile,
 } from "./lock.ts";
 import type { OverlayOwnership } from "./lock.ts";
-import { createRuntime, errorMessage, resolveProfileName, writeLine } from "./runtime.ts";
+import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 
 type McpFailure = SyncFailure;

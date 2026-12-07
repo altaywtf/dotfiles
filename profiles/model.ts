@@ -1,5 +1,6 @@
 import { Effect, FileSystem, Schema } from "effect";
 import { readFileSync } from "node:fs";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const Capabilities = Schema.Struct({
   requiresSopsIdentity: Schema.Boolean,
@@ -119,7 +120,7 @@ const parseProfileModelEffect = Effect.fn("parseProfileModel")(function* (conten
     try: () => JSON.parse(contents) as unknown,
     catch: (error) =>
       new ProfileModelError({
-        message: `profile model is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+        message: `profile model is not valid JSON: ${errorMessage(error)}`,
       }),
   });
 

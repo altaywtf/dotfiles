@@ -7,6 +7,7 @@ import { CommandRunner } from "../../lib/command.ts";
 import type { CommandResult } from "../../lib/command.ts";
 import { requirePrefixOwner } from "../../homebrew/homebrew.ts";
 import { CliFailure, fail, runMain } from "../../lib/program.ts";
+import { errorMessage } from "../../lib/diagnostics.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const defaultPinPath = join(repoRoot, "chezmoi/.chezmoidata/xcode.json");
@@ -110,7 +111,7 @@ const readPin = Effect.fn("readXcodePin")(function* () {
     catch: (error) =>
       new CliFailure({
         exitCode: 1,
-        message: `Xcode pin ${path} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+        message: `Xcode pin ${path} is not valid JSON: ${errorMessage(error)}`,
       }),
   });
 

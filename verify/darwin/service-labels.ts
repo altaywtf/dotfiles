@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
 import { launchdLabel, resolveLaunchdNamespaceContract } from "../../lib/darwin/launchd.ts";
 import { CliFailure, isCliFailure, runMain } from "../../lib/program.ts";
+import { errorMessage } from "../../lib/diagnostics.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const installer = join(repoRoot, "bootstrap/darwin/install-devbox-service-daemons.ts");
@@ -101,7 +102,7 @@ const program = Effect.scoped(
       (error) =>
         new CliFailure({
           exitCode: 1,
-          message: error instanceof Error ? error.message : String(error),
+          message: errorMessage(error),
         }),
     ),
     Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),

@@ -13,10 +13,10 @@ import { join, resolve } from "node:path";
 import { Schema } from "effect";
 import parseFrontmatter from "front-matter";
 
-import { sanitizeDiagnostic } from "../lib/diagnostics.ts";
+import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { decodeOrThrow } from "./decode.ts";
 import type { SyncFailure } from "./harness.ts";
-import { errorMessage, writeLine } from "./runtime.ts";
+import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 
 const LABEL = "Codex rules";

@@ -74,10 +74,6 @@ export function writeLine(writer: Writer, message: string): void {
   writer.write(`${message}\n`);
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function resolveProfileName(
   runtime: Runtime,
   scriptDir: string,

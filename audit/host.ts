@@ -21,6 +21,7 @@ import { AuditReport } from "./report.ts";
 import type { AuditFormat } from "./report.ts";
 import { canAccess, runCommand } from "./runtime.ts";
 import type { AuditDependencies, CommandResult } from "./runtime.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 export type HostAuditOptions = {
   format: AuditFormat;
@@ -253,7 +254,7 @@ export function runHostAudit(options: HostAuditOptions, dependencies: AuditDepen
       }
     }
   } catch (error) {
-    report.fail(`host audit failed: ${error instanceof Error ? error.message : String(error)}`);
+    report.fail(`host audit failed: ${errorMessage(error)}`);
   } finally {
     if (temporaryDirectory) {
       rmSync(temporaryDirectory, { recursive: true, force: true });
@@ -282,7 +283,7 @@ function main(args: ReadonlyArray<string>): number {
 
     return runHostAudit(options).status;
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${usage}`);
+    process.stderr.write(`${errorMessage(error)}\n${usage}`);
 
     return 2;
   }

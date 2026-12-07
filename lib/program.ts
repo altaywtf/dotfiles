@@ -1,5 +1,6 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { Cause, Effect, Schema } from "effect";
+import { errorMessage } from "./diagnostics.ts";
 
 export class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand: unique symbol }>()(
   "CliFailure",
@@ -20,7 +21,7 @@ export const toCliFailure = (error: unknown): CliFailure =>
     ? error
     : new CliFailure({
         exitCode: 1,
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
         cause: error,
       });
 

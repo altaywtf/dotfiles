@@ -14,6 +14,7 @@ import { canAccess, runCommand } from "./runtime.ts";
 import type { AuditDependencies, CommandResult, CommandRunner } from "./runtime.ts";
 import { classifyTrufflehogFindings } from "./secrets/trufflehog.ts";
 import type { TrufflehogFindings } from "./secrets/trufflehog.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const defaultRepoRoot = resolve(import.meta.dirname, "..");
 const trufflehogAllowlist = resolve(import.meta.dirname, "secrets/trufflehog-allowlist.json");
@@ -131,9 +132,7 @@ function trufflehogHistoryResult(report: AuditReport, result: CommandResult): bo
   try {
     findings = classifyTrufflehogFindings(result.stdout, trufflehogAllowlist);
   } catch (error) {
-    report.fail(
-      `cannot read trufflehog findings: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    report.fail(`cannot read trufflehog findings: ${errorMessage(error)}`);
 
     return true;
   }
@@ -347,7 +346,7 @@ function main(args: ReadonlyArray<string>): number {
 
     return runRepoAudit(options).status;
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${usage}`);
+    process.stderr.write(`${errorMessage(error)}\n${usage}`);
 
     return 2;
   }

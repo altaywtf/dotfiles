@@ -30,3 +30,7 @@ export function sanitizeDiagnostic(stderr: string): string {
 
   return `${diagnostic.slice(0, MAX_DIAGNOSTIC_LENGTH - 3)}...`;
 }
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

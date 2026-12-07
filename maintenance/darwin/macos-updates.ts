@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import type { CommandRunner, RawCommandResult } from "../command.ts";
+import { errorMessage } from "../../lib/diagnostics.ts";
 
 export type { CommandRunner, RawCommandResult } from "../command.ts";
 
@@ -225,7 +226,7 @@ const safariMajorByMacOSMajor = new Map([
   [15, "26"],
 ]);
 
-function errorMessage(result: RawCommandResult): string {
+function commandFailureMessage(result: RawCommandResult): string {
   if (result.timedOut) {
     return "command timed out";
   }
@@ -287,7 +288,12 @@ function commandInstalled(
   fields: { version?: string; build?: string },
 ): InstalledValue {
   if (result.status !== 0 || result.error || result.timedOut) {
-    return { status: "unavailable", source, freshness: "installed", error: errorMessage(result) };
+    return {
+      status: "unavailable",
+      source,
+      freshness: "installed",
+      error: commandFailureMessage(result),
+    };
   }
 
   return { status: "ok", source, freshness: "installed", ...fields };
@@ -328,7 +334,7 @@ function parseApplicability(result: RawCommandResult, live: boolean): Applicabil
       source,
       freshness,
       items: [],
-      error: errorMessage(result),
+      error: commandFailureMessage(result),
       failure_kind: result.timedOut ? "transient" : "unknown",
     };
   }
@@ -348,7 +354,7 @@ function parseApplicability(result: RawCommandResult, live: boolean): Applicabil
       source,
       freshness,
       items: [],
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
       failure_kind: "validation",
     };
   }
@@ -572,7 +578,7 @@ function selectPayload(
 
     return result;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     const incompatible = /incompatible/i.test(message);
 
     return sourceFailure(
@@ -597,7 +603,7 @@ function parseCache(contents: string | undefined): ParsedRecord<CacheRecord> {
   try {
     return { record: Schema.decodeSync(Schema.fromJsonString(CacheRecord))(contents) };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return { error: errorMessage(error) };
   }
 }
 
@@ -609,7 +615,7 @@ function parseLiveScanRecord(contents: string | undefined): ParsedRecord<LiveSca
   try {
     return { record: Schema.decodeSync(Schema.fromJsonString(LiveScanRecord))(contents) };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return { error: errorMessage(error) };
   }
 }
 
@@ -620,7 +626,7 @@ async function readCacheResult(
   try {
     return { contents: await io.readCache(path) };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return { error: errorMessage(error) };
   }
 }
 
@@ -689,7 +695,7 @@ async function appleSource(
       payload = Schema.decodeSync(JsonPayload)(response.body);
     } catch (error) {
       failure = {
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage(error),
         kind: "validation",
       };
     }
@@ -713,7 +719,7 @@ async function appleSource(
   try {
     await io.writeCache(cachePath, JSON.stringify(record));
   } catch (error) {
-    cacheError = error instanceof Error ? error.message : String(error);
+    cacheError = errorMessage(error);
   }
 
   if (failure) {
@@ -813,15 +819,7 @@ async function sofaSource(
       0,
     );
   } catch (error) {
-    return sourceFailure(
-      source,
-      nowIso,
-      "malformed",
-      "live",
-      error instanceof Error ? error.message : String(error),
-      "validation",
-      0,
-    );
+    return sourceFailure(source, nowIso, "malformed", "live", errorMessage(error), "validation", 0);
   }
 }
 
@@ -831,7 +829,7 @@ function parseDevice(result: RawCommandResult): DeviceValue {
       status: "unavailable",
       source: "ioreg",
       freshness: "installed",
-      error: errorMessage(result),
+      error: commandFailureMessage(result),
     };
   }
 
@@ -1129,7 +1127,7 @@ const collectMacOSUpdateInventoryEffect = Effect.fn("collectMacOSUpdateInventory
 
           return undefined;
         } catch (error) {
-          return error instanceof Error ? error.message : String(error);
+          return errorMessage(error);
         }
       });
 

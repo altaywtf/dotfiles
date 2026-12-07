@@ -8,6 +8,7 @@ import { agentSourceLinks } from "../agents/agent-source-links.ts";
 import { defaultBranchFromRemoteHead } from "../lib/git-checkout.ts";
 import { acquireDirectoryLock, sleepSync } from "../lib/lock.ts";
 import type { LockOptions } from "../lib/lock.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 
 const lockWaitMs = 15 * 60_000;
 const fetchRetryDelaysMs = [5000, 20_000];
@@ -271,7 +272,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
 
     converge(resolve(import.meta.dirname, ".."));
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.stderr.write(`${errorMessage(error)}\n`);
     process.exitCode = isUpdateFailure(error) ? error.exitCode : 1;
   }
 }
