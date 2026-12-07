@@ -45,8 +45,7 @@ type LockedMcp = typeof LockedMcp.Type;
 
 const McpLockDocument = Schema.Struct({
   version: Schema.Literal(1),
-  mcps: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-  servers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  mcps: Schema.Array(Schema.Unknown),
 });
 
 type McpLock = {
@@ -65,13 +64,8 @@ function readMcpLock(lockPath: string): Array<LockedMcp> | undefined {
   const label = `Invalid managed MCP lock at ${lockPath}`;
   const invalidLockMessage = `${label}: expected version 1 and an mcps array`;
   const lock = decodeOr(McpLockDocument, parsed, invalidLockMessage);
-  const entries = lock.mcps ?? lock.servers;
 
-  if (entries === undefined) {
-    throw new Error(invalidLockMessage);
-  }
-
-  const mcps = entries.map((mcp, index) => {
+  const mcps = lock.mcps.map((mcp, index) => {
     const { name } = decodeOr(
       LockedMcpIdentity,
       mcp,

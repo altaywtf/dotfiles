@@ -18,9 +18,6 @@ mise trust
 
 ```zsh
 pnpm exec vp fmt              # format before committing
-pnpm run check
-pnpm exec vp test
-pnpm exec knip
 mise run verify:domain config # one domain from verify/checks.json
 mise run verify:fast          # all deterministic checks
 mise run verify               # also scans Git history for secrets (needs trufflehog)

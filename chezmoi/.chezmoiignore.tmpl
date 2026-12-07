@@ -1,6 +1,5 @@
 {{ $profile := includeTemplate "profile" . | fromJson }}
 .config/dotfiles/zshenv.local
-.cursor
 {{ if ne .chezmoi.os "darwin" }}
 Library
 {{ end }}

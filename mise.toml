@@ -8,32 +8,23 @@ idiomatic_version_file_enable_tools = ["node", "pnpm"]
 
 [tasks.verify]
 description = "Run the complete repository gate"
-depends = ["verify:fast", "verify:history"]
+run = "./verify/run.ts"
 
 [tasks."verify:fast"]
 description = "Run every deterministic repository check"
 run = "./verify/run.ts --skip-security"
 
-[tasks."verify:history"]
-description = "Scan the full Git history for secrets"
-hide = true
-run = "node ./audit/repo.ts --skip-mscp"
-
 [tasks."verify:domain"]
 description = "Run one focused verification domain"
 usage = '''
-arg "<domain>" help="Verification domain" {
-  choices "agents" "audit" "bootstrap" "config" "git" "homebrew" "identity" "maintenance" "profiles" "security" "static"
-}
+arg "<domain>" help="Verification domain"
 '''
 run = './verify/run.ts --domain "$usage_domain"'
 
 [tasks."verify:bootstrap"]
 description = "Verify one live profile"
 usage = '''
-arg "<profile>" help="Profile to verify" {
-  choices "developer" "devbox" "workstation" "personal-devbox" "personal-workstation"
-}
+arg "<profile>" help="Profile to verify"
 '''
 run = './verify/bootstrap.ts --profile "$usage_profile"'
 
@@ -80,18 +71,14 @@ run = "node ./maintenance/schedule.ts status"
 [tasks."dotfiles:apply"]
 description = "Apply the repo-local chezmoi source state"
 usage = '''
-arg "<profile>" help="Profile to apply" {
-  choices "developer" "devbox" "workstation" "personal-devbox" "personal-workstation"
-}
+arg "<profile>" help="Profile to apply"
 '''
 run = './bootstrap/apply-dotfiles.ts --profile "$usage_profile"'
 
 [tasks."dotfiles:diff"]
 description = "Preview the repo-local chezmoi source state"
 usage = '''
-arg "<profile>" help="Profile to preview" {
-  choices "developer" "devbox" "workstation" "personal-devbox" "personal-workstation"
-}
+arg "<profile>" help="Profile to preview"
 '''
 run = './bootstrap/apply-dotfiles.ts --profile "$usage_profile" --dry-run --verbose'
 

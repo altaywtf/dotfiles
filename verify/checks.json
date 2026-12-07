@@ -42,7 +42,8 @@
         "vp",
         "test",
         "maintenance/darwin/schedule.test.ts",
-        "maintenance/darwin/devbox.test.ts"
+        "maintenance/darwin/devbox.test.ts",
+        "maintenance/darwin/wake.test.ts"
       ],
       "output": "Opt-in launchd update schedule and owner isolation",
       "platform": "darwin"
@@ -310,7 +311,8 @@
         "test",
         "agents/sync.test.ts",
         "agents/skills/catalog.test.ts",
-        "agents/user-store.test.ts"
+        "agents/user-store.test.ts",
+        "agents/local.test.ts"
       ],
       "output": "External agent skill installation and ownership"
     },

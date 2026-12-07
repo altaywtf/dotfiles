@@ -109,14 +109,6 @@ const fixtures: Array<Fixture> = [
     expected: { theme: "dark" },
   },
   {
-    contents: '{"autoCompactWindow":400000,"theme":"dark"}',
-    expected: { theme: "dark" },
-  },
-  {
-    contents: '{"advisorModel":"claude-fable-5-1","theme":"dark"}',
-    expected: { theme: "dark" },
-  },
-  {
     contents: '{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false","KEEP":"yes"}}',
     expected: { env: { KEEP: "yes" } },
   },

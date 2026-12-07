@@ -37,7 +37,6 @@ type Result = {
 
 type Options = {
   readonly domains: ReadonlySet<string>;
-  readonly json: boolean;
   readonly list: boolean;
   readonly skipSecurity: boolean;
 };
@@ -47,7 +46,7 @@ const registryPath = resolve(repoRoot, "verify/checks.json");
 
 const usageText = `Usage:
   verify/run.ts [--skip-security] [--domain NAME ...]
-  verify/run.ts --list [--json]
+  verify/run.ts --list
 
 Without --domain, runs every deterministic check with bounded concurrency. The full-history
 secret scan runs afterwards unless --skip-security is set. A focused domain
@@ -57,7 +56,6 @@ secret scans.
 
 const parseOptions = Effect.fn("parseOptions")(function* (args: ReadonlyArray<string>) {
   const domains = new Set<string>();
-  let json = false;
   let list = false;
   let skipSecurity = false;
 
@@ -85,9 +83,6 @@ const parseOptions = Effect.fn("parseOptions")(function* (args: ReadonlyArray<st
       case "--list":
         list = true;
         break;
-      case "--json":
-        json = true;
-        break;
       case "-h":
       case "--help":
         yield* Console.log(usageText.trimEnd());
@@ -100,7 +95,7 @@ const parseOptions = Effect.fn("parseOptions")(function* (args: ReadonlyArray<st
     }
   }
 
-  return { domains, json, list, skipSecurity } satisfies Options;
+  return { domains, list, skipSecurity } satisfies Options;
 });
 
 const readRegistry = Effect.fn("readRegistry")(function* () {
@@ -206,13 +201,7 @@ export const runChecks = Effect.fn("runChecks")(function* (
   return results.every((result) => result.status === 0);
 });
 
-const listRegistry = Effect.fn("listRegistry")(function* (registry: Registry, json: boolean) {
-  if (json) {
-    yield* Console.log(JSON.stringify(registry, null, 2));
-
-    return;
-  }
-
+const listRegistry = Effect.fn("listRegistry")(function* (registry: Registry) {
   const domains = [...new Set(registry.checks.map((check) => check.domain))].sort();
 
   for (const domain of domains) {
@@ -254,7 +243,7 @@ const program = Effect.gen(function* () {
   }
 
   if (options.list) {
-    yield* listRegistry(registry, options.json);
+    yield* listRegistry(registry);
 
     return;
   }

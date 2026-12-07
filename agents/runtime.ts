@@ -43,28 +43,16 @@ function isExecutable(path: string): boolean {
   }
 }
 
-function executableNames(command: string, env: NodeJS.ProcessEnv): Array<string> {
-  if (process.platform !== "win32") {
-    return [command];
-  }
-
-  const extensions = (env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";");
-
-  return [command, ...extensions.map((extension) => `${command}${extension.toLowerCase()}`)];
-}
-
 export function createRuntime(env: NodeJS.ProcessEnv = process.env): Runtime {
   return {
     env,
     stdout: process.stdout,
     stderr: process.stderr,
     commandExists(command) {
-      const names = executableNames(command, env);
-
       return (env.PATH ?? "")
         .split(delimiter)
         .filter((directory) => directory.length > 0)
-        .some((directory) => names.some((name) => isExecutable(join(directory, name))));
+        .some((directory) => isExecutable(join(directory, command)));
     },
     run(command, args, options = {}) {
       const result = spawnSync(command, args, {

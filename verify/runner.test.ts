@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { NodeServices } from "@effect/platform-node";
 import { Effect, Layer } from "effect";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import { test, vi } from "vite-plus/test";
 import { CommandRunner } from "../lib/command.ts";
 import { processAlive } from "../lib/lock.ts";
@@ -123,4 +124,19 @@ test("verification bounds active checks and drains queued checks after failure",
   assert.equal(peak, 2);
   assert.equal(active, 0);
   assert.deepEqual(completed.sort(), ["first", "fourth", "second", "third"]);
+});
+
+test("every test file runs in a registered check", () => {
+  const repoRoot = resolve(import.meta.dirname, "..");
+  const registry = readFileSync(join(repoRoot, "verify/checks.json"), "utf8");
+
+  const files = spawnSync("git", ["ls-files", "*.test.ts"], { cwd: repoRoot, encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((file) => file.length > 0);
+
+  assert.ok(files.length > 0);
+  assert.deepEqual(
+    files.filter((file) => !registry.includes(`"${file}"`)),
+    [],
+  );
 });

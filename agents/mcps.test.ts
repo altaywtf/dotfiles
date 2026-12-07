@@ -121,8 +121,6 @@ afterEach(() => {
   }
 });
 
-const JsonRecord = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
-
 const LockedMcps = Schema.fromJsonString(
   Schema.Struct({
     mcps: Schema.Array(
@@ -559,34 +557,6 @@ test("prunes dropped mcps on present harnesses and defers absent ones until thei
     "shared-mcp": ["claude", "codex"],
     "second-mcp": ["claude", "codex"],
   });
-});
-
-test("prunes from a lock written under the old servers key and rewrites it as mcps", () => {
-  const { repoDir, home } = createFixture();
-  mkdirSync(dirname(mcpLockPath(home)), { recursive: true });
-  writeFileSync(
-    mcpLockPath(home),
-    JSON.stringify({ version: 1, servers: [{ name: "retired-mcp", harnesses: ["claude"] }] }),
-  );
-
-  const outputs = new Map([
-    [
-      "claude mcp get shared-mcp",
-      "shared-mcp:\n  Type: http\n  URL: https://mcp.fixture.test/mcp\n",
-    ],
-  ]);
-
-  const runtime = new FixtureRuntime(repoDir, home, { outputs });
-  runtime.installedCommands.delete("codex");
-
-  assert.equal(main([], runtime), 0);
-  assert.ok(harnessCalls(runtime, "claude").includes("mcp remove -s user retired-mcp"));
-  const raw = Schema.decodeSync(JsonRecord)(readFileSync(mcpLockPath(home), "utf8"));
-  assert.equal("servers" in raw, false);
-  assert.deepEqual(
-    Schema.decodeUnknownSync(LockedMcps.to)(raw).mcps.map((mcp) => mcp.name),
-    ["shared-mcp"],
-  );
 });
 
 test("does not prune or advance ownership when an add fails", () => {

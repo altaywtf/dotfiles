@@ -82,7 +82,6 @@ test("mise exposes one validated task graph", () => {
   assert.equal(listing.status, 0, listing.stderr);
   const tasks = Schema.decodeSync(TaskListing)(listing.stdout);
   assert.ok(tasks.every((task) => task.source === resolve(repoRoot, "mise.toml")));
-  assert.ok(tasks.find((task) => task.name === "verify")?.depends.includes("verify:history"));
 });
 
 test("tasks resolve the repository Node and pnpm pins without a global config", () => {
