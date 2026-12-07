@@ -38,11 +38,7 @@ export function runMain<E>(program: Effect.Effect<void, E>): void {
               ? error
               : new CliFailure({
                   exitCode: 1,
-                  message: Cause.hasDies(cause)
-                    ? Cause.pretty(cause)
-                    : error instanceof Error
-                      ? error.message
-                      : String(error),
+                  message: Cause.hasDies(cause) ? Cause.pretty(cause) : errorMessage(error),
                 });
 
           process.stderr.write(`FAILED: ${failure.message}\n`);

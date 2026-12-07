@@ -260,6 +260,12 @@
       "output": "devbox.env path default, KEY=VALUE parsing, quotes, and HOME expansion"
     },
     {
+      "id": "shared-file-helpers",
+      "domain": "config",
+      "command": ["pnpm", "exec", "vp", "test", "lib/paths.test.ts", "lib/atomic-write.test.ts"],
+      "output": "Path containment and atomic file writes shared by agents and maintenance"
+    },
+    {
       "id": "git-bootstrap",
       "domain": "identity",
       "command": ["verify/configure-git.ts"],

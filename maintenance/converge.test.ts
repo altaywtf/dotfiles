@@ -250,6 +250,7 @@ for (const state of ["clean", "dirty", "unreachable"] as const) {
     const home = join(root, "home");
     mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
     symlinkSync(join(rules.repo, "policy"), join(home, ".config/dotfiles/codex.rules"));
+    writeFileSync(join(home, ".config/dotfiles/agent-source"), `${rules.repo}\n`, { mode: 0o600 });
     chmodSync(join(rules.repo, "policy"), 0o600);
     const next = rules.advance();
 

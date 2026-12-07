@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -25,7 +26,12 @@ afterEach(() => {
   }
 });
 
-type Installed = { name: string; marketplaceName: string; rules: Record<string, string> };
+type Installed = {
+  name: string;
+  marketplaceName: string;
+  rules: Record<string, string>;
+  version?: string;
+};
 
 function fixture(installed: ReadonlyArray<Installed>, codex = true) {
   const home = mkdtempSync(join(tmpdir(), "codex-rules."));
@@ -53,7 +59,7 @@ function fixture(installed: ReadonlyArray<Installed>, codex = true) {
     installed: installed.map((plugin) => ({
       name: plugin.name,
       marketplaceName: plugin.marketplaceName,
-      version: "1.0.0",
+      version: plugin.version ?? "1.0.0",
       installed: true,
     })),
   });
@@ -163,4 +169,45 @@ test("reports a rule with unterminated frontmatter", () => {
   syncCodexRules(runtime, [{ name: "extra", marketplaceId: "extra-market" }], failures);
 
   assert.match(failures[0]?.diagnostic ?? "", /unterminated frontmatter/);
+});
+
+test("keeps the rules file when a selected plugin is missing from Codex", () => {
+  const { home, runtime, target } = fixture([extra]);
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(target, "## Previous\n", { mode: 0o600 });
+  const failures: Array<SyncFailure> = [];
+
+  syncCodexRules(
+    runtime,
+    [
+      { name: "extra", marketplaceId: "extra-market" },
+      { name: "kit", marketplaceId: "kit-market" },
+    ],
+    failures,
+  );
+
+  assert.deepEqual(failures, []);
+  assert.equal(readFileSync(target, "utf8"), "## Previous\n");
+});
+
+test("restores owner-only mode on an unchanged rules file", () => {
+  const { runtime, target } = fixture([extra]);
+  const failures: Array<SyncFailure> = [];
+  syncCodexRules(runtime, [{ name: "extra", marketplaceId: "extra-market" }], failures);
+  chmodSync(target, 0o644);
+
+  syncCodexRules(runtime, [{ name: "extra", marketplaceId: "extra-market" }], failures);
+
+  assert.deepEqual(failures, []);
+  assert.equal(lstatSync(target).mode & 0o777, 0o600);
+});
+
+test("rejects a plugin version that escapes the plugin cache", () => {
+  const { runtime, target } = fixture([{ ...extra, version: "../../.." }]);
+  const failures: Array<SyncFailure> = [];
+
+  syncCodexRules(runtime, [{ name: "extra", marketplaceId: "extra-market" }], failures);
+
+  assert.match(failures[0]?.diagnostic ?? "", /escapes/);
+  assert.equal(existsSync(target), false);
 });

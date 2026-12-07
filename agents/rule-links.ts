@@ -7,14 +7,14 @@ import {
   rmSync,
   symlinkSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Schema } from "effect";
 
 import { decodeOrThrow, readJsonFile } from "./decode.ts";
 import type { SyncFailure } from "./harness.ts";
 import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
-import { errorMessage } from "../lib/diagnostics.ts";
+import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { isInside } from "../lib/paths.ts";
 
 const KnownMarketplaces = Schema.Record(
@@ -95,16 +95,17 @@ function applyLinks(
   rulesHome: string,
   owned: (target: string) => boolean,
   links: ReadonlyArray<RuleLink>,
+  prune = true,
 ): void {
   const wanted = new Map(links.map((link) => [link.path, link.target]));
 
   mkdirSync(rulesHome, { recursive: true, mode: 0o700 });
 
-  for (const name of readdirSync(rulesHome)) {
+  for (const name of prune ? readdirSync(rulesHome) : []) {
     const path = join(rulesHome, name);
     const target = currentLink(path);
 
-    if (target !== undefined && owned(target) && !wanted.has(path)) {
+    if (target !== undefined && owned(resolve(rulesHome, target)) && !wanted.has(path)) {
       rmSync(path, { force: true });
       writeLine(runtime.stdout, `${label}: removed rule link ${path}`);
     }
@@ -121,7 +122,7 @@ function applyLinks(
       throw new Error(`${link.path} is not a link; move it to keep it`);
     }
 
-    if (target !== undefined && !owned(target)) {
+    if (target !== undefined && !owned(resolve(dirname(link.path), target))) {
       throw new Error(`${link.path} links to ${target}; remove it to link ${link.target}`);
     }
 
@@ -208,7 +209,7 @@ export function syncGrokRules(
     return;
   }
 
-  const grokHome = runtime.env.GROK_HOME ?? join(home, ".grok");
+  const grokHome = resolve(runtime.env.GROK_HOME || join(home, ".grok"));
   const rulesHome = join(grokHome, "rules");
   const pluginsRoot = join(grokHome, "installed-plugins");
 
@@ -217,7 +218,12 @@ export function syncGrokRules(
     const listed = runtime.run("grok", listArgs, { stdout: "capture", stderr: "capture" });
 
     if (listed.status !== 0) {
-      throw new Error(`grok ${listArgs.join(" ")} exited ${listed.status}: ${listed.stderr}`);
+      failures.push({
+        summary: `${label} rules: grok ${listArgs.join(" ")} (exit ${listed.status})`,
+        diagnostic: sanitizeDiagnostic(`${listed.stdout}\n${listed.stderr}`),
+      });
+
+      return;
     }
 
     const paths = new Map(
@@ -225,8 +231,19 @@ export function syncGrokRules(
         Schema.fromJsonString(GrokPluginList),
         listed.stdout,
         (detail) => `unexpected plugin list: ${detail}`,
-      ).map((plugin) => [plugin.name, plugin.path]),
+      )
+        .filter((plugin) => isAbsolute(plugin.path))
+        .map((plugin) => [plugin.name, plugin.path]),
     );
+
+    const missing = plugins.filter((plugin) => !paths.has(plugin.name));
+
+    if (missing.length > 0) {
+      writeLine(
+        runtime.stdout,
+        `${label}: kept existing rule links; not installed in Grok: ${missing.map((plugin) => plugin.name).join(", ")}`,
+      );
+    }
 
     const roots = [pluginsRoot, ...paths.values()];
 
@@ -242,6 +259,7 @@ export function syncGrokRules(
       rulesHome,
       (target) => roots.some((root) => isInside(root, target)),
       links,
+      missing.length === 0,
     );
   } catch (error) {
     failures.push({ summary: `${label} rules`, diagnostic: errorMessage(error) });

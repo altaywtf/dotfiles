@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { agentSourceLinks } from "../agents/agent-source-links.ts";
+import { isAbsolute, join, resolve } from "node:path";
 import { defaultBranchFromRemoteHead } from "../lib/git-checkout.ts";
 import { acquireDirectoryLock, sleepSync } from "../lib/lock.ts";
 import type { LockOptions } from "../lib/lock.ts";
@@ -173,22 +172,16 @@ export function acquireCheckoutLock(repo: string, options: LockOptions = {}): ()
 
 function agentSourceCheckouts(home: string, repo: string): Array<string> {
   const checkouts = new Set<string>();
+  let source: string;
 
-  for (const [name] of agentSourceLinks) {
-    const fragment = join(home, ".config/dotfiles", name);
-    let target: string;
+  try {
+    source = readFileSync(join(home, ".config/dotfiles/agent-source"), "utf8").trim();
+  } catch {
+    return [];
+  }
 
-    try {
-      if (!lstatSync(fragment).isSymbolicLink()) {
-        continue;
-      }
-
-      target = realpathSync(fragment);
-    } catch {
-      continue;
-    }
-
-    const root = spawnSync("git", ["-C", dirname(target), "rev-parse", "--show-toplevel"], {
+  if (isAbsolute(source)) {
+    const root = spawnSync("git", ["-C", source, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });

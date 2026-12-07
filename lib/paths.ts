@@ -1,7 +1,9 @@
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 
 export function isInside(root: string, path: string): boolean {
   const offset = relative(root, path);
 
-  return offset === "" || (!offset.startsWith("..") && !isAbsolute(offset));
+  return (
+    offset === "" || (offset !== ".." && !offset.startsWith(`..${sep}`) && !isAbsolute(offset))
+  );
 }

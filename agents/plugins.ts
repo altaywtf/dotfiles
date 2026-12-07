@@ -725,23 +725,33 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     applyHarness(runtime, harness, plugins, available, failures, options.update);
   }
 
+  const rulePlugins = withKept(plugins, keptOverlay);
+
   if (available.includes("claude")) {
     syncClaudeRules(
       runtime,
-      plugins.filter((plugin) => plugin.harnesses.includes("claude")),
+      rulePlugins.filter((plugin) => plugin.harnesses.includes("claude")),
       failures,
     );
   }
 
   syncCodexRules(
     runtime,
-    plugins.filter((plugin) => plugin.harnesses.includes("codex")),
+    rulePlugins.filter((plugin) => plugin.harnesses.includes("codex")),
     failures,
   );
 
-  const grokBuildPlugins = plugins.filter((plugin) => plugin.harnesses.includes("grok-build"));
-  syncGrokBuildPlugins(runtime, grokBuildPlugins, failures, options.update);
-  syncGrokRules(runtime, grokBuildPlugins, failures);
+  syncGrokBuildPlugins(
+    runtime,
+    plugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
+    failures,
+    options.update,
+  );
+  syncGrokRules(
+    runtime,
+    rulePlugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
+    failures,
+  );
   syncAgyPlugins(
     runtime,
     plugins.filter((plugin) => plugin.harnesses.includes("antigravity")),

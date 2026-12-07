@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
 import { Console, Effect } from "effect";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -39,5 +38,5 @@ if (import.meta.main) {
     }
   });
 
-  runMain(program.pipe(Effect.provide(NodeServices.layer)));
+  runMain(program);
 }

@@ -1,5 +1,6 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isInside } from "../lib/paths.ts";
 import { Schema } from "effect";
 import parseFrontmatter from "front-matter";
 
@@ -99,24 +100,46 @@ export function syncCodexRules(
       (detail) => `unexpected plugin list: ${detail}`,
     ).installed.filter((plugin) => plugin.installed);
 
-    const fragments = plugins.flatMap((plugin) => {
-      const entry = installed.find(
+    const cacheRoot = join(codexHome, "plugins/cache");
+
+    const entries = plugins.map((plugin) => ({
+      plugin,
+      entry: installed.find(
         (candidate) =>
           candidate.name === plugin.name && candidate.marketplaceName === plugin.marketplaceId,
+      ),
+    }));
+
+    const missing = entries.filter(({ entry }) => entry === undefined);
+
+    if (missing.length > 0) {
+      writeLine(
+        runtime.stdout,
+        `${LABEL}: kept ${target}; not installed in Codex: ${missing
+          .map(({ plugin }) => `${plugin.name}@${plugin.marketplaceId}`)
+          .join(", ")}`,
       );
 
-      return entry === undefined
-        ? []
-        : pluginRules(
-            join(
-              codexHome,
-              "plugins/cache",
-              entry.marketplaceName,
-              entry.name,
-              entry.version,
-              "rules",
-            ),
-          );
+      return;
+    }
+
+    const fragments = entries.flatMap(({ entry }) => {
+      if (entry === undefined) {
+        return [];
+      }
+
+      const rulesDir = join(cacheRoot, entry.marketplaceName, entry.name, entry.version, "rules");
+
+      if (
+        [entry.marketplaceName, entry.name, entry.version].some(
+          (part) => part === "" || part === "." || part === ".." || /[\\/]/.test(part),
+        ) ||
+        !isInside(cacheRoot, rulesDir)
+      ) {
+        throw new Error(`plugin cache path escapes ${cacheRoot}: ${rulesDir}`);
+      }
+
+      return pluginRules(rulesDir);
     });
 
     if (fragments.length === 0) {
@@ -129,11 +152,17 @@ export function syncCodexRules(
     }
 
     const contents = `${fragments.join("\n\n")}\n`;
+    const info = lstatSync(target, { throwIfNoEntry: false });
 
-    if (currentContents(target) === contents) {
+    if (
+      currentContents(target) === contents &&
+      info !== undefined &&
+      (info.mode & 0o777) === 0o600
+    ) {
       return;
     }
 
+    mkdirSync(codexHome, { recursive: true, mode: 0o700 });
     writeFileAtomic(target, contents);
     writeLine(runtime.stdout, `${LABEL}: wrote ${target}`);
   } catch (error) {

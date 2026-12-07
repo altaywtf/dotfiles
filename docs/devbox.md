@@ -45,9 +45,9 @@ A narrow sudoers allowlist stays the authorization boundary.
 
 ## Rex
 
-Open Rex once after the first apply, then apply the profile again. Add the
-host in each Rex app under Settings > Remote Hosts. A Rex installed outside
-Homebrew needs `brew install --cask --adopt rex-app` once.
+On personal profiles, open Rex once after the first apply, then apply the
+profile again. Add the host in each Rex app under Settings > Remote Hosts. A Rex
+installed outside Homebrew needs `brew install --cask --adopt rex-app` once.
 
 ## Updates and Cleanup
 

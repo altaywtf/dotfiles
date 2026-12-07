@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Effect, FileSystem } from "effect";
 
@@ -10,6 +10,7 @@ export function writeFileAtomic(path: string, contents: string, mode = 0o600): v
 
   try {
     writeFileSync(temporary, contents, { mode });
+    chmodSync(temporary, mode);
     renameSync(temporary, path);
   } finally {
     rmSync(temporaryDirectory, { force: true, recursive: true });

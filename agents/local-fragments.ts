@@ -1,6 +1,7 @@
 import { Console, Effect, FileSystem, Option } from "effect";
 import { join } from "node:path";
 import { CliFailure, fail } from "../lib/program.ts";
+import { agentSourceLinks } from "./agent-source-links.ts";
 
 export const validateLocalAgentFragments = Effect.fn("validateLocalAgentFragments")(function* (
   configDir: string,
@@ -8,12 +9,7 @@ export const validateLocalAgentFragments = Effect.fn("validateLocalAgentFragment
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  for (const path of [
-    join(configDir, "claude-automode.json"),
-    join(configDir, "claude-settings.json"),
-    join(configDir, "codex.json"),
-    join(configDir, "codex.rules"),
-  ]) {
+  for (const path of agentSourceLinks.map(([name]) => join(configDir, name))) {
     const link = yield* fs.readLink(path).pipe(Effect.option);
     const exists = yield* fs.exists(path);
 

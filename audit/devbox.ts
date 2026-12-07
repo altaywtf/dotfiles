@@ -197,7 +197,7 @@ function runDevbox(
   }).status;
 }
 
-function main(args: Array<string>, profileName: string): number {
+function parseArgs(args: Array<string>): { format: AuditFormat; config: string } | undefined {
   let format: AuditFormat = "text";
   let config = "";
 
@@ -207,26 +207,36 @@ function main(args: Array<string>, profileName: string): number {
     } else if (args[index] === "--config" && args[index + 1]) {
       config = args[++index];
     } else {
-      process.stderr.write("Usage: audit/devbox.ts [--config PATH] [--json]\n");
-
-      return 2;
+      return undefined;
     }
   }
 
-  return runDevbox(format, profileName, config);
+  return { format, config };
 }
+
+const program = Effect.gen(function* () {
+  const options = parseArgs(process.argv.slice(2));
+
+  if (options === undefined) {
+    process.stderr.write("Usage: audit/devbox.ts [--config PATH] [--json]\n");
+
+    return 2;
+  }
+
+  const profile = yield* readPersistedProfile(
+    join(process.env.HOME || "", ".config/dotfiles/profile"),
+    process.getuid?.(),
+  ).pipe(Effect.provide(NodeServices.layer), Effect.mapError(toCliFailure));
+
+  return yield* Effect.try({
+    try: () => runDevbox(options.format, profile, options.config),
+    catch: toCliFailure,
+  });
+});
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   runMain(
-    readPersistedProfile(
-      join(process.env.HOME || "", ".config/dotfiles/profile"),
-      process.getuid?.(),
-    ).pipe(
-      Effect.provide(NodeServices.layer),
-      Effect.mapError(toCliFailure),
-      Effect.flatMap((profile) =>
-        Effect.try({ try: () => main(process.argv.slice(2), profile), catch: toCliFailure }),
-      ),
+    program.pipe(
       Effect.tap((status) =>
         Effect.sync(() => {
           process.exitCode = status;
