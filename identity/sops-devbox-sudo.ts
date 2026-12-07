@@ -8,11 +8,12 @@ import { fileURLToPath } from "node:url";
 import { CommandRunner, runCommand } from "../lib/command.ts";
 import type { CommandResult } from "../lib/command.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
+import { devboxConfigPath, parseDevboxConfig } from "../lib/devbox-config.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const askpass = join(repoRoot, "identity/sudo-age-askpass.sh");
 const home = process.env.HOME || "";
-const configPath = process.env.DEVBOX_CONFIG || join(home, ".config/dotfiles/devbox.env");
+const configPath = devboxConfigPath();
 
 const defaultSudoIdentity =
   process.env.SUDO_AGE_IDENTITY_FILE || join(home, ".config/dotfiles/sudo-age-identity.txt");
@@ -29,31 +30,8 @@ const DevboxSudoConfig = Schema.Struct({
   SUDO_AGE_IDENTITY_FILE: Schema.optional(Schema.NonEmptyString),
 });
 
-function expandConfigValue(raw: string): string {
-  const unquoted =
-    (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))
-      ? raw.slice(1, -1)
-      : raw;
-
-  return unquoted.replaceAll("${HOME}", home).replaceAll("$HOME", home);
-}
-
 const parseConfig = Effect.fn("parseSopsSudoConfig")(function* (contents: string) {
-  const values: Record<string, string> = {};
-
-  for (const line of contents.split(/\r?\n/)) {
-    const trimmed = line.trim();
-
-    if (!trimmed || trimmed.startsWith("#")) {
-      continue;
-    }
-
-    const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(trimmed);
-
-    if (match?.[1] && match[2] !== undefined) {
-      values[match[1]] = expandConfigValue(match[2]);
-    }
-  }
+  const values = Object.fromEntries(parseDevboxConfig(contents, home));
 
   return yield* Schema.decodeUnknownEffect(DevboxSudoConfig)(values).pipe(
     Effect.mapError(

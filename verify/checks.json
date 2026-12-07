@@ -240,6 +240,12 @@
       "output": "SOPS-backed sudo boundary"
     },
     {
+      "id": "devbox-config",
+      "domain": "identity",
+      "command": ["pnpm", "exec", "vp", "test", "lib/devbox-config.test.ts"],
+      "output": "devbox.env path default, KEY=VALUE parsing, quotes, and HOME expansion"
+    },
+    {
       "id": "git-bootstrap",
       "domain": "identity",
       "command": ["verify/configure-git.ts"],

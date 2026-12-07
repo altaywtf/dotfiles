@@ -327,7 +327,7 @@ function checkGitDirectoryIdentities(
   }
 }
 
-export function readSettingsFile(path: string) {
+function readSettingsFile(path: string) {
   if (!existsSync(path)) {
     return {};
   }

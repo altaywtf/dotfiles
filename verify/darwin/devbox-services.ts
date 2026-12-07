@@ -7,10 +7,11 @@ import { fileURLToPath } from "node:url";
 import { CommandRunner, runCommand } from "../../lib/command.ts";
 import { launchdLabel, resolveLaunchdNamespaceContract } from "../../lib/darwin/launchd.ts";
 import { CliFailure, fail, runMain } from "../../lib/program.ts";
+import { devboxConfigPath, parseDevboxConfig } from "../../lib/devbox-config.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const home = process.env.HOME || "";
-const configPath = process.env.DEVBOX_CONFIG || join(home, ".config/dotfiles/devbox.env");
+const configPath = devboxConfigPath();
 const Config = Schema.Struct({ DEVBOX_USER: Schema.optional(Schema.NonEmptyString) });
 
 const run = runCommand;
@@ -30,21 +31,7 @@ const readConfig = Effect.fn("readDevboxVerificationConfig")(function* () {
     return yield* fail(`${configPath} must have mode 0600`);
   }
 
-  const values: Record<string, string> = {};
-
-  for (const line of (yield* fs.readFileString(configPath)).split(/\r?\n/)) {
-    const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line.trim());
-
-    if (!match?.[1] || match[2] === undefined) {
-      continue;
-    }
-
-    const raw = match[2];
-    values[match[1]] =
-      (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))
-        ? raw.slice(1, -1)
-        : raw;
-  }
+  const values = Object.fromEntries(parseDevboxConfig(yield* fs.readFileString(configPath), home));
 
   const config = yield* Schema.decodeEffect(Config)(values).pipe(
     Effect.mapError(

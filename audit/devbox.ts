@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { NodeServices } from "@effect/platform-node";
 import { Effect } from "effect";
 import { join } from "node:path";
@@ -12,11 +12,12 @@ import {
   codexPrivateFilePattern,
 } from "../agents/codex/projects.ts";
 import { runMain, toCliFailure } from "../lib/program.ts";
-import { readSettingsFile, runPolicy } from "./engine.ts";
+import { runPolicy } from "./engine.ts";
 import type { AuditFormat, AuditPolicy } from "./engine.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { readPersistedProfile } from "../profiles/current.ts";
 import { compromisedRoots, projectEnvFiles } from "./workstation.ts";
+import { devboxConfigPath, parseDevboxConfig } from "../lib/devbox-config.ts";
 
 const homeDotfiles = {
   kind: "home-dotfiles",
@@ -182,11 +183,13 @@ function runDevbox(
   const home = env.HOME || "";
   const user = env.USER || "";
 
-  const configPath =
-    explicitConfig || env.DEVBOX_CONFIG || join(home, ".config/dotfiles/devbox.env");
+  const configPath = explicitConfig || devboxConfigPath(env);
 
-  const config = existsSync(configPath) ? readSettingsFile(configPath) : {};
-  const devboxUser = config.DEVBOX_USER || env.DEVBOX_USER || user;
+  const config = existsSync(configPath)
+    ? parseDevboxConfig(readFileSync(configPath, "utf8"), home)
+    : new Map<string, string>();
+
+  const devboxUser = config.get("DEVBOX_USER") || env.DEVBOX_USER || user;
 
   return runPolicy(devboxPolicy(user, devboxUser, configPath, "/", profileName), format, {
     home,

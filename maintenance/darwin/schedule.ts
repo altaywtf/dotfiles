@@ -10,6 +10,7 @@ import { fail, runMain } from "../../lib/program.ts";
 import { readPersistedProfile } from "../../profiles/current.ts";
 import { updateFailures } from "../logs.ts";
 import { dropInvalid } from "../schema.ts";
+import { devboxConfigPath, parseDevboxConfig } from "../../lib/devbox-config.ts";
 
 export const updateLabel = "local.dotfiles.software-update";
 const usage = "Usage: maintenance/darwin/schedule.ts <enable|disable|run|status>";
@@ -164,10 +165,10 @@ const kickstartSystemUpdater = Effect.fn("kickstartSystemSoftwareUpdater")(funct
   const kickstart = ["/bin/launchctl", "kickstart", service];
 
   const config = yield* fs
-    .readFileString(process.env.DEVBOX_CONFIG || join(home, ".config/dotfiles/devbox.env"))
+    .readFileString(devboxConfigPath({ ...process.env, HOME: home }))
     .pipe(Effect.orElseSucceed(() => ""));
 
-  const result = /^\s*SOPS_SUDO_SECRET_FILE=\S/m.test(config)
+  const result = parseDevboxConfig(config, home).get("SOPS_SUDO_SECRET_FILE")
     ? yield* runner.run(process.execPath, [sudoHelper, "--", ...kickstart], {
         stdin: interactive ? "inherit" : "ignore",
         output: "inherit",

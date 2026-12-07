@@ -7,6 +7,7 @@ import { CommandRunner } from "../../lib/command.ts";
 import type { CommandResult } from "../../lib/command.ts";
 import { requirePrefixOwner } from "../../homebrew/homebrew.ts";
 import { CliFailure, fail, runMain } from "../../lib/program.ts";
+import { devboxConfigPath } from "../../lib/devbox-config.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const defaultPinPath = join(repoRoot, "chezmoi/.chezmoidata/xcode.json");
@@ -166,8 +167,7 @@ const privileged = Effect.fn("runPrivilegedXcodeCommand")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const runner = yield* CommandRunner;
-  const home = process.env.HOME || "";
-  const configPath = process.env.DEVBOX_CONFIG || join(home, ".config/dotfiles/devbox.env");
+  const configPath = devboxConfigPath();
   const wrapper = join(repoRoot, "identity/sops-devbox-sudo.ts");
   const config = yield* fs.stat(configPath).pipe(Effect.option);
 
