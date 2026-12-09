@@ -169,7 +169,7 @@ test("keeps a relative Grok rule link of your own", () => {
 test("redacts the Grok plugin list error", () => {
   const { runtime } = grokFixture(() => ({
     status: 1,
-    stderr: "fetch https://user:hunter2@example.test failed",
+    stderr: "fetch https://user:hunter2@example.test failed", // trufflehog:ignore
   }));
 
   const failures: Array<SyncFailure> = [];
