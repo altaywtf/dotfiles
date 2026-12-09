@@ -6,8 +6,8 @@
     "check": "effect-tsgo vp check"
   },
   "dependencies": {
-    "@effect/platform-node": "4.1.4",
-    "effect": "4.1.4",
+    "@effect/platform-node": "4.2.1",
+    "effect": "4.2.1",
     "front-matter": "4.0.2",
     "smol-toml": "1.9.1"
   },
