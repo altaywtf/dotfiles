@@ -36,6 +36,8 @@ fragments instead:
 
 ## Skill Sync
 
+On `personal-workstation`, open Paper Desktop before using the local Paper MCP.
+
 Edit the selected layer's manifest under [skills/](../agents/skills/),
 [plugins/](../agents/plugins/), or [mcps/](../agents/mcps/), then sync:
 

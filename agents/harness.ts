@@ -68,17 +68,11 @@ const agentHarnesses = harnessSchemas(HARNESSES);
 
 export const ManifestHarnesses = agentHarnesses.manifest;
 
-export const LockedHarnesses = agentHarnesses.locked;
-
 const pluginHarnesses = harnessSchemas(PLUGIN_HARNESSES);
 
 export const PluginManifestHarnesses = pluginHarnesses.manifest;
 
 export const PluginLockedHarnesses = pluginHarnesses.locked;
-
-export function harnessPresent(runtime: Runtime): boolean {
-  return HARNESSES.some((harness) => runtime.commandExists(HARNESS_INFO[harness].binary));
-}
 
 export type SyncFailure = {
   diagnostic: string;

@@ -696,3 +696,41 @@ test("a checkout selecting another checkout's overlay mcp keeps both harness set
 
   assert.deepEqual(locked?.harnesses, ["claude", "codex"]);
 });
+
+test("personal workstation owns Paper on all installed harnesses and removes it on profile change", () => {
+  const { repoDir, home } = createFixture();
+
+  function sync(profile: string) {
+    const runtime = new FixtureRuntime(repoDir, home, {
+      profile,
+      failures: new Map([["claude mcp get paper", { stdout: "", stderr: "not found" }]]),
+    });
+
+    runtime.installedCommands.add("agy");
+    runtime.installedCommands.add("grok");
+    assert.equal(main([], runtime), 0, runtime.stderr.value);
+
+    return runtime.calls
+      .filter((call) => call.args.includes("paper"))
+      .map((call) => [call.command, ...call.args].join(" "));
+  }
+
+  const url = "http://127.0.0.1:29979/mcp";
+
+  assert.deepEqual(sync("workstation"), []);
+  assert.deepEqual(
+    sync("personal-workstation").filter((call) => call.includes(" add ")),
+    [
+      `claude mcp add -t http -s user paper ${url}`,
+      `codex mcp add paper --url ${url}`,
+      `grok mcp add --scope user paper ${url}`,
+      `agy mcp add paper ${url}`,
+    ],
+  );
+  assert.deepEqual(sync("personal-devbox"), [
+    "claude mcp remove -s user paper",
+    "codex mcp remove paper",
+    "grok mcp remove --scope user paper",
+    "agy mcp remove paper",
+  ]);
+});

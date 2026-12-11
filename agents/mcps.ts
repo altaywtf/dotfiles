@@ -10,14 +10,13 @@ import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { decodeOr, decodeOrThrow } from "./decode.ts";
 import {
   HARNESS_INFO,
-  HARNESSES,
-  harnessPresent,
-  LockedHarnesses,
+  PLUGIN_HARNESSES as HARNESSES,
+  PluginLockedHarnesses as LockedHarnesses,
   parseSyncArgs,
   reportSyncFailures,
   SafeName,
 } from "./harness.ts";
-import type { Harness, SyncFailure } from "./harness.ts";
+import type { PluginHarness as Harness, SyncFailure } from "./harness.ts";
 import { expandHeadersHelper, readLayeredMcps } from "./mcps/catalog.ts";
 import type { Mcp } from "./mcps/catalog.ts";
 import { claudeAuthMatches } from "./mcps/claude-config.ts";
@@ -36,6 +35,12 @@ import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 
 type McpFailure = SyncFailure;
+
+const clients = {
+  ...HARNESS_INFO,
+  "grok-build": { binary: "grok", label: "Grok Build" },
+  antigravity: { binary: "agy", label: "Antigravity" },
+};
 
 const LockedMcpIdentity = Schema.Struct({ name: SafeName });
 
@@ -116,6 +121,9 @@ function mcpRemoveArgs(harness: Harness, name: string): Array<string> {
   switch (harness) {
     case "claude":
       return ["mcp", "remove", "-s", "user", name];
+    case "grok-build":
+      return ["mcp", "remove", "--scope", "user", name];
+    case "antigravity":
     case "codex":
       return ["mcp", "remove", name];
   }
@@ -306,7 +314,7 @@ function removeStaleMcps(
     const leftoverHarnesses: Array<Harness> = [];
 
     for (const harness of mcp.harnesses) {
-      const { binary, label } = HARNESS_INFO[harness];
+      const { binary, label } = clients[harness];
 
       if (!runtime.commandExists(binary)) {
         leftoverHarnesses.push(harness);
@@ -363,11 +371,13 @@ function apply(runtime: Runtime, options: McpOptions): number {
   const overlay = guardOverlay(readOverlayOwnership(mcpLockPath), repoDir, localNames);
   const keptOverlay = (previouslyManaged ?? []).filter((mcp) => overlay.kept.has(mcp.name));
 
+  const available = HARNESSES.filter((harness) => runtime.commandExists(clients[harness].binary));
+
   const ownership = planOwnership({
     order: HARNESSES,
     previous: (previouslyManaged ?? []).filter((mcp) => !keptOverlay.includes(mcp)),
     selected: mcps.map((mcp) => ({ name: mcp.name, harnesses: mcp.harnesses })),
-    available: HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),
+    available,
     keyOf: (mcp) => mcp.name,
   });
 
@@ -376,8 +386,17 @@ function apply(runtime: Runtime, options: McpOptions): number {
   for (const harness of HARNESSES) {
     if (harness === "claude") {
       applyClaude(runtime, mcps, failures);
-    } else {
+    } else if (harness === "codex") {
       applyCodex(runtime, mcps, failures);
+    } else if (available.includes(harness)) {
+      const { binary, label } = clients[harness];
+      const scope = harness === "grok-build" ? ["--scope", "user"] : [];
+
+      for (const mcp of mcps) {
+        if (mcp.harnesses.includes(harness)) {
+          runPlanned(runtime, label, binary, ["mcp", "add", ...scope, mcp.name, mcp.url], failures);
+        }
+      }
     }
   }
 
@@ -386,7 +405,7 @@ function apply(runtime: Runtime, options: McpOptions): number {
   }
 
   if (previouslyManaged === undefined) {
-    if (!harnessPresent(runtime)) {
+    if (available.length === 0) {
       writeLine(runtime.stdout, "No managed MCP lock found; skipping ownership initialization");
       writeLine(runtime.stdout, "Done.");
 

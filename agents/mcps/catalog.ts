@@ -3,7 +3,13 @@ import { Schema } from "effect";
 
 import type { AgentLayer } from "../../profiles/model.ts";
 import { ClosedStruct, decodeOr, decodeOrThrow, readJsonFile } from "../decode.ts";
-import { composeLayers, ManifestHarnesses, SafeName } from "../harness.ts";
+import {
+  PLUGIN_HARNESSES,
+  type PluginHarness,
+  composeLayers,
+  ManifestHarnesses,
+  SafeName,
+} from "../harness.ts";
 import { readLocalOverlay } from "../local.ts";
 
 const CLIENT_ID_MESSAGE = "oauth clientId must match [A-Za-z0-9._-]+";
@@ -63,7 +69,7 @@ const Mcp = Schema.Struct({
   }),
 );
 
-export type Mcp = typeof Mcp.Type;
+export type Mcp = Omit<typeof Mcp.Type, "harnesses"> & { harnesses: ReadonlyArray<PluginHarness> };
 
 const McpManifest = Schema.Struct({ mcps: Schema.Unknown });
 
@@ -141,6 +147,12 @@ export function readLayeredMcps(
 
   for (const layer of ["developer", "workstation", "devbox", "personal"] as const) {
     manifests.set(layer, readMcps(join(repoDir, "agents", "mcps", `${layer}.json`)));
+  }
+
+  if (profile === "personal-workstation") {
+    manifests
+      .get("workstation")
+      ?.push({ name: "paper", url: "http://127.0.0.1:29979/mcp", harnesses: PLUGIN_HARNESSES });
   }
 
   const selected: Array<McpLayer> = [...layers];

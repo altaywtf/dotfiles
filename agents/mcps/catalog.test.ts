@@ -144,7 +144,7 @@ test("rejects a conflicting layered definition and collapses an identical one", 
 
   assert.deepEqual(
     mcps.map((mcp) => mcp.name),
-    ["shared-mcp"],
+    ["shared-mcp", "paper"],
   );
 });
 
