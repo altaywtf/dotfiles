@@ -72,7 +72,7 @@ Keep `CanonicalizeHostname no`. Without it, an inherited
 `CanonicalizeHostname yes` re-matches `Host github.com` and adds the default
 key.
 
-## SOPS Age Identity
+## Age Identity
 
 The age **identity** is the private key; its **recipient** is the public
 address. Once the host supplies `age` and `sops`:
@@ -88,9 +88,12 @@ separate from this one. Before protecting live ciphertext:
 
 1. [Back up and verify recovery](#back-up-and-verify-recovery).
 2. Give the encrypted repository owner only the public `age1...` recipient.
-3. Add it to that repository's `.sops.yaml` and run `sops updatekeys` on each
-   affected file.
-4. Prove the deployment can decrypt its authorized payloads.
+3. For fnox, install the identity at `~/.config/fnox/age.txt` with mode
+   `0600` or set `FNOX_AGE_KEY_FILE`. Update the age provider recipients.
+   Run `fnox -c <file> reencrypt` and `fnox -c <file> check --all --strict`.
+   Repeat with `-P <profile>` for each named profile.
+4. For SOPS, update `.sops.yaml` and run `sops updatekeys` on each affected file.
+5. Prove the deployment can decrypt its authorized payloads.
 
 ## Back Up and Verify Recovery
 
@@ -151,12 +154,11 @@ references may not.
 Create a new age identity for a new host:
 
 1. Provision it and verify its recovery copy.
-2. Add the new recipient to the owning `.sops.yaml`.
-3. Run `sops updatekeys --yes path/to/secrets.sops.yaml` for affected files.
-4. Prove access to its own payloads and exclusion from sibling identities' files.
-5. Remove the old recipient and update the encrypted files again.
-6. Rotate the underlying secrets: old Git revisions stay decryptable by the old key.
-7. Remove the retired local identity after its consumers have moved.
+2. Replace the old recipient with the new recipient in the consumer policy.
+3. Re-encrypt each affected payload with a trusted recovery identity.
+4. Verify the new identity can decrypt only its authorized payloads.
+5. Rotate the credentials. Old Git revisions remain decryptable by the old key.
+6. Remove the retired local identity after its consumers have moved.
 
 Moving a retained key instead needs the owner's approval; a host rename does
 not revoke a key. Archive or delete an item only after it has no live
