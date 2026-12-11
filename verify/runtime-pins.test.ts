@@ -82,10 +82,10 @@ test("mise package convergence repeats without runtime installs and stops on fai
   writeFileSync(join(root, "global.toml"), "");
   const log = join(root, "commands");
 
-  for (const name of ["npm", "python"]) {
+  for (const name of ["npm", "python", "playwright-cli"]) {
     writeFileSync(
       join(bin, name),
-      `#!/bin/sh\nprintf '%s\\n' '${name}' >> "$TEST_LOG"\n[ '${name}' != "\${TEST_FAIL:-}" ]\n`,
+      `#!/bin/sh\nprintf '%s\\n' "${name}${name === "playwright-cli" ? " $*" : ""}" >> "$TEST_LOG"\n[ '${name}' != "\${TEST_FAIL:-}" ]\n`,
       { mode: 0o755 },
     );
   }
@@ -110,7 +110,10 @@ test("mise package convergence repeats without runtime installs and stops on fai
     assert.equal(result.status, 0, result.stderr);
   }
 
-  assert.equal(readFileSync(log, "utf8"), "npm\npython\n".repeat(2));
+  assert.equal(
+    readFileSync(log, "utf8"),
+    "npm\npython\nplaywright-cli install-browser chromium --only-shell\n".repeat(2),
+  );
   writeFileSync(log, "");
   assert.notEqual(run("npm").status, 0);
   assert.equal(readFileSync(log, "utf8"), "npm\n");

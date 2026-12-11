@@ -172,6 +172,28 @@ const program = Effect.gen(function* () {
       "ruby --version",
     ]);
 
+    const headlessShell = (yield* shell(
+      "playwright-cli install-browser chromium --only-shell --dry-run",
+    )).match(
+      /^\S.*Headless Shell .*\n\s+Install location:\s+(\S.*)\n\s+Download url:\s+\S*\/([^/\s]+)\.zip$/m,
+    );
+
+    if (!headlessShell) {
+      return yield* fail(
+        "playwright-cli dry run did not report a Chromium headless shell location",
+      );
+    }
+
+    const [, headlessShellRoot, headlessShellArchive] = headlessShell;
+
+    if (!(yield* fs.exists(join(headlessShellRoot, "INSTALLATION_COMPLETE")))) {
+      return yield* fail("Playwright Chromium headless shell is not installed");
+    }
+
+    yield* command(join(headlessShellRoot, headlessShellArchive, "chrome-headless-shell"), [
+      "--version",
+    ]);
+
     if ((yield* shell("command -v vp >/dev/null 2>&1; printf %s $?")) === "0") {
       return yield* fail("vp is available globally; Vite+ must resolve from each repository");
     }

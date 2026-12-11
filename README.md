@@ -93,5 +93,10 @@ installed inside runtimes.
 - [renovate.json](renovate.json) owns holds and pins that move together.
 - Package-only pin changes converge through `./dotfiles apply`; a plain
   `mise install` skips the `dotfiles:runtime-packages` task.
+- `dotfiles:runtime-packages` installs Playwright's Chromium headless shell
+  for scripts that need headless Chromium without launching the desktop
+  Chrome app. On macOS, a headless launch of the Chrome app stops its Dock
+  icon from opening windows. A Playwright revision bump downloads a new
+  shell on the next converge.
 - A checkout's `rust-toolchain.toml` overrides the rust pin; a project's
   `packageManager` or `devEngines` overrides the pnpm pin.
