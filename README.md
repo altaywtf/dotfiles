@@ -97,6 +97,7 @@ installed inside runtimes.
   for scripts that need headless Chromium without launching the desktop
   Chrome app. On macOS, a headless launch of the Chrome app stops its Dock
   icon from opening windows. A Playwright revision bump downloads a new
-  shell on the next converge.
+  shell on the next converge. Bootstrap verification launches the shell on
+  macOS only; Linux hosts provide its shared libraries.
 - A checkout's `rust-toolchain.toml` overrides the rust pin; a project's
   `packageManager` or `devEngines` overrides the pnpm pin.

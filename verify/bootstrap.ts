@@ -190,9 +190,11 @@ const program = Effect.gen(function* () {
       return yield* fail("Playwright Chromium headless shell is not installed");
     }
 
-    yield* command(join(headlessShellRoot, headlessShellArchive, "chrome-headless-shell"), [
-      "--version",
-    ]);
+    if (darwin) {
+      yield* command(join(headlessShellRoot, headlessShellArchive, "chrome-headless-shell"), [
+        "--version",
+      ]);
+    }
 
     if ((yield* shell("command -v vp >/dev/null 2>&1; printf %s $?")) === "0") {
       return yield* fail("vp is available globally; Vite+ must resolve from each repository");
