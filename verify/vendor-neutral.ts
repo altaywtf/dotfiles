@@ -25,8 +25,6 @@ function allowed(file: string, content: string): boolean {
         "client-id: ${{ vars.UINAF_CI_APP_CLIENT_ID }}",
         "private-key: ${{ secrets.UINAF_CI_APP_PRIVATE_KEY }}",
       ]);
-    case "docs/identities.md":
-      return content.includes("github.com/uinaf/sops-vault-template");
     case "agents/plugins/developer.json":
       return content.includes("uinaf/ffss");
     case "package.json":

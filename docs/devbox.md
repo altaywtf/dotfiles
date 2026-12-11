@@ -25,11 +25,12 @@ repository-scoped GitHub App tokens over HTTPS and a separate commit identity.
 
 ## Sudo Without a Plaintext Password File
 
-Store `SUDO_PASSWORD_AGE` in the user's SOPS payload, encrypted to a dedicated
-sudo age identity. Add these paths to `devbox.env`:
+Store the age-armored sudo password encrypted to a dedicated sudo age identity
+in a mode `0600` file (or in a `SUDO_PASSWORD_AGE` SOPS payload via
+`SOPS_SUDO_SECRET_FILE`), and point `devbox.env` at it:
 
 ```sh
-SOPS_SUDO_SECRET_FILE="$HOME/projects/example/vault/secrets/identity/user-sudo.sops.json"
+SUDO_AGE_CIPHERTEXT_FILE="$HOME/.config/dotfiles/sudo-password.age"
 SUDO_AGE_IDENTITY_FILE="$HOME/.config/dotfiles/sudo-age-identity.txt"
 ```
 

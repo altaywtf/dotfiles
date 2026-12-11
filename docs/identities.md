@@ -139,10 +139,7 @@ retiring its predecessor:
 
 ## Encrypted Secret Repositories
 
-Each consumer owns its `.sops.yaml`, encrypted payloads, wrappers, and
-recipient policy. The optional
-[SOPS vault template](https://github.com/uinaf/sops-vault-template) starts a
-private vault: replace its example recipients and run its `mise run verify`.
+Each consumer owns its encrypted payloads, wrappers, and recipient policy.
 
 Prefer a separate provider credential per identity. Public recipients,
 fingerprints, Git authorship, GitHub App IDs, and ciphertext may be tracked;

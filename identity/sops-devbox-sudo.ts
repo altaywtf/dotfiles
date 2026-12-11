@@ -26,22 +26,31 @@ Decrypts SUDO_PASSWORD_AGE from the configured SOPS payload, then exposes the
 plaintext password only through a fixed sudo askpass process.`;
 
 const DevboxSudoConfig = Schema.Struct({
-  SOPS_SUDO_SECRET_FILE: Schema.NonEmptyString,
+  SOPS_SUDO_SECRET_FILE: Schema.optional(Schema.NonEmptyString),
+  SUDO_AGE_CIPHERTEXT_FILE: Schema.optional(Schema.NonEmptyString),
   SUDO_AGE_IDENTITY_FILE: Schema.optional(Schema.NonEmptyString),
 });
 
 const parseConfig = Effect.fn("parseSopsSudoConfig")(function* (contents: string) {
   const values = Object.fromEntries(parseDevboxConfig(contents, home));
 
-  return yield* Schema.decodeUnknownEffect(DevboxSudoConfig)(values).pipe(
+  const parsed = yield* Schema.decodeEffect(DevboxSudoConfig)(values).pipe(
     Effect.mapError(
       (error) =>
         new CliFailure({
           exitCode: 1,
-          message: `SOPS_SUDO_SECRET_FILE is required in ${configPath}: ${error.message}`,
+          message: `invalid sudo configuration in ${configPath}: ${error.message}`,
         }),
     ),
   );
+
+  if (!parsed.SUDO_AGE_CIPHERTEXT_FILE && !parsed.SOPS_SUDO_SECRET_FILE) {
+    return yield* fail(
+      `SUDO_AGE_CIPHERTEXT_FILE or SOPS_SUDO_SECRET_FILE is required in ${configPath}`,
+    );
+  }
+
+  return parsed;
 });
 
 const runRaw = Effect.fn("runSopsSudoCommand")(function* (
@@ -108,7 +117,10 @@ const validateOwnerFileMode = Effect.fn("validateSopsSudoFileMode")(function* (
   }
 });
 
-const consumeSecret = Effect.fn("consumeSopsSudoSecret")(function* (raw: ReadonlyArray<string>) {
+const consumeSecret = Effect.fn("consumeSopsSudoSecret")(function* (
+  raw: ReadonlyArray<string>,
+  override?: { readonly ciphertext: string; readonly identityFile: string },
+) {
   const args = [...raw];
   const nested = args[0] === "--nested";
 
@@ -124,10 +136,10 @@ const consumeSecret = Effect.fn("consumeSopsSudoSecret")(function* (raw: Readonl
     return yield* fail("missing sudo command");
   }
 
-  const ciphertext = process.env.SUDO_PASSWORD_AGE;
+  const ciphertext = override ? override.ciphertext : process.env.SUDO_PASSWORD_AGE;
 
   if (!ciphertext) {
-    return yield* fail("SOPS returned an empty sudo credential");
+    return yield* fail("sudo credential is empty");
   }
 
   if (!(yield* executable("/usr/bin/sudo"))) {
@@ -138,7 +150,9 @@ const consumeSecret = Effect.fn("consumeSopsSudoSecret")(function* (raw: Readonl
     return yield* fail("missing sudo askpass helper");
   }
 
-  const identityFile = process.env.SUDO_AGE_IDENTITY_FILE || defaultSudoIdentity;
+  const identityFile =
+    override?.identityFile || process.env.SUDO_AGE_IDENTITY_FILE || defaultSudoIdentity;
+
   yield* validateOwnerFileMode(identityFile, `missing ${identityFile}`);
 
   const age = yield* findFixedExecutable([
@@ -242,14 +256,32 @@ const program = Effect.gen(function* () {
   yield* validateOwnerFileMode(configPath, `missing ${configPath}`);
   const fs = yield* FileSystem.FileSystem;
   const config = yield* parseConfig(yield* fs.readFileString(configPath));
-  const payloadInfo = yield* fs.stat(config.SOPS_SUDO_SECRET_FILE).pipe(Effect.option);
-
-  if (Option.isNone(payloadInfo) || payloadInfo.value.type !== "File") {
-    return yield* fail(`missing SOPS payload: ${config.SOPS_SUDO_SECRET_FILE}`);
-  }
 
   const sudoIdentity =
     process.env.SUDO_AGE_IDENTITY_FILE || config.SUDO_AGE_IDENTITY_FILE || defaultSudoIdentity;
+
+  if (config.SUDO_AGE_CIPHERTEXT_FILE) {
+    yield* validateOwnerFileMode(
+      config.SUDO_AGE_CIPHERTEXT_FILE,
+      `missing sudo ciphertext: ${config.SUDO_AGE_CIPHERTEXT_FILE}`,
+    );
+
+    const ciphertext = (yield* fs.readFileString(config.SUDO_AGE_CIPHERTEXT_FILE)).trim();
+
+    return yield* consumeSecret(args, { ciphertext, identityFile: sudoIdentity });
+  }
+
+  const sopsSecretFile = config.SOPS_SUDO_SECRET_FILE;
+
+  if (!sopsSecretFile) {
+    return yield* fail(`SOPS_SUDO_SECRET_FILE is required in ${configPath}`);
+  }
+
+  const payloadInfo = yield* fs.stat(sopsSecretFile).pipe(Effect.option);
+
+  if (Option.isNone(payloadInfo) || payloadInfo.value.type !== "File") {
+    return yield* fail(`missing SOPS payload: ${sopsSecretFile}`);
+  }
 
   const sopsIdentity = ageIdentityPath();
   const identityInfo = yield* fs.stat(sopsIdentity).pipe(Effect.option);
@@ -279,13 +311,9 @@ const program = Effect.gen(function* () {
     .map(shellQuote)
     .join(" ");
 
-  const result = yield* runRaw(
-    sops,
-    ["exec-env", "--same-process", config.SOPS_SUDO_SECRET_FILE, command],
-    {
-      env: { SOPS_AGE_KEY_FILE: sopsIdentity, SUDO_AGE_IDENTITY_FILE: sudoIdentity },
-    },
-  );
+  const result = yield* runRaw(sops, ["exec-env", "--same-process", sopsSecretFile, command], {
+    env: { SOPS_AGE_KEY_FILE: sopsIdentity, SUDO_AGE_IDENTITY_FILE: sudoIdentity },
+  });
 
   if (result.status !== 0) {
     return yield* fail(`sops exec-env exited ${result.status}`, result.status);
