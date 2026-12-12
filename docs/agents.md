@@ -18,6 +18,10 @@ reads the selected plugins from Claude’s marketplace checkouts. Select both
 `claude` and `opencode` for these plugins. Keep their `skills/`, `rules/*.md`
 and HTTPS servers in `.mcp.json` at the plugin root.
 
+On a personal workstation, install [Browse](https://opencode.ai/browse) at
+`~/.local/bin/browse` before the first sync. Pair Chrome with `browse pair`.
+Sync registers the local server when the binary is present.
+
 The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`
 and `dotfiles-rules/`. Move hand edits out of the generated config before
 syncing. Use `~/.config/opencode/AGENTS.md` for additional global instructions.

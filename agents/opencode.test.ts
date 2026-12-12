@@ -42,6 +42,9 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   );
   writeFileSync(join(root, "rules/z.md"), "Last");
   writeFileSync(join(root, "rules/a.md"), "---\ntrigger: always_on\n---\nFirst");
+  const browse = join(home, ".local/bin/browse");
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  writeFileSync(browse, "", { mode: 0o755 });
   syncOpenCode(runtime, "personal-workstation", [plugin]);
 
   const original = readFileSync(config, "utf8");
@@ -55,6 +58,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   assert.deepEqual(settings.skills, [join(root, "skills")]);
   assert.deepEqual(settings.mcp.servers.remote, { type: "remote", url: "https://example.org/mcp" });
   assert.ok(settings.mcp.servers.paper);
+  assert.deepEqual(settings.mcp.servers.browse.command, [browse, "mcp"]);
 
   writeFileSync(join(root, "rules/z.md"), "---\ninvalid");
   assert.throws(
@@ -66,7 +70,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   const other: Plugin = { ...plugin, harnesses: ["claude"] };
   assert.throws(() => syncOpenCode(runtime, "devbox", [other], true), /drift/);
   syncOpenCode(runtime, "devbox", [other]);
-  assert.doesNotMatch(readFileSync(config, "utf8"), /paper|example.org|fixture/);
+  assert.doesNotMatch(readFileSync(config, "utf8"), /paper|browse|example.org|fixture/);
   assert.ok(paths.every((path) => !existsSync(path)));
 
   writeFileSync(config, "{}");

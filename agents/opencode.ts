@@ -140,12 +140,31 @@ export function syncOpenCode(
     }
   }
 
+  const browse = join(home, ".local/bin/browse");
+  const configured = Object.fromEntries(servers);
+
+  if (profile === "personal-workstation" && existsSync(browse)) {
+    if (servers.has("browse")) {
+      throw new Error("Duplicate OpenCode MCP: browse");
+    }
+
+    Object.assign(configured, {
+      browse: {
+        type: "local",
+        command: [browse, "mcp"],
+        cwd: home,
+        pool: true,
+        environment: { OPENCODE_BROWSER_RUNTIME: "auto-update" },
+      },
+    });
+  }
+
   const settings = {
     $schema: "https://opencode.ai/config.json",
     compaction: { buffer: 600_000 },
     instructions: [...rules.keys()],
     skills,
-    mcp: { servers: Object.fromEntries(servers) },
+    mcp: { servers: configured },
   };
 
   const desired = generated(`${JSON.stringify(settings, null, 2)}\n`);
