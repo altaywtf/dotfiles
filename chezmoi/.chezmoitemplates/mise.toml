@@ -14,7 +14,7 @@ rust = "1.100.1"
 # Coding agents share one pin on every platform.
 "npm:@openai/codex" = "0.177.3"
 grok = "2.0.15"
-"aqua:google-antigravity/antigravity-cli" = "1.5.29"
+"aqua:google-antigravity/antigravity-cli" = "1.5.30"
 
 gh = "2.107.0"
 jq = "1.8.2"
