@@ -53,7 +53,6 @@ class FixtureRuntime implements Runtime {
   readonly stderr = new BufferWriter();
   readonly calls: Array<CommandCall> = [];
   readonly installedCommands = new Set(["claude", "codex"]);
-  grokPlugins: Array<string> = [];
   agyPlugins: Array<string> = [];
   codexPlugins: Array<string> = [];
   readonly failures: ReadonlyMap<string, FixtureFailure>;
@@ -93,20 +92,6 @@ class FixtureRuntime implements Runtime {
 
     if (diagnostic !== undefined) {
       return { status: 1, stdout: diagnostic.stdout, stderr: diagnostic.stderr };
-    }
-
-    if (command === "grok" && args.join(" ") === "plugin list --json") {
-      return {
-        status: 0,
-        stdout: JSON.stringify(
-          this.grokPlugins.map((name) => ({
-            name,
-            status: "installed",
-            path: join(this.env.HOME ?? "", ".grok/installed-plugins", name),
-          })),
-        ),
-        stderr: "",
-      };
     }
 
     if (command === "git" && args[0] === "clone") {
@@ -772,17 +757,12 @@ function appPluginDir(home: string, name: string): string {
   return join(home, ".cursor", "plugins", "local", name);
 }
 
-test("installs Grok Build plugins into its CLI and its app", () => {
+test("installs Grok Build plugins into the app without calling the CLI", () => {
   const { repoDir, home } = createFixture();
   const runtime = grokBuildRuntime(repoDir, home);
 
   assert.equal(main([], runtime), 0);
-  assert.deepEqual(harnessCalls(runtime, "grok"), [
-    "plugin list --json",
-    "plugin install fixture/shared-market --trust",
-    "plugin install fixture/shared-market --trust",
-    "plugin list --json",
-  ]);
+  assert.deepEqual(harnessCalls(runtime, "grok"), []);
 
   for (const name of ["shared-plugin", "second-plugin"]) {
     const dir = appPluginDir(home, name);
@@ -805,25 +785,16 @@ test("refreshes installed Grok Build plugins only on --update", () => {
   writeFileSync(stale, "stale");
 
   const steady = grokBuildRuntime(repoDir, home);
-  steady.grokPlugins = ["shared-plugin", "second-plugin"];
   assert.equal(main([], steady), 0);
-  assert.deepEqual(harnessCalls(steady, "grok"), ["plugin list --json", "plugin list --json"]);
   assert.deepEqual(harnessCalls(steady, "git"), []);
   assert.ok(existsSync(stale));
 
   const updated = grokBuildRuntime(repoDir, home);
-  updated.grokPlugins = ["shared-plugin", "second-plugin"];
   assert.equal(main(["--update"], updated), 0);
-  assert.deepEqual(harnessCalls(updated, "grok"), [
-    "plugin list --json",
-    "plugin update shared-plugin",
-    "plugin update second-plugin",
-    "plugin list --json",
-  ]);
   assert.equal(existsSync(stale), false);
 });
 
-test("removes a dropped Grok Build plugin from its CLI and its app", () => {
+test("removes a dropped Grok Build plugin from the app", () => {
   const { repoDir, home } = createFixture();
   const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
   const harnesses = PLUGIN_HARNESSES.filter((harness) => harness !== "antigravity");
@@ -834,9 +805,8 @@ test("removes a dropped Grok Build plugin from its CLI and its app", () => {
   mkdirSync(appPluginDir(home, "retired-plugin"), { recursive: true });
 
   const runtime = grokBuildRuntime(repoDir, home);
-  runtime.grokPlugins = ["shared-plugin", "second-plugin"];
   assert.equal(main([], runtime), 0);
-  assert.ok(harnessCalls(runtime, "grok").includes("plugin uninstall retired-plugin --confirm"));
+  assert.deepEqual(harnessCalls(runtime, "grok"), []);
   assert.equal(existsSync(appPluginDir(home, "retired-plugin")), false);
   const lock = Schema.decodeSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8"));
   assert.deepEqual(
@@ -850,18 +820,10 @@ test("leaves a Grok Build plugin installed from an app marketplace to the app", 
   const cached = join(home, ".cursor", "plugins", "cache", "shared-market", "shared-plugin", "abc");
   mkdirSync(cached, { recursive: true });
   writeFileSync(join(cached, ".cache-complete"), "");
-  writeFileSync(
-    join(cached, ".mcp.json"),
-    JSON.stringify({ mcpServers: { hosted: { type: "http", url: "https://mcp.example.test" } } }),
-  );
   mkdirSync(appPluginDir(home, "shared-plugin"), { recursive: true });
 
   const runtime = grokBuildRuntime(repoDir, home);
   assert.equal(main(["--update"], runtime), 0);
-  assert.deepEqual(
-    harnessCalls(runtime, "grok").filter((call) => call.startsWith("mcp ")),
-    ["mcp disable hosted"],
-  );
   assert.equal(existsSync(appPluginDir(home, "shared-plugin")), false);
   assert.ok(existsSync(join(appPluginDir(home, "second-plugin"), ".cursor-plugin", "plugin.json")));
   assert.match(runtime.stdout.value, /remove shared-plugin, installed from a marketplace/);
@@ -924,26 +886,6 @@ test("removes a dropped Antigravity plugin with agy", () => {
     lock.plugins.map((plugin) => plugin.name),
     ["shared-plugin", "second-plugin"],
   );
-});
-
-test("links Grok Build plugin rules into the Grok rules directory, independent of Claude", () => {
-  const { repoDir, home } = createFixture();
-  writeManifest(repoDir, "developer", [
-    { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["grok-build"] },
-    { marketplace: "fixture/claude-market", name: "claude-plugin", harnesses: ["claude"] },
-  ]);
-
-  for (const name of ["shared-plugin", "claude-plugin"]) {
-    const rules = join(home, ".grok/installed-plugins", name, "rules");
-    mkdirSync(rules, { recursive: true });
-    writeFileSync(join(rules, "comms.md"), "## Comms\n");
-  }
-
-  const runtime = grokBuildRuntime(repoDir, home);
-  runtime.installedCommands.delete("claude");
-  runtime.grokPlugins = ["shared-plugin", "claude-plugin"];
-  assert.equal(main([], runtime), 0, runtime.stderr.value);
-  assert.deepEqual(readdirSync(join(home, ".grok/rules")), ["shared-plugin-comms.md"]);
 });
 
 test("builds Codex rules only from plugins selected for Codex", () => {

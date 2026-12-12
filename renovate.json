@@ -41,18 +41,6 @@
       "groupName": "mise CLI patch and minor"
     },
     {
-      "description": "Grok updates come from the custom datasource, which carries no release dates",
-      "matchManagers": ["mise"],
-      "matchDepNames": ["grok"],
-      "enabled": false
-    },
-    {
-      "description": "Grok releases have no timestamp for the release age gate",
-      "matchDatasources": ["custom.grok"],
-      "minimumReleaseAge": null,
-      "schedule": ["at any time"]
-    },
-    {
       "description": "Keep repository and installed pnpm together in one push, with no release age: pnpm/pnpm pins each release at once",
       "matchPackageNames": ["pnpm"],
       "groupName": "pnpm",
@@ -85,21 +73,7 @@
       "automerge": true
     }
   ],
-  "customDatasources": {
-    "grok": {
-      "defaultRegistryUrlTemplate": "https://x.ai/cli/unified/latest",
-      "format": "plain"
-    }
-  },
   "customManagers": [
-    {
-      "customType": "regex",
-      "description": "Grok CLI, which Renovate's mise manager does not resolve",
-      "managerFilePatterns": ["/^chezmoi/\\.chezmoitemplates/mise\\.toml$/"],
-      "matchStrings": ["\\ngrok = \"(?<currentValue>[0-9.]+)\""],
-      "depNameTemplate": "grok",
-      "datasourceTemplate": "custom.grok"
-    },
     {
       "customType": "regex",
       "description": "npm installed by the mise runtime package task",

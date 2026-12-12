@@ -717,20 +717,19 @@ test("personal workstation owns Paper on all installed harnesses and removes it 
 
   const url = "http://127.0.0.1:29979/mcp";
 
+  writeMcpLock(home, [{ name: "paper", harnesses: ["grok-build"] }]);
   assert.deepEqual(sync("workstation"), []);
   assert.deepEqual(
     sync("personal-workstation").filter((call) => call.includes(" add ")),
     [
       `claude mcp add -t http -s user paper ${url}`,
       `codex mcp add paper --url ${url}`,
-      `grok mcp add --scope user paper ${url}`,
       `agy mcp add paper ${url}`,
     ],
   );
   assert.deepEqual(sync("personal-devbox"), [
     "claude mcp remove -s user paper",
     "codex mcp remove paper",
-    "grok mcp remove --scope user paper",
     "agy mcp remove paper",
   ]);
 });

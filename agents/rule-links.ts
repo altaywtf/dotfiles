@@ -7,14 +7,14 @@ import {
   rmSync,
   symlinkSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Schema } from "effect";
 
 import { decodeOrThrow, readJsonFile } from "./decode.ts";
 import type { SyncFailure } from "./harness.ts";
 import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
-import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 import { isInside } from "../lib/paths.ts";
 
 const KnownMarketplaces = Schema.Record(
@@ -182,84 +182,6 @@ export function syncClaudeRules(
       rulesHome,
       (target) => roots.some((root) => isInside(root, target)),
       links,
-    );
-  } catch (error) {
-    failures.push({ summary: `${label} rules`, diagnostic: errorMessage(error) });
-  }
-}
-
-const GrokPluginList = Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String }));
-
-export function syncGrokRules(
-  runtime: Runtime,
-  plugins: ReadonlyArray<{ readonly name: string }>,
-  failures: Array<SyncFailure>,
-): void {
-  const label = "Grok Build CLI";
-
-  if (!runtime.commandExists("grok")) {
-    return;
-  }
-
-  const home = runtime.env.HOME;
-
-  if (home === undefined) {
-    failures.push({ summary: `${label} rules: HOME is not set`, diagnostic: "" });
-
-    return;
-  }
-
-  const grokHome = resolve(runtime.env.GROK_HOME || join(home, ".grok"));
-  const rulesHome = join(grokHome, "rules");
-  const pluginsRoot = join(grokHome, "installed-plugins");
-
-  try {
-    const listArgs = ["plugin", "list", "--json"];
-    const listed = runtime.run("grok", listArgs, { stdout: "capture", stderr: "capture" });
-
-    if (listed.status !== 0) {
-      failures.push({
-        summary: `${label} rules: grok ${listArgs.join(" ")} (exit ${listed.status})`,
-        diagnostic: sanitizeDiagnostic(`${listed.stdout}\n${listed.stderr}`),
-      });
-
-      return;
-    }
-
-    const paths = new Map(
-      decodeOrThrow(
-        Schema.fromJsonString(GrokPluginList),
-        listed.stdout,
-        (detail) => `unexpected plugin list: ${detail}`,
-      )
-        .filter((plugin) => isAbsolute(plugin.path))
-        .map((plugin) => [plugin.name, plugin.path]),
-    );
-
-    const missing = plugins.filter((plugin) => !paths.has(plugin.name));
-
-    if (missing.length > 0) {
-      writeLine(
-        runtime.stdout,
-        `${label}: kept existing rule links; not installed in Grok: ${missing.map((plugin) => plugin.name).join(", ")}`,
-      );
-    }
-
-    const roots = [pluginsRoot, ...paths.values()];
-
-    const links = plugins.flatMap((plugin) => {
-      const path = paths.get(plugin.name);
-
-      return linkRules(rulesHome, plugin, path === undefined ? undefined : join(path, "rules"));
-    });
-
-    applyLinks(
-      runtime,
-      label,
-      rulesHome,
-      (target) => roots.some((root) => isInside(root, target)),
-      links,
-      missing.length === 0,
     );
   } catch (error) {
     failures.push({ summary: `${label} rules`, diagnostic: errorMessage(error) });

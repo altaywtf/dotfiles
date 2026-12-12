@@ -22,7 +22,7 @@ import {
   SafeName,
   safeName,
 } from "./harness.ts";
-import { syncClaudeRules, syncGrokRules } from "./rule-links.ts";
+import { syncClaudeRules } from "./rule-links.ts";
 import { syncCodexRules } from "./codex-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
 import {
@@ -389,10 +389,10 @@ function removeStalePlugins(
           leftoverHarnesses.push(harness);
           writeLine(
             runtime.stdout,
-            `Skipping ${GROK_BUILD_LABEL} plugin removal: neither its CLI nor its app is installed`,
+            `Skipping ${GROK_BUILD_LABEL} plugin removal: app is not installed`,
           );
-        } else if (!removeGrokBuildPlugin(runtime, plugin, failures)) {
-          leftoverHarnesses.push(harness);
+        } else {
+          removeGrokBuildPlugin(runtime, plugin);
         }
 
         continue;
@@ -746,11 +746,6 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     plugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
     failures,
     options.update,
-  );
-  syncGrokRules(
-    runtime,
-    rulePlugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
-    failures,
   );
   syncAgyPlugins(
     runtime,

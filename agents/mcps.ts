@@ -10,15 +10,18 @@ import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { decodeOr, decodeOrThrow } from "./decode.ts";
 import {
   HARNESS_INFO,
-  PLUGIN_HARNESSES as HARNESSES,
   PluginLockedHarnesses as LockedHarnesses,
   parseSyncArgs,
   reportSyncFailures,
   SafeName,
 } from "./harness.ts";
-import type { PluginHarness as Harness, SyncFailure } from "./harness.ts";
-import { expandHeadersHelper, readLayeredMcps } from "./mcps/catalog.ts";
-import type { Mcp } from "./mcps/catalog.ts";
+import type { SyncFailure } from "./harness.ts";
+import {
+  MCP_HARNESSES as HARNESSES,
+  expandHeadersHelper,
+  readLayeredMcps,
+} from "./mcps/catalog.ts";
+import type { Mcp, McpHarness as Harness } from "./mcps/catalog.ts";
 import { claudeAuthMatches } from "./mcps/claude-config.ts";
 import { codexCallbackUrl, codexOAuthMatches } from "./mcps/codex-config.ts";
 import { planOwnership } from "./ownership.ts";
@@ -38,7 +41,6 @@ type McpFailure = SyncFailure;
 
 const clients = {
   ...HARNESS_INFO,
-  "grok-build": { binary: "grok", label: "Grok Build" },
   antigravity: { binary: "agy", label: "Antigravity" },
 };
 
@@ -46,7 +48,7 @@ const LockedMcpIdentity = Schema.Struct({ name: SafeName });
 
 const LockedMcp = Schema.Struct({ name: SafeName, harnesses: LockedHarnesses });
 
-type LockedMcp = typeof LockedMcp.Type;
+type LockedMcp = Pick<Mcp, "name" | "harnesses">;
 
 const McpLockDocument = Schema.Struct({
   version: Schema.Literal(1),
@@ -86,7 +88,11 @@ function readMcpLock(lockPath: string): Array<LockedMcp> | undefined {
     throw new Error(`${label}: MCP names must be unique`);
   }
 
-  return mcps;
+  return mcps.flatMap(({ name, harnesses }) => {
+    const active = harnesses.filter((harness) => harness !== "grok-build");
+
+    return active.length ? [{ name, harnesses: active }] : [];
+  });
 }
 
 function writeMcpLock(
@@ -121,8 +127,6 @@ function mcpRemoveArgs(harness: Harness, name: string): Array<string> {
   switch (harness) {
     case "claude":
       return ["mcp", "remove", "-s", "user", name];
-    case "grok-build":
-      return ["mcp", "remove", "--scope", "user", name];
     case "antigravity":
     case "codex":
       return ["mcp", "remove", name];
@@ -390,11 +394,10 @@ function apply(runtime: Runtime, options: McpOptions): number {
       applyCodex(runtime, mcps, failures);
     } else if (available.includes(harness)) {
       const { binary, label } = clients[harness];
-      const scope = harness === "grok-build" ? ["--scope", "user"] : [];
 
       for (const mcp of mcps) {
         if (mcp.harnesses.includes(harness)) {
-          runPlanned(runtime, label, binary, ["mcp", "add", ...scope, mcp.name, mcp.url], failures);
+          runPlanned(runtime, label, binary, ["mcp", "add", mcp.name, mcp.url], failures);
         }
       }
     }

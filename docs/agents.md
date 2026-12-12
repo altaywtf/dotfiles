@@ -66,8 +66,8 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
 
 ## Agent Logins
 
-Sign in once per machine: `codex login`, `grok login`, and `agy`. Over SSH,
-use `codex login --device-auth` and `grok login --device-auth`. On macOS, run
+Sign in once per machine with `codex login` and `agy`. Over SSH,
+use `codex login --device-auth`. On macOS, run
 `agy` from a GUI or Rex session: plain SSH cannot read its keychain login.
 
 ## MCP Authentication
