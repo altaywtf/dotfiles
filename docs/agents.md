@@ -25,6 +25,9 @@ Call plugin skills by directory name without the marketplace prefix.
 `mise run agents:doctor` checks the generated files. Open `/mcps` on each
 server to check connections and sign in.
 
+OpenCode reserves 600,000 tokens for [compaction](https://opencode.ai/docs/compaction/#buffer).
+A 1M input window compacts at 400k. Windows of 600k or less use the default buffer.
+
 ## Local Settings
 
 Apply overwrites the managed

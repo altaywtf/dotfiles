@@ -142,6 +142,7 @@ export function syncOpenCode(
 
   const settings = {
     $schema: "https://opencode.ai/config.json",
+    compaction: { buffer: 600_000 },
     instructions: [...rules.keys()],
     skills,
     mcp: { servers: Object.fromEntries(servers) },
