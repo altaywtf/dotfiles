@@ -85,8 +85,8 @@ const runStep = Effect.fn("runInstallStep")(function* (
       }
 
       return;
-    case "install-clearly":
-      return yield* execute(step, bootstrap("darwin/install-clearly.ts"), []);
+    case "install-workstation-apps":
+      return yield* execute(step, bootstrap("darwin/install-workstation-apps.ts"), []);
     case "configure-default-apps":
       return yield* execute(step, bootstrap("darwin/configure-default-apps.ts"), []);
     default: {

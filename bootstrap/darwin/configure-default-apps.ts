@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
 import { readAppBundleInfo } from "../../lib/darwin/dmg-app.ts";
 import { fail, runMain } from "../../lib/program.ts";
-import { clearlyAppPath, clearlyBundleId } from "./install-clearly.ts";
+import { clearlyAppPath, clearlyBundleId } from "./install-workstation-apps.ts";
 
 type DefaultAppRule = {
   readonly label: string;

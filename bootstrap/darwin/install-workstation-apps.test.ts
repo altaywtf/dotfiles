@@ -10,7 +10,7 @@ import {
   clearlyDmgUrl,
   clearlyTeamId,
   ensureClearly,
-} from "./install-clearly.ts";
+} from "./install-workstation-apps.ts";
 
 function ok(stdout = "", stderr = ""): CommandResult {
   return { status: 0, stdout, stderr };

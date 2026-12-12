@@ -5,7 +5,7 @@ import { CommandRunner } from "../../lib/command.ts";
 import type { CommandResult } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
 import { configureDefaultApps, defaultAppRules } from "./configure-default-apps.ts";
-import { clearlyAppPath, clearlyBundleId } from "./install-clearly.ts";
+import { clearlyAppPath, clearlyBundleId } from "./install-workstation-apps.ts";
 
 function ok(stdout = "", stderr = ""): CommandResult {
   return { status: 0, stdout, stderr };

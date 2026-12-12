@@ -229,7 +229,7 @@
         "exec",
         "vp",
         "test",
-        "bootstrap/darwin/install-clearly.test.ts",
+        "bootstrap/darwin/install-workstation-apps.test.ts",
         "bootstrap/darwin/configure-default-apps.test.ts"
       ],
       "output": "Signed Clearly DMG installation and duti markdown default-app convergence",

@@ -257,7 +257,7 @@ const program = Effect.gen(function* () {
     if (config.capabilities.workstation) {
       yield* shell("op --version");
       yield* command(process.execPath, [
-        join(repoRoot, "bootstrap/darwin/install-clearly.ts"),
+        join(repoRoot, "bootstrap/darwin/install-workstation-apps.ts"),
         "--check",
       ]);
       yield* command(process.execPath, [

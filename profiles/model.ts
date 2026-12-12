@@ -19,7 +19,7 @@ const InstallStep = Schema.Literals([
   "install-repository-dependencies",
   "configure-codex",
   "sync-agents",
-  "install-clearly",
+  "install-workstation-apps",
   "configure-default-apps",
 ]);
 
