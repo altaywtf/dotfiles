@@ -11,6 +11,20 @@ fetch that auto mode, Remote Control, and cross-machine messaging need.
 Each harness gets the `rules/*.md` of the plugins selected for it. Plugin sync
 rewrites `~/.codex/AGENTS.md`; change rules in the plugin.
 
+## OpenCode
+
+Install Rune on a workstation or use the devbox CLI. `mise run agents:sync`
+reads the selected plugins from Claude’s marketplace checkouts. Select both
+`claude` and `opencode` for these plugins. Keep their `skills/`, `rules/*.md`
+and HTTPS servers in `.mcp.json` at the plugin root.
+
+The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`
+and `dotfiles-rules/`. Move hand edits out of the generated config before
+syncing. Use `~/.config/opencode/AGENTS.md` for additional global instructions.
+Call plugin skills by directory name without the marketplace prefix.
+`mise run agents:doctor` checks the generated files. Open `/mcps` on each
+server to check connections and sign in.
+
 ## Local Settings
 
 Apply overwrites the managed

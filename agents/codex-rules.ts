@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isInside } from "../lib/paths.ts";
 import { Schema } from "effect";
-import parseFrontmatter from "front-matter";
+import { pluginRules } from "./plugin-rules.ts";
 
 import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { decodeOrThrow } from "./decode.ts";
@@ -25,33 +25,6 @@ const CodexPluginList = Schema.Struct({
 });
 
 type RulePlugin = { readonly name: string; readonly marketplaceId: string };
-
-function ruleBody(path: string, contents: string): string {
-  const text = contents.replaceAll(/\r\n?/g, "\n").trim();
-
-  if (text !== "---" && !text.startsWith("---\n")) {
-    return text;
-  }
-
-  if (!parseFrontmatter.test(text)) {
-    throw new Error(`${path} has unterminated frontmatter`);
-  }
-
-  return parseFrontmatter(text).body.trim();
-}
-
-function pluginRules(rulesDir: string): Array<string> {
-  if (!existsSync(rulesDir)) {
-    return [];
-  }
-
-  return readdirSync(rulesDir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .map((entry) => entry.name)
-    .sort()
-    .map((name) => ruleBody(join(rulesDir, name), readFileSync(join(rulesDir, name), "utf8")))
-    .filter((body) => body.length > 0);
-}
 
 function currentContents(path: string): string | undefined {
   try {
@@ -139,7 +112,7 @@ export function syncCodexRules(
         throw new Error(`plugin cache path escapes ${cacheRoot}: ${rulesDir}`);
       }
 
-      return pluginRules(rulesDir);
+      return pluginRules(rulesDir).map(({ body }) => body);
     });
 
     if (fragments.length === 0) {

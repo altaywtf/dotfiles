@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "vite-plus/test";
+import { createRuntime } from "./runtime.ts";
+import { syncOpenCode } from "./opencode.ts";
+import type { Plugin } from "./plugins.ts";
+
+test("OpenCode follows profile changes, protects hand edits and keeps the last complete config on failure", ({
+  onTestFinished,
+}) => {
+  const home = mkdtempSync(join(tmpdir(), "opencode-profile-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const runtime = createRuntime({ HOME: home });
+  const plugins = join(home, ".claude/plugins");
+  const root = join(plugins, "marketplaces/fixture");
+  const config = join(home, ".config/opencode/opencode.jsonc");
+
+  const plugin: Plugin = {
+    name: "kit",
+    marketplace: "fixture/kit",
+    marketplaceId: "fixture",
+    harnesses: ["claude", "opencode"],
+  };
+
+  for (const dir of [".claude-plugin", "skills/demo", "rules"]) {
+    mkdirSync(join(root, dir), { recursive: true });
+  }
+
+  writeFileSync(
+    join(plugins, "known_marketplaces.json"),
+    JSON.stringify({ fixture: { installLocation: root } }),
+  );
+  writeFileSync(
+    join(root, ".claude-plugin/marketplace.json"),
+    JSON.stringify({ plugins: [{ name: "kit", source: "./" }] }),
+  );
+  writeFileSync(
+    join(root, ".mcp.json"),
+    JSON.stringify({ mcpServers: { remote: { type: "http", url: "https://example.org/mcp" } } }),
+  );
+  writeFileSync(join(root, "rules/z.md"), "Last");
+  writeFileSync(join(root, "rules/a.md"), "---\ntrigger: always_on\n---\nFirst");
+  syncOpenCode(runtime, "personal-workstation", [plugin]);
+
+  const original = readFileSync(config, "utf8");
+  const settings = JSON.parse(original.slice(original.indexOf("\n") + 1));
+  const paths: Array<string> = settings.instructions;
+
+  assert.deepEqual(
+    paths.map((path) => readFileSync(path, "utf8")),
+    ["First\n", "Last\n"],
+  );
+  assert.deepEqual(settings.skills, [join(root, "skills")]);
+  assert.deepEqual(settings.mcp.servers.remote, { type: "remote", url: "https://example.org/mcp" });
+  assert.ok(settings.mcp.servers.paper);
+
+  writeFileSync(join(root, "rules/z.md"), "---\ninvalid");
+  assert.throws(
+    () => syncOpenCode(runtime, "personal-devbox", [plugin]),
+    /unterminated frontmatter/,
+  );
+  assert.equal(readFileSync(config, "utf8"), original);
+
+  const other: Plugin = { ...plugin, harnesses: ["claude"] };
+  assert.throws(() => syncOpenCode(runtime, "devbox", [other], true), /drift/);
+  syncOpenCode(runtime, "devbox", [other]);
+  assert.doesNotMatch(readFileSync(config, "utf8"), /paper|example.org|fixture/);
+  assert.ok(paths.every((path) => !existsSync(path)));
+
+  writeFileSync(config, "{}");
+  assert.throws(() => syncOpenCode(runtime, "devbox", [other]), /unmanaged edits/);
+  assert.equal(readFileSync(config, "utf8"), "{}");
+});

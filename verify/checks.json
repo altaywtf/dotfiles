@@ -353,6 +353,7 @@
         "agents/plugins.test.ts",
         "agents/rule-links.test.ts",
         "agents/codex-rules.test.ts",
+        "agents/opencode.test.ts",
         "agents/ownership.test.ts",
         "agents/agent-trust.test.ts"
       ],

@@ -1,0 +1,180 @@
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import { Schema } from "effect";
+import { writeFileAtomic } from "../lib/atomic-write.ts";
+import { decodeOrThrow, readJsonFile } from "./decode.ts";
+import { SafeName } from "./harness.ts";
+import { workstationMcps } from "./mcps/catalog.ts";
+import { pluginRules } from "./plugin-rules.ts";
+import type { Plugin } from "./plugins.ts";
+import { marketplacePluginRoot, readMarketplaces } from "./rule-links.ts";
+import { writeLine, type Runtime } from "./runtime.ts";
+
+const Remote = Schema.Struct({
+  type: Schema.Literals(["http", "streamable-http"]),
+  url: Schema.String.check(
+    Schema.makeFilter((url) => URL.canParse(url) && new URL(url).protocol === "https:"),
+  ),
+});
+
+const PluginMcps = Schema.Struct({ mcpServers: Schema.Record(SafeName, Remote) });
+
+export function openCodeAvailable(runtime: Runtime): boolean {
+  return (
+    runtime.commandExists("opencode") ||
+    (runtime.env.HOME === homedir() &&
+      existsSync("/Applications/OpenCode (Rune).app/Contents/MacOS/opencode-desktop"))
+  );
+}
+
+function generated(json: string): string {
+  const digest = createHash("sha256").update(json).digest("hex");
+
+  return `// dotfiles agents:sync ${digest}\n${json}`;
+}
+
+function current(path: string): string | undefined {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+
+  if (!info) {
+    return undefined;
+  }
+
+  if (!info.isFile()) {
+    throw new Error(`Expected a regular file at ${path}`);
+  }
+
+  return readFileSync(path, "utf8");
+}
+
+function ownedRules(target: string, existing: string) {
+  const json = existing.slice(existing.indexOf("\n") + 1);
+
+  if (generated(json) !== existing) {
+    throw new Error(`Refusing to replace unmanaged edits at ${target}`);
+  }
+
+  const schema = Schema.fromJsonString(
+    Schema.Struct({ instructions: Schema.Array(Schema.String) }),
+  );
+
+  return decodeOrThrow(schema, json, () => `Invalid generated configuration at ${target}`)
+    .instructions;
+}
+
+export function syncOpenCode(
+  runtime: Runtime,
+  profile: string,
+  plugins: ReadonlyArray<Plugin>,
+  checkOnly = false,
+): void {
+  const home = runtime.env.HOME;
+
+  if (!home || !isAbsolute(home)) {
+    throw new Error("OpenCode requires an absolute HOME");
+  }
+
+  const config = join(runtime.env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
+  const target = join(config, "opencode.jsonc");
+  const existing = current(target);
+  const rulesRoot = join(config, "dotfiles-rules");
+
+  if (lstatSync(rulesRoot, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`Refusing to follow symlink at ${rulesRoot}`);
+  }
+
+  const previous = existing === undefined ? [] : ownedRules(target, existing);
+
+  const marketplaces = readMarketplaces(home);
+  const rules = new Map<string, string>();
+  const skills: Array<string> = [];
+  const servers = new Map<string, { type: "remote"; url: string }>();
+
+  for (const { name, url } of workstationMcps(profile)) {
+    servers.set(name, { type: "remote", url });
+  }
+
+  for (const plugin of plugins) {
+    if (!plugin.harnesses.includes("opencode")) {
+      continue;
+    }
+
+    const source = marketplaces[plugin.marketplaceId]?.installLocation;
+    const root = source && marketplacePluginRoot(source, plugin);
+
+    if (!root || !existsSync(root)) {
+      throw new Error(
+        `OpenCode: missing marketplace checkout for ${plugin.name}@${plugin.marketplaceId}`,
+      );
+    }
+
+    const dir = join(root, "skills");
+
+    if (existsSync(dir)) {
+      skills.push(dir);
+    }
+
+    for (const { name, body } of pluginRules(join(root, "rules"))) {
+      const file = join(rulesRoot, `${plugin.name}@${plugin.marketplaceId}-${name}`);
+      rules.set(file, `${body}\n`);
+    }
+
+    const path = join(root, ".mcp.json");
+
+    if (existsSync(path)) {
+      const { mcpServers } = decodeOrThrow(
+        PluginMcps,
+        readJsonFile(path, path),
+        () => `Unsupported OpenCode MCP at ${path}`,
+      );
+
+      for (const [name, server] of Object.entries(mcpServers)) {
+        if (servers.has(name)) {
+          throw new Error(`Duplicate OpenCode MCP: ${name}`);
+        }
+
+        servers.set(name, { type: "remote", url: server.url });
+      }
+    }
+  }
+
+  const settings = {
+    $schema: "https://opencode.ai/config.json",
+    instructions: [...rules.keys()],
+    skills,
+    mcp: { servers: Object.fromEntries(servers) },
+  };
+
+  const desired = generated(`${JSON.stringify(settings, null, 2)}\n`);
+
+  for (const [path, content] of [...rules, [target, desired] as const]) {
+    const before = current(path);
+
+    if (before === content) {
+      continue;
+    }
+
+    if (checkOnly) {
+      throw new Error(`OpenCode configuration drift: ${path}; run mise run agents:sync`);
+    }
+
+    if (path !== target && before !== undefined && !previous.includes(path)) {
+      throw new Error(`Refusing to replace unmanaged rule at ${path}`);
+    }
+
+    writeFileAtomic(path, content);
+  }
+
+  for (const path of previous) {
+    if (!checkOnly && dirname(path) === rulesRoot && !rules.has(path)) {
+      rmSync(path, { force: true });
+    }
+  }
+
+  writeLine(
+    runtime.stdout,
+    `OpenCode: ${rules.size} rules, ${skills.length} skill sources, ${servers.size} MCP servers`,
+  );
+}

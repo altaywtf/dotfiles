@@ -30,7 +30,22 @@ type RulePlugin = { readonly name: string; readonly marketplaceId: string };
 
 type RuleLink = { readonly path: string; readonly target: string };
 
-function pluginRulesDir(installLocation: string, plugin: RulePlugin): string | undefined {
+export function readMarketplaces(home: string) {
+  const knownPath = join(home, ".claude/plugins/known_marketplaces.json");
+
+  return existsSync(knownPath)
+    ? decodeOrThrow(
+        KnownMarketplaces,
+        readJsonFile(knownPath, knownPath),
+        (detail) => `${knownPath}: ${detail}`,
+      )
+    : {};
+}
+
+export function marketplacePluginRoot(
+  installLocation: string,
+  plugin: RulePlugin,
+): string | undefined {
   const catalogPath = join(installLocation, ".claude-plugin/marketplace.json");
 
   if (!existsSync(catalogPath)) {
@@ -59,7 +74,7 @@ function pluginRulesDir(installLocation: string, plugin: RulePlugin): string | u
     throw new Error(`${catalogPath}: ${plugin.name} source escapes the marketplace`);
   }
 
-  return join(root, "rules");
+  return root;
 }
 
 function currentLink(path: string): string | undefined {
@@ -151,15 +166,7 @@ export function syncClaudeRules(
   const marketplacesRoot = join(home, ".claude/plugins/marketplaces");
 
   try {
-    const knownPath = join(home, ".claude/plugins/known_marketplaces.json");
-
-    const marketplaces = existsSync(knownPath)
-      ? decodeOrThrow(
-          KnownMarketplaces,
-          readJsonFile(knownPath, knownPath),
-          (detail) => `${knownPath}: ${detail}`,
-        )
-      : {};
+    const marketplaces = readMarketplaces(home);
 
     const roots = [
       marketplacesRoot,
@@ -169,11 +176,9 @@ export function syncClaudeRules(
     const links = plugins.flatMap((plugin) => {
       const marketplace = marketplaces[plugin.marketplaceId];
 
-      return linkRules(
-        rulesHome,
-        plugin,
-        marketplace === undefined ? undefined : pluginRulesDir(marketplace.installLocation, plugin),
-      );
+      const root = marketplace && marketplacePluginRoot(marketplace.installLocation, plugin);
+
+      return linkRules(rulesHome, plugin, root && join(root, "rules"));
     });
 
     applyLinks(

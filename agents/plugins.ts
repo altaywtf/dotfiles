@@ -22,6 +22,7 @@ import {
   SafeName,
   safeName,
 } from "./harness.ts";
+import { openCodeAvailable, syncOpenCode } from "./opencode.ts";
 import { syncClaudeRules } from "./rule-links.ts";
 import { syncCodexRules } from "./codex-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
@@ -373,6 +374,10 @@ function removeStalePlugins(
     const leftoverHarnesses: Array<PluginHarness> = [];
 
     for (const harness of plugin.harnesses) {
+      if (harness === "opencode") {
+        continue;
+      }
+
       if (harness === "antigravity") {
         if (!available.includes(harness)) {
           leftoverHarnesses.push(harness);
@@ -697,6 +702,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
 
   const available: Array<PluginHarness> = [
     ...HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),
+    ...(openCodeAvailable(runtime) ? (["opencode"] as const) : []),
     ...(grokBuildAvailable(runtime) ? (["grok-build"] as const) : []),
     ...(runtime.commandExists("agy") ? (["antigravity"] as const) : []),
   ];
@@ -757,6 +763,10 @@ function apply(runtime: Runtime, options: PluginOptions): number {
 
   if (failures.length > 0) {
     return reportPluginFailures(runtime, failures);
+  }
+
+  if (available.includes("opencode")) {
+    syncOpenCode(runtime, profileName, rulePlugins);
   }
 
   if (previouslyManaged === undefined) {

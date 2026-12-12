@@ -6,6 +6,8 @@ import { stripVTControlCharacters } from "node:util";
 import { Array, Effect, Option, Result, Schema } from "effect";
 
 import { runMain } from "../lib/program.ts";
+import { openCodeAvailable, syncOpenCode } from "./opencode.ts";
+import { readLayeredPlugins } from "./plugins.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { HARNESS_INFO, HARNESSES, parseSyncArgs } from "./harness.ts";
 import type { Harness } from "./harness.ts";
@@ -289,6 +291,12 @@ function run(runtime: Runtime, profileOverride: string | undefined): number {
   const profile = requireProfile(model, profileName);
   const { mcps } = readLayeredMcps(repoDir, profileName, profile.agentLayers);
   writeLine(runtime.stdout, `Profile: ${profileName}`);
+
+  if (openCodeAvailable(runtime)) {
+    const { plugins } = readLayeredPlugins(repoDir, profileName, profile.agentLayers);
+    syncOpenCode(runtime, profileName, plugins, true);
+    writeLine(runtime.stdout, "OpenCode: check live connections in /mcps");
+  }
 
   return report(runtime, collect(runtime, mcps));
 }

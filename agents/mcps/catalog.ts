@@ -127,6 +127,12 @@ export function readMcps(manifestPath: string): Array<Mcp> {
 
 export type McpLayer = AgentLayer | "local";
 
+export function workstationMcps(profile: string): Array<Mcp> {
+  return profile === "personal-workstation"
+    ? [{ name: "paper", url: "http://127.0.0.1:29979/mcp", harnesses: MCP_HARNESSES }]
+    : [];
+}
+
 export function readLayeredMcps(
   repoDir: string,
   profile: string,
@@ -147,11 +153,7 @@ export function readLayeredMcps(
     manifests.set(layer, readMcps(join(repoDir, "agents", "mcps", `${layer}.json`)));
   }
 
-  if (profile === "personal-workstation") {
-    manifests
-      .get("workstation")
-      ?.push({ name: "paper", url: "http://127.0.0.1:29979/mcp", harnesses: MCP_HARNESSES });
-  }
+  manifests.get("workstation")?.push(...workstationMcps(profile));
 
   const selected: Array<McpLayer> = [...layers];
   const local = readLocalOverlay(repoDir);
