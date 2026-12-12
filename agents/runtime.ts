@@ -12,6 +12,8 @@ type CommandResult = {
 type StreamMode = "capture" | "ignore" | "inherit";
 
 type RunOptions = {
+  timeout?: number;
+  cwd?: string;
   stdout?: StreamMode;
   stderr?: StreamMode;
 };
@@ -57,6 +59,8 @@ export function createRuntime(env: NodeJS.ProcessEnv = process.env): Runtime {
     run(command, args, options = {}) {
       const result = spawnSync(command, args, {
         encoding: "utf8",
+        timeout: options.timeout,
+        cwd: options.cwd,
         env,
         stdio: ["ignore", stream(options.stdout), stream(options.stderr)],
       });

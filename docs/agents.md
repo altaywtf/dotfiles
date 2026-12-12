@@ -26,8 +26,15 @@ The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`
 and `dotfiles-rules/`. Move hand edits out of the generated config before
 syncing. Use `~/.config/opencode/AGENTS.md` for additional global instructions.
 Call plugin skills by directory name without the marketplace prefix.
-`mise run agents:doctor` checks the generated files. Open `/mcps` on each
-server to check connections and sign in.
+`mise run agents:doctor` checks generated files, the running local OpenCode
+service, managed MCP connections and Browse when configured. It checks the
+home directory, independent of the current project. Sign in through `/mcps`.
+
+Use `mise run agents:doctor -- --json` for automation. Inspect `findings` by
+`harness` and `check`. Exit 1 means a failed check, a missing login or a
+configuration error. Exit 2 means invalid arguments. An `unknown` status
+counts toward `unverified` and does not fail the command. A connection does
+not prove that a tool call or model inference works.
 
 OpenCode reserves 600,000 tokens for [compaction](https://opencode.ai/docs/compaction/#buffer).
 A 1M input window compacts at 400k. Windows of 600k or less use the default buffer.

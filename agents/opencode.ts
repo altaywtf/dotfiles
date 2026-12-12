@@ -21,12 +21,18 @@ const Remote = Schema.Struct({
 
 const PluginMcps = Schema.Struct({ mcpServers: Schema.Record(SafeName, Remote) });
 
+export function openCodeCommand(runtime: Runtime): string | undefined {
+  const rune = "/Applications/OpenCode (Rune).app/Contents/Resources/opencode-cli";
+
+  if (runtime.env.HOME === homedir() && existsSync(rune)) {
+    return rune;
+  }
+
+  return runtime.commandExists("opencode") ? "opencode" : undefined;
+}
+
 export function openCodeAvailable(runtime: Runtime): boolean {
-  return (
-    runtime.commandExists("opencode") ||
-    (runtime.env.HOME === homedir() &&
-      existsSync("/Applications/OpenCode (Rune).app/Contents/MacOS/opencode-desktop"))
-  );
+  return openCodeCommand(runtime) !== undefined;
 }
 
 function generated(json: string): string {
@@ -69,7 +75,7 @@ export function syncOpenCode(
   profile: string,
   plugins: ReadonlyArray<Plugin>,
   checkOnly = false,
-): void {
+) {
   const home = runtime.env.HOME;
 
   if (!home || !isAbsolute(home)) {
@@ -193,8 +199,12 @@ export function syncOpenCode(
     }
   }
 
-  writeLine(
-    runtime.stdout,
-    `OpenCode: ${rules.size} rules, ${skills.length} skill sources, ${servers.size} MCP servers`,
-  );
+  if (!checkOnly) {
+    writeLine(
+      runtime.stdout,
+      `OpenCode: ${rules.size} rules, ${skills.length} skill sources, ${Object.keys(configured).length} MCP servers`,
+    );
+  }
+
+  return settings;
 }

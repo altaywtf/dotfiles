@@ -96,7 +96,7 @@ run = [
 ]
 
 [tasks."agents:doctor"]
-description = "Report MCP authentication state per harness with the repair command"
+description = "Check local agent configuration, OpenCode health and managed MCP connections"
 run = "./agents/doctor.ts"
 
 [tasks."xcode:install"]

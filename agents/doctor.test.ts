@@ -2,10 +2,29 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
+import { syncOpenCode } from "./opencode.ts";
 import { main } from "./doctor.ts";
 import type { Runtime } from "./runtime.ts";
+
+const parseReport = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      profile: Schema.String,
+      failed: Schema.Finite,
+      findings: Schema.Array(
+        Schema.Struct({
+          harness: Schema.String,
+          check: Schema.String,
+          status: Schema.String,
+          detail: Schema.String,
+        }),
+      ),
+    }),
+  ),
+);
 
 const repoRoot = resolve(import.meta.dirname, "..");
 
@@ -19,10 +38,12 @@ class BufferWriter {
 type Reply = { status?: number; stdout?: string; stderr?: string };
 
 class FixtureRuntime implements Runtime {
+  profile = "workstation";
+  readonly calls: Array<string> = [];
   readonly env: NodeJS.ProcessEnv;
   readonly stdout = new BufferWriter();
   readonly stderr = new BufferWriter();
-  readonly installedCommands = new Set(["claude", "codex", "sh"]);
+  readonly installedCommands = new Set(["claude", "codex", "sh", "opencode"]);
   readonly repoDir: string;
   readonly replies: ReadonlyMap<string, Reply>;
 
@@ -42,8 +63,10 @@ class FixtureRuntime implements Runtime {
   }
 
   run(command: string, args: ReadonlyArray<string>) {
+    this.calls.push([command, ...args].join(" "));
+
     if (command.endsWith("/resolve-profile.ts")) {
-      return { status: 0, stdout: "workstation\n", stderr: "" };
+      return { status: 0, stdout: this.profile, stderr: "" };
     }
 
     const reply = this.replies.get(`${command} ${args.join(" ")}`) ?? {};
@@ -70,12 +93,15 @@ function createFixture(): Fixture {
   mkdirSync(join(repoDir, "chezmoi/.chezmoidata"), { recursive: true });
   mkdirSync(join(repoDir, "agents/mcps"), { recursive: true });
   mkdirSync(home, { recursive: true });
+  mkdirSync(join(repoDir, "agents/plugins"), { recursive: true });
+  syncOpenCode(new FixtureRuntime(repoDir, home, new Map()), "workstation", []);
   writeFileSync(
     join(repoDir, "chezmoi/.chezmoidata/profiles.json"),
     readFileSync(join(repoRoot, "chezmoi/.chezmoidata/profiles.json")),
   );
 
   for (const layer of ["developer", "workstation", "devbox", "personal"]) {
+    writeFileSync(join(repoDir, "agents/plugins", layer + ".json"), '{"plugins":[]}');
     writeFileSync(
       join(repoDir, `agents/mcps/${layer}.json`),
       JSON.stringify({
@@ -91,6 +117,8 @@ function createFixture(): Fixture {
 }
 
 const healthy = new Map<string, Reply>([
+  ["opencode service status", { stdout: "http://127.0.0.1:49374" }],
+  ["opencode api get /api/mcp", { stdout: '{"data":[]}' }],
   [
     "claude mcp get shared-mcp",
     { stdout: "shared-mcp:\n  Status: ✔ Connected\n  URL: https://mcp.fixture.test/mcp\n" },
@@ -101,13 +129,13 @@ const healthy = new Map<string, Reply>([
   ],
 ]);
 
-test("reports every harness usable and exits 0", () => {
+test("distinguishes unknown sessions from verified connections and exits 0", () => {
   const { repoDir, home } = createFixture();
   const runtime = new FixtureRuntime(repoDir, home, healthy);
   assert.equal(main([], runtime), 0);
   assert.match(runtime.stdout.value, /ok {4}Claude Code: shared-mcp - connected/);
   assert.match(runtime.stdout.value, /\? {5}Codex: shared-mcp - o_auth/);
-  assert.match(runtime.stdout.value, /All managed MCPs are usable\./);
+  assert.match(runtime.stdout.value, /1 unverified/);
   assert.doesNotMatch(runtime.stdout.value, /repair:/);
 });
 
@@ -123,7 +151,7 @@ test("names the login command for each expired harness and exits 1", () => {
     runtime.stdout.value,
     /LOGIN Claude Code: shared-mcp[^\n]*\n {6}repair: claude mcp login shared-mcp/,
   );
-  assert.match(runtime.stdout.value, /1 MCP state\(s\) need attention\./);
+  assert.match(runtime.stdout.value, /1 need attention/);
 });
 
 test("skips harnesses that are not installed", () => {
@@ -175,4 +203,57 @@ test("reports a connected mcp through its configured headers helper", () => {
   const runtime = new FixtureRuntime(repoDir, home, healthy);
   assert.equal(main([], runtime), 0);
   assert.match(runtime.stdout.value, /Claude Code: shared-mcp - connected via headers helper/);
+});
+
+test("a stopped service fails without launching an API probe or leaking child output", () => {
+  const { repoDir, home } = createFixture();
+  const replies = new Map(healthy);
+  replies.set("opencode service status", { stdout: "stopped" });
+  replies.set("claude mcp get shared-mcp", { status: 1, stderr: "private-value" });
+  const runtime = new FixtureRuntime(repoDir, home, replies);
+  assert.equal(main(["--json"], runtime), 1);
+  assert.doesNotMatch(runtime.stdout.value, /private-value/);
+  const report = parseReport(runtime.stdout.value);
+  assert.equal(report.profile, "workstation");
+  assert.equal(report.findings.find((item) => item.check === "server")?.status, "failed");
+  assert.equal(report.failed, 2);
+  assert.ok(!runtime.calls.includes("opencode api get /api/mcp"));
+});
+
+test("OpenCode checks managed servers even when live responses include other servers", () => {
+  const { repoDir, home } = createFixture();
+  const replies = new Map(healthy);
+  replies.set("opencode api get /api/mcp", {
+    stdout: JSON.stringify({
+      data: [{ name: "other", status: { status: "failed", error: "private-value" } }],
+    }),
+  });
+  const runtime = new FixtureRuntime(repoDir, home, replies);
+  assert.equal(main(["--json"], runtime), 0);
+  assert.doesNotMatch(runtime.stdout.value, /other|private-value/);
+});
+
+test("reports managed OpenCode auth failures and missing servers without leaking provider errors", () => {
+  const { repoDir, home } = createFixture();
+  const replies = new Map(healthy);
+  replies.set("opencode api get /api/mcp", {
+    stdout: JSON.stringify({
+      data: [{ name: "paper", status: { status: "needs_auth", error: "private-value" } }],
+    }),
+  });
+  const runtime = new FixtureRuntime(repoDir, home, replies);
+  runtime.profile = "personal-workstation";
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  writeFileSync(join(home, ".local/bin/browse"), "");
+  syncOpenCode(runtime, runtime.profile, []);
+  runtime.stdout.value = "";
+  assert.equal(main(["--json"], runtime), 1);
+  assert.doesNotMatch(runtime.stdout.value, /private-value/);
+
+  const findings = parseReport(runtime.stdout.value).findings.filter(
+    (row) => row.harness === "opencode",
+  );
+
+  assert.ok(findings.some((row) => row.check === "paper" && row.status === "needs_login"));
+  assert.ok(findings.some((row) => row.check === "browse" && row.detail === "missing"));
 });

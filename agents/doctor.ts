@@ -6,9 +6,9 @@ import { stripVTControlCharacters } from "node:util";
 import { Array, Effect, Option, Result, Schema } from "effect";
 
 import { runMain } from "../lib/program.ts";
-import { openCodeAvailable, syncOpenCode } from "./opencode.ts";
+import { openCodeCommand, syncOpenCode } from "./opencode.ts";
 import { readLayeredPlugins } from "./plugins.ts";
-import { readProfileModel, requireProfile } from "../profiles/model.ts";
+import { type AgentLayer, readProfileModel, requireProfile } from "../profiles/model.ts";
 import { HARNESS_INFO, HARNESSES, parseSyncArgs } from "./harness.ts";
 import type { Harness } from "./harness.ts";
 import { expandHeadersHelper, readLayeredMcps } from "./mcps/catalog.ts";
@@ -16,13 +16,11 @@ import type { Mcp } from "./mcps/catalog.ts";
 import { claudeAuthMatches } from "./mcps/claude-config.ts";
 import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
-import { errorMessage } from "../lib/diagnostics.ts";
 
-const USAGE = `Usage: ./agents/doctor.ts [--profile PROFILE]
+const USAGE = `Usage: ./agents/doctor.ts [--profile PROFILE] [--json]
 
-Reports the MCP authentication state of every managed MCP in each installed
-harness, including headers helpers, and the command that repairs it. Exits 1
-when an MCP needs a login or a working headers helper.`;
+Check the local agent environment and managed MCP connections.
+Exit 1 on failures or missing logins; unknown states are informational.`;
 
 const CodexMcpList = Schema.fromJsonString(Schema.Unknown);
 
@@ -34,15 +32,19 @@ const CodexMcpEntry = Schema.Struct({
 type Status = "ok" | "needs_login" | "unknown" | "failed";
 
 type Finding = {
-  harness: Harness;
-  mcp: string;
+  harness: Harness | "opencode";
+  check: string;
   status: Status;
   detail: string;
   repair?: string;
 };
 
 function capture(runtime: Runtime, command: string, args: ReadonlyArray<string>) {
-  const result = runtime.run(command, args, { stdout: "capture", stderr: "capture" });
+  const result = runtime.run(command, args, {
+    timeout: 10_000,
+    stdout: "capture",
+    stderr: "capture",
+  });
 
   return { ...result, text: stripVTControlCharacters(`${result.stdout}\n${result.stderr}`) };
 }
@@ -73,7 +75,7 @@ function helperFinding(runtime: Runtime, mcp: Mcp, helper: string): Finding | un
   if (problem !== undefined) {
     return {
       harness: "claude",
-      mcp: mcp.name,
+      check: mcp.name,
       status: "failed",
       detail: `headers helper ${helper} ${problem}`,
       repair: `create an executable ${helper} that prints the headers as JSON`,
@@ -83,7 +85,7 @@ function helperFinding(runtime: Runtime, mcp: Mcp, helper: string): Finding | un
   if (!claudeAuthMatches(runtime.env, mcp.name, helper, mcp.oauth)) {
     return {
       harness: "claude",
-      mcp: mcp.name,
+      check: mcp.name,
       status: "failed",
       detail: "headers helper is not configured",
       repair: "mise run agents:sync",
@@ -119,9 +121,9 @@ function claudeFinding(runtime: Runtime, mcp: Mcp): Finding {
   if (result.status !== 0) {
     return {
       harness: "claude",
-      mcp: mcp.name,
+      check: mcp.name,
       status: "failed",
-      detail: result.text.trim().split("\n").at(-1) ?? "mcp get failed",
+      detail: "MCP probe failed",
       repair: "mise run agents:sync",
     };
   }
@@ -129,7 +131,7 @@ function claudeFinding(runtime: Runtime, mcp: Mcp): Finding {
   if (statusLine.includes("Connected")) {
     return {
       harness: "claude",
-      mcp: mcp.name,
+      check: mcp.name,
       status: "ok",
       detail: helper === undefined ? "connected" : "connected via headers helper",
     };
@@ -138,18 +140,18 @@ function claudeFinding(runtime: Runtime, mcp: Mcp): Finding {
   if (/auth/i.test(statusLine)) {
     return {
       harness: "claude",
-      mcp: mcp.name,
+      check: mcp.name,
       status: "needs_login",
-      detail: statusLine.replace("Status:", "").trim(),
+      detail: "authentication required",
       repair,
     };
   }
 
   return {
     harness: "claude",
-    mcp: mcp.name,
+    check: mcp.name,
     status: "unknown",
-    detail: statusLine || "no status reported",
+    detail: "no recognized status",
     repair,
   };
 }
@@ -161,9 +163,9 @@ function codexFinding(runtime: Runtime, mcp: Mcp): Finding {
   if (result.status !== 0) {
     return {
       harness: "codex",
-      mcp: mcp.name,
+      check: mcp.name,
       status: "failed",
-      detail: result.text.trim().split("\n").at(-1) ?? "mcp list failed",
+      detail: "MCP probe failed",
       repair: "mise run agents:sync",
     };
   }
@@ -173,9 +175,9 @@ function codexFinding(runtime: Runtime, mcp: Mcp): Finding {
   if (Result.isFailure(entries)) {
     return {
       harness: "codex",
-      mcp: mcp.name,
+      check: mcp.name,
       status: "failed",
-      detail: `unparseable mcp list: ${entries.failure.message}`,
+      detail: "unparseable MCP list",
       repair,
     };
   }
@@ -194,7 +196,7 @@ function codexFinding(runtime: Runtime, mcp: Mcp): Finding {
   if (entry === undefined) {
     return {
       harness: "codex",
-      mcp: mcp.name,
+      check: mcp.name,
       status: "failed",
       detail: "not configured",
       repair: "mise run agents:sync",
@@ -202,16 +204,17 @@ function codexFinding(runtime: Runtime, mcp: Mcp): Finding {
   }
 
   const auth = Option.getOrElse(
-    Schema.decodeUnknownOption(Schema.String)(entry.auth_status),
+    Schema.decodeUnknownOption(
+      Schema.Literals(["o_auth", "oauth", "bearer_token", "unsupported", "not_logged_in"]),
+    )(entry.auth_status),
     () => "unknown",
   );
 
   return {
     harness: "codex",
-    mcp: mcp.name,
+    check: mcp.name,
     status: "unknown",
     detail: `${auth}; session validity is only reported at startup`,
-    repair,
   };
 }
 
@@ -223,10 +226,16 @@ function collect(runtime: Runtime, mcps: ReadonlyArray<Mcp>): Array<Finding> {
     const { binary, label } = HARNESS_INFO[harness];
 
     if (!runtime.commandExists(binary)) {
-      writeLine(runtime.stdout, `Skipping ${label}: '${binary}' is not installed`);
+      findings.push({
+        harness,
+        check: "installation",
+        status: "unknown",
+        detail: `Skipping ${label}: '${binary}' is not installed`,
+      });
       continue;
     }
 
+    findings.push({ harness, check: "installation", status: "ok", detail: "installed" });
     const chosen = selected(harness);
 
     if (chosen.length === 0) {
@@ -253,56 +262,205 @@ const MARK: Record<Status, string> = {
   failed: "FAIL",
 };
 
-function report(runtime: Runtime, findings: ReadonlyArray<Finding>): number {
-  for (const finding of findings) {
-    const label = HARNESS_INFO[finding.harness].label;
-    writeLine(
-      runtime.stdout,
-      `${MARK[finding.status].padEnd(5)} ${label}: ${finding.mcp} - ${finding.detail}`,
-    );
+const McpResponse = Schema.fromJsonString(
+  Schema.Struct({
+    data: Schema.Array(
+      Schema.Struct({ name: Schema.String, status: Schema.Struct({ status: Schema.String }) }),
+    ),
+  }),
+);
 
-    if (
-      (finding.status === "needs_login" || finding.status === "failed") &&
-      finding.repair !== undefined
-    ) {
-      writeLine(runtime.stdout, `      repair: ${finding.repair}`);
+const BrowserResponse = Schema.fromJsonString(Schema.Struct({ connected: Schema.Boolean }));
+
+function openCodeFindings(
+  runtime: Runtime,
+  profile: string,
+  repoDir: string,
+  layers: ReadonlyArray<AgentLayer>,
+): Array<Finding> {
+  const home = runtime.env.HOME;
+  const cli = openCodeCommand(runtime);
+
+  if (!cli) {
+    if (!layers.includes("devbox") && !layers.includes("workstation")) {
+      return [];
+    }
+
+    return [
+      {
+        harness: "opencode",
+        check: "installation",
+        status: "failed",
+        detail: "missing",
+        repair: layers.includes("devbox") ? "Install the OpenCode CLI" : "Install OpenCode Rune",
+      },
+    ];
+  }
+
+  const rows: Array<Finding> = [];
+
+  function add(check: string, status: Status, detail: string, repair?: string) {
+    rows.push({ harness: "opencode", check, status, detail, repair });
+  }
+
+  add("installation", "ok", cli === "opencode" ? "CLI" : "Rune");
+
+  const probe = (cmd: string, args: Array<string>) =>
+    runtime.run(cmd, args, {
+      stdout: "capture",
+      stderr: "capture",
+      timeout: 10_000,
+      cwd: home,
+    });
+
+  let managed: Array<string> = [];
+
+  try {
+    const { plugins } = readLayeredPlugins(repoDir, profile, layers);
+    const settings = syncOpenCode(runtime, profile, plugins, true);
+    managed = Object.keys(settings.mcp.servers);
+    add("configuration", "ok", `synchronized; compaction buffer ${settings.compaction.buffer}`);
+  } catch {
+    add(
+      "configuration",
+      "failed",
+      "cannot verify generated files",
+      "Check local edits and run mise run agents:sync",
+    );
+  }
+
+  if (home && profile === "personal-workstation" && managed.includes("browse")) {
+    const result = probe(resolve(home, ".local/bin/browse"), ["status", "--json"]);
+    const parsed = Schema.decodeOption(BrowserResponse)(result.stdout);
+
+    if (result.status !== 0 || Option.isNone(parsed)) {
+      add("browser", "failed", "status unavailable", "browse status");
+    } else if (parsed.value.connected) {
+      add("browser", "ok", "connected");
+    } else {
+      add("browser", "failed", "disconnected", "browse status");
     }
   }
 
-  const broken = findings.filter(
-    (finding) => finding.status === "needs_login" || finding.status === "failed",
-  );
+  const service = probe(cli, ["service", "status"]);
 
-  writeLine(
-    runtime.stdout,
-    broken.length === 0
-      ? "All managed MCPs are usable."
-      : `${broken.length} MCP state(s) need attention.`,
-  );
+  if (service.status !== 0 || !URL.canParse(service.stdout.trim())) {
+    add(
+      "server",
+      "failed",
+      "service unavailable",
+      cli === "opencode" ? "opencode service start" : "Open Rune",
+    );
 
-  return broken.length === 0 ? 0 : 1;
+    return rows;
+  }
+
+  const result = probe(cli, ["api", "get", "/api/mcp"]);
+  const parsed = Schema.decodeOption(McpResponse)(result.stdout);
+
+  if (result.status !== 0 || Option.isNone(parsed)) {
+    add(
+      "server",
+      "failed",
+      "MCP status unavailable",
+      cli === "opencode" ? "opencode service status" : "Check Rune server status",
+    );
+
+    return rows;
+  }
+
+  add("server", "ok", "reachable");
+
+  for (const name of managed) {
+    const state = parsed.value.data.find((entry) => entry.name === name)?.status.status;
+
+    switch (state) {
+      case "connected":
+        add(name, "ok", "connected");
+        break;
+      case "needs_auth":
+        add(name, "needs_login", "authentication required", `Open /mcps and sign in to ${name}`);
+        break;
+      case "pending":
+        add(name, "unknown", "pending");
+        break;
+      default:
+        add(
+          name,
+          "failed",
+          state === "disabled" ? "disabled" : state === undefined ? "missing" : "connection failed",
+          `Check ${name} in /mcps`,
+        );
+    }
+  }
+
+  return rows;
 }
 
-function run(runtime: Runtime, profileOverride: string | undefined): number {
+function report(
+  runtime: Runtime,
+  profile: string,
+  findings: Array<Finding>,
+  json: boolean,
+): number {
+  const failed = findings.filter(
+    (row) => row.status === "failed" || row.status === "needs_login",
+  ).length;
+
+  const unverified = findings.filter((row) => row.status === "unknown").length;
+
+  if (json) {
+    writeLine(runtime.stdout, JSON.stringify({ profile, findings, failed, unverified }));
+  } else {
+    writeLine(runtime.stdout, `Profile: ${profile}`);
+
+    for (const finding of findings) {
+      const label =
+        finding.harness === "opencode" ? "OpenCode" : HARNESS_INFO[finding.harness].label;
+
+      writeLine(
+        runtime.stdout,
+        `${MARK[finding.status].padEnd(5)} ${label}: ${finding.check} - ${finding.detail}`,
+      );
+
+      if ((finding.status === "needs_login" || finding.status === "failed") && finding.repair) {
+        writeLine(runtime.stdout, `      repair: ${finding.repair}`);
+      }
+    }
+
+    writeLine(runtime.stdout, `${failed} need attention; ${unverified} unverified.`);
+  }
+
+  return failed === 0 ? 0 : 1;
+}
+
+function run(runtime: Runtime, profileOverride: string | undefined, json: boolean): number {
   const scriptDir = import.meta.dirname;
   const repoDir = runtime.repoDir ?? resolve(scriptDir, "..");
   const profileName = resolveProfileName(runtime, scriptDir, profileOverride);
   const model = readProfileModel(resolve(repoDir, "chezmoi/.chezmoidata/profiles.json"));
   const profile = requireProfile(model, profileName);
   const { mcps } = readLayeredMcps(repoDir, profileName, profile.agentLayers);
-  writeLine(runtime.stdout, `Profile: ${profileName}`);
 
-  if (openCodeAvailable(runtime)) {
-    const { plugins } = readLayeredPlugins(repoDir, profileName, profile.agentLayers);
-    syncOpenCode(runtime, profileName, plugins, true);
-    writeLine(runtime.stdout, "OpenCode: check live connections in /mcps");
-  }
-
-  return report(runtime, collect(runtime, mcps));
+  return report(
+    runtime,
+    profileName,
+    [
+      ...openCodeFindings(runtime, profileName, repoDir, profile.agentLayers),
+      ...collect(runtime, mcps),
+    ],
+    json,
+  );
 }
 
 export function main(args: ReadonlyArray<string>, runtime: Runtime = createRuntime()): number {
-  const parsed = parseSyncArgs(args, USAGE, false);
+  const json = args.includes("--json");
+
+  const parsed = parseSyncArgs(
+    args.filter((arg) => arg !== "--json"),
+    USAGE,
+    false,
+  );
 
   if (parsed.kind === "help") {
     writeLine(runtime.stdout, USAGE);
@@ -317,9 +475,19 @@ export function main(args: ReadonlyArray<string>, runtime: Runtime = createRunti
   }
 
   try {
-    return run(runtime, parsed.profile);
-  } catch (error) {
-    writeLine(runtime.stderr, `MCP doctor failed: ${errorMessage(error)}`);
+    return run(runtime, parsed.profile, json);
+  } catch {
+    if (json) {
+      writeLine(
+        runtime.stdout,
+        JSON.stringify({ error: "Cannot load agent configuration", failed: 1 }),
+      );
+    } else {
+      writeLine(
+        runtime.stderr,
+        "Cannot load agent configuration. Check the active profile and manifests.",
+      );
+    }
 
     return 1;
   }
