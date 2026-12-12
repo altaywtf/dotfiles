@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Schema } from "effect";
 
@@ -67,7 +68,17 @@ export const MCP_HARNESSES = [...HARNESSES, "antigravity"] as const;
 
 export type McpHarness = (typeof MCP_HARNESSES)[number];
 
-export type Mcp = Omit<typeof Mcp.Type, "harnesses"> & { harnesses: ReadonlyArray<McpHarness> };
+type LocalMcp = {
+  name: string;
+  command: readonly [string, ...Array<string>];
+  harnesses: ReadonlyArray<McpHarness>;
+  oauth?: never;
+  headersHelper?: never;
+};
+
+export type Mcp =
+  | (Omit<typeof Mcp.Type, "harnesses"> & { harnesses: ReadonlyArray<McpHarness> })
+  | LocalMcp;
 
 const McpManifest = Schema.Struct({ mcps: Schema.Unknown });
 
@@ -127,9 +138,15 @@ export function readMcps(manifestPath: string): Array<Mcp> {
 
 export type McpLayer = AgentLayer | "local";
 
-export function personalMcps(profile: string): Array<Mcp> {
+export function personalMcps(profile: string, home: string): Array<LocalMcp> {
   return profile === "personal-workstation" || profile === "personal-devbox"
-    ? [{ name: "paper", url: "http://127.0.0.1:29979/mcp", harnesses: MCP_HARNESSES }]
+    ? [
+        {
+          name: "paper",
+          command: [join(home, ".paper/bin/paper"), "mcp"],
+          harnesses: MCP_HARNESSES,
+        },
+      ]
     : [];
 }
 
@@ -137,6 +154,7 @@ export function readLayeredMcps(
   repoDir: string,
   profile: string,
   layers: ReadonlyArray<AgentLayer>,
+  home = homedir(),
 ): {
   layers: ReadonlyArray<McpLayer>;
   mcps: Array<Mcp>;
@@ -153,7 +171,7 @@ export function readLayeredMcps(
     manifests.set(layer, readMcps(join(repoDir, "agents", "mcps", `${layer}.json`)));
   }
 
-  manifests.get("personal")?.push(...personalMcps(profile));
+  manifests.get("personal")?.push(...personalMcps(profile, home));
 
   const selected: Array<McpLayer> = [...layers];
   const local = readLocalOverlay(repoDir);

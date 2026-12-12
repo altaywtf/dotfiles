@@ -71,7 +71,9 @@ fragments instead:
 
 ## Skill Sync
 
-On `personal-workstation` and `personal-devbox`, open Paper Desktop on the same Mac as the agent before using the local Paper MCP.
+On `personal-workstation` and `personal-devbox`, launch Paper Desktop once to
+install `~/.paper/bin/paper`. The [stdio relay](https://paper.design/docs/mcp)
+lists tools with Desktop closed. Open a file on the agent’s Mac to read or edit it.
 
 Edit the selected layer's manifest under [skills/](../agents/skills/),
 [plugins/](../agents/plugins/), or [mcps/](../agents/mcps/), then sync:

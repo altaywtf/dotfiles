@@ -96,10 +96,14 @@ export function syncOpenCode(
   const marketplaces = readMarketplaces(home);
   const rules = new Map<string, string>();
   const skills: Array<string> = [];
-  const servers = new Map<string, { type: "remote"; url: string }>();
 
-  for (const { name, url } of personalMcps(profile)) {
-    servers.set(name, { type: "remote", url });
+  const servers = new Map<
+    string,
+    { type: "remote"; url: string } | { type: "local"; command: ReadonlyArray<string> }
+  >();
+
+  for (const { name, command } of personalMcps(profile, home)) {
+    servers.set(name, { type: "local", command });
   }
 
   for (const plugin of plugins) {

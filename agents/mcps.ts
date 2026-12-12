@@ -157,6 +157,20 @@ function runPlanned(
   return true;
 }
 
+function matchesTransport(output: string, mcp: Mcp, harness: "codex" | "claude"): boolean {
+  if (!("command" in mcp)) {
+    return output.includes(`${harness === "codex" ? "url" : "URL"}: ${mcp.url}\n`);
+  }
+
+  const [command, ...args] = mcp.command;
+  const lines = new Set(output.split("\n").map((line) => line.trim()));
+
+  return (
+    lines.has(`${harness === "codex" ? "command" : "Command"}: ${command}`) &&
+    lines.has(`${harness === "codex" ? "args" : "Args"}: ${args.join(" ")}`)
+  );
+}
+
 function applyCodex(runtime: Runtime, mcps: ReadonlyArray<Mcp>, failures: Array<McpFailure>): void {
   const label = "Codex";
   const selected = mcps.filter((mcp) => mcp.harnesses.includes("codex"));
@@ -174,11 +188,9 @@ function applyCodex(runtime: Runtime, mcps: ReadonlyArray<Mcp>, failures: Array<
   }
 
   for (const mcp of selected) {
-    const configuredUrl = `url: ${mcp.url}\n`;
-
     const matches = (result: { status: number; stdout: string }) =>
       result.status === 0 &&
-      result.stdout.includes(configuredUrl) &&
+      matchesTransport(result.stdout, mcp, "codex") &&
       codexOAuthMatches(runtime.env, mcp.name, mcp.oauth);
 
     const existing = runtime.run("codex", ["mcp", "get", mcp.name], {
@@ -220,6 +232,10 @@ function applyCodex(runtime: Runtime, mcps: ReadonlyArray<Mcp>, failures: Array<
 }
 
 function codexAddArgs(mcp: Mcp): Array<string> {
+  if ("command" in mcp) {
+    return ["mcp", "add", mcp.name, "--", ...mcp.command];
+  }
+
   if (mcp.oauth === undefined) {
     return ["mcp", "add", mcp.name, "--url", mcp.url];
   }
@@ -238,6 +254,10 @@ function codexAddArgs(mcp: Mcp): Array<string> {
 }
 
 function claudeAddArgs(mcp: Mcp, headersHelper: string | undefined): Array<string> {
+  if ("command" in mcp) {
+    return ["mcp", "add", "-s", "user", mcp.name, "--", ...mcp.command];
+  }
+
   if (headersHelper === undefined && mcp.oauth === undefined) {
     return ["mcp", "add", "-t", "http", "-s", "user", mcp.name, mcp.url];
   }
@@ -285,7 +305,7 @@ function applyClaude(
 
     if (existing.status === 0) {
       if (
-        existing.stdout.includes(`URL: ${mcp.url}\n`) &&
+        matchesTransport(existing.stdout, mcp, "claude") &&
         claudeAuthMatches(runtime.env, mcp.name, headersHelper, mcp.oauth)
       ) {
         writeLine(runtime.stdout, `${label}: ${mcp.name} is already configured`);
@@ -363,6 +383,7 @@ function apply(runtime: Runtime, options: McpOptions): number {
     repoDir,
     profileName,
     profile.agentLayers,
+    runtime.env.HOME,
   );
 
   writeLine(runtime.stdout, `Profile: ${profileName}`);
@@ -399,7 +420,13 @@ function apply(runtime: Runtime, options: McpOptions): number {
 
       for (const mcp of mcps) {
         if (mcp.harnesses.includes(harness)) {
-          runPlanned(runtime, label, binary, ["mcp", "add", mcp.name, mcp.url], failures);
+          runPlanned(
+            runtime,
+            label,
+            binary,
+            ["mcp", "add", mcp.name, ...("command" in mcp ? mcp.command : [mcp.url])],
+            failures,
+          );
         }
       }
     }

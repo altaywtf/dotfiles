@@ -58,7 +58,10 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   assert.deepEqual(settings.skills, [join(root, "skills")]);
   assert.deepEqual(settings.mcp.servers.remote, { type: "remote", url: "https://example.org/mcp" });
   assert.deepEqual(settings.plugins, ["-opencode.provider.amazon.bedrock"]);
-  assert.ok(settings.mcp.servers.paper);
+  assert.deepEqual(settings.mcp.servers.paper, {
+    type: "local",
+    command: [join(home, ".paper/bin/paper"), "mcp"],
+  });
   assert.deepEqual(settings.mcp.servers.browse.command, [browse, "mcp"]);
 
   syncOpenCode(runtime, "personal-devbox", [plugin]);

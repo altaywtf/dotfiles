@@ -576,7 +576,7 @@ function run(runtime: Runtime, profileOverride: string | undefined, json: boolea
   const profileName = resolveProfileName(runtime, scriptDir, profileOverride);
   const model = readProfileModel(resolve(repoDir, "chezmoi/.chezmoidata/profiles.json"));
   const profile = requireProfile(model, profileName);
-  const { mcps } = readLayeredMcps(repoDir, profileName, profile.agentLayers);
+  const { mcps } = readLayeredMcps(repoDir, profileName, profile.agentLayers, runtime.env.HOME);
 
   return report(
     runtime,
