@@ -218,6 +218,140 @@ function codexFinding(runtime: Runtime, mcp: Mcp): Finding {
   };
 }
 
+const ClaudeLogin = Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.Boolean }));
+
+const Connections = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ id: Schema.String, connections: Schema.Array(Schema.Unknown) })),
+);
+
+const Models = Schema.fromJsonString(
+  Schema.Struct({
+    data: Schema.Array(
+      Schema.Struct({
+        providerID: Schema.String,
+        enabled: Schema.Boolean,
+        status: Schema.String,
+        type: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
+);
+
+function loginFinding(runtime: Runtime, harness: Harness): Finding {
+  const row = { harness, check: "login" };
+
+  const result = capture(
+    runtime,
+    harness,
+    harness === "claude" ? ["auth", "status", "--json"] : ["login", "status"],
+  );
+
+  const loggedIn =
+    harness === "claude"
+      ? Option.getOrUndefined(Schema.decodeOption(ClaudeLogin)(result.stdout))?.loggedIn
+      : /^Logged in\b/m.test(result.text)
+        ? true
+        : /^Not logged in\b/m.test(result.text)
+          ? false
+          : undefined;
+
+  if (loggedIn === false) {
+    return {
+      ...row,
+      status: "needs_login",
+      detail: "signed out",
+      repair: harness === "claude" ? "claude auth login" : "codex login",
+    };
+  }
+
+  if (result.status !== 0 || loggedIn === undefined) {
+    return {
+      ...row,
+      status: "failed",
+      detail: "login status unavailable",
+      repair: harness === "claude" ? "claude auth status" : "codex login status",
+    };
+  }
+
+  return { ...row, status: "ok", detail: "signed in" };
+}
+
+function providerFindings(
+  probe: (args: Array<string>) => { status: number; stdout: string },
+): Array<Finding> {
+  const rows: Array<Finding> = [];
+  const models = probe(["api", "get", "/api/model"]);
+  const catalog = Schema.decodeOption(Models)(models.stdout);
+
+  if (models.status !== 0 || Option.isNone(catalog)) {
+    return [
+      {
+        harness: "opencode",
+        check: "models",
+        status: "failed",
+        detail: "catalog unavailable",
+        repair: "Open /models",
+      },
+    ];
+  }
+
+  const enabled = catalog.value.data.filter(
+    (model) =>
+      model.enabled &&
+      model.status !== "deprecated" &&
+      (model.type === undefined || model.type === "chat"),
+  );
+
+  const providers = new Set(enabled.map((model) => model.providerID));
+
+  if (!providers.size) {
+    rows.push({
+      harness: "opencode",
+      check: "models",
+      status: "failed",
+      detail: "no enabled chat models",
+      repair: "Open /connect, then /models",
+    });
+  } else {
+    rows.push({
+      harness: "opencode",
+      check: "models",
+      status: "ok",
+      detail: `${enabled.length} enabled chat models across ${providers.size} providers`,
+    });
+  }
+
+  const auth = probe(["auth", "list", "--format", "json"]);
+  const connections = Schema.decodeOption(Connections)(auth.stdout);
+
+  if (auth.status !== 0 || Option.isNone(connections)) {
+    rows.push({
+      harness: "opencode",
+      check: "credentials",
+      status: "failed",
+      detail: "cannot read integration status",
+      repair: "Open /connect",
+    });
+
+    return rows;
+  }
+
+  const count = connections.value.filter(
+    (entry) => providers.has(entry.id) && entry.connections.length > 0,
+  ).length;
+
+  rows.push({
+    harness: "opencode",
+    check: "credentials",
+    status: count ? "ok" : "unknown",
+    detail: count
+      ? `Stored connections for ${count} matching providers`
+      : "No matching stored connection; external authentication possible",
+  });
+
+  return rows;
+}
+
 function collect(runtime: Runtime, mcps: ReadonlyArray<Mcp>): Array<Finding> {
   const findings: Array<Finding> = [];
   const selected = (harness: Harness) => mcps.filter((mcp) => mcp.harnesses.includes(harness));
@@ -236,6 +370,7 @@ function collect(runtime: Runtime, mcps: ReadonlyArray<Mcp>): Array<Finding> {
     }
 
     findings.push({ harness, check: "installation", status: "ok", detail: "installed" });
+    findings.push(loginFinding(runtime, harness));
     const chosen = selected(harness);
 
     if (chosen.length === 0) {
@@ -355,6 +490,7 @@ function openCodeFindings(
     return rows;
   }
 
+  rows.push(...providerFindings((args) => probe(cli, args)));
   const result = probe(cli, ["api", "get", "/api/mcp"]);
   const parsed = Schema.decodeOption(McpResponse)(result.stdout);
 

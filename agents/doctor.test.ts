@@ -117,6 +117,15 @@ function createFixture(): Fixture {
 }
 
 const healthy = new Map<string, Reply>([
+  ["claude auth status --json", { stdout: '{"loggedIn":true}' }],
+  ["codex login status", { stderr: "Logged in using ChatGPT" }],
+  ["opencode auth list --format json", { stdout: '[{"id":"example","connections":[{}]}]' }],
+  [
+    "opencode api get /api/model",
+    {
+      stdout: '{"data":[{"enabled":true,"providerID":"example","status":"active","type":"chat"}]}',
+    },
+  ],
   ["opencode service status", { stdout: "http://127.0.0.1:49374" }],
   ["opencode api get /api/mcp", { stdout: '{"data":[]}' }],
   [
@@ -256,4 +265,27 @@ test("reports managed OpenCode auth failures and missing servers without leaking
 
   assert.ok(findings.some((row) => row.check === "paper" && row.status === "needs_login"));
   assert.ok(findings.some((row) => row.check === "browse" && row.detail === "missing"));
+});
+
+test("distinguishes credentials from enabled models without disclosing account data", () => {
+  const { repoDir, home } = createFixture();
+  const replies = new Map(healthy);
+  replies.set("opencode auth list --format json", {
+    stdout: '[{"id":"mcp_abc","connections":[{"label":"private-value"}]}]',
+  });
+  replies.set("opencode api get /api/model", {
+    stdout:
+      '{"data":[{"enabled":false,"providerID":"example","status":"active"},{"enabled":true,"providerID":"example","status":"deprecated"}]}',
+  });
+  replies.set("claude auth status --json", {
+    status: 1,
+    stdout: '{"loggedIn":false,"email":"private-value"}',
+  });
+  replies.set("codex login status", { status: 1, stderr: "Not logged in" });
+  const runtime = new FixtureRuntime(repoDir, home, replies);
+  assert.equal(main(["--json"], runtime), 1);
+  assert.doesNotMatch(runtime.stdout.value, /private-value/);
+  const { findings } = parseReport(runtime.stdout.value);
+  assert.equal(findings.filter((row) => row.status === "needs_login").length, 2);
+  assert.ok(findings.some((row) => row.check === "models" && row.status === "failed"));
 });

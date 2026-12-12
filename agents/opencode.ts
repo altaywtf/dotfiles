@@ -6,7 +6,7 @@ import { Schema } from "effect";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { decodeOrThrow, readJsonFile } from "./decode.ts";
 import { SafeName } from "./harness.ts";
-import { workstationMcps } from "./mcps/catalog.ts";
+import { personalMcps } from "./mcps/catalog.ts";
 import { pluginRules } from "./plugin-rules.ts";
 import type { Plugin } from "./plugins.ts";
 import { marketplacePluginRoot, readMarketplaces } from "./rule-links.ts";
@@ -98,7 +98,7 @@ export function syncOpenCode(
   const skills: Array<string> = [];
   const servers = new Map<string, { type: "remote"; url: string }>();
 
-  for (const { name, url } of workstationMcps(profile)) {
+  for (const { name, url } of personalMcps(profile)) {
     servers.set(name, { type: "remote", url });
   }
 

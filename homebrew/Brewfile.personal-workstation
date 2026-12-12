@@ -28,9 +28,6 @@ cask "uinaf/tap/slopwake"
 # Cloud tooling
 cask "gcloud-cli"
 
-# Design tools
-cask "paper-design"
-
 # Desktop utilities
 cask "cleanshot"
 cask "tuna"

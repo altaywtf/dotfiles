@@ -7,6 +7,7 @@ tap "putdotio/tap", trusted: true
 cask "rex-app"
 
 # Personal development tools
+cask "paper-design"
 brew "asc"
 brew "openclaw/tap/crabbox"
 brew "openclaw/tap/gitcrawl"

@@ -60,6 +60,12 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   assert.ok(settings.mcp.servers.paper);
   assert.deepEqual(settings.mcp.servers.browse.command, [browse, "mcp"]);
 
+  syncOpenCode(runtime, "personal-devbox", [plugin]);
+  const devbox = readFileSync(config, "utf8");
+  assert.match(devbox, /"paper"/);
+  assert.doesNotMatch(devbox, /"browse"/);
+  syncOpenCode(runtime, "personal-workstation", [plugin]);
+
   writeFileSync(join(root, "rules/z.md"), "---\ninvalid");
   assert.throws(
     () => syncOpenCode(runtime, "personal-devbox", [plugin]),

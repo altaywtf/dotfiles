@@ -30,6 +30,10 @@ Call plugin skills by directory name without the marketplace prefix.
 service, managed MCP connections and Browse when configured. It checks the
 home directory, independent of the current project. Sign in through `/mcps`.
 
+The doctor also checks Claude and Codex login state. OpenCode reports enabled
+chat models and matching stored connections. External credentials can work
+without a stored connection. These checks do not send prompts.
+
 Use `mise run agents:doctor -- --json` for automation. Inspect `findings` by
 `harness` and `check`. Exit 1 means a failed check, a missing login or a
 configuration error. Exit 2 means invalid arguments. An `unknown` status
@@ -64,7 +68,7 @@ fragments instead:
 
 ## Skill Sync
 
-On `personal-workstation`, open Paper Desktop before using the local Paper MCP.
+On `personal-workstation` and `personal-devbox`, open Paper Desktop on the same Mac as the agent before using the local Paper MCP.
 
 Edit the selected layer's manifest under [skills/](../agents/skills/),
 [plugins/](../agents/plugins/), or [mcps/](../agents/mcps/), then sync:

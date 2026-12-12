@@ -697,7 +697,7 @@ test("a checkout selecting another checkout's overlay mcp keeps both harness set
   assert.deepEqual(locked?.harnesses, ["claude", "codex"]);
 });
 
-test("personal workstation owns Paper on all installed harnesses and removes it on profile change", () => {
+test("personal profiles own Paper on all installed harnesses and removes it on profile change", () => {
   const { repoDir, home } = createFixture();
 
   function sync(profile: string) {
@@ -727,7 +727,8 @@ test("personal workstation owns Paper on all installed harnesses and removes it 
       `agy mcp add paper ${url}`,
     ],
   );
-  assert.deepEqual(sync("personal-devbox"), [
+  assert.ok(sync("personal-devbox").some((call) => call.includes("claude mcp add")));
+  assert.deepEqual(sync("devbox"), [
     "claude mcp remove -s user paper",
     "codex mcp remove paper",
     "agy mcp remove paper",
