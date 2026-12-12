@@ -1,0 +1,2 @@
+[tools]
+"github:anomalyco/opencode" = { version = "2.5.1", matching_regex = "^opencode-(darwin|linux)-(arm64|x64)\\.(zip|tar\\.gz)$" }

@@ -126,14 +126,14 @@ const program = Effect.scoped(
     );
     assert.deepEqual(yield* fs.readDirectory(canonicalTarget), []);
 
-    const renderedMise = (os: string) =>
+    const renderedMise = (os: string, profile = "developer") =>
       run("chezmoi", [
         "--source",
         join(repoRoot, "chezmoi"),
         "--destination",
         temporary,
         "--override-data",
-        `{"dotfilesProfile":"developer","chezmoi":{"os":"${os}","arch":"arm64"}}`,
+        `{"dotfilesProfile":"${profile}","chezmoi":{"os":"${os}","arch":"arm64"}}`,
         "cat",
         join(temporary, ".config/mise/config.toml"),
       ]);
@@ -159,7 +159,13 @@ const program = Effect.scoped(
       );
     }
 
-    for (const part of ["mise.toml", "darwin/mise.toml", "linux/mise.toml", "mise-tasks.toml"]) {
+    for (const part of [
+      "mise.toml",
+      "darwin/mise.toml",
+      "linux/mise.toml",
+      "devbox/mise.toml",
+      "mise-tasks.toml",
+    ]) {
       const parsed = yield* run("python3", [
         "-c",
         "import sys, tomllib; tomllib.loads(open(sys.argv[1]).read())",
@@ -170,6 +176,14 @@ const program = Effect.scoped(
     }
 
     for (const profile of profiles) {
+      const mise = yield* renderedMise("darwin", profile);
+      assert.equal(mise.status, 0, mise.stderr);
+      assert.equal(
+        /^"github:anomalyco\/opencode" =/m.test(mise.stdout),
+        profile === "devbox" || profile === "personal-devbox",
+        profile,
+      );
+
       const destination = join(temporary, `render-${profile}`);
       yield* fs.makeDirectory(destination);
       const data = JSON.stringify({ dotfilesProfile: profile });

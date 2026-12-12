@@ -1,6 +1,9 @@
 {{ includeTemplate "mise.toml" . }}
 {{- /* The sibling files repeat the [tools] header so Renovate can parse them alone; drop it here. */}}
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate (printf "%s/mise.toml" .chezmoi.os) .) "" }}
+{{- if (includeTemplate "profile" . | fromJson).capabilities.devbox }}
+{{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate "devbox/mise.toml" .) "" }}
+{{- end }}
 {{ includeTemplate "mise-tasks.toml" . }}
 [settings]
 node.npm_shim = false
@@ -10,6 +13,7 @@ trusted_config_paths = ["~/.codex/worktrees", "~/.claude/worktrees"]
 minimum_release_age = "3d"
 minimum_release_age_excludes = [
   "npm:@openai/codex",
+  "github:anomalyco/opencode",
   "aqua:google-antigravity/antigravity-cli",
   "gh",
   "jq",

@@ -254,6 +254,10 @@ const program = Effect.gen(function* () {
       yield* shellChecks(["asc --version", "crabbox --version", "gitcrawl --version"]);
     }
 
+    if (config.capabilities.devbox) {
+      yield* shell("opencode --version");
+    }
+
     if (config.capabilities.workstation) {
       yield* shell("op --version");
       yield* command(process.execPath, [
