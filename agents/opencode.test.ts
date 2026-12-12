@@ -57,12 +57,14 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   );
   assert.deepEqual(settings.skills, [join(root, "skills")]);
   assert.deepEqual(settings.mcp.servers.remote, { type: "remote", url: "https://example.org/mcp" });
+  assert.deepEqual(settings.plugins, ["-opencode.provider.amazon.bedrock"]);
   assert.ok(settings.mcp.servers.paper);
   assert.deepEqual(settings.mcp.servers.browse.command, [browse, "mcp"]);
 
   syncOpenCode(runtime, "personal-devbox", [plugin]);
   const devbox = readFileSync(config, "utf8");
   assert.match(devbox, /"paper"/);
+  assert.match(devbox, /-opencode\.provider\.amazon\.bedrock/);
   assert.doesNotMatch(devbox, /"browse"/);
   syncOpenCode(runtime, "personal-workstation", [plugin]);
 
@@ -76,7 +78,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   const other: Plugin = { ...plugin, harnesses: ["claude"] };
   assert.throws(() => syncOpenCode(runtime, "devbox", [other], true), /drift/);
   syncOpenCode(runtime, "devbox", [other]);
-  assert.doesNotMatch(readFileSync(config, "utf8"), /paper|browse|example.org|fixture/);
+  assert.doesNotMatch(readFileSync(config, "utf8"), /paper|browse|bedrock|example.org|fixture/);
   assert.ok(paths.every((path) => !existsSync(path)));
 
   writeFileSync(config, "{}");

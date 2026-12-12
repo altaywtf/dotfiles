@@ -167,6 +167,10 @@ export function syncOpenCode(
 
   const settings = {
     $schema: "https://opencode.ai/config.json",
+    plugins:
+      profile === "personal-workstation" || profile === "personal-devbox"
+        ? ["-opencode.provider.amazon.bedrock"]
+        : undefined,
     compaction: { buffer: 600_000 },
     instructions: [...rules.keys()],
     skills,
