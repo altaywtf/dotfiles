@@ -88,3 +88,31 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   assert.throws(() => syncOpenCode(runtime, "devbox", [other]), /unmanaged edits/);
   assert.equal(readFileSync(config, "utf8"), "{}");
 });
+
+test("OpenCode sync isolates Claude skills while preserving private service settings", ({
+  onTestFinished,
+}) => {
+  const home = mkdtempSync(join(tmpdir(), "opencode-service-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const runtime = createRuntime({ HOME: home, XDG_CONFIG_HOME: join(home, "config") });
+  const service = join(home, "config/opencode/service.json");
+  const sync = (checkOnly = false) => syncOpenCode(runtime, "personal-devbox", [], checkOnly);
+  sync();
+  const flag = "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS";
+  assert.deepEqual(JSON.parse(readFileSync(service, "utf8")), { env: { [flag]: "1" } });
+  const existing = { port: 43_210, remote: false, env: { OTHER: "keep", [flag]: "0" } };
+  const before = JSON.stringify(existing);
+  writeFileSync(service, before);
+  assert.throws(() => sync(true), /drift/);
+  assert.equal(readFileSync(service, "utf8"), before);
+  sync();
+  assert.deepEqual(JSON.parse(readFileSync(service, "utf8")), {
+    ...existing,
+    env: { OTHER: "keep", [flag]: "1" },
+  });
+  sync(true);
+  const invalid = '{"env":"private-value"}';
+  writeFileSync(service, invalid);
+  assert.throws(() => sync(), /Invalid OpenCode service/);
+  assert.equal(readFileSync(service, "utf8"), invalid);
+});

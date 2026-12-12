@@ -18,6 +18,11 @@ reads the selected plugins from Claude’s marketplace checkouts. Select both
 `claude` and `opencode` for these plugins. Keep their `skills/`, `rules/*.md`
 and HTTPS servers in `.mcp.json` at the plugin root.
 
+Sync sets `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1` in the OpenCode service
+environment. This skips automatic discovery in `.claude/skills` while keeping
+`.agents/skills` and explicit plugin sources. When sync changes the flag,
+restart the service after active sessions finish.
+
 Both personal profiles disable OpenCode’s automatic Amazon Bedrock provider
 so an inherited AWS profile does not add models to unrelated sessions.
 

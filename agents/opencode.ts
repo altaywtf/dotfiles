@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { Schema } from "effect";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
-import { decodeOrThrow, readJsonFile } from "./decode.ts";
+import { decodeOr, decodeOrThrow, readJsonFile } from "./decode.ts";
 import { SafeName } from "./harness.ts";
 import { personalMcps } from "./mcps/catalog.ts";
 import { pluginRules } from "./plugin-rules.ts";
@@ -53,6 +53,45 @@ function current(path: string): string | undefined {
   }
 
   return readFileSync(path, "utf8");
+}
+
+const ServiceSettings = Schema.fromJsonString(
+  Schema.StructWithRest(
+    Schema.Struct({ env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
+    [Schema.Record(Schema.String, Schema.Json)],
+  ),
+);
+
+function syncServiceSkills(runtime: Runtime, path: string, checkOnly: boolean): void {
+  const before = current(path);
+
+  const settings = decodeOr(
+    ServiceSettings,
+    before ?? "{}",
+    `Invalid OpenCode service configuration at ${path}`,
+  );
+
+  const flag = "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS";
+
+  if (settings.env?.[flag] === "1") {
+    return;
+  }
+
+  if (checkOnly) {
+    throw new Error(`OpenCode service configuration drift: ${path}; run mise run agents:sync`);
+  }
+
+  const env = { ...settings.env, [flag]: "1" };
+
+  if (current(path) !== before) {
+    throw new Error(`OpenCode service settings changed during sync: ${path}`);
+  }
+
+  writeFileAtomic(path, `${JSON.stringify({ ...settings, env }, null, 2)}\n`);
+  writeLine(
+    runtime.stdout,
+    "OpenCode: restart the service when idle to apply skill discovery changes",
+  );
 }
 
 function ownedRules(target: string, existing: string) {
@@ -180,6 +219,8 @@ export function syncOpenCode(
     skills,
     mcp: { servers: configured },
   };
+
+  syncServiceSkills(runtime, join(config, "service.json"), checkOnly);
 
   const desired = generated(`${JSON.stringify(settings, null, 2)}\n`);
 
