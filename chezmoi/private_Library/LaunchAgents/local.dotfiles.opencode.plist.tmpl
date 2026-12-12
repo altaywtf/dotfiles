@@ -1,0 +1,31 @@
+{{ $profile := includeTemplate "profile" . | fromJson -}}
+{{ $home := .chezmoi.homeDir | html -}}
+{{ $cli := "/Applications/OpenCode (Rune).app/Contents/Resources/opencode-cli" -}}
+{{ if $profile.capabilities.devbox -}}
+{{ $cli = printf "%s/.local/share/mise/shims/opencode" $home -}}
+{{ end -}}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>local.dotfiles.opencode</string>
+    <key>ProgramArguments</key>
+    <array>
+      <string>{{ $cli }}</string>
+      <string>service</string>
+      <string>start</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>{{ $home }}</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+      <key>PATH</key>
+      <string>{{ $home }}/.local/share/mise/shims:{{ $home }}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>AbandonProcessGroup</key>
+    <true/>
+  </dict>
+</plist>

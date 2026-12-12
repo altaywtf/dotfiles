@@ -9,6 +9,9 @@ Library
 {{ if not (and $profile.capabilities.devbox (stat "/Applications/Rex.app")) }}
 Library/LaunchAgents/local.dotfiles.rex.plist
 {{ end }}
+{{ if not $profile.capabilities.personal }}
+Library/LaunchAgents/local.dotfiles.opencode.plist
+{{ end }}
 {{ if ne .chezmoi.os "linux" }}
 .config/systemd
 .config/environment.d
