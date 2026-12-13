@@ -21,7 +21,9 @@ import { Effect, Option, Schema } from "effect";
 
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { decodeOrThrow } from "./decode.ts";
-import { pluginRef, readLayeredPlugins } from "./plugins.ts";
+import { directoryPublication } from "./directory-publication.ts";
+import { marketplaceVersions } from "./grok-build.ts";
+import { pluginRef, readLayeredPlugins, type Plugin } from "./plugins.ts";
 import { readLayeredSkills } from "./skills/catalog.ts";
 import {
   guardOverlay,
@@ -131,46 +133,9 @@ function resolveUserStore(home: string): string {
   return store;
 }
 
-function newestCachedPlugin(home: string, name: string): string | undefined {
-  const cache = join(home, ".cursor", "plugins", "cache");
-
-  if (!existsSync(cache)) {
-    return undefined;
-  }
-
-  const versions: Array<{ path: string; mtime: number }> = [];
-
-  for (const market of readdirSync(cache, { withFileTypes: true })) {
-    if (!market.isDirectory() || market.isSymbolicLink()) {
-      continue;
-    }
-
-    const pluginDir = join(cache, market.name, name);
-
-    if (!existsSync(pluginDir) || lstatSync(pluginDir).isSymbolicLink()) {
-      continue;
-    }
-
-    for (const version of readdirSync(pluginDir, { withFileTypes: true })) {
-      if (!version.isDirectory() || version.isSymbolicLink()) {
-        continue;
-      }
-
-      const path = join(pluginDir, version.name);
-
-      if (existsSync(join(path, ".cache-complete"))) {
-        versions.push({ path, mtime: statSync(path).mtimeMs });
-      }
-    }
-  }
-
-  versions.sort((left, right) => right.mtime - left.mtime);
-
-  return versions[0]?.path;
-}
-
-function pluginRoot(home: string, name: string): string | undefined {
-  const local = join(home, ".cursor", "plugins", "local", name);
+function pluginRoot(home: string, plugin: Plugin): string | undefined {
+  const directory = join(home, ".cursor", "plugins");
+  const local = join(directory, "local", plugin.name);
 
   const installed =
     existsSync(join(local, "skills")) ||
@@ -178,7 +143,16 @@ function pluginRoot(home: string, name: string): string | undefined {
     existsSync(join(local, ".claude-plugin", "plugin.json")) ||
     existsSync(join(local, "plugin.json"));
 
-  return installed ? local : newestCachedPlugin(home, name);
+  if (installed) {
+    return local;
+  }
+
+  const versions = marketplaceVersions(directory, plugin).map((path) => ({
+    path,
+    mtime: statSync(path).mtimeMs,
+  }));
+
+  return versions.sort((a, b) => b.mtime - a.mtime)[0]?.path;
 }
 
 function collectSkills(home: string, repoDir: string, profileName: string): Array<SkillSource> {
@@ -212,7 +186,7 @@ function collectSkills(home: string, repoDir: string, profileName: string): Arra
       continue;
     }
 
-    const root = pluginRoot(home, plugin.name);
+    const root = pluginRoot(home, plugin);
 
     if (root === undefined) {
       throw new Error(`Grok Build plugin ${plugin.name} is not installed`);
@@ -584,13 +558,19 @@ function publish(
   store: string,
   limits: Limits,
 ): void {
-  const sources = collectSkills(home, repoDir, profileName);
   const maxFileBytes = limits.maxFileBytes ?? MAX_FILE_BYTES;
   const skillsDir = join(store, "files", "skills");
   mkdirSync(skillsDir, { recursive: true });
   const lockPath = managedLockLocation(runtime.env, "user-store");
   const stored = readUserStoreLock(lockPath);
   const owned = new Set(stored?.skills ?? []);
+  const publication = directoryPublication(store, skillsDir);
+
+  for (const name of owned) {
+    publication.recover(name);
+  }
+
+  const sources = collectSkills(home, repoDir, profileName);
   const priorPublications = stored?.publications ?? {};
 
   const profile = requireProfile(
@@ -634,7 +614,6 @@ function publish(
     paths: Array<string>;
     changed: boolean;
     staged: string;
-    dest: string;
   }> = [];
 
   const removals: Array<{
@@ -678,7 +657,6 @@ function publish(
           !existsSync(source.dest) ||
           JSON.stringify(snapshot(source.dest)) !== JSON.stringify(snapshot(source.staged)),
         staged: source.staged,
-        dest: source.dest,
       });
     }
 
@@ -723,8 +701,7 @@ function publish(
         continue;
       }
 
-      rmSync(plan.dest, { recursive: true, force: true });
-      renameSync(plan.staged, plan.dest);
+      publication.publish(plan.name, plan.staged);
       writeLine(runtime.stdout, `Staged ${plan.name} into the Grok Build user store`);
     }
 

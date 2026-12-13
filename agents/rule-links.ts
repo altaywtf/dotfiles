@@ -2,12 +2,14 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
+  renameSync,
   readdirSync,
   readlinkSync,
   rmSync,
   symlinkSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Schema } from "effect";
 
 import { decodeOrThrow, readJsonFile } from "./decode.ts";
@@ -78,11 +80,9 @@ export function marketplacePluginRoot(
 }
 
 function currentLink(path: string): string | undefined {
-  try {
-    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
-  } catch {
-    return undefined;
-  }
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
+    ? readlinkSync(path)
+    : undefined;
 }
 
 function linkRules(
@@ -110,23 +110,16 @@ function applyLinks(
   rulesHome: string,
   owned: (target: string) => boolean,
   links: ReadonlyArray<RuleLink>,
-  prune = true,
 ): void {
-  const wanted = new Map(links.map((link) => [link.path, link.target]));
-
-  mkdirSync(rulesHome, { recursive: true, mode: 0o700 });
-
-  for (const name of prune ? readdirSync(rulesHome) : []) {
-    const path = join(rulesHome, name);
-    const target = currentLink(path);
-
-    if (target !== undefined && owned(resolve(rulesHome, target)) && !wanted.has(path)) {
-      rmSync(path, { force: true });
-      writeLine(runtime.stdout, `${label}: removed rule link ${path}`);
-    }
-  }
+  const wanted = new Set<string>();
+  const changes: Array<RuleLink> = [];
 
   for (const link of links) {
+    if (wanted.has(link.path)) {
+      throw new Error(`Multiple rules target ${link.path}`);
+    }
+
+    wanted.add(link.path);
     const target = currentLink(link.path);
 
     if (target === link.target) {
@@ -141,10 +134,36 @@ function applyLinks(
       throw new Error(`${link.path} links to ${target}; remove it to link ${link.target}`);
     }
 
-    rmSync(link.path, { force: true });
-    mkdirSync(dirname(link.path), { recursive: true });
-    symlinkSync(link.target, link.path);
-    writeLine(runtime.stdout, `${label}: linked rule ${link.path} -> ${link.target}`);
+    changes.push(link);
+  }
+
+  mkdirSync(rulesHome, { recursive: true, mode: 0o700 });
+
+  if (changes.length > 0) {
+    const staging = mkdtempSync(join(dirname(rulesHome), ".dotfiles-rules-"));
+
+    try {
+      for (const link of changes) {
+        symlinkSync(link.target, join(staging, basename(link.path)));
+      }
+
+      for (const link of changes) {
+        renameSync(join(staging, basename(link.path)), link.path);
+        writeLine(runtime.stdout, `${label}: linked rule ${link.path} -> ${link.target}`);
+      }
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+  }
+
+  for (const name of readdirSync(rulesHome)) {
+    const path = join(rulesHome, name);
+    const target = currentLink(path);
+
+    if (target !== undefined && owned(resolve(rulesHome, target)) && !wanted.has(path)) {
+      rmSync(path, { force: true });
+      writeLine(runtime.stdout, `${label}: removed rule link ${path}`);
+    }
   }
 }
 

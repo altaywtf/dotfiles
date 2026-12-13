@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -101,4 +102,29 @@ test("refuses to replace a rule file of your own", () => {
   syncClaudeRules(runtime, kit, failures);
 
   assert.match(failures[0]?.diagnostic ?? "", /is not a link/);
+});
+
+test("a conflicting rule leaves the old links in place until the whole plan is valid", () => {
+  const { home, marketplace, runtime } = fixture({ "a.md": "new", "z.md": "conflict" });
+  const rules = join(home, ".claude/rules");
+  mkdirSync(rules, { recursive: true });
+  const old = join(marketplace, "old.md");
+  writeFileSync(old, "old");
+  const first = join(rules, "kit-a.md");
+  const retired = join(rules, "retired.md");
+  symlinkSync(old, first);
+  symlinkSync(old, retired);
+  const conflict = join(rules, "kit-z.md");
+  writeFileSync(conflict, "mine");
+  const failures: Array<SyncFailure> = [];
+  syncClaudeRules(runtime, kit, failures);
+  assert.match(failures[0]?.diagnostic ?? "", /is not a link/);
+  assert.equal(readlinkSync(first), old);
+  assert.equal(readlinkSync(retired), old);
+
+  rmSync(conflict);
+  syncClaudeRules(runtime, kit, failures);
+  assert.equal(failures.length, 1);
+  assert.equal(readlinkSync(first), join(marketplace, "rules/a.md"));
+  assert.deepEqual(readdirSync(rules).sort(), ["kit-a.md", "kit-z.md"]);
 });

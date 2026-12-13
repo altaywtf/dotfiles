@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -451,6 +452,61 @@ test("keeps requesting a removed skill until its tombstone is pushed", () => {
       "skills/demo/SKILL.md",
     ),
   );
+});
+
+test("recovers the owned skill before validating a broken source after interruption", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root, [{ name: "demo", source: "https://example.com/demo" }]);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  skillSource(home, "demo", "working");
+  const store = storePath(home);
+  seedIndex(store).close();
+  const active = runtime(repoDir, home);
+  const limits = { appInstalled: () => true, afterEnqueue: () => markPublished(store) };
+  syncUserStore(active, "workstation", limits);
+
+  const previous = join(store, ".dotfiles-previous");
+  const target = join(store, "files/skills/demo");
+  mkdirSync(previous, { recursive: true });
+  renameSync(target, join(previous, "demo"));
+  const source = join(home, ".agents/skills/demo/SKILL.md");
+  rmSync(source);
+  assert.throws(() => syncUserStore(active, "workstation", limits), /not installed/);
+  assert.equal(readFileSync(join(target, "SKILL.md"), "utf8"), "working");
+
+  writeFileSync(source, "updated");
+  syncUserStore(active, "workstation", limits);
+  assert.equal(readFileSync(join(target, "SKILL.md"), "utf8"), "updated");
+  assert.ok(!existsSync(join(previous, "demo")));
+});
+
+test("never publishes a same-name plugin from another marketplace or a linked cache", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root);
+  const store = storePath(home);
+  seedIndex(store).close();
+  const cache = join(home, ".cursor/plugins/cache");
+  const other = join(cache, "other/example/abc");
+  mkdirSync(join(other, "skills/foreign"), { recursive: true });
+  writeFileSync(join(other, ".cache-complete"), "");
+  writeFileSync(join(other, "skills/foreign/SKILL.md"), "wrong");
+  symlinkSync(join(cache, "other"), join(cache, "example-plugin"));
+  const active = runtime(repoDir, home);
+  const limits = { appInstalled: () => true, afterEnqueue: () => markPublished(store) };
+  assert.throws(() => syncUserStore(active, "workstation", limits), /not installed/);
+  assert.ok(!existsSync(join(store, "files/skills/foreign")));
+
+  rmSync(join(cache, "example-plugin"));
+  const right = join(cache, "example-plugin/example/def");
+  mkdirSync(join(right, "skills/current"), { recursive: true });
+  writeFileSync(join(right, ".cache-complete"), "");
+  writeFileSync(join(right, "skills/current/SKILL.md"), "right");
+  syncUserStore(active, "workstation", limits);
+  assert.equal(readFileSync(join(store, "files/skills/current/SKILL.md"), "utf8"), "right");
 });
 
 test("leaves the store untouched when a later skill fails validation", () => {

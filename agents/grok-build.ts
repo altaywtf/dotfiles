@@ -5,10 +5,11 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  renameSync,
+  lstatSync,
   rmSync,
 } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import { directoryPublication } from "./directory-publication.ts";
 import type { Plugin } from "./plugins.ts";
 import { marketplacePluginRoot, readMarketplaces } from "./rule-links.ts";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -149,43 +150,6 @@ function checkoutSource(runtime: Runtime, marketplace: string, staging: string):
   return checkout;
 }
 
-function recoverLocal(pluginsDir: string, name: string): void {
-  const backup = join(pluginsDir, ".dotfiles-previous", name);
-
-  if (!existsSync(backup)) {
-    return;
-  }
-
-  const target = join(pluginsDir, "local", name);
-
-  if (existsSync(target)) {
-    rmSync(backup, { recursive: true });
-  } else {
-    mkdirSync(join(pluginsDir, "local"), { recursive: true });
-    renameSync(backup, target);
-  }
-}
-
-function publishLocal(pluginsDir: string, name: string, next: string): void {
-  const target = join(pluginsDir, "local", name);
-
-  if (!existsSync(target)) {
-    renameSync(next, target);
-
-    return;
-  }
-
-  const previous = join(pluginsDir, ".dotfiles-previous");
-  mkdirSync(previous, { recursive: true });
-  renameSync(target, join(previous, name));
-
-  try {
-    renameSync(next, target);
-  } finally {
-    recoverLocal(pluginsDir, name);
-  }
-}
-
 function installAppPlugin(runtime: Runtime, plugin: GrokBuildPlugin): void {
   const pluginsDir = appPluginsDir(runtime);
   const localDir = join(pluginsDir, "local");
@@ -200,7 +164,7 @@ function installAppPlugin(runtime: Runtime, plugin: GrokBuildPlugin): void {
     cpSync(root, next, { dereference: true, recursive: true, filter: (path) => path !== gitDir });
     writeAppManifest(next);
 
-    publishLocal(pluginsDir, plugin.name, next);
+    directoryPublication(pluginsDir, localDir).publish(plugin.name, next);
   } finally {
     rmSync(staging, { force: true, recursive: true });
   }
@@ -214,18 +178,29 @@ function childDirs(dir: string): Array<string> {
     : [];
 }
 
-function marketplaceVersions(pluginsDir: string, plugin: GrokBuildPlugin): Array<string> {
+export function marketplaceVersions(pluginsDir: string, plugin: GrokBuildPlugin): Array<string> {
   const sources = new Set([plugin.marketplaceId]);
 
   if (GITHUB_SHORTHAND.test(plugin.marketplace)) {
     sources.add(plugin.marketplace.replace("/", "-"));
   }
 
-  return [...sources].flatMap((marketplace) =>
-    childDirs(join(pluginsDir, "cache", marketplace, plugin.name)).filter((version) =>
-      existsSync(join(version, ".cache-complete")),
-    ),
-  );
+  const cache = join(pluginsDir, "cache");
+
+  return [...sources].flatMap((marketplace) => {
+    const root = join(cache, marketplace);
+    const folder = join(root, plugin.name);
+
+    if (
+      ![cache, root, folder].every((path) =>
+        lstatSync(path, { throwIfNoEntry: false })?.isDirectory(),
+      )
+    ) {
+      return [];
+    }
+
+    return childDirs(folder).filter((version) => existsSync(join(version, ".cache-complete")));
+  });
 }
 
 function guidance(root: string) {
@@ -297,8 +272,10 @@ export function syncGrokBuildPlugins(
   const pluginsDir = appPluginsDir(runtime);
   const localDir = join(pluginsDir, "local");
 
+  const publication = directoryPublication(pluginsDir, localDir);
+
   for (const plugin of plugins) {
-    recoverLocal(pluginsDir, plugin.name);
+    publication.recover(plugin.name);
     const target = join(localDir, plugin.name);
 
     if (marketplaceVersions(pluginsDir, plugin).length > 0) {
@@ -332,6 +309,7 @@ export function syncGrokBuildPlugins(
 
 export function removeGrokBuildPlugin(runtime: Runtime, plugin: GrokBuildPlugin): void {
   writeLine(runtime.stdout, `${GROK_BUILD_LABEL} app: remove ${plugin.name}`);
-  recoverLocal(appPluginsDir(runtime), plugin.name);
-  rmSync(join(appPluginsDir(runtime), "local", plugin.name), { force: true, recursive: true });
+  const dir = appPluginsDir(runtime);
+  directoryPublication(dir, join(dir, "local")).recover(plugin.name);
+  rmSync(join(dir, "local", plugin.name), { force: true, recursive: true });
 }
