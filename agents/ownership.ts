@@ -1,3 +1,6 @@
+import { reportSyncFailures, type SyncFailure } from "./harness.ts";
+import { writeLine, type Runtime } from "./runtime.ts";
+
 type HarnessOwned<H extends string = string> = { harnesses: ReadonlyArray<H> };
 
 function staleEntries<P extends HarnessOwned, C extends HarnessOwned>(
@@ -65,7 +68,7 @@ function retainAbsentEntries<P extends HarnessOwned, C extends HarnessOwned>(
   return leftover;
 }
 
-function mergeLockEntries<H extends string, T extends HarnessOwned<H>>(
+export function mergeLockEntries<H extends string, T extends HarnessOwned<H>>(
   order: ReadonlyArray<H>,
   current: ReadonlyArray<T>,
   leftover: ReadonlyArray<T>,
@@ -108,4 +111,69 @@ export function planOwnership<H extends string, T extends HarnessOwned<H>>(optio
     removals: staleEntries(previous, selected, keyOf),
     nextLock: (deferred) => mergeLockEntries(order, applied, [...deferred, ...retained], keyOf),
   };
+}
+
+export function reconcile<H extends string, T extends HarnessOwned<H>>(
+  runtime: Runtime,
+  options: {
+    kind: "plugins" | "MCP";
+    order: ReadonlyArray<H>;
+    previous: ReadonlyArray<T> | undefined;
+    selected: ReadonlyArray<T>;
+    available: ReadonlyArray<H>;
+    kept: ReadonlySet<string>;
+    keyOf: (entry: T) => string;
+    apply: (failures: Array<SyncFailure>) => void;
+    remove: (stale: ReadonlyArray<T>, failures: Array<SyncFailure>) => Array<T>;
+    commit: (entries: Array<T>) => void;
+  },
+): number {
+  const { kind, order, previous, selected, available, keyOf } = options;
+  const retained = (previous ?? []).filter((entry) => options.kept.has(keyOf(entry)));
+
+  const plan = planOwnership({
+    order,
+    selected,
+    available,
+    keyOf,
+    previous: (previous ?? []).filter((entry) => !options.kept.has(keyOf(entry))),
+  });
+
+  const failures: Array<SyncFailure> = [];
+
+  const report = () =>
+    kind === "plugins"
+      ? reportSyncFailures(runtime, failures, "Plugin sync", ["failure", "failures"], "plugin")
+      : reportSyncFailures(runtime, failures, "MCP sync", ["command", "commands"], "MCP");
+
+  options.apply(failures);
+
+  if (failures.length > 0) {
+    return report();
+  }
+
+  if (previous === undefined && available.length === 0) {
+    writeLine(runtime.stdout, `No managed ${kind} lock found; skipping ownership initialization`);
+
+    return 0;
+  }
+
+  if (previous === undefined) {
+    const items = kind === "plugins" ? "plugins" : "MCPs";
+    writeLine(
+      runtime.stdout,
+      `Initializing managed ${kind} lock without removing existing ${items}`,
+    );
+  }
+
+  const deferred = plan.removals.length ? options.remove(plan.removals, failures) : [];
+
+  if (failures.length > 0) {
+    return report();
+  }
+
+  options.commit(mergeLockEntries(order, plan.nextLock(deferred), retained, keyOf));
+  writeLine(runtime.stdout, "Done.");
+
+  return 0;
 }

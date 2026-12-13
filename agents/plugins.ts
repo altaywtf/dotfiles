@@ -18,7 +18,6 @@ import {
   PLUGIN_HARNESSES,
   PluginLockedHarnesses,
   PluginManifestHarnesses,
-  reportSyncFailures,
   SafeName,
   safeName,
 } from "./harness.ts";
@@ -33,7 +32,7 @@ import {
   syncGrokBuildPlugins,
 } from "./grok-build.ts";
 import { readLocalOverlay } from "./local.ts";
-import { planOwnership } from "./ownership.ts";
+import { reconcile, mergeLockEntries } from "./ownership.ts";
 import { writeAgentTrust } from "./agent-trust.ts";
 import {
   guardOverlay,
@@ -328,22 +327,6 @@ function writePluginLock(
 ): void {
   const lock: PluginLock = { version: 1, plugins: [...plugins], overlays };
   writeLockFile(lockPath, lock);
-}
-
-function withKept(next: ReadonlyArray<Plugin>, kept: ReadonlyArray<Plugin>): Array<Plugin> {
-  const merged = new Map(next.map((plugin) => [pluginRef(plugin), plugin]));
-
-  for (const plugin of kept) {
-    const current = merged.get(pluginRef(plugin));
-    merged.set(pluginRef(plugin), {
-      ...plugin,
-      harnesses: PLUGIN_HARNESSES.filter(
-        (harness) => plugin.harnesses.includes(harness) || current?.harnesses.includes(harness),
-      ),
-    });
-  }
-
-  return [...merged.values()];
 }
 
 function uninstallArgs(harness: Harness, plugin: Plugin): Array<string> {
@@ -771,101 +754,63 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     overlay.kept.has(pluginRef(plugin)),
   );
 
-  const ownership = planOwnership({
-    order: PLUGIN_HARNESSES,
-    previous: (previouslyManaged ?? []).filter((plugin) => !keptOverlay.includes(plugin)),
-    selected: plugins,
-    available,
-    keyOf: pluginRef,
-  });
-
-  const rulePlugins = withKept(plugins, keptOverlay);
+  const rulePlugins = mergeLockEntries(PLUGIN_HARNESSES, plugins, keptOverlay, pluginRef);
 
   const slots = {
     "grok-build": nameSlots("grok-build", previouslyManaged ?? [], rulePlugins),
     antigravity: nameSlots("antigravity", previouslyManaged ?? [], rulePlugins),
   };
 
-  const failures: Array<PluginFailure> = [];
+  return reconcile<PluginHarness, Plugin>(runtime, {
+    kind: "plugins",
+    order: PLUGIN_HARNESSES,
+    previous: previouslyManaged,
+    selected: plugins,
+    available,
+    keyOf: pluginRef,
+    kept: overlay.kept,
+    apply(failures) {
+      for (const harness of HARNESSES) {
+        applyHarness(runtime, harness, plugins, available, failures, options.update);
+      }
 
-  for (const harness of HARNESSES) {
-    applyHarness(runtime, harness, plugins, available, failures, options.update);
-  }
+      if (available.includes("claude")) {
+        syncClaudeRules(
+          runtime,
+          rulePlugins.filter((plugin) => plugin.harnesses.includes("claude")),
+          failures,
+        );
+      }
 
-  if (available.includes("claude")) {
-    syncClaudeRules(
-      runtime,
-      rulePlugins.filter((plugin) => plugin.harnesses.includes("claude")),
-      failures,
-    );
-  }
+      syncCodexRules(
+        runtime,
+        rulePlugins.filter((plugin) => plugin.harnesses.includes("codex")),
+        failures,
+      );
 
-  syncCodexRules(
-    runtime,
-    rulePlugins.filter((plugin) => plugin.harnesses.includes("codex")),
-    failures,
-  );
+      syncGrokBuildPlugins(
+        runtime,
+        plugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
+        failures,
+        options.update,
+        slots["grok-build"].replacements,
+      );
+      syncAgyPlugins(
+        runtime,
+        plugins.filter((plugin) => plugin.harnesses.includes("antigravity")),
+        failures,
+        options.update,
+        slots.antigravity.replacements,
+      );
+      writeAgentTrust(runtime);
 
-  syncGrokBuildPlugins(
-    runtime,
-    plugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
-    failures,
-    options.update,
-    slots["grok-build"].replacements,
-  );
-  syncAgyPlugins(
-    runtime,
-    plugins.filter((plugin) => plugin.harnesses.includes("antigravity")),
-    failures,
-    options.update,
-    slots.antigravity.replacements,
-  );
-  writeAgentTrust(runtime);
-
-  if (failures.length > 0) {
-    return reportPluginFailures(runtime, failures);
-  }
-
-  if (available.includes("opencode")) {
-    syncOpenCode(runtime, profileName, rulePlugins);
-  }
-
-  if (previouslyManaged === undefined) {
-    if (available.length === 0) {
-      writeLine(runtime.stdout, "No managed plugins lock found; skipping ownership initialization");
-      writeLine(runtime.stdout, "Done.");
-
-      return 0;
-    }
-
-    writeLine(
-      runtime.stdout,
-      "Initializing managed plugins lock without removing existing plugins",
-    );
-    writePluginLock(pluginLockPath, withKept(ownership.nextLock([]), keptOverlay), overlay.next);
-    writeLine(runtime.stdout, "Done.");
-
-    return 0;
-  }
-
-  const deferred = removeStalePlugins(runtime, ownership.removals, slots, available, failures);
-
-  if (failures.length > 0) {
-    return reportPluginFailures(runtime, failures);
-  }
-
-  writePluginLock(
-    pluginLockPath,
-    withKept(ownership.nextLock(deferred), keptOverlay),
-    overlay.next,
-  );
-  writeLine(runtime.stdout, "Done.");
-
-  return 0;
-}
-
-function reportPluginFailures(runtime: Runtime, failures: ReadonlyArray<PluginFailure>): 1 {
-  return reportSyncFailures(runtime, failures, "Plugin sync", ["failure", "failures"], "plugin");
+      if (failures.length === 0 && available.includes("opencode")) {
+        syncOpenCode(runtime, profileName, rulePlugins);
+      }
+    },
+    remove: (stale, failures) => removeStalePlugins(runtime, stale, slots, available, failures),
+    commit: (next) => writePluginLock(pluginLockPath, next, overlay.next),
+  });
 }
 
 export function main(args: ReadonlyArray<string>, runtime: Runtime = createRuntime()): number {

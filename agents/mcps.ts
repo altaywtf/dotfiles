@@ -12,7 +12,6 @@ import {
   HARNESS_INFO,
   PluginLockedHarnesses as LockedHarnesses,
   parseSyncArgs,
-  reportSyncFailures,
   SafeName,
 } from "./harness.ts";
 import type { SyncFailure } from "./harness.ts";
@@ -24,7 +23,7 @@ import {
 import type { Mcp, McpHarness as Harness } from "./mcps/catalog.ts";
 import { claudeAuthMatches } from "./mcps/claude-config.ts";
 import { codexCallbackUrl, codexOAuthMatches } from "./mcps/codex-config.ts";
-import { planOwnership } from "./ownership.ts";
+import { reconcile } from "./ownership.ts";
 import {
   guardOverlay,
   managedLockLocation,
@@ -104,25 +103,6 @@ function writeMcpLock(
 ): void {
   const lock: McpLock = { version: 1, mcps: [...mcps], overlays };
   writeLockFile(lockPath, lock);
-}
-
-function withKept(
-  next: ReadonlyArray<LockedMcp>,
-  kept: ReadonlyArray<LockedMcp>,
-): Array<LockedMcp> {
-  const merged = new Map(next.map((mcp) => [mcp.name, mcp]));
-
-  for (const mcp of kept) {
-    const current = merged.get(mcp.name);
-    merged.set(mcp.name, {
-      name: mcp.name,
-      harnesses: HARNESSES.filter(
-        (harness) => mcp.harnesses.includes(harness) || current?.harnesses.includes(harness),
-      ),
-    });
-  }
-
-  return [...merged.values()];
 }
 
 function mcpRemoveArgs(harness: Harness, name: string): Array<string> {
@@ -396,75 +376,43 @@ function apply(runtime: Runtime, options: McpOptions): number {
   const mcpLockPath = managedLockLocation(runtime.env, "mcps");
   const previouslyManaged = readMcpLock(mcpLockPath);
   const overlay = guardOverlay(readOverlayOwnership(mcpLockPath), repoDir, localNames);
-  const keptOverlay = (previouslyManaged ?? []).filter((mcp) => overlay.kept.has(mcp.name));
 
   const available = HARNESSES.filter((harness) => runtime.commandExists(clients[harness].binary));
 
-  const ownership = planOwnership({
+  return reconcile<Harness, LockedMcp>(runtime, {
+    kind: "MCP",
     order: HARNESSES,
-    previous: (previouslyManaged ?? []).filter((mcp) => !keptOverlay.includes(mcp)),
-    selected: mcps.map((mcp) => ({ name: mcp.name, harnesses: mcp.harnesses })),
+    previous: previouslyManaged,
+    selected: mcps.map(({ name, harnesses }) => ({ name, harnesses })),
     available,
+    kept: overlay.kept,
     keyOf: (mcp) => mcp.name,
-  });
+    apply(failures) {
+      for (const harness of HARNESSES) {
+        if (harness === "claude") {
+          applyClaude(runtime, mcps, failures);
+        } else if (harness === "codex") {
+          applyCodex(runtime, mcps, failures);
+        } else if (available.includes(harness)) {
+          const { binary, label } = clients[harness];
 
-  const failures: Array<McpFailure> = [];
-
-  for (const harness of HARNESSES) {
-    if (harness === "claude") {
-      applyClaude(runtime, mcps, failures);
-    } else if (harness === "codex") {
-      applyCodex(runtime, mcps, failures);
-    } else if (available.includes(harness)) {
-      const { binary, label } = clients[harness];
-
-      for (const mcp of mcps) {
-        if (mcp.harnesses.includes(harness)) {
-          runPlanned(
-            runtime,
-            label,
-            binary,
-            ["mcp", "add", mcp.name, ...("command" in mcp ? mcp.command : [mcp.url])],
-            failures,
-          );
+          for (const mcp of mcps) {
+            if (mcp.harnesses.includes(harness)) {
+              runPlanned(
+                runtime,
+                label,
+                binary,
+                ["mcp", "add", mcp.name, ...("command" in mcp ? mcp.command : [mcp.url])],
+                failures,
+              );
+            }
+          }
         }
       }
-    }
-  }
-
-  if (failures.length > 0) {
-    return reportMcpFailures(runtime, failures);
-  }
-
-  if (previouslyManaged === undefined) {
-    if (available.length === 0) {
-      writeLine(runtime.stdout, "No managed MCP lock found; skipping ownership initialization");
-      writeLine(runtime.stdout, "Done.");
-
-      return 0;
-    }
-
-    writeLine(runtime.stdout, "Initializing managed MCP lock without removing existing MCPs");
-    writeMcpLock(mcpLockPath, withKept(ownership.nextLock([]), keptOverlay), overlay.next);
-    writeLine(runtime.stdout, "Done.");
-
-    return 0;
-  }
-
-  const deferred = removeStaleMcps(runtime, ownership.removals, failures);
-
-  if (failures.length > 0) {
-    return reportMcpFailures(runtime, failures);
-  }
-
-  writeMcpLock(mcpLockPath, withKept(ownership.nextLock(deferred), keptOverlay), overlay.next);
-  writeLine(runtime.stdout, "Done.");
-
-  return 0;
-}
-
-function reportMcpFailures(runtime: Runtime, failures: ReadonlyArray<McpFailure>): 1 {
-  return reportSyncFailures(runtime, failures, "MCP sync", ["command", "commands"], "MCP");
+    },
+    remove: (stale, failures) => removeStaleMcps(runtime, stale, failures),
+    commit: (next) => writeMcpLock(mcpLockPath, next, overlay.next),
+  });
 }
 
 export function main(args: ReadonlyArray<string>, runtime: Runtime = createRuntime()): number {
