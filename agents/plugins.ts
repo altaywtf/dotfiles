@@ -362,9 +362,44 @@ function alreadyUninstalled(harness: Harness, output: string): boolean {
   );
 }
 
+function nameSlots(
+  harness: "grok-build" | "antigravity",
+  previous: ReadonlyArray<Plugin>,
+  selected: ReadonlyArray<Plugin>,
+) {
+  const claimed = new Set<string>();
+  const replacements = new Set<string>();
+
+  for (const plugin of selected) {
+    if (!plugin.harnesses.includes(harness)) {
+      continue;
+    }
+
+    if (claimed.has(plugin.name)) {
+      throw new Error(`Conflicting sources for ${plugin.name} on ${harness}`);
+    }
+
+    claimed.add(plugin.name);
+
+    if (
+      previous.some(
+        (old) =>
+          old.name === plugin.name &&
+          old.harnesses.includes(harness) &&
+          (old.marketplace !== plugin.marketplace || old.marketplaceId !== plugin.marketplaceId),
+      )
+    ) {
+      replacements.add(plugin.name);
+    }
+  }
+
+  return { claimed, replacements };
+}
+
 function removeStalePlugins(
   runtime: Runtime,
   stale: ReadonlyArray<Plugin>,
+  slots: Record<"grok-build" | "antigravity", ReturnType<typeof nameSlots>>,
   available: ReadonlyArray<PluginHarness>,
   failures: Array<PluginFailure>,
 ): Array<Plugin> {
@@ -375,6 +410,14 @@ function removeStalePlugins(
 
     for (const harness of plugin.harnesses) {
       if (harness === "opencode") {
+        continue;
+      }
+
+      if (
+        (harness === "antigravity" || harness === "grok-build") &&
+        available.includes(harness) &&
+        slots[harness].claimed.has(plugin.name)
+      ) {
         continue;
       }
 
@@ -620,6 +663,7 @@ function syncAgyPlugins(
   plugins: ReadonlyArray<Plugin>,
   failures: Array<PluginFailure>,
   update: boolean,
+  replacements: ReadonlySet<string>,
 ): void {
   if (plugins.length === 0) {
     return;
@@ -651,12 +695,22 @@ function syncAgyPlugins(
     ).map((plugin) => plugin.name),
   );
 
-  const selected = plugins.filter((plugin) => update || !installed.has(plugin.name));
+  const selected = plugins.filter(
+    (plugin) => update || replacements.has(plugin.name) || !installed.has(plugin.name),
+  );
 
   for (const plugin of selected) {
     const source = agyPluginSource(plugin);
 
     if (source === undefined) {
+      if (replacements.has(plugin.name)) {
+        failures.push({
+          summary: "Antigravity: cannot replace " + plugin.name,
+          diagnostic: "unsupported marketplace source",
+        });
+        continue;
+      }
+
       writeLine(
         runtime.stdout,
         `Skipping Antigravity plugin ${pluginRef(plugin)}: agy installs only GitHub or local directory sources`,
@@ -725,13 +779,18 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     keyOf: pluginRef,
   });
 
+  const rulePlugins = withKept(plugins, keptOverlay);
+
+  const slots = {
+    "grok-build": nameSlots("grok-build", previouslyManaged ?? [], rulePlugins),
+    antigravity: nameSlots("antigravity", previouslyManaged ?? [], rulePlugins),
+  };
+
   const failures: Array<PluginFailure> = [];
 
   for (const harness of HARNESSES) {
     applyHarness(runtime, harness, plugins, available, failures, options.update);
   }
-
-  const rulePlugins = withKept(plugins, keptOverlay);
 
   if (available.includes("claude")) {
     syncClaudeRules(
@@ -752,12 +811,14 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     plugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
     failures,
     options.update,
+    slots["grok-build"].replacements,
   );
   syncAgyPlugins(
     runtime,
     plugins.filter((plugin) => plugin.harnesses.includes("antigravity")),
     failures,
     options.update,
+    slots.antigravity.replacements,
   );
   writeAgentTrust(runtime);
 
@@ -787,7 +848,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     return 0;
   }
 
-  const deferred = removeStalePlugins(runtime, ownership.removals, available, failures);
+  const deferred = removeStalePlugins(runtime, ownership.removals, slots, available, failures);
 
   if (failures.length > 0) {
     return reportPluginFailures(runtime, failures);

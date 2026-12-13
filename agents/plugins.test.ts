@@ -16,7 +16,7 @@ import { afterEach, test } from "vite-plus/test";
 import { readProfileModel } from "../profiles/model.ts";
 import { HARNESSES } from "./harness.ts";
 import { PLUGIN_HARNESSES, main, pluginRef, readLayeredPlugins, readPlugins } from "./plugins.ts";
-import type { Runtime } from "./runtime.ts";
+import { createRuntime, type Runtime } from "./runtime.ts";
 import { Schema } from "effect";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -756,6 +756,94 @@ function grokBuildRuntime(repoDir: string, home: string): FixtureRuntime {
 function appPluginDir(home: string, name: string): string {
   return join(home, ".cursor", "plugins", "local", name);
 }
+
+test("a stalled inventory has a deadline even if the process ignores termination", () => {
+  const result = createRuntime().run(
+    process.execPath,
+    ["-e", "process.on('SIGTERM', () => {}); setTimeout(() => {}, 1500)"],
+    { timeout: 300 },
+  );
+
+  assert.equal(result.status, 124);
+  assert.match(result.stderr, /timed out after 300ms/);
+});
+
+test("a marketplace move replaces name-only installs even when the harness returns later", () => {
+  for (const absent of [false, true]) {
+    const { repoDir, home } = createFixture();
+    const name = "shared-plugin";
+    const harnesses = ["grok-build", "antigravity", "claude"];
+    writePluginLock(home, [{ name, marketplace: "fixture/old", harnesses }]);
+    writeManifest(repoDir, "developer", [
+      { name, marketplace: "fixture/shared-market", harnesses },
+    ]);
+    const cache = join(home, ".cursor/plugins/cache/old", name, "abc");
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, ".cache-complete"), "");
+    const dir = appPluginDir(home, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "old"), "old");
+
+    if (absent) {
+      assert.equal(main([], new FixtureRuntime(repoDir, home)), 0);
+      assert.ok(existsSync(join(dir, "old")));
+    }
+
+    const runtime = grokBuildRuntime(repoDir, home);
+    runtime.installedCommands.add("agy");
+    runtime.agyPlugins = [name];
+    assert.equal(main([], runtime), 0, runtime.stderr.value);
+    assert.ok(existsSync(join(dir, "skills/probe/SKILL.md")));
+    assert.ok(!existsSync(join(dir, "old")));
+    assert.deepEqual(harnessCalls(runtime, "agy"), [
+      "plugin list --json",
+      "plugin install https://github.com/fixture/shared-market",
+    ]);
+    assert.equal(
+      harnessCalls(runtime, "claude").includes("plugin uninstall -y shared-plugin@old"),
+      !absent,
+    );
+    assert.doesNotMatch(readFileSync(pluginLockPath(home), "utf8"), /fixture\/old/);
+  }
+});
+
+test("rejects two sources competing for one name-only installation before writes", () => {
+  const { repoDir, home } = createFixture();
+  writeManifest(
+    repoDir,
+    "developer",
+    ["one", "two"].map((marketplaceId) => ({
+      marketplace: `fixture/${marketplaceId}`,
+      name: "shared-plugin",
+      harnesses: ["grok-build"],
+    })),
+  );
+  const runtime = grokBuildRuntime(repoDir, home);
+  assert.equal(main([], runtime), 1);
+  assert.match(runtime.stderr.value, /shared-plugin.*grok-build/);
+  assert.deepEqual(harnessCalls(runtime, "git"), []);
+  assert.ok(!existsSync(pluginLockPath(home)));
+});
+
+test("recovers either side of an interrupted Grok Build replacement before a normal sync", () => {
+  for (const published of [false, true]) {
+    const { repoDir, home } = createFixture();
+    const name = "shared-plugin";
+    const backup = join(home, ".cursor/plugins/.dotfiles-previous", name);
+    const target = appPluginDir(home, name);
+    mkdirSync(backup, { recursive: true });
+    writeFileSync(join(backup, "version"), "old");
+
+    if (published) {
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, "version"), "new");
+    }
+
+    assert.equal(main([], grokBuildRuntime(repoDir, home)), 0);
+    assert.equal(readFileSync(join(target, "version"), "utf8"), published ? "new" : "old");
+    assert.ok(!existsSync(backup));
+  }
+});
 
 test("installs Grok Build plugins into the app without calling the CLI", () => {
   const { repoDir, home } = createFixture();

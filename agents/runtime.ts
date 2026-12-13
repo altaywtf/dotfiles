@@ -58,9 +58,12 @@ export function createRuntime(env: NodeJS.ProcessEnv = process.env): Runtime {
         .some((directory) => isExecutable(join(directory, command)));
     },
     run(command, args, options = {}) {
+      const timeout = options.timeout ?? 120_000;
+
       const result = spawnSync(command, args, {
         encoding: "utf8",
-        timeout: options.timeout,
+        timeout,
+        killSignal: "SIGKILL",
         cwd: options.cwd,
         env,
         input: options.input,
@@ -70,6 +73,14 @@ export function createRuntime(env: NodeJS.ProcessEnv = process.env): Runtime {
           stream(options.stderr),
         ],
       });
+
+      if (result.error && "code" in result.error && result.error.code === "ETIMEDOUT") {
+        return {
+          status: 124,
+          stdout: "",
+          stderr: `command timed out after ${timeout}ms`,
+        };
+      }
 
       return {
         status: result.status ?? 127,

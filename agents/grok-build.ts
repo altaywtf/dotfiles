@@ -27,7 +27,7 @@ const APP_COMMANDS = ["grok-build", "cursor"] as const;
 const GITHUB_SHORTHAND = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MANIFEST_DIRS = [".cursor-plugin", ".claude-plugin"] as const;
 
-type GrokBuildPlugin = { marketplace: string; name: string };
+type GrokBuildPlugin = Pick<Plugin, "marketplace" | "marketplaceId" | "name">;
 
 const Marketplace = Schema.Struct({
   plugins: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.Unknown })),
@@ -149,6 +149,43 @@ function checkoutSource(runtime: Runtime, marketplace: string, staging: string):
   return checkout;
 }
 
+function recoverLocal(pluginsDir: string, name: string): void {
+  const backup = join(pluginsDir, ".dotfiles-previous", name);
+
+  if (!existsSync(backup)) {
+    return;
+  }
+
+  const target = join(pluginsDir, "local", name);
+
+  if (existsSync(target)) {
+    rmSync(backup, { recursive: true });
+  } else {
+    mkdirSync(join(pluginsDir, "local"), { recursive: true });
+    renameSync(backup, target);
+  }
+}
+
+function publishLocal(pluginsDir: string, name: string, next: string): void {
+  const target = join(pluginsDir, "local", name);
+
+  if (!existsSync(target)) {
+    renameSync(next, target);
+
+    return;
+  }
+
+  const previous = join(pluginsDir, ".dotfiles-previous");
+  mkdirSync(previous, { recursive: true });
+  renameSync(target, join(previous, name));
+
+  try {
+    renameSync(next, target);
+  } finally {
+    recoverLocal(pluginsDir, name);
+  }
+}
+
 function installAppPlugin(runtime: Runtime, plugin: GrokBuildPlugin): void {
   const pluginsDir = appPluginsDir(runtime);
   const localDir = join(pluginsDir, "local");
@@ -163,9 +200,7 @@ function installAppPlugin(runtime: Runtime, plugin: GrokBuildPlugin): void {
     cpSync(root, next, { dereference: true, recursive: true, filter: (path) => path !== gitDir });
     writeAppManifest(next);
 
-    const target = join(localDir, plugin.name);
-    rmSync(target, { force: true, recursive: true });
-    renameSync(next, target);
+    publishLocal(pluginsDir, plugin.name, next);
   } finally {
     rmSync(staging, { force: true, recursive: true });
   }
@@ -179,9 +214,15 @@ function childDirs(dir: string): Array<string> {
     : [];
 }
 
-function marketplaceVersions(pluginsDir: string, name: string): Array<string> {
-  return childDirs(join(pluginsDir, "cache")).flatMap((marketplace) =>
-    childDirs(join(marketplace, name)).filter((version) =>
+function marketplaceVersions(pluginsDir: string, plugin: GrokBuildPlugin): Array<string> {
+  const sources = new Set([plugin.marketplaceId]);
+
+  if (GITHUB_SHORTHAND.test(plugin.marketplace)) {
+    sources.add(plugin.marketplace.replace("/", "-"));
+  }
+
+  return [...sources].flatMap((marketplace) =>
+    childDirs(join(pluginsDir, "cache", marketplace, plugin.name)).filter((version) =>
       existsSync(join(version, ".cache-complete")),
     ),
   );
@@ -206,7 +247,7 @@ function guidance(root: string) {
 export function grokPluginStatus(runtime: Runtime, plugin: Plugin) {
   const directory = appPluginsDir(runtime);
   const local = join(directory, "local", plugin.name);
-  const copies = marketplaceVersions(directory, plugin.name);
+  const copies = marketplaceVersions(directory, plugin);
 
   if (existsSync(local)) {
     copies.push(local);
@@ -238,15 +279,12 @@ export function grokPluginStatus(runtime: Runtime, plugin: Plugin) {
   return matches.length === copies.length ? "current" : "mixed";
 }
 
-function marketplaceInstalled(pluginsDir: string, name: string): boolean {
-  return marketplaceVersions(pluginsDir, name).length > 0;
-}
-
 export function syncGrokBuildPlugins(
   runtime: Runtime,
   plugins: ReadonlyArray<GrokBuildPlugin>,
   failures: Array<SyncFailure>,
   update: boolean,
+  replacements: ReadonlySet<string>,
 ): void {
   const surface = `${GROK_BUILD_LABEL} app`;
 
@@ -260,9 +298,10 @@ export function syncGrokBuildPlugins(
   const localDir = join(pluginsDir, "local");
 
   for (const plugin of plugins) {
+    recoverLocal(pluginsDir, plugin.name);
     const target = join(localDir, plugin.name);
 
-    if (marketplaceInstalled(pluginsDir, plugin.name)) {
+    if (marketplaceVersions(pluginsDir, plugin).length > 0) {
       if (existsSync(target)) {
         writeLine(
           runtime.stdout,
@@ -274,7 +313,7 @@ export function syncGrokBuildPlugins(
       continue;
     }
 
-    if (!update && existsSync(target)) {
+    if (!update && !replacements.has(plugin.name) && existsSync(target)) {
       continue;
     }
 
@@ -293,5 +332,6 @@ export function syncGrokBuildPlugins(
 
 export function removeGrokBuildPlugin(runtime: Runtime, plugin: GrokBuildPlugin): void {
   writeLine(runtime.stdout, `${GROK_BUILD_LABEL} app: remove ${plugin.name}`);
+  recoverLocal(appPluginsDir(runtime), plugin.name);
   rmSync(join(appPluginsDir(runtime), "local", plugin.name), { force: true, recursive: true });
 }
