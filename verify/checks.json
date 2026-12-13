@@ -64,6 +64,7 @@
         "vp",
         "test",
         "maintenance/run.test.ts",
+        "maintenance/transcripts.test.ts",
         "maintenance/bounded-command.test.ts"
       ],
       "output": "Update deadlines, detached child cleanup, private diagnostics, receipts, and failure alerts"

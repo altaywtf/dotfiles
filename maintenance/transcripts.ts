@@ -12,6 +12,7 @@ import { fail, runMain } from "../lib/program.ts";
 const Scan = Schema.fromJsonString(
   Schema.Struct({
     success: Schema.Literal(true),
+    data_dir: Schema.NonEmptyString,
     quarantined_conversations: Schema.Literal(0),
     indexing_stats: Schema.Struct({
       scan_had_errors: Schema.Literal(false),
@@ -43,57 +44,63 @@ const archive = Effect.gen(function* () {
 
   process.umask(0o077);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const release = acquireDirectoryLock(join(directory, "lock"));
+  yield* Effect.acquireRelease(
+    Effect.sync(() => acquireDirectoryLock(join(directory, "lock"))),
+    (release) => Effect.sync(release),
+  );
   const pending = join(directory, "pending.jsonl");
 
-  try {
-    const runner = yield* CommandRunner;
+  const runner = yield* CommandRunner;
 
-    const cass = Effect.fn("cass")(function* (...args: Array<string>) {
-      const result = yield* runner.run("cass", args);
+  const cass = Effect.fn("cass")(function* (...args: Array<string>) {
+    const result = yield* runner.run("cass", args);
 
-      if (result.status !== 0) {
-        return yield* fail(
-          `cass ${args.slice(0, 2).join(" ")} exited ${result.status}; run manually to inspect.`,
-        );
-      }
-
-      return result.stdout;
-    });
-
-    rmSync(pending, { force: true });
-    yield* Schema.decodeEffect(Scan)(yield* cass("index", "--json")).pipe(
-      Effect.catch(() => fail("Incomplete cass scan; inspect cass index --json locally.")),
-    );
-    yield* cass(
-      "archive",
-      "export",
-      "--archive-id",
-      "local",
-      "--include-private",
-      "--output",
-      pending,
-    );
-
-    const { tables } = yield* Schema.decodeEffect(Receipt)(
-      yield* cass("archive", "verify", pending),
-    );
-
-    if (tables.messages < 1) {
-      return yield* fail("Refusing to publish an empty transcript archive.");
+    if (result.status !== 0) {
+      return yield* fail(
+        `cass ${args.slice(0, 2).join(" ")} exited ${result.status}; run manually to inspect.`,
+      );
     }
 
-    if (existsSync(latest)) {
-      renameSync(latest, join(directory, "previous.jsonl"));
-    }
+    return result.stdout;
+  });
 
-    renameSync(pending, latest);
-    yield* Console.log(
-      `Verified ${tables.conversations} conversations and ${tables.messages} messages.`,
-    );
-  } finally {
-    release();
+  rmSync(pending, { force: true });
+
+  const scan = yield* Schema.decodeEffect(Scan)(yield* cass("index", "--json")).pipe(
+    Effect.catch(() => fail("Incomplete cass scan; inspect cass index --json locally.")),
+  );
+
+  yield* cass(
+    "archive",
+    "export",
+    "--data-dir",
+    scan.data_dir,
+    "--archive-id",
+    "local",
+    "--include-private",
+    "--output",
+    pending,
+  );
+
+  const { tables } = yield* Schema.decodeEffect(Receipt)(yield* cass("archive", "verify", pending));
+
+  if (tables.messages < 1) {
+    return yield* fail("Refusing to publish an empty transcript archive.");
   }
+
+  if (existsSync(latest)) {
+    renameSync(latest, join(directory, "previous.jsonl"));
+  }
+
+  renameSync(pending, latest);
+  yield* Console.log(
+    `Verified ${tables.conversations} conversations and ${tables.messages} messages.`,
+  );
 });
 
-runMain(archive.pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer))));
+runMain(
+  archive.pipe(
+    Effect.scoped,
+    Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+  ),
+);
