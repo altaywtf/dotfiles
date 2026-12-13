@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { Schema } from "effect";
+import parseFrontmatter from "front-matter";
+import { isInside } from "../lib/paths.ts";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { decodeOr, decodeOrThrow, readJsonFile } from "./decode.ts";
 import { SafeName } from "./harness.ts";
@@ -11,6 +13,70 @@ import { pluginRules } from "./plugin-rules.ts";
 import type { Plugin } from "./plugins.ts";
 import { marketplacePluginRoot, readMarketplaces } from "./rule-links.ts";
 import { writeLine, type Runtime } from "./runtime.ts";
+
+const SkillFields = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  "disable-model-invocation": Schema.optionalKey(Schema.Boolean),
+});
+
+const SkillResponse = Schema.fromJsonString(
+  Schema.Struct({
+    data: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        path: Schema.String,
+        description: Schema.String,
+        content: Schema.String,
+        autoinvoke: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  }),
+);
+
+export function staleSkills(directories: ReadonlyArray<string>, response: string) {
+  const { data } = Schema.decodeSync(SkillResponse)(response);
+  const entries = new Map(data.map((skill) => [skill.path, skill]));
+  const stale = new Set<string>();
+
+  for (const directory of directories) {
+    for (const file of readdirSync(directory, { withFileTypes: true })) {
+      if (!file.isDirectory()) {
+        continue;
+      }
+
+      const path = join(directory, file.name, "SKILL.md");
+
+      if (!existsSync(path)) {
+        continue;
+      }
+
+      const { attributes, body } = parseFrontmatter(readFileSync(path, "utf8"));
+      const expected = Schema.decodeUnknownSync(SkillFields)(attributes);
+      const actual = entries.get(path);
+
+      if (
+        !actual ||
+        actual.name !== expected.name ||
+        actual.description !== expected.description ||
+        actual.content.trim() !== body.trim() ||
+        (actual.autoinvoke ?? true) !== !expected["disable-model-invocation"]
+      ) {
+        stale.add(path);
+      }
+
+      entries.delete(path);
+    }
+
+    for (const path of entries.keys()) {
+      if (isInside(directory, path)) {
+        stale.add(path);
+      }
+    }
+  }
+
+  return stale.size;
+}
 
 const Remote = Schema.Struct({
   type: Schema.Literals(["http", "streamable-http"]),

@@ -6,7 +6,8 @@ import { stripVTControlCharacters } from "node:util";
 import { Array, Effect, Option, Result, Schema } from "effect";
 
 import { runMain } from "../lib/program.ts";
-import { openCodeCommand, syncOpenCode } from "./opencode.ts";
+import { GROK_BUILD_LABEL, grokBuildAvailable, grokPluginStatus } from "./grok-build.ts";
+import { openCodeCommand, staleSkills, syncOpenCode } from "./opencode.ts";
 import { readLayeredPlugins } from "./plugins.ts";
 import { type AgentLayer, readProfileModel, requireProfile } from "../profiles/model.ts";
 import { HARNESS_INFO, HARNESSES, parseSyncArgs } from "./harness.ts";
@@ -32,7 +33,7 @@ const CodexMcpEntry = Schema.Struct({
 type Status = "ok" | "needs_login" | "unknown" | "failed";
 
 type Finding = {
-  harness: Harness | "opencode";
+  harness: Harness | "opencode" | "grok-build";
   check: string;
   status: Status;
   detail: string;
@@ -407,6 +408,50 @@ const McpResponse = Schema.fromJsonString(
 
 const BrowserResponse = Schema.fromJsonString(Schema.Struct({ connected: Schema.Boolean }));
 
+function grokFindings(
+  runtime: Runtime,
+  profile: string,
+  repoDir: string,
+  layers: ReadonlyArray<AgentLayer>,
+): Array<Finding> {
+  if (!grokBuildAvailable(runtime)) {
+    return [];
+  }
+
+  const { plugins } = readLayeredPlugins(repoDir, profile, layers);
+
+  return plugins
+    .filter((p) => p.harnesses.includes("grok-build"))
+    .map((plugin): Finding => {
+      const row = { harness: "grok-build" as const, check: plugin.name };
+      const result = Result.try(() => grokPluginStatus(runtime, plugin));
+      const state = Result.isSuccess(result) ? result.success : "unknown";
+
+      switch (state) {
+        case "current":
+          return { ...row, status: "ok", detail: "installed guidance matches checkout" };
+        case "mixed":
+          return {
+            ...row,
+            status: "unknown",
+            detail: "mixed cache versions; check active marketplace",
+          };
+        case "unknown":
+          return { ...row, status: "unknown", detail: "cannot compare installed guidance" };
+        case "missing":
+        case "stale":
+          return {
+            ...row,
+            status: "failed",
+            detail:
+              state === "missing" ? "not installed" : "no installed guidance matches checkout",
+            repair:
+              "Update the marketplace or run mise run agents:update for local plugins, then reload the window",
+          };
+      }
+    });
+}
+
 function openCodeFindings(
   runtime: Runtime,
   profile: string,
@@ -449,11 +494,13 @@ function openCodeFindings(
     });
 
   let managed: Array<string> = [];
+  let skillDirs: Array<string> = [];
 
   try {
     const { plugins } = readLayeredPlugins(repoDir, profile, layers);
     const settings = syncOpenCode(runtime, profile, plugins, true);
     managed = Object.keys(settings.mcp.servers);
+    skillDirs = settings.skills;
     add("configuration", "ok", `synchronized; compaction buffer ${settings.compaction.buffer}`);
   } catch {
     add(
@@ -488,6 +535,24 @@ function openCodeFindings(
     );
 
     return rows;
+  }
+
+  if (skillDirs.length > 0) {
+    const catalog = probe(cli, ["api", "get", "/api/skill"]);
+    const diff = Result.try(() => staleSkills(skillDirs, catalog.stdout));
+
+    if (catalog.status !== 0 || Result.isFailure(diff)) {
+      add("skills", "unknown", "cannot compare the running catalog");
+    } else if (diff.success > 0) {
+      add(
+        "skills",
+        "failed",
+        `${diff.success} skill entries differ from disk`,
+        "Restart the OpenCode service when idle",
+      );
+    } else {
+      add("skills", "ok", "running catalog matches checkout");
+    }
   }
 
   rows.push(...providerFindings((args) => probe(cli, args)));
@@ -533,6 +598,12 @@ function openCodeFindings(
   return rows;
 }
 
+const labels = {
+  ...HARNESS_INFO,
+  opencode: { label: "OpenCode" },
+  "grok-build": { label: GROK_BUILD_LABEL },
+};
+
 function report(
   runtime: Runtime,
   profile: string,
@@ -551,8 +622,7 @@ function report(
     writeLine(runtime.stdout, `Profile: ${profile}`);
 
     for (const finding of findings) {
-      const label =
-        finding.harness === "opencode" ? "OpenCode" : HARNESS_INFO[finding.harness].label;
+      const label = labels[finding.harness].label;
 
       writeLine(
         runtime.stdout,
@@ -583,6 +653,7 @@ function run(runtime: Runtime, profileOverride: string | undefined, json: boolea
     profileName,
     [
       ...openCodeFindings(runtime, profileName, repoDir, profile.agentLayers),
+      ...grokFindings(runtime, profileName, repoDir, profile.agentLayers),
       ...collect(runtime, mcps),
     ],
     json,

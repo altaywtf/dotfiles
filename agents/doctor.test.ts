@@ -289,3 +289,92 @@ test("distinguishes credentials from enabled models without disclosing account d
   assert.equal(findings.filter((row) => row.status === "needs_login").length, 2);
   assert.ok(findings.some((row) => row.check === "models" && row.status === "failed"));
 });
+
+test("compares live and cached skills with the checkout without printing skill text", () => {
+  const { repoDir, home } = createFixture();
+
+  const plugin = {
+    marketplace: "fixture/kit",
+    marketplaceId: "fixture",
+    name: "kit",
+    harnesses: ["claude", "opencode", "grok-build"] as const,
+  };
+
+  const source = join(home, ".claude/plugins/marketplaces/fixture");
+  const cached = join(home, ".cursor/plugins/cache/fixture/kit/older");
+  const entry = "skills/demo/SKILL.md";
+
+  const content =
+    "---\nname: demo\ndescription: Demo\ndisable-model-invocation: true\n---\nprivate body";
+
+  for (const root of [source, cached]) {
+    mkdirSync(join(root, "skills/demo"), { recursive: true });
+    writeFileSync(join(root, entry), content);
+  }
+
+  writeFileSync(join(cached, ".cache-complete"), "");
+  mkdirSync(join(source, ".claude-plugin"));
+  writeFileSync(
+    join(source, ".claude-plugin/marketplace.json"),
+    JSON.stringify({ plugins: [{ name: "kit", source: "./" }] }),
+  );
+  writeFileSync(
+    join(home, ".claude/plugins/known_marketplaces.json"),
+    JSON.stringify({ fixture: { installLocation: source } }),
+  );
+  writeFileSync(
+    join(repoDir, "agents/plugins/developer.json"),
+    JSON.stringify({ plugins: [plugin] }),
+  );
+  const replies = new Map(healthy);
+  replies.set("opencode api get /api/skill", {
+    stdout: JSON.stringify({
+      data: [
+        {
+          path: join(source, entry),
+          name: "demo",
+          description: "Demo",
+          content: "private body\n",
+          autoinvoke: false,
+        },
+      ],
+    }),
+  });
+  const runtime = new FixtureRuntime(repoDir, home, replies);
+  runtime.installedCommands.add("cursor");
+  syncOpenCode(runtime, "workstation", [plugin]);
+  runtime.stdout.value = "";
+  assert.equal(main(["--json"], runtime), 0);
+  const before = parseReport(runtime.stdout.value).findings;
+  assert.ok(before.some((row) => row.check === "skills" && row.status === "ok"));
+  assert.ok(before.some((row) => row.harness === "grok-build" && row.status === "ok"));
+
+  writeFileSync(join(source, entry), content.replace("Demo", "private revision"));
+  runtime.stdout.value = "";
+  assert.equal(main(["--json"], runtime), 1);
+  const after = parseReport(runtime.stdout.value).findings;
+  assert.ok(
+    after.some(
+      (row) => row.harness === "opencode" && row.check === "skills" && row.status === "failed",
+    ),
+  );
+  assert.ok(after.some((row) => row.harness === "grok-build" && row.status === "failed"));
+  assert.doesNotMatch(runtime.stdout.value, /private body|private revision/);
+
+  const current = join(home, ".cursor/plugins/cache/fixture/kit/current");
+  mkdirSync(join(current, "skills/demo"), { recursive: true });
+  writeFileSync(join(current, entry), readFileSync(join(source, entry)));
+  writeFileSync(join(current, ".cache-complete"), "");
+  replies.set("opencode api get /api/skill", { stdout: "private malformed response" });
+  const mixed = new FixtureRuntime(repoDir, home, replies);
+  mixed.installedCommands.add("cursor");
+  assert.equal(main(["--json"], mixed), 0);
+
+  const unknown = parseReport(mixed.stdout.value).findings.filter(
+    (row) => row.status === "unknown",
+  );
+
+  assert.ok(unknown.some((row) => row.harness === "grok-build"));
+  assert.ok(unknown.some((row) => row.check === "skills"));
+  assert.doesNotMatch(mixed.stdout.value, /private malformed response/);
+});

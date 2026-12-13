@@ -4,10 +4,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
 } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { Plugin } from "./plugins.ts";
+import { marketplacePluginRoot, readMarketplaces } from "./rule-links.ts";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { Schema } from "effect";
 
 import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
@@ -181,6 +185,57 @@ function marketplaceVersions(pluginsDir: string, name: string): Array<string> {
       existsSync(join(version, ".cache-complete")),
     ),
   );
+}
+
+function guidance(root: string) {
+  const files = [
+    ...childDirs(join(root, "skills")).map((dir) => join(dir, "SKILL.md")),
+    ...(existsSync(join(root, "rules"))
+      ? readdirSync(join(root, "rules"))
+          .filter((name) => name.endsWith(".mdc"))
+          .map((name) => join(root, "rules", name))
+      : []),
+  ];
+
+  return files
+    .filter(existsSync)
+    .sort()
+    .map((file) => [relative(root, file), readFileSync(file, "utf8")]);
+}
+
+export function grokPluginStatus(runtime: Runtime, plugin: Plugin) {
+  const directory = appPluginsDir(runtime);
+  const local = join(directory, "local", plugin.name);
+  const copies = marketplaceVersions(directory, plugin.name);
+
+  if (existsSync(local)) {
+    copies.push(local);
+  }
+
+  if (copies.length === 0) {
+    return "missing";
+  }
+
+  const source = readMarketplaces(homeDir(runtime))[plugin.marketplaceId]?.installLocation;
+  const root = source && marketplacePluginRoot(source, plugin);
+
+  if (!root || !existsSync(root)) {
+    return "unknown";
+  }
+
+  const expected = guidance(root);
+
+  if (expected.length === 0) {
+    return "unknown";
+  }
+
+  const matches = copies.filter((copy) => isDeepStrictEqual(guidance(copy), expected));
+
+  if (matches.length === 0) {
+    return "stale";
+  }
+
+  return matches.length === copies.length ? "current" : "mixed";
 }
 
 function marketplaceInstalled(pluginsDir: string, name: string): boolean {
