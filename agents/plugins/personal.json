@@ -6,15 +6,13 @@
       "harnesses": ["claude", "codex", "grok-build", "antigravity", "opencode"]
     },
     {
-      "marketplace": "altaywtf/altaywtf-agent-plugin",
-      "marketplaceId": "altaywtf",
-      "name": "altaywtf",
+      "marketplace": "altaywtf/ops",
+      "name": "ops",
       "harnesses": ["claude", "codex", "grok-build", "antigravity", "opencode"]
     },
     {
-      "marketplace": "putdotio/putio-dev-agent-plugin",
-      "marketplaceId": "putio",
-      "name": "putio-dev",
+      "marketplace": "putdotio/putstack",
+      "name": "putstack",
       "harnesses": ["claude", "codex", "grok-build", "antigravity", "opencode"]
     }
   ]
