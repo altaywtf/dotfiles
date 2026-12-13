@@ -111,3 +111,23 @@ test("planned edits read the user layer and write against its version", async ()
     expectedVersion: "sha256:user",
   });
 });
+
+test.each(["initialize", "config/batchWrite"])(
+  "reaps a server stalled at %s even when it ignores termination",
+  async (stage) => {
+    const { config, home } = fixture(`
+    if (request.method === "initialized") return;
+    if (request.method !== "${stage}") return console.log(JSON.stringify({ id: 0, result: {} }));
+    if (request.method === "config/batchWrite") console.log(JSON.stringify({ id: 1, result: {} }));
+    process.on("SIGTERM", () => {});
+    fs.writeFileSync(process.env.CODEX_HOME + "/pid", String(process.pid));
+    setTimeout(() => process.exit(17), 3000);
+  `);
+
+    await assert.rejects(writeConfigEdits([], 500), /timed out after 500ms/);
+    const pid = Number(readFileSync(join(home, "pid"), "utf8"));
+
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.equal(statSync(config).mode & 0o777, 0o644);
+  },
+);

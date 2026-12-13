@@ -63,6 +63,9 @@ not prove that a tool call or model inference works.
 OpenCode reserves 600,000 tokens for [compaction](https://opencode.ai/docs/compaction/#buffer).
 A 1M input window compacts at 400k. Windows of 600k or less use the default buffer.
 
+Codex settings writes time out after two minutes. If a write times out, check
+`~/.codex/config.toml` before retrying. The server may have saved the change.
+
 ## Local Settings
 
 Apply overwrites the managed

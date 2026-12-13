@@ -140,6 +140,7 @@ function codexHomePath(): string {
 
 export async function writeConfigEdits(
   edits: ReadonlyArray<ConfigEdit> | PlanEdits,
+  timeoutMs = 120_000,
 ): Promise<string> {
   const codexHome = codexHomePath();
   const configPath = resolve(process.env.CODEX_CONFIG_PATH || join(codexHome, "config.toml"));
@@ -160,35 +161,49 @@ export async function writeConfigEdits(
 
   await new Promise<void>((finish, reject) => {
     let completed = false;
-    let settled = false;
+    let failure: Error | undefined;
+    let escalation: NodeJS.Timeout | undefined;
 
     const fail = (error: Error) => {
-      if (settled) {
+      if (failure) {
         return;
       }
 
-      settled = true;
+      failure = error;
       lines.close();
-      child.stdin.end();
-      child.kill();
-      reject(error);
+      child.stdin.destroy();
+      child.kill("SIGTERM");
+      escalation = setTimeout(() => {
+        child.kill("SIGKILL");
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 1000);
     };
 
-    child.once("error", (error) => fail(error));
+    const deadline = setTimeout(
+      () => fail(new Error(`Codex app-server timed out after ${timeoutMs}ms`)),
+      timeoutMs,
+    );
+
+    child.stdin.on("error", fail);
+    child.once("error", fail);
     child.once("close", (status) => {
-      if (settled) {
-        return;
-      }
+      clearTimeout(deadline);
+      clearTimeout(escalation);
 
-      settled = true;
-
-      if (completed && status === 0) {
+      if (failure) {
+        reject(failure);
+      } else if (completed && status === 0) {
         finish();
       } else {
         reject(new Error(stderr.trim() || `Codex app-server exited ${status ?? 1}`));
       }
     });
     lines.on("line", (line) => {
+      if (failure || completed) {
+        return;
+      }
+
       let message: RpcMessage;
 
       try {
