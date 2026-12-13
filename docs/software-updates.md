@@ -64,6 +64,30 @@ cass archive import "$dir/latest.jsonl" --archive-id local --include-private \
 cass search "search terms" --data-dir "$restore"
 ```
 
+### Encrypted Off-Device Backups
+
+To opt in, configure `~/.config/fnox/transcripts.toml` with secret references
+for `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` and backend credentials. Use a
+dedicated repository for each trust boundary. Keep the password in a vault
+accessible during recovery. Initialize a new repository once:
+
+```sh
+config="$HOME/.config/fnox/transcripts.toml"
+fnox -c "$config" exec -- restic init
+```
+
+The job uploads `latest.jsonl` after verification. The next scheduled run retries
+a failed upload. Remove the config to stop uploads. Snapshots remain until the
+repository owner expires them.
+
+List snapshots and recover one by ID into an empty directory:
+
+```sh
+config="$HOME/.config/fnox/transcripts.toml"
+fnox -c "$config" exec -- restic snapshots --tag transcripts
+fnox -c "$config" exec -- restic restore "$id" --target "$(mktemp -d)" --verify
+```
+
 ## Host Hygiene
 
 Preview before deleting anything:

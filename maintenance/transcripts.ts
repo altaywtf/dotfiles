@@ -2,7 +2,7 @@
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Layer, Schema } from "effect";
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
@@ -32,14 +32,10 @@ const archive = Effect.gen(function* () {
   const directory = join(homedir(), ".local/state/dotfiles/transcripts");
   const latest = join(directory, "latest.jsonl");
 
-  if (process.argv.includes("--scheduled")) {
-    if (
-      !existsSync(join(directory, "enabled")) ||
-      statSync(latest, { throwIfNoEntry: false })?.mtime.toDateString() ===
-        new Date().toDateString()
-    ) {
-      return;
-    }
+  const scheduled = process.argv.includes("--scheduled");
+
+  if (scheduled && !existsSync(join(directory, "enabled"))) {
+    return;
   }
 
   process.umask(0o077);
@@ -51,6 +47,53 @@ const archive = Effect.gen(function* () {
   const pending = join(directory, "pending.jsonl");
 
   const runner = yield* CommandRunner;
+
+  const upload = Effect.gen(function* () {
+    const config = join(homedir(), ".config/fnox/transcripts.toml");
+
+    if (!existsSync(config)) {
+      return;
+    }
+
+    const receipt = join(directory, "uploaded");
+    const lastUpload = statSync(receipt, { throwIfNoEntry: false });
+
+    if (
+      lastUpload &&
+      lastUpload.mtimeMs >= statSync(latest).mtimeMs &&
+      lastUpload.mtimeMs >= statSync(config).mtimeMs
+    ) {
+      return;
+    }
+
+    const result = yield* runner.run("fnox", [
+      "-c",
+      config,
+      "exec",
+      "--",
+      "restic",
+      "backup",
+      "--tag",
+      "transcripts",
+      latest,
+    ]);
+
+    if (result.status !== 0) {
+      return yield* fail(
+        `Transcript backup exited ${result.status}; check the restic repository and retry.`,
+      );
+    }
+
+    writeFileSync(receipt, "", { mode: 0o600 });
+    yield* Console.log("Uploaded the verified transcript archive.");
+  });
+
+  if (
+    scheduled &&
+    statSync(latest, { throwIfNoEntry: false })?.mtime.toDateString() === new Date().toDateString()
+  ) {
+    return yield* upload;
+  }
 
   const cass = Effect.fn("cass")(function* (...args: Array<string>) {
     const result = yield* runner.run("cass", args);
@@ -96,6 +139,7 @@ const archive = Effect.gen(function* () {
   yield* Console.log(
     `Verified ${tables.conversations} conversations and ${tables.messages} messages.`,
   );
+  yield* upload;
 });
 
 runMain(
