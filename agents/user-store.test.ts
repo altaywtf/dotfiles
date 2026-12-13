@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -16,7 +17,7 @@ import {
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
 import { main, syncUserStore } from "./user-store.ts";
@@ -100,14 +101,67 @@ function storePath(home: string, id = "u1"): string {
   return join(home, ".grok/agent-host-daemon/cursor_agent_stores", id);
 }
 
+function sha256(content: Buffer): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
 function seedIndex(store: string): DatabaseSync {
   mkdirSync(join(store, ".sync"), { recursive: true });
   const db = new DatabaseSync(join(store, ".sync/index.sqlite"));
-  db.exec(
-    "CREATE TABLE files (rel_path TEXT PRIMARY KEY, state TEXT, direction TEXT, last_synced_ms INTEGER)",
-  );
+  db.exec(`
+    CREATE TABLE files (
+      rel_path TEXT PRIMARY KEY,
+      last_synced_sha TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      last_synced_ms INTEGER NOT NULL
+    );
+    CREATE TABLE pending_deletes (
+      rel_path TEXT PRIMARY KEY,
+      base_etag TEXT NOT NULL,
+      requested_at_ms INTEGER NOT NULL
+    );
+    CREATE TABLE reap_guard_held_deletes (
+      rel_path TEXT PRIMARY KEY,
+      base_etag TEXT NOT NULL,
+      requested_at_ms INTEGER NOT NULL
+    );
+  `);
 
   return db;
+}
+
+function seedIndexFile(
+  db: DatabaseSync,
+  relPath: string,
+  options: {
+    content?: string;
+    bytes?: Buffer;
+    sha?: string;
+    size?: number;
+    state: "live" | "tombstoned";
+    direction: "pulled" | "pushed";
+    lastSyncedMs: number;
+  },
+): void {
+  const bytes =
+    options.bytes ??
+    (options.content === undefined ? undefined : Buffer.from(options.content, "utf8"));
+
+  const hash = options.sha ?? (bytes === undefined ? "" : sha256(bytes));
+  const size = options.size ?? bytes?.byteLength ?? 0;
+
+  db.prepare(
+    `INSERT INTO files (rel_path, last_synced_sha, size, state, direction, last_synced_ms)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(rel_path) DO UPDATE SET
+       last_synced_sha = excluded.last_synced_sha,
+       size = excluded.size,
+       state = excluded.state,
+       direction = excluded.direction,
+       last_synced_ms = excluded.last_synced_ms`,
+  ).run(relPath, hash, size, options.state, options.direction, options.lastSyncedMs);
 }
 
 function skillSource(home: string, name: string, body: string): void {
@@ -140,14 +194,44 @@ function markPublished(store: string): void {
 
   const db = new DatabaseSync(join(store, ".sync/index.sqlite"));
 
-  const upsert = db.prepare(
-    `INSERT INTO files (rel_path, state, direction, last_synced_ms) VALUES (?, ?, 'pushed', ?)
-     ON CONFLICT(rel_path) DO UPDATE SET state = excluded.state, direction = 'pushed', last_synced_ms = excluded.last_synced_ms`,
+  const readExisting = db.prepare(
+    "SELECT last_synced_sha, size, direction FROM files WHERE rel_path = ?",
   );
 
+  const clearPending = db.prepare("DELETE FROM pending_deletes WHERE rel_path = ?");
+  const clearHeld = db.prepare("DELETE FROM reap_guard_held_deletes WHERE rel_path = ?");
+
   for (const relPath of body.relPaths) {
-    const state = existsSync(join(store, "files", relPath)) ? "live" : "tombstoned";
-    upsert.run(relPath, state, Date.now() + 10_000);
+    const filePath = join(store, "files", relPath);
+    clearPending.run(relPath);
+    clearHeld.run(relPath);
+
+    if (existsSync(filePath)) {
+      const bytes = readFileSync(filePath);
+      seedIndexFile(db, relPath, {
+        bytes,
+        state: "live",
+        direction: "pushed",
+        lastSyncedMs: Date.now() + 10_000,
+      });
+    } else {
+      const ExistingRow = Schema.Struct({
+        last_synced_sha: Schema.String,
+        size: Schema.Finite,
+        direction: Schema.Literals(["pulled", "pushed"]),
+      });
+
+      const decoded = Schema.decodeUnknownOption(ExistingRow)(readExisting.get(relPath));
+      const existing = Option.isSome(decoded) ? decoded.value : undefined;
+
+      seedIndexFile(db, relPath, {
+        sha: existing?.last_synced_sha ?? "",
+        size: existing?.size ?? 0,
+        state: "tombstoned",
+        direction: existing?.direction ?? "pushed",
+        lastSyncedMs: Date.now() + 10_000,
+      });
+    }
   }
 
   db.close();
@@ -336,12 +420,13 @@ test("does not report a changed skill as published until the index is pushed aga
 
   const db = new DatabaseSync(join(store, ".sync/index.sqlite"));
 
-  const upsert = db.prepare(
-    "INSERT INTO files (rel_path, state, direction, last_synced_ms) VALUES (?, 'live', 'pushed', 1)",
-  );
-
   for (const file of ["SKILL.md", "note.txt", "alias.txt"]) {
-    upsert.run(`skills/demo/${file}`);
+    seedIndexFile(db, `skills/demo/${file}`, {
+      content: "stale content\n",
+      state: "live",
+      direction: "pushed",
+      lastSyncedMs: 1,
+    });
   }
 
   db.close();
@@ -545,9 +630,12 @@ test("removes a managed skill and refuses a symlink that escapes the skill", () 
   writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
   const store = storePath(home);
   const db = seedIndex(store);
-  db.prepare(
-    "INSERT INTO files (rel_path, state, direction, last_synced_ms) VALUES ('skills/stale/SKILL.md', 'live', 'pushed', 1)",
-  ).run();
+  seedIndexFile(db, "skills/stale/SKILL.md", {
+    content: "stale\n",
+    state: "live",
+    direction: "pushed",
+    lastSyncedMs: 1,
+  });
   db.close();
   mkdirSync(join(store, "files/skills/stale"), { recursive: true });
   writeFileSync(join(store, "files/skills/stale/SKILL.md"), "stale\n");
@@ -659,12 +747,13 @@ test("tombstones a removed skill from its publication when the directory is alre
   const store = storePath(home);
   const db = seedIndex(store);
 
-  const insert = db.prepare(
-    "INSERT INTO files (rel_path, state, direction, last_synced_ms) VALUES (?, 'live', 'pushed', 1)",
-  );
-
   for (const relPath of ["skills/gone/SKILL.md", "skills/gone/note.txt"]) {
-    insert.run(relPath);
+    seedIndexFile(db, relPath, {
+      content: "gone\n",
+      state: "live",
+      direction: "pushed",
+      lastSyncedMs: 1,
+    });
   }
 
   db.close();
@@ -724,4 +813,282 @@ test("rejects a skill file over 100MB before writing the store", () => {
     /exceeds 100MB/,
   );
   assert.equal(existsSync(join(store, "files/skills/demo")), false);
+});
+
+test("treats live pulled files matching the indexed digest as already published", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root, [{ name: "demo", source: "https://example.com/demo" }]);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  skillSource(home, "demo", "---\nname: demo\n---\n");
+  const store = storePath(home);
+  const db = seedIndex(store);
+
+  const skillDir = join(store, "files/skills/demo");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), "---\nname: demo\n---\n");
+  writeFileSync(join(skillDir, "note.txt"), "note\n");
+  writeFileSync(join(skillDir, "alias.txt"), "note\n");
+
+  seedIndexFile(db, "skills/demo/SKILL.md", {
+    content: "---\nname: demo\n---\n",
+    state: "live",
+    direction: "pulled",
+    lastSyncedMs: 1,
+  });
+  seedIndexFile(db, "skills/demo/note.txt", {
+    content: "note\n",
+    state: "live",
+    direction: "pulled",
+    lastSyncedMs: 1,
+  });
+  seedIndexFile(db, "skills/demo/alias.txt", {
+    content: "note\n",
+    state: "live",
+    direction: "pushed",
+    lastSyncedMs: 1,
+  });
+  db.close();
+
+  mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
+  writeFileSync(
+    join(home, ".local/state/dotfiles/agents/user-store.lock.json"),
+    JSON.stringify({ version: 1, skills: ["demo"] }),
+  );
+
+  syncUserStore(runtime(repoDir, home), "workstation", {
+    appInstalled: () => true,
+    publishTimeoutMs: 0,
+  });
+
+  assert.deepEqual(requests(store), []);
+});
+
+test("enqueues only divergent paths and rejects conflict overwrites and stale tombstones", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root, [{ name: "demo", source: "https://example.com/demo" }]);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  skillSource(home, "demo", "v2\n");
+  const store = storePath(home);
+  const db = seedIndex(store);
+
+  const skillDir = join(store, "files/skills/demo");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), "v1\n");
+  writeFileSync(join(skillDir, "note.txt"), "note\n");
+  writeFileSync(join(skillDir, "alias.txt"), "note\n");
+
+  seedIndexFile(db, "skills/demo/SKILL.md", {
+    content: "v1\n",
+    state: "live",
+    direction: "pulled",
+    lastSyncedMs: Date.now() + 10_000,
+  });
+  seedIndexFile(db, "skills/demo/note.txt", {
+    content: "note\n",
+    state: "live",
+    direction: "pulled",
+    lastSyncedMs: 1,
+  });
+  seedIndexFile(db, "skills/demo/alias.txt", {
+    content: "note\n",
+    state: "tombstoned",
+    direction: "pushed",
+    lastSyncedMs: Date.now() + 10_000,
+  });
+  db.close();
+
+  mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
+  writeFileSync(
+    join(home, ".local/state/dotfiles/agents/user-store.lock.json"),
+    JSON.stringify({ version: 1, skills: ["demo"] }),
+  );
+
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+
+  const [request] = requests(store);
+  assert.ok(request);
+  assert.deepEqual(readRequest(join(store, ".sync/path-sync-requests", request)).relPaths, [
+    "skills/demo/SKILL.md",
+    "skills/demo/alias.txt",
+  ]);
+
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+        afterEnqueue: () => {
+          writeFileSync(join(skillDir, "SKILL.md"), "remote-conflict\n");
+          const conflictDb = new DatabaseSync(join(store, ".sync/index.sqlite"));
+          seedIndexFile(conflictDb, "skills/demo/SKILL.md", {
+            content: "remote-conflict\n",
+            state: "live",
+            direction: "pulled",
+            lastSyncedMs: Date.now() + 10_000,
+          });
+          seedIndexFile(conflictDb, "skills/demo/alias.txt", {
+            content: "note\n",
+            state: "live",
+            direction: "pushed",
+            lastSyncedMs: Date.now() + 10_000,
+          });
+          conflictDb.close();
+        },
+      }),
+    /not published yet/,
+  );
+});
+
+test("waits on pending deletes and accepts pulled tombstones once deletions flush", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  const store = storePath(home);
+  const db = seedIndex(store);
+
+  const skillDir = join(store, "files/skills/pulled-skill");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), "pulled\n");
+  seedIndexFile(db, "skills/pulled-skill/SKILL.md", {
+    content: "pulled\n",
+    state: "live",
+    direction: "pulled",
+    lastSyncedMs: 1,
+  });
+  db.prepare(
+    "INSERT INTO pending_deletes (rel_path, base_etag, requested_at_ms) VALUES ('skills/pulled-skill/SKILL.md', 'etag-1', 1)",
+  ).run();
+  db.close();
+
+  mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
+  writeFileSync(
+    join(home, ".local/state/dotfiles/agents/user-store.lock.json"),
+    JSON.stringify({ version: 1, skills: ["pulled-skill"] }),
+  );
+
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+        afterEnqueue: () => {
+          const updateDb = new DatabaseSync(join(store, ".sync/index.sqlite"));
+          seedIndexFile(updateDb, "skills/pulled-skill/SKILL.md", {
+            content: "pulled\n",
+            state: "tombstoned",
+            direction: "pulled",
+            lastSyncedMs: Date.now() + 10_000,
+          });
+          updateDb.close();
+        },
+      }),
+    /not published yet/,
+  );
+
+  const holdDb = new DatabaseSync(join(store, ".sync/index.sqlite"));
+  holdDb.prepare("DELETE FROM pending_deletes").run();
+  holdDb
+    .prepare(
+      "INSERT INTO reap_guard_held_deletes (rel_path, base_etag, requested_at_ms) VALUES ('skills/pulled-skill/SKILL.md', 'etag-1', 1)",
+    )
+    .run();
+  holdDb.close();
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+  syncUserStore(runtime(repoDir, home), "workstation", {
+    appInstalled: () => true,
+    publishTimeoutMs: 0,
+    afterEnqueue: () => markPublished(store),
+  });
+
+  rmSync(join(store, ".sync/path-sync-requests"), { recursive: true, force: true });
+  syncUserStore(runtime(repoDir, home), "workstation", {
+    appInstalled: () => true,
+    publishTimeoutMs: 0,
+  });
+
+  assert.deepEqual(requests(store), []);
+  const lock = readLock(join(home, ".local/state/dotfiles/agents/user-store.lock.json"));
+  assert.deepEqual(lock.skills, []);
+  assert.equal(lock.deletions, undefined);
+});
+
+test("does not settle a matching live pulled file while a delete is still pending", () => {
+  const root = mkdtempSync(join(tmpdir(), "dotfiles-user-store-"));
+  directories.push(root);
+  const home = join(root, "home");
+  const repoDir = fixtureRepo(root, [{ name: "demo", source: "https://example.com/demo" }]);
+  writeFileSync(join(repoDir, "agents/plugins/developer.json"), '{"plugins":[]}');
+  skillSource(home, "demo", "demo\n");
+  const store = storePath(home);
+  const db = seedIndex(store);
+
+  const skillDir = join(store, "files/skills/demo");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), "demo\n");
+  writeFileSync(join(skillDir, "note.txt"), "note\n");
+  writeFileSync(join(skillDir, "alias.txt"), "note\n");
+
+  for (const [file, content] of [
+    ["SKILL.md", "demo\n"],
+    ["note.txt", "note\n"],
+    ["alias.txt", "note\n"],
+  ] as const) {
+    seedIndexFile(db, `skills/demo/${file}`, {
+      content,
+      state: "live",
+      direction: "pulled",
+      lastSyncedMs: 1,
+    });
+  }
+
+  db.prepare(
+    "INSERT INTO pending_deletes (rel_path, base_etag, requested_at_ms) VALUES ('skills/demo/SKILL.md', 'etag-1', 1)",
+  ).run();
+  db.close();
+
+  mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
+  writeFileSync(
+    join(home, ".local/state/dotfiles/agents/user-store.lock.json"),
+    JSON.stringify({ version: 1, skills: ["demo"] }),
+  );
+
+  assert.throws(
+    () =>
+      syncUserStore(runtime(repoDir, home), "workstation", {
+        appInstalled: () => true,
+        publishTimeoutMs: 0,
+      }),
+    /not published yet/,
+  );
+
+  const [request] = requests(store);
+  assert.ok(request);
+  assert.deepEqual(readRequest(join(store, ".sync/path-sync-requests", request)).relPaths, [
+    "skills/demo/SKILL.md",
+  ]);
 });

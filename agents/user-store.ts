@@ -48,9 +48,15 @@ const PUBLISH_POLL_MS = 250;
 const USAGE = "Usage: ./agents/user-store.ts [--profile PROFILE]";
 
 const IndexRow = Schema.Struct({
-  state: Schema.String,
-  direction: Schema.String,
+  state: Schema.Literals(["live", "tombstoned"]),
+  direction: Schema.Literals(["pulled", "pushed"]),
   last_synced_ms: Schema.NullOr(Schema.Finite),
+  last_synced_sha: Schema.NullOr(Schema.String),
+  size: Schema.NullOr(Schema.Finite),
+});
+
+const TableNameRow = Schema.Struct({
+  name: Schema.String,
 });
 
 const Publication = Schema.Struct({
@@ -405,31 +411,144 @@ function skillFiles(directory: string): Array<string> {
   return files.sort().map((file) => file.split(sep).join("/"));
 }
 
-type IndexState = { state: string; direction: string; last_synced_ms: number | null };
+type FileFingerprint = {
+  sha256: string;
+  size: number;
+};
 
-function readIndex(
-  indexPath: string,
-  relPaths: ReadonlyArray<string>,
-): Map<string, IndexState> | undefined {
+type IndexState = typeof IndexRow.Type;
+
+type IndexSnapshot = {
+  rows: Map<string, IndexState>;
+  pendingDeletes: Set<string>;
+};
+
+type PendingExpectation =
+  | {
+      kind: "live";
+      sha256: string;
+      size: number;
+    }
+  | {
+      kind: "delete";
+    };
+
+function pathPresent(path: string): boolean {
+  try {
+    lstatSync(path);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function fingerprintFile(path: string): FileFingerprint | undefined {
+  try {
+    const stat = lstatSync(path);
+
+    if (!stat.isFile()) {
+      return undefined;
+    }
+
+    const content = readFileSync(path);
+
+    return {
+      sha256: createHash("sha256").update(content).digest("hex"),
+      size: content.byteLength,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function skillFingerprints(name: string, directory: string): Map<string, FileFingerprint> {
+  const files = new Map<string, FileFingerprint>();
+
+  for (const file of skillFiles(directory)) {
+    const fingerprint = fingerprintFile(join(directory, file));
+
+    if (fingerprint === undefined) {
+      throw new Error(`staged skill file is unreadable: skills/${name}/${file}`);
+    }
+
+    files.set(`skills/${name}/${file}`, fingerprint);
+  }
+
+  return files;
+}
+
+function expectationFor(fingerprint: FileFingerprint | undefined): PendingExpectation {
+  return fingerprint === undefined
+    ? { kind: "delete" }
+    : { kind: "live", sha256: fingerprint.sha256, size: fingerprint.size };
+}
+
+function readIndex(indexPath: string, relPaths: ReadonlyArray<string>): IndexSnapshot | undefined {
   try {
     const db = new DatabaseSync(indexPath, { readOnly: true });
 
     try {
       const statement = db.prepare(
-        "SELECT state, direction, last_synced_ms FROM files WHERE rel_path = ?",
+        "SELECT state, direction, last_synced_ms, last_synced_sha, size FROM files WHERE rel_path = ?",
       );
 
       const rows = new Map<string, IndexState>();
 
       for (const relPath of relPaths) {
-        const decoded = Schema.decodeUnknownOption(IndexRow)(statement.get(relPath));
+        const raw = statement.get(relPath);
 
-        if (Option.isSome(decoded)) {
-          rows.set(relPath, decoded.value);
+        if (raw === undefined) {
+          continue;
+        }
+
+        const decoded = Schema.decodeUnknownOption(IndexRow)(raw);
+
+        if (Option.isNone(decoded)) {
+          return undefined;
+        }
+
+        rows.set(relPath, decoded.value);
+      }
+
+      const tables = new Set(
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('pending_deletes', 'reap_guard_held_deletes')",
+          )
+          .all()
+          .flatMap((entry) => {
+            const decoded = Schema.decodeUnknownOption(TableNameRow)(entry);
+
+            return Option.isSome(decoded) ? [decoded.value.name] : [];
+          }),
+      );
+
+      const pendingDeletes = new Set<string>();
+
+      if (tables.has("pending_deletes")) {
+        const pendingStatement = db.prepare("SELECT 1 FROM pending_deletes WHERE rel_path = ?");
+
+        for (const relPath of relPaths) {
+          if (pendingStatement.get(relPath) !== undefined) {
+            pendingDeletes.add(relPath);
+          }
         }
       }
 
-      return rows;
+      if (tables.has("reap_guard_held_deletes")) {
+        const heldStatement = db.prepare(
+          "SELECT 1 FROM reap_guard_held_deletes WHERE rel_path = ?",
+        );
+
+        for (const relPath of relPaths) {
+          if (heldStatement.get(relPath) !== undefined) {
+            pendingDeletes.add(relPath);
+          }
+        }
+      }
+
+      return { rows, pendingDeletes };
     } finally {
       db.close();
     }
@@ -438,31 +557,63 @@ function readIndex(
   }
 }
 
-function settled(store: string, indexPath: string, pending: ReadonlyMap<string, number>): boolean {
-  const relPaths = [...pending.keys()];
-  const rows = readIndex(indexPath, relPaths);
-
-  if (rows === undefined) {
+function settledPath(
+  store: string,
+  index: IndexSnapshot,
+  relPath: string,
+  expectation: PendingExpectation,
+): boolean {
+  if (index.pendingDeletes.has(relPath)) {
     return false;
   }
 
-  return relPaths.every((relPath) => {
-    const requestedAt = pending.get(relPath);
-    const row = rows.get(relPath);
-    const onDisk = existsSync(join(store, "files", relPath));
+  const row = index.rows.get(relPath);
+  const fullPath = join(store, "files", relPath);
 
-    if (requestedAt === undefined) {
+  if (expectation.kind === "delete") {
+    if (pathPresent(fullPath)) {
       return false;
     }
 
     if (row === undefined) {
-      return !onDisk;
+      return true;
     }
 
-    const fresh = row.last_synced_ms !== null && row.last_synced_ms >= requestedAt;
-    const state = onDisk ? "live" : "tombstoned";
+    return row.state === "tombstoned" && row.last_synced_ms !== null && row.last_synced_ms > 0;
+  }
 
-    return fresh && row.state === state && row.direction === "pushed";
+  if (
+    row === undefined ||
+    row.state !== "live" ||
+    row.last_synced_ms === null ||
+    row.last_synced_ms <= 0 ||
+    row.last_synced_sha !== expectation.sha256 ||
+    row.size !== expectation.size
+  ) {
+    return false;
+  }
+
+  const disk = fingerprintFile(fullPath);
+
+  return disk !== undefined && disk.sha256 === expectation.sha256 && disk.size === expectation.size;
+}
+
+function settled(
+  store: string,
+  indexPath: string,
+  pending: ReadonlyMap<string, PendingExpectation>,
+): boolean {
+  const relPaths = [...pending.keys()];
+  const index = readIndex(indexPath, relPaths);
+
+  if (index === undefined) {
+    return false;
+  }
+
+  return relPaths.every((relPath) => {
+    const expectation = pending.get(relPath);
+
+    return expectation !== undefined && settledPath(store, index, relPath, expectation);
   });
 }
 
@@ -489,7 +640,7 @@ function enqueue(store: string, relPaths: ReadonlyArray<string>): void {
 
 function waitUntilPublished(
   store: string,
-  pending: ReadonlyMap<string, number>,
+  pending: ReadonlyMap<string, PendingExpectation>,
   timeoutMs: number,
   pollMs: number,
 ): void {
@@ -611,6 +762,7 @@ function publish(
     name: string;
     digest: string;
     current: Array<string>;
+    fingerprints: Map<string, FileFingerprint>;
     paths: Array<string>;
     changed: boolean;
     staged: string;
@@ -635,7 +787,8 @@ function publish(
     }
 
     for (const source of stagedSkills) {
-      const current = skillFiles(source.staged).map((file) => `skills/${source.name}/${file}`);
+      const fingerprints = skillFingerprints(source.name, source.staged);
+      const current = [...fingerprints.keys()];
 
       const remembered = [
         ...(priorPublications[source.name]?.paths ?? []),
@@ -646,6 +799,7 @@ function publish(
         name: source.name,
         digest: digestOf(source.staged),
         current,
+        fingerprints,
         paths: [
           ...new Set([
             ...current,
@@ -732,17 +886,32 @@ function publish(
 
   const deletions: Record<string, { requestedAt: number; paths: Array<string> }> = {};
 
-  const pending = new Map<string, number>();
+  const pending = new Map<string, PendingExpectation>();
   const now = Date.now();
   const indexPath = join(store, ".sync", "index.sqlite");
+
+  const inspectedPaths = [
+    ...new Set([
+      ...plans.flatMap((plan) => plan.paths),
+      ...removals.flatMap((removal) => removal.paths),
+    ]),
+  ];
+
+  const initialIndex =
+    inspectedPaths.length === 0 ? undefined : readIndex(indexPath, inspectedPaths);
 
   for (const plan of plans) {
     const previous = priorPublications[plan.name];
     const requestedAt = previous?.digest === plan.digest ? previous.requestedAt : now;
+    const outstanding: Array<[string, PendingExpectation]> = [];
 
-    const outstanding = plan.paths.filter(
-      (path) => !settled(store, indexPath, new Map([[path, requestedAt]])),
-    );
+    for (const path of plan.paths) {
+      const expectation = expectationFor(plan.fingerprints.get(path));
+
+      if (initialIndex === undefined || !settledPath(store, initialIndex, path, expectation)) {
+        outstanding.push([path, expectation]);
+      }
+    }
 
     publications[plan.name] = {
       digest: plan.digest,
@@ -750,8 +919,8 @@ function publish(
       paths: outstanding.length === 0 ? plan.current : plan.paths,
     };
 
-    for (const path of outstanding) {
-      pending.set(path, requestedAt);
+    for (const [path, expectation] of outstanding) {
+      pending.set(path, expectation);
     }
   }
 
@@ -775,9 +944,10 @@ function publish(
 
   for (const removal of removals) {
     const requestedAt = removal.requestedAt ?? now;
+    const expectation: PendingExpectation = { kind: "delete" };
 
     const outstanding = removal.paths.filter(
-      (path) => !settled(store, indexPath, new Map([[path, requestedAt]])),
+      (path) => initialIndex === undefined || !settledPath(store, initialIndex, path, expectation),
     );
 
     if (outstanding.length === 0) {
@@ -787,7 +957,7 @@ function publish(
     deletions[removal.name] = { requestedAt, paths: removal.paths };
 
     for (const path of outstanding) {
-      pending.set(path, requestedAt);
+      pending.set(path, expectation);
     }
   }
 
