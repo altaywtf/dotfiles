@@ -1,6 +1,11 @@
 {
   "plugins": [
     {
+      "marketplace": "altaywtf/taste",
+      "name": "taste",
+      "harnesses": ["claude", "codex", "grok-build", "antigravity", "opencode"]
+    },
+    {
       "marketplace": "altaywtf/altaywtf-agent-plugin",
       "marketplaceId": "altaywtf",
       "name": "altaywtf",
