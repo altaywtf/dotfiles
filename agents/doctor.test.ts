@@ -143,6 +143,43 @@ const healthy = new Map<string, Reply>([
   ],
 ]);
 
+test("uses one Codex inventory per run, including failed reads", () => {
+  const { repoDir, home } = createFixture();
+  const names = ["first", "second"];
+  writeFileSync(
+    join(repoDir, "agents/mcps/developer.json"),
+    JSON.stringify({
+      mcps: names.map((name) => ({
+        name,
+        url: `https://${name}.fixture.test`,
+        harnesses: ["codex"],
+      })),
+    }),
+  );
+  const command = "codex mcp list --json";
+
+  for (const stdout of [
+    JSON.stringify(names.map((name) => ({ name, auth_status: "oauth" }))),
+    "private-value",
+  ]) {
+    const replies = new Map(healthy);
+    replies.set(command, { stdout });
+    const runtime = new FixtureRuntime(repoDir, home, replies);
+    main(["--json"], runtime);
+
+    const rows = parseReport(runtime.stdout.value).findings.filter(
+      (row) => row.harness === "codex" && names.includes(row.check),
+    );
+
+    assert.deepEqual(
+      rows.map((row) => row.status),
+      stdout === "private-value" ? ["failed", "failed"] : ["unknown", "unknown"],
+    );
+    assert.equal(runtime.calls.filter((call) => call === command).length, 1);
+    assert.doesNotMatch(runtime.stdout.value, /private-value/);
+  }
+});
+
 test("checks the managed relay from home and rejects disabled, redirected or silent servers", () => {
   const { repoDir, home } = createFixture();
   const command = join(home, ".paper/bin/paper");
