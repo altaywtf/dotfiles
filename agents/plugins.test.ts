@@ -807,6 +807,46 @@ test("a marketplace move replaces name-only installs even when the harness retur
   }
 });
 
+test("reverting after a partial migration restores the original source on retry", () => {
+  const { repoDir, home } = createFixture();
+  const name = "shared-plugin";
+  const harnesses = ["grok-build", "antigravity", "claude"];
+  const original = { name, marketplace: "fixture/old", harnesses };
+  writePluginLock(home, [original]);
+  writeManifest(repoDir, "developer", [{ ...original, marketplace: "fixture/new" }]);
+
+  const first = new FixtureRuntime(repoDir, home, {
+    failures: new Map([
+      ["claude plugin uninstall -y shared-plugin@old", { stdout: "", stderr: "offline" }],
+    ]),
+  });
+
+  first.installedCommands.add("grok-build");
+  first.installedCommands.add("agy");
+  first.agyPlugins = [name];
+  assert.equal(main([], first), 1);
+  assert.match(first.stderr.value, /offline/);
+  assert.ok(existsSync(appPluginDir(home, name)));
+  writeManifest(repoDir, "developer", [original]);
+
+  const retry = grokBuildRuntime(repoDir, home);
+  assert.equal(main([], retry), 0);
+  assert.match(harnessCalls(retry, "git").join(" "), /fixture\/old/);
+
+  const later = grokBuildRuntime(repoDir, home);
+  later.installedCommands.add("agy");
+  later.agyPlugins = [name];
+  assert.equal(main([], later), 0);
+  assert.deepEqual(harnessCalls(later, "git"), []);
+  assert.ok(harnessCalls(later, "agy").includes("plugin install https://github.com/fixture/old"));
+
+  const steady = grokBuildRuntime(repoDir, home);
+  steady.installedCommands.add("agy");
+  steady.agyPlugins = [name];
+  assert.equal(main([], steady), 0);
+  assert.deepEqual(harnessCalls(steady, "agy"), ["plugin list --json"]);
+});
+
 test("rejects two sources competing for one name-only installation before writes", () => {
   const { repoDir, home } = createFixture();
   writeManifest(

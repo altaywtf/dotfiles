@@ -103,7 +103,13 @@ export type Plugin = typeof Plugin.Type;
 
 const PluginManifest = Schema.Struct({ plugins: Schema.Unknown });
 
+const PendingReplacement = Schema.Struct({
+  harness: Schema.Literals(["grok-build", "antigravity"]),
+  name: SafeName,
+});
+
 const PluginLockDocument = Schema.Struct({
+  pending: Schema.optionalKey(Schema.Array(PendingReplacement)),
   version: Schema.Literal(1),
   plugins: Schema.Array(Schema.Unknown),
 });
@@ -280,6 +286,7 @@ export function readLayeredPlugins(
 }
 
 type PluginLock = {
+  pending?: ReadonlyArray<typeof PendingReplacement.Type>;
   version: 1;
   plugins: Array<Plugin>;
   overlays?: OverlayOwnership;
@@ -297,7 +304,7 @@ function readLockedPlugin(value: unknown, lockPath: string): Plugin {
   return decodeOrThrow(Plugin, value, (detail) => `${label}: ${name} ${detail}`);
 }
 
-function readPluginLock(lockPath: string): Array<Plugin> | undefined {
+function readPluginLock(lockPath: string): Pick<PluginLock, "plugins" | "pending"> | undefined {
   const parsed = readLockFile(lockPath, "plugins");
 
   if (parsed === undefined) {
@@ -317,15 +324,25 @@ function readPluginLock(lockPath: string): Array<Plugin> | undefined {
     throw new Error(`Invalid managed plugins lock at ${lockPath}: plugin refs must be unique`);
   }
 
-  return plugins;
+  return { plugins, pending: lock.pending ?? [] };
 }
 
 function writePluginLock(
   lockPath: string,
   plugins: ReadonlyArray<Plugin>,
-  overlays?: OverlayOwnership,
+  overlays: OverlayOwnership | undefined,
+  pending: ReadonlyArray<typeof PendingReplacement.Type>,
 ): void {
-  const lock: PluginLock = { version: 1, plugins: [...plugins], overlays };
+  const lock: PluginLock = {
+    version: 1,
+    plugins: [...plugins],
+    overlays,
+  };
+
+  if (pending.length > 0) {
+    lock.pending = pending;
+  }
+
   writeLockFile(lockPath, lock);
 }
 
@@ -747,8 +764,10 @@ function apply(runtime: Runtime, options: PluginOptions): number {
   const plugins = layered.plugins;
 
   const pluginLockPath = managedLockLocation(runtime.env, "plugins");
-  const previouslyManaged = readPluginLock(pluginLockPath);
-  const overlay = guardOverlay(readOverlayOwnership(pluginLockPath), repoDir, layered.localNames);
+  const lock = readPluginLock(pluginLockPath);
+  const previouslyManaged = lock?.plugins;
+  const overlays = readOverlayOwnership(pluginLockPath);
+  const overlay = guardOverlay(overlays, repoDir, layered.localNames);
 
   const keptOverlay = (previouslyManaged ?? []).filter((plugin) =>
     overlay.kept.has(pluginRef(plugin)),
@@ -760,6 +779,18 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     "grok-build": nameSlots("grok-build", previouslyManaged ?? [], rulePlugins),
     antigravity: nameSlots("antigravity", previouslyManaged ?? [], rulePlugins),
   };
+
+  for (const { harness, name } of lock?.pending ?? []) {
+    slots[harness].replacements.add(name);
+  }
+
+  const pending = (["grok-build", "antigravity"] as const).flatMap((harness) =>
+    [...slots[harness].replacements].map((name) => ({ harness, name })),
+  );
+
+  if (previouslyManaged && pending.length) {
+    writePluginLock(pluginLockPath, previouslyManaged, overlays, pending);
+  }
 
   return reconcile<PluginHarness, Plugin>(runtime, {
     kind: "plugins",
@@ -809,7 +840,16 @@ function apply(runtime: Runtime, options: PluginOptions): number {
       }
     },
     remove: (stale, failures) => removeStalePlugins(runtime, stale, slots, available, failures),
-    commit: (next) => writePluginLock(pluginLockPath, next, overlay.next),
+    commit(next) {
+      const deferred = pending.filter(
+        ({ harness, name }) =>
+          !available.includes(harness) ||
+          (slots[harness].claimed.has(name) &&
+            !plugins.some((plugin) => plugin.name === name && plugin.harnesses.includes(harness))),
+      );
+
+      writePluginLock(pluginLockPath, next, overlay.next, deferred);
+    },
   });
 }
 
