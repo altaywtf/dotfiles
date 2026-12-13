@@ -164,3 +164,37 @@ test("canceling a probe with no timeout reaps it without reporting timeout", asy
   assert.match(result.error?.message ?? "", /canceled/);
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
+
+test("canceling during timeout escalation reaps the child without a second TERM", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "maintenance-timeout-cancel-"));
+  const ready = join(directory, "term");
+  const controller = new AbortController();
+
+  const completion = runProcess(
+    process.execPath,
+    [
+      "-e",
+      `
+    process.on('SIGTERM', () => {
+      process.stdout.write('term');
+      require('node:fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid));
+    });
+    setTimeout(() => process.exit(9), 4000);
+  `,
+    ],
+    { ...processOptions, signal: controller.signal },
+  );
+
+  t.onTestFinished(async () => {
+    controller.abort();
+    await completion;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const pid = await waitForPid(ready, 3000);
+  controller.abort();
+  const result = await completion;
+  assert.equal(result.timedOut, true);
+  assert.match(result.error?.message ?? "", /canceled/);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.equal(result.stdout, "term");
+});

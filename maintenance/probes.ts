@@ -118,24 +118,18 @@ export function runProcess(
 
     const stdout: Array<Buffer> = [];
     const stderr: Array<Buffer> = [];
-    let settled = false;
+    let phase: "running" | "terminating" | "draining" | "finished" = "running";
     let timedOut = false;
-    let canceled = false;
-    let exited = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
-    let drainTimer: ReturnType<typeof setTimeout> | undefined;
-    let exitStatus: number | null = null;
+    let exitStatus: number | null | undefined;
 
-    const complete = (result: RawCommandResult) => {
-      if (settled) {
+    const complete = (status: number | null, error?: Error) => {
+      if (phase === "finished") {
         return;
       }
 
-      settled = true;
+      phase = "finished";
       clearTimeout(timer);
-      clearTimeout(killTimer);
-      clearTimeout(drainTimer);
       options.signal?.removeEventListener("abort", cancel);
       child.stdout.destroy();
       child.stderr.destroy();
@@ -144,38 +138,49 @@ export function runProcess(
         child.unref();
       }
 
-      finish(canceled ? { ...result, error: new Error("maintenance probe canceled") } : result);
+      const failure = options.signal?.aborted ? new Error("maintenance probe canceled") : error;
+      finish({
+        status: status ?? 1,
+        stdout: Buffer.concat(stdout).toString(),
+        stderr: Buffer.concat(stderr).toString(),
+        timedOut,
+        ...(failure && { error: failure }),
+      });
+    };
+
+    const drain = () => {
+      clearTimeout(timer);
+      phase = "draining";
+      timer = setTimeout(() => {
+        if (exitStatus !== undefined || !options.signal?.aborted) {
+          complete(exitStatus ?? 1);
+        }
+      }, 200);
+    };
+
+    const terminate = () => {
+      clearTimeout(timer);
+      phase = "terminating";
+      timer = setTimeout(() => {
+        if (!options.signal?.aborted) {
+          drain();
+        }
+
+        if (exitStatus === undefined) {
+          child.kill("SIGKILL");
+        }
+      }, 200);
+
+      if (exitStatus === undefined) {
+        child.kill("SIGTERM");
+      }
     };
 
     const cancel = () => {
-      if (settled || canceled) {
-        return;
-      }
-
-      canceled = true;
-      clearTimeout(timer);
-      clearTimeout(killTimer);
-      clearTimeout(drainTimer);
-
-      const drain = () => {
-        drainTimer = setTimeout(
-          () =>
-            complete({
-              status: exitStatus ?? 1,
-              stdout: Buffer.concat(stdout).toString(),
-              stderr: Buffer.concat(stderr).toString(),
-              timedOut,
-            }),
-          200,
-        );
-      };
-
-      if (exited) {
+      if (exitStatus !== undefined) {
         drain();
-      } else {
-        child.once("exit", drain);
-        child.kill("SIGTERM");
-        killTimer = setTimeout(() => child.kill("SIGKILL"), 200);
+      } else if (phase === "running") {
+        terminate();
       }
     };
 
@@ -184,47 +189,20 @@ export function runProcess(
     if (options.timeoutMs !== null) {
       timer = setTimeout(() => {
         timedOut = true;
-        killTimer = setTimeout(() => {
-          drainTimer = setTimeout(() => {
-            complete({
-              status: exitStatus ?? 1,
-              stdout: Buffer.concat(stdout).toString(),
-              stderr: Buffer.concat(stderr).toString(),
-              timedOut,
-            });
-          }, 200);
-          child.kill("SIGKILL");
-        }, 200);
-        child.kill("SIGTERM");
+        terminate();
       }, options.timeoutMs);
     }
 
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.on("error", (error) =>
-      complete({
-        status: 127,
-        stdout: Buffer.concat(stdout).toString(),
-        stderr: Buffer.concat(stderr).toString(),
-        error,
-        timedOut,
-      }),
-    );
+    child.on("error", (error) => complete(127, error));
     child.on("exit", (status) => {
       exitStatus = status;
-      exited = true;
 
-      if (canceled) {
-        clearTimeout(killTimer);
+      if (options.signal?.aborted && phase !== "finished") {
+        drain();
       }
     });
-    child.on("close", (status) =>
-      complete({
-        status: status ?? 1,
-        stdout: Buffer.concat(stdout).toString(),
-        stderr: Buffer.concat(stderr).toString(),
-        timedOut,
-      }),
-    );
+    child.on("close", (status) => complete(status));
   });
 }
