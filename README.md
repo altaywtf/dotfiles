@@ -19,7 +19,9 @@ outside Git.
 | Update software or clean old worktrees | [Maintenance](docs/software-updates.md)                        |
 | Configure coding agents                | [Agents](docs/agents.md)                                       |
 | Edit managed files                     | [Chezmoi](#chezmoi)                                            |
-| Change runtime pins or find tasks      | [Mise](#mise)                                                  |
+| Set machine-specific values            | [Local overrides](#local-overrides)                            |
+| Find tasks                             | [Mise](#mise)                                                  |
+| Change runtime versions                | [Runtime pins](#runtime-pins)                                  |
 | Audit a repository or host             | [Security audits](docs/security-audits.md)                     |
 | Install mobile and TV tooling          | [Mobile and TV development](docs/mobile-and-tv-development.md) |
 | Change this repository                 | [Contributing](CONTRIBUTING.md)                                |
