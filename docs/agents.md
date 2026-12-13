@@ -44,7 +44,8 @@ service, managed MCP connections and Browse when configured. It checks the
 home directory, independent of the current project. Sign in through `/mcps`.
 
 The doctor compares running OpenCode skills with managed `SKILL.md` files.
-Restart the service when idle if the catalog is stale. For Grok Build, it
+Run `/reload` in OpenCode if the catalog is stale, then check again.
+For Grok Build, it
 compares installed skill entries and Cursor rules with the local Claude
 marketplace checkout. Mixed cache versions cannot identify the active copy.
 Refresh marketplace installs in the app, then reload the window.

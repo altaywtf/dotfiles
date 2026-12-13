@@ -548,7 +548,7 @@ function openCodeFindings(
         "skills",
         "failed",
         `${diff.success} skill entries differ from disk`,
-        "Restart the OpenCode service when idle",
+        "Run /reload in OpenCode, then recheck the catalog",
       );
     } else {
       add("skills", "ok", "running catalog matches checkout");
