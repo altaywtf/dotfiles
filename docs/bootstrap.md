@@ -117,7 +117,7 @@ On macOS, run these host-wide steps once from the administrator account:
 
 Profile checks fail while Spotlight indexes. To keep indexing, skip
 `configure-spotlight.ts` and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
-[`zshenv.local`](../README.md#local-overrides).
+[`zshenv.local`](managed-files.md#local-overrides).
 
 ### Workstation Options
 
