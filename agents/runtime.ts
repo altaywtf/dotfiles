@@ -13,6 +13,7 @@ type StreamMode = "capture" | "ignore" | "inherit";
 
 type RunOptions = {
   timeout?: number;
+  input?: string;
   cwd?: string;
   stdout?: StreamMode;
   stderr?: StreamMode;
@@ -62,7 +63,12 @@ export function createRuntime(env: NodeJS.ProcessEnv = process.env): Runtime {
         timeout: options.timeout,
         cwd: options.cwd,
         env,
-        stdio: ["ignore", stream(options.stdout), stream(options.stderr)],
+        input: options.input,
+        stdio: [
+          options.input === undefined ? "ignore" : "pipe",
+          stream(options.stdout),
+          stream(options.stderr),
+        ],
       });
 
       return {

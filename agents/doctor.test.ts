@@ -62,7 +62,12 @@ class FixtureRuntime implements Runtime {
     return this.installedCommands.has(command);
   }
 
-  run(command: string, args: ReadonlyArray<string>) {
+  claudeCwd?: string;
+  run(command: string, args: ReadonlyArray<string>, options?: { cwd?: string }) {
+    if (command === "claude" && args[0] === "mcp" && options?.cwd) {
+      this.claudeCwd = options.cwd;
+    }
+
     this.calls.push([command, ...args].join(" "));
 
     if (command.endsWith("/resolve-profile.ts")) {
@@ -137,6 +142,43 @@ const healthy = new Map<string, Reply>([
     { stdout: JSON.stringify([{ name: "shared-mcp", auth_status: "o_auth" }]) },
   ],
 ]);
+
+test("checks the managed relay from home and rejects disabled, redirected or silent servers", () => {
+  const { repoDir, home } = createFixture();
+  const command = join(home, ".paper/bin/paper");
+  const transport = { type: "stdio", command, args: ["mcp"] };
+
+  const ready = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    result: { serverInfo: { name: "paper-desktop" }, capabilities: { tools: {} } },
+  });
+
+  for (const [enabled, target, response, expected] of [
+    [true, transport, ready, "ok"],
+    [false, transport, ready, "failed"],
+    [true, { ...transport, command: "/other" }, ready, "failed"],
+    [true, transport, "", "failed"],
+    [true, transport, '{"id":1,"error":{"message":"private-value"}}', "failed"],
+  ] as const) {
+    const replies = new Map(healthy);
+    replies.set("codex mcp list --json", {
+      stdout: JSON.stringify([
+        { name: "paper", enabled, transport: target, auth_status: "unsupported" },
+      ]),
+    });
+    replies.set("claude mcp get paper", { stdout: "Status: ✔ Connected" });
+    replies.set(`${command} mcp`, { stdout: response });
+    const runtime = new FixtureRuntime(repoDir, home, replies);
+    runtime.profile = "personal-devbox";
+    main(["--json"], runtime);
+    const rows = parseReport(runtime.stdout.value).findings.filter((row) => row.check === "paper");
+    assert.equal(rows.find((row) => row.harness === "codex")?.status, expected);
+    assert.equal(runtime.claudeCwd, home);
+    assert.equal(runtime.calls.includes(`${command} mcp`), enabled && target.command === command);
+    assert.doesNotMatch(runtime.stdout.value, /private-value/);
+  }
+});
 
 test("distinguishes unknown sessions from verified connections and exits 0", () => {
   const { repoDir, home } = createFixture();

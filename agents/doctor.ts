@@ -28,6 +28,8 @@ const CodexMcpList = Schema.fromJsonString(Schema.Unknown);
 const CodexMcpEntry = Schema.Struct({
   name: Schema.String,
   auth_status: Schema.optionalKey(Schema.Unknown),
+  transport: Schema.optionalKey(Schema.Unknown),
+  enabled: Schema.optionalKey(Schema.Unknown),
 });
 
 type Status = "ok" | "needs_login" | "unknown" | "failed";
@@ -42,6 +44,7 @@ type Finding = {
 
 function capture(runtime: Runtime, command: string, args: ReadonlyArray<string>) {
   const result = runtime.run(command, args, {
+    cwd: runtime.env.HOME,
     timeout: 10_000,
     stdout: "capture",
     stderr: "capture",
@@ -157,6 +160,73 @@ function claudeFinding(runtime: Runtime, mcp: Mcp): Finding {
   };
 }
 
+const PaperReply = Schema.fromJsonString(
+  Schema.Struct({
+    jsonrpc: Schema.Literal("2.0"),
+    id: Schema.Literal(1),
+    result: Schema.Struct({
+      serverInfo: Schema.Struct({ name: Schema.Literal("paper-desktop") }),
+      capabilities: Schema.Struct({ tools: Schema.Struct({}) }),
+    }),
+  }),
+);
+
+function paperFinding(
+  runtime: Runtime,
+  entry: unknown,
+  command: readonly [string, ...Array<string>],
+): Finding {
+  const row = { harness: "codex", check: "paper" } as const;
+
+  const server = Schema.Struct({
+    enabled: Schema.Literal(true),
+    transport: Schema.Struct({
+      type: Schema.Literal("stdio"),
+      command: Schema.Literal(command[0]),
+      args: Schema.Tuple([Schema.Literal("mcp")]),
+    }),
+  });
+
+  if (!Schema.is(server)(entry)) {
+    return {
+      ...row,
+      status: "failed",
+      detail: "managed Paper relay missing or disabled",
+      repair: "mise run agents:sync",
+    };
+  }
+
+  const request = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "doctor", version: "1" },
+    },
+  };
+
+  const result = runtime.run(command[0], command.slice(1), {
+    input: `${JSON.stringify(request)}\n`,
+    cwd: runtime.env.HOME,
+    timeout: 10_000,
+    stdout: "capture",
+    stderr: "ignore",
+  });
+
+  if (result.status !== 0 || Option.isNone(Schema.decodeOption(PaperReply)(result.stdout))) {
+    return {
+      ...row,
+      status: "failed",
+      detail: "Paper relay did not initialize",
+      repair: "open Paper Desktop and retry",
+    };
+  }
+
+  return { ...row, status: "ok", detail: "Paper relay initialized" };
+}
+
 function codexFinding(runtime: Runtime, mcp: Mcp): Finding {
   const result = capture(runtime, "codex", ["mcp", "list", "--json"]);
   const repair = `codex mcp login ${mcp.name}`;
@@ -202,6 +272,10 @@ function codexFinding(runtime: Runtime, mcp: Mcp): Finding {
       detail: "not configured",
       repair: "mise run agents:sync",
     };
+  }
+
+  if (mcp.name === "paper" && "command" in mcp) {
+    return paperFinding(runtime, entry, mcp.command);
   }
 
   const auth = Option.getOrElse(
