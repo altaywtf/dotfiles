@@ -31,6 +31,39 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 diverged checkout, or [agent source](agents.md#local-settings) checkout, with
 only a warning. Push or discard local work.
 
+## Local Transcript Archives
+
+After applying the profile, run a manual snapshot before enabling daily
+collection with the [scheduled updater](#enable-and-use):
+
+```sh
+mise run maintenance:transcripts
+dir="$HOME/.local/state/dotfiles/transcripts"
+touch "$dir/enabled"
+cass search "search terms"
+```
+
+[The job](../maintenance/transcripts.ts) indexes all local sources enabled in
+[cass](https://github.com/Dicklesworthstone/coding_agent_session_search).
+Use separate OS accounts for separate archives. Remove the `enabled` marker
+to stop scheduled collection. Manual runs always refresh the archive.
+
+The two most recent verified snapshots (`latest.jsonl` and `previous.jsonl`)
+contain private messages, tool output and metadata in plaintext. Keep them
+outside Git. For device loss, include the directory in an encrypted backup.
+These snapshots recover searchable conversations, not native agent state.
+
+Restore to a new directory without scanning live sources:
+
+```sh
+dir="$HOME/.local/state/dotfiles/transcripts"
+restore=$(mktemp -d)
+cass archive verify "$dir/latest.jsonl"
+cass archive import "$dir/latest.jsonl" --archive-id local --include-private \
+  --output "$restore/agent_search.db" --rebuild-index
+cass search "search terms" --data-dir "$restore"
+```
+
 ## Host Hygiene
 
 Preview before deleting anything:

@@ -111,6 +111,10 @@ run = "node ./bootstrap/darwin/xcode.ts --check"
 description = "Trust mise configs in generated agent worktrees"
 run = "./bootstrap/trust-agent-worktrees.ts"
 
+[tasks."maintenance:transcripts"]
+description = "Index local agent transcripts and verify a private snapshot"
+run = "node ./maintenance/transcripts.ts"
+
 [tasks."maintenance:hygiene"]
 description = "Preview host worktree, branch, and cache cleanup"
 run = "node ./maintenance/hygiene.ts --dry-run"

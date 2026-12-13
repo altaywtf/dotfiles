@@ -28,6 +28,7 @@ autoremove = false
 # These commands run from the persistent checkout this profile was applied from.
 [commands]
 "Managed dotfiles" = {{ printf "node %s/maintenance/converge.ts" (.chezmoi.sourceDir | dir | quote) | toJson }}
+"Transcript archive" = {{ printf "node %s/maintenance/transcripts.ts --scheduled" (.chezmoi.sourceDir | dir | quote) | toJson }}
 "Host hygiene" = {{ printf "node %s/maintenance/hygiene.ts --apply --scheduled" (.chezmoi.sourceDir | dir | quote) | toJson }}
 {{ if eq .chezmoi.os "darwin" -}}
 "Rex" = {{ printf "node %s/maintenance/darwin/rex.ts" (.chezmoi.sourceDir | dir | quote) | toJson }}
