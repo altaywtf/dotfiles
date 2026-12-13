@@ -29,8 +29,6 @@ export default defineConfig({
     env,
     ignorePatterns: [...ignorePatterns, "chezmoi/**"],
     rules: {
-      "anti-slop/no-unknown-parameters": "off",
-      "anti-slop/no-runtime-typeof": "off",
       "uinaf/no-comments": ["error", { allow: ["^renovate: "] }],
     },
     options: { typeCheck: true, denyWarnings: true },

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
 import { HARNESSES } from "../harness.ts";
@@ -36,7 +37,7 @@ function manifestPath(repoDir: string, layer: string): string {
   return join(repoDir, "agents", "mcps", `${layer}.json`);
 }
 
-function writeManifest(repoDir: string, layer: string, mcps: unknown): void {
+function writeManifest(repoDir: string, layer: string, mcps: Schema.Json): void {
   writeFileSync(manifestPath(repoDir, layer), JSON.stringify({ mcps }, null, 2));
 }
 

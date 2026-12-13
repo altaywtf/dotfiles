@@ -58,7 +58,7 @@ class LocalWork extends UpdateFailure {
 }
 
 const isUpdateFailure = (value: unknown): value is UpdateFailure =>
-  typeof value === "object" && value !== null && updateFailure in value;
+  value instanceof Error && updateFailure in value;
 
 const isLocalWork = (value: unknown): value is LocalWork =>
   isUpdateFailure(value) && localWork in value;

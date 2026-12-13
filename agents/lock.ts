@@ -14,7 +14,7 @@ export function readLockFile(lockPath: string, label: string): Schema.Json | und
   return readJsonFile(lockPath, `Invalid managed ${label} lock at ${lockPath}`);
 }
 
-export function writeLockFile(lockPath: string, value: unknown): void {
+export function writeLockFile(lockPath: string, value: Schema.Json): void {
   writeFileAtomic(lockPath, `${JSON.stringify(value, null, 2)}\n`);
 }
 
@@ -47,7 +47,7 @@ const OverlayOwnership = Schema.Record(Schema.String, Schema.Array(Schema.String
 
 export type OverlayOwnership = typeof OverlayOwnership.Type;
 
-const OverlayLock = Schema.Struct({ overlays: Schema.Unknown });
+const OverlayLock = Schema.Struct({ overlays: Schema.Json });
 
 export function readOverlayOwnership(lockPath: string): OverlayOwnership | undefined {
   return Schema.decodeUnknownOption(OverlayLock)(readLockFile(lockPath, "overlay")).pipe(

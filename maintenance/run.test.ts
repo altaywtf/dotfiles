@@ -6,7 +6,7 @@ import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
 import { appendFileSync, closeSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
 import { NodeServices } from "@effect/platform-node";
-import { Effect, Exit, FileSystem, Layer, Schema } from "effect";
+import { Effect, Exit, FileSystem, Layer, Predicate, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
 import { BoundedCommand, BoundedCommandError } from "./bounded-command.ts";
 import { runUpdate } from "./run.ts";
@@ -51,12 +51,11 @@ const recordingSender = (sent: Array<SentAlert>, respond: () => Response = () =>
     assert.equal(init?.method, "POST");
     assert.equal(init?.redirect, "error");
     assert.ok(init?.signal);
-    assert.equal(typeof init?.body, "string");
     const body = Schema.decodeUnknownSync(AlertBody)(init?.body);
     assert.equal(body.from, alertConfig.from);
     assert.equal(body.to, alertConfig.to);
     sent.push({
-      url: typeof input === "string" ? input : "url" in input ? input.url : input.toString(),
+      url: Predicate.hasProperty(input, "url") ? input.url : String(input),
       token: new Headers(init?.headers).get("authorization") ?? undefined,
       subject: body.subject,
       text: body.text,
@@ -294,7 +293,7 @@ for (const outcome of ["network", 401, 500, "malformed", "unacknowledged", "boun
         throw new TypeError("fetch failed");
       }
 
-      if (typeof outcome === "number") {
+      if (Predicate.isNumber(outcome)) {
         return new Response(null, { status: outcome });
       }
 

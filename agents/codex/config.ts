@@ -8,7 +8,7 @@ import { discoverCheckouts, projectTrustEdits, restrictCodexState } from "./proj
 const RpcMessage = Schema.fromJsonString(
   Schema.Struct({
     id: Schema.optional(Schema.Finite),
-    result: Schema.optional(Schema.Unknown),
+    result: Schema.optional(Schema.Json),
     error: Schema.optional(Schema.Struct({ message: Schema.optional(Schema.String) })),
   }),
 );
@@ -30,6 +30,24 @@ const LocalSettings = Schema.fromJsonString(Schema.Record(Schema.String, Scalar)
 
 export type ConfigEdit = { keyPath: string; value: Scalar; mergeStrategy: "replace" | "upsert" };
 
+type ConfigRequest =
+  | {
+      method: "initialize";
+      id: 0;
+      params: { clientInfo: { name: string; title: string; version: string } };
+    }
+  | { method: "initialized"; params: Schema.JsonObject }
+  | { method: "config/read"; id: 2; params: { includeLayers: true } }
+  | {
+      method: "config/batchWrite";
+      id: 1;
+      params: {
+        edits: ReadonlyArray<ConfigEdit>;
+        filePath: string;
+        expectedVersion?: string | undefined;
+      };
+    };
+
 type UserConfig = { projects: Readonly<Record<string, Schema.Json>> };
 
 type PlanEdits = (user: UserConfig) => ReadonlyArray<ConfigEdit>;
@@ -48,8 +66,8 @@ const ConfigRead = Schema.Struct({
 
 const real = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
 
-function userLayer(result: unknown, configPath: string) {
-  const layer = Schema.decodeUnknownSync(ConfigRead)(result).layers.find(
+function userLayer(result: typeof ConfigRead.Type, configPath: string) {
+  const layer = result.layers.find(
     (candidate) =>
       candidate.name.type === "user" &&
       candidate.name.file !== undefined &&
@@ -137,7 +155,8 @@ export async function writeConfigEdits(
   child.stderr.on("data", (chunk: Buffer) => {
     stderr += chunk.toString();
   });
-  const send = (message: unknown) => child.stdin.write(`${JSON.stringify(message)}\n`);
+
+  const send = (message: ConfigRequest) => child.stdin.write(`${JSON.stringify(message)}\n`);
 
   await new Promise<void>((finish, reject) => {
     let completed = false;
@@ -202,7 +221,7 @@ export async function writeConfigEdits(
         let current: ReturnType<typeof userLayer>;
 
         try {
-          current = userLayer(message.result, configPath);
+          current = userLayer(Schema.decodeUnknownSync(ConfigRead)(message.result), configPath);
         } catch {
           return fail(new Error("Codex app-server returned an unexpected configuration"));
         }

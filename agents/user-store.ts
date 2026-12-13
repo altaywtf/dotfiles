@@ -539,8 +539,8 @@ function waitUntilPublished(
   }
 }
 
-function redact(store: string, error: unknown): Error {
-  return new Error(errorMessage(error).split(basename(store)).join("u<id>"));
+function redact(store: string, cause: unknown): Error {
+  return new Error(errorMessage(cause).split(basename(store)).join("u<id>"));
 }
 
 export function syncUserStore(runtime: Runtime, profileName: string, limits: Limits = {}): void {

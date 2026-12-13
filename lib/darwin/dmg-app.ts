@@ -1,6 +1,6 @@
 import { Cause, Console, Effect, Exit, Option, Schedule, Schema } from "effect";
 import { join } from "node:path";
-import { CommandRunner } from "../command.ts";
+import { CommandRunner, type CommandError } from "../command.ts";
 import { errorMessage } from "../diagnostics.ts";
 import { CliFailure, fail, isCliFailure } from "../program.ts";
 
@@ -100,7 +100,7 @@ const fetchImage = Effect.fnUntraced(function* (url: string, image: string) {
   }
 });
 
-const isTransientDownloadFailure = (error: unknown) =>
+const isTransientDownloadFailure = (error: CliFailure | CommandError) =>
   isCliFailure(error) && transientCurlExits.has(error.exitCode);
 
 const downloadImage = (url: string, image: string, label: string) =>

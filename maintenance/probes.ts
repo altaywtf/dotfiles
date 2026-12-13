@@ -14,7 +14,7 @@ export type ProbeResult<Value = Schema.Json> = {
   error?: string;
 };
 
-export type Probe = {
+export type Probe<Value extends Schema.Json = Schema.Json> = {
   id: string;
   command: string;
   args: ReadonlyArray<string>;
@@ -22,26 +22,26 @@ export type Probe = {
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   allowedStatuses?: ReadonlyArray<number>;
-  parse: (result: RawCommandResult) => Schema.Json;
+  parse: (result: RawCommandResult) => Value;
 };
 
 const defaultTimeoutMs = 15_000;
 
-export function probe(
+export function probe<Value extends Schema.Json>(
   id: string,
   command: string,
   args: ReadonlyArray<string>,
-  parse: Probe["parse"],
+  parse: Probe<Value>["parse"],
   options: Partial<Pick<Probe, "required" | "timeoutMs" | "env" | "allowedStatuses">> = {},
-): Probe {
+): Probe<Value> {
   return { id, command, args, parse, required: options.required ?? true, ...options };
 }
 
-export async function runProbe(
-  spec: Probe,
+export async function runProbe<Value extends Schema.Json>(
+  spec: Probe<Value>,
   context: { cwd: string; env: NodeJS.ProcessEnv },
   runner: CommandRunner,
-): Promise<ProbeResult> {
+): Promise<ProbeResult<Value>> {
   const started = performance.now();
   const cwd = spec.env?.DOTFILES_CHECKOUT || context.cwd;
   const env = { ...context.env, ...spec.env };

@@ -80,7 +80,7 @@ export type Mcp =
   | (Omit<typeof Mcp.Type, "harnesses"> & { harnesses: ReadonlyArray<McpHarness> })
   | LocalMcp;
 
-const McpManifest = Schema.Struct({ mcps: Schema.Unknown });
+const McpManifest = Schema.Struct({ mcps: Schema.Json });
 
 export function expandHeadersHelper(path: string, home: string | undefined): string {
   if (!path.startsWith("~/")) {
@@ -94,16 +94,16 @@ export function expandHeadersHelper(path: string, home: string | undefined): str
   return join(home, path.slice(2));
 }
 
-function readMcp(value: unknown, manifestPath: string): Mcp {
+function readMcp(value: Schema.Json, manifestPath: string): Mcp {
   const label = `Invalid MCP manifest at ${manifestPath}`;
   const { name } = decodeOr(McpIdentity, value, `${label}: expected safe MCP name and url strings`);
 
   return decodeOrThrow(Mcp, value, (detail) => `${label}: ${name} ${detail}`);
 }
 
-function parseMcps(value: unknown, manifestPath: string): Array<Mcp> {
+function parseMcps(value: Schema.Json, manifestPath: string): Array<Mcp> {
   const entries = decodeOr(
-    Schema.Array(Schema.Unknown),
+    Schema.Array(Schema.Json),
     value,
     `Invalid MCP manifest at ${manifestPath}: expected an mcps array`,
   );

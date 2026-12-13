@@ -51,7 +51,7 @@ type LockedMcp = Pick<Mcp, "name" | "harnesses">;
 
 const McpLockDocument = Schema.Struct({
   version: Schema.Literal(1),
-  mcps: Schema.Array(Schema.Unknown),
+  mcps: Schema.Array(Schema.Json),
 });
 
 type McpLock = {

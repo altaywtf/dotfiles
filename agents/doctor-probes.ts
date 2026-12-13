@@ -161,7 +161,7 @@ const PaperReply = Schema.fromJsonString(
 
 function paperFinding(
   runtime: Runtime,
-  entry: unknown,
+  entry: typeof CodexMcpEntry.Type,
   command: readonly [string, ...Array<string>],
 ): Finding {
   const row = { harness: "codex", check: "paper" } as const;

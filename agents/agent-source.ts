@@ -1,4 +1,4 @@
-import { Console, Effect, FileSystem, Option } from "effect";
+import { Console, Effect, FileSystem, Option, type PlatformError } from "effect";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { CliFailure, fail, isCliFailure } from "../lib/program.ts";
@@ -119,7 +119,7 @@ export const linkAgentSource = Effect.fn("linkAgentSource")(function* (
   }
 }, Effect.mapError(asCliFailure));
 
-function asCliFailure(error: unknown): CliFailure {
+function asCliFailure(error: CliFailure | PlatformError.PlatformError): CliFailure {
   return isCliFailure(error)
     ? error
     : new CliFailure({ exitCode: 1, message: `agent source: ${String(error)}` });

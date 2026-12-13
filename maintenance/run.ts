@@ -60,15 +60,15 @@ class AlertDeliveryError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("AlertDeliveryError", { message: Schema.String }) {}
 
-function describe(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return String(error);
+function describe(cause: unknown): string {
+  if (!(cause instanceof Error)) {
+    return String(cause);
   }
 
-  const cause = error.cause instanceof Error ? describe(error.cause) : "";
-  const message = error.message || (cause ? "" : error.name);
+  const nested = cause.cause instanceof Error ? describe(cause.cause) : "";
+  const message = cause.message || (nested ? "" : cause.name);
 
-  return [message, cause].filter(Boolean).join(": ");
+  return [message, nested].filter(Boolean).join(": ");
 }
 
 type Alert = "not-configured" | "not-needed" | "sent" | "failed";

@@ -6,10 +6,10 @@ const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 
 export function decodeOrThrow<S extends Schema.ConstraintDecoder<unknown>>(
   schema: S,
-  input: unknown,
+  input: Schema.Json,
   describe: (detail: string) => string,
 ): S["Type"] {
-  const result = Schema.decodeUnknownResult(schema)(input);
+  const result = Schema.decodeResult(schema)(input);
 
   if (Result.isSuccess(result)) {
     return result.success;
@@ -23,10 +23,10 @@ export function decodeOrThrow<S extends Schema.ConstraintDecoder<unknown>>(
 
 export function decodeOr<S extends Schema.ConstraintDecoder<unknown>>(
   schema: S,
-  input: unknown,
+  input: Schema.Json,
   message: string,
 ): S["Type"] {
-  return Option.getOrThrowWith(Schema.decodeUnknownOption(schema)(input), () => new Error(message));
+  return Option.getOrThrowWith(Schema.decodeOption(schema)(input), () => new Error(message));
 }
 
 export function readJsonFile(path: string, label: string): Schema.Json {

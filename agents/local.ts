@@ -5,9 +5,9 @@ import { Schema } from "effect";
 import { ClosedStruct, decodeOrThrow, readJsonFile } from "./decode.ts";
 
 const LOCAL_OVERLAY_FIELDS = {
-  skills: Schema.optionalKey(Schema.Unknown),
-  mcps: Schema.optionalKey(Schema.Unknown),
-  plugins: Schema.optionalKey(Schema.Unknown),
+  skills: Schema.optionalKey(Schema.Json),
+  mcps: Schema.optionalKey(Schema.Json),
+  plugins: Schema.optionalKey(Schema.Json),
 };
 
 const LocalOverlayDocument = ClosedStruct(LOCAL_OVERLAY_FIELDS, {

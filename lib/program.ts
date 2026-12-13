@@ -16,14 +16,10 @@ export const isCliFailure = Schema.is(CliFailure);
 export const fail = (message: string, exitCode = 1): Effect.Effect<never, CliFailure> =>
   Effect.fail(new CliFailure({ exitCode, message }));
 
-export const toCliFailure = (error: unknown): CliFailure =>
-  isCliFailure(error)
-    ? error
-    : new CliFailure({
-        exitCode: 1,
-        message: errorMessage(error),
-        cause: error,
-      });
+export const toCliFailure = (cause: unknown): CliFailure =>
+  isCliFailure(cause)
+    ? cause
+    : new CliFailure({ exitCode: 1, message: errorMessage(cause), cause });
 
 export function runMain<E>(program: Effect.Effect<void, E>): void {
   program.pipe(

@@ -13,14 +13,18 @@ const JsonObject = Schema.Record(Schema.String, Schema.Json);
 
 type JsonObject = typeof JsonObject.Type;
 
-const decodeObject = (schema: Schema.Codec<JsonObject, unknown>, value: unknown, label: string) =>
-  Schema.decodeUnknownEffect(schema)(value).pipe(
+const decodeObject = (
+  schema: Schema.Codec<JsonObject, unknown>,
+  value: Schema.Json,
+  label: string,
+) =>
+  Schema.decodeEffect(schema)(value).pipe(
     Effect.mapError(
       () => new CliFailure({ exitCode: 1, message: `${label} must be a JSON object` }),
     ),
   );
 
-const object = (value: unknown, label: string) => decodeObject(JsonObject, value, label);
+const object = (value: Schema.Json, label: string) => decodeObject(JsonObject, value, label);
 
 const jsonObject = (source: string, label: string) =>
   decodeObject(Schema.fromJsonString(JsonObject), source, label);

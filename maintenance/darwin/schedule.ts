@@ -81,7 +81,7 @@ const UpdateReceipt = Schema.Struct({
 
 type PlistComparison = { comparable: boolean; drift: Array<string> };
 
-export function comparePlist(loaded: LoadedJob, plist: unknown): PlistComparison {
+export function comparePlist(loaded: LoadedJob, plist: Schema.Json): PlistComparison {
   const decoded = Schema.decodeUnknownOption(LaunchdPlist)(plist);
   const loadedArguments = loaded.arguments;
 
@@ -255,7 +255,7 @@ export const manageSchedule = Effect.fn("manageSoftwareUpdateSchedule")(function
 
       const parsed =
         rendered.status === 0
-          ? Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))(rendered.stdout)
+          ? Schema.decodeOption(Schema.fromJsonString(Schema.Json))(rendered.stdout)
           : Option.none();
 
       const comparison = Option.isSome(parsed)

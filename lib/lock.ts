@@ -30,8 +30,8 @@ export type LockOptions = LockProbe & {
   readonly log?: (message: string) => void;
 };
 
-const hasErrorCode = (error: unknown, code: string) =>
-  typeof error === "object" && error !== null && "code" in error && error.code === code;
+const hasErrorCode = (cause: unknown, code: string) =>
+  cause instanceof Error && "code" in cause && cause.code === code;
 
 export function processAlive(pid: number): boolean {
   try {
@@ -43,6 +43,20 @@ export function processAlive(pid: number): boolean {
   }
 }
 
+function isJsonObject(value: unknown): value is object {
+  return value !== null && value !== undefined && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function isOwner(value: unknown): value is { pid: number; bootTime: number } {
+  if (!isJsonObject(value) || !("pid" in value) || !("bootTime" in value)) {
+    return false;
+  }
+
+  return (
+    Number.isSafeInteger(value.pid) && Number(value.pid) > 0 && Number.isFinite(value.bootTime)
+  );
+}
+
 function ownerFileAlive(path: string, probe: LockProbe): boolean {
   let metadata: unknown;
 
@@ -52,21 +66,11 @@ function ownerFileAlive(path: string, probe: LockProbe): boolean {
     return true;
   }
 
-  if (typeof metadata !== "object" || metadata === null) {
+  if (!isOwner(metadata)) {
     return true;
   }
 
-  const pid = "pid" in metadata ? metadata.pid : undefined;
-  const bootTime = "bootTime" in metadata ? metadata.bootTime : undefined;
-
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
-    return true;
-  }
-
-  if (typeof bootTime !== "number" || !Number.isFinite(bootTime)) {
-    return true;
-  }
-
+  const { pid, bootTime } = metadata;
   const currentBoot = (probe.now?.() ?? Date.now()) - (probe.uptimeMs?.() ?? uptime() * 1000);
 
   if (bootTime < currentBoot - bootSkewMs) {

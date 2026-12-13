@@ -200,7 +200,7 @@ function createFixture(): Fixture {
   return { repoDir, home };
 }
 
-function writeManifest(repoDir: string, layer: string, plugins: unknown): void {
+function writeManifest(repoDir: string, layer: string, plugins: Schema.Json): void {
   writeFileSync(
     join(repoDir, "agents", "plugins", `${layer}.json`),
     JSON.stringify({ plugins }, null, 2),
@@ -310,7 +310,7 @@ test.each([
   ]);
 });
 
-function writeLocalPlugins(repoDir: string, plugins: unknown): void {
+function writeLocalPlugins(repoDir: string, plugins: Schema.Json): void {
   writeFileSync(join(repoDir, "agents", "local.json"), JSON.stringify({ plugins }), {
     mode: 0o600,
   });

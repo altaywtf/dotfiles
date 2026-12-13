@@ -187,7 +187,7 @@ const CacheRecord = Schema.Struct({
   schema_version: Schema.Literal(1),
   checked_at: IsoInstant,
   fetched_at: Schema.optional(IsoInstant),
-  payload: Schema.optional(Schema.Unknown),
+  payload: Schema.optional(Schema.Json),
   error: Schema.optional(Schema.String),
   failure_kind: Schema.optional(
     Schema.Literals([
@@ -258,7 +258,7 @@ function classifyHttp(status: number): FailureKind {
   return status >= 400 ? "validation" : "unknown";
 }
 
-const JsonPayload = Schema.fromJsonString(Schema.Unknown);
+const JsonPayload = Schema.fromJsonString(Schema.Json);
 
 function parseDateTime(value: string): DateTime.Utc | undefined {
   const parsed = Option.getOrUndefined(DateTime.make(value));
@@ -437,7 +437,7 @@ function newest(values: ReadonlyArray<ReleaseBaseline>): ReleaseBaseline | undef
 }
 
 export function selectGdmfBaseline(
-  payload: unknown,
+  payload: Schema.Json,
   deviceIdentifiers: ReadonlyArray<string>,
 ): ReleaseBaseline {
   const feed = Schema.decodeUnknownSync(GdmfFeed)(payload);
@@ -468,7 +468,7 @@ export function selectGdmfBaseline(
 }
 
 export function selectSofaMacOSBaseline(
-  payload: unknown,
+  payload: Schema.Json,
   modelIdentifier: string,
 ): ReleaseBaseline {
   const feed = Schema.decodeUnknownSync(SofaMacOSFeed)(payload);
@@ -506,7 +506,7 @@ function compatibleSafariMajor(
 }
 
 export function selectSofaSafariBaseline(
-  payload: unknown,
+  payload: Schema.Json,
   installedVersion: string,
   installedMacOSVersion: string,
 ): ReleaseBaseline {
@@ -557,10 +557,10 @@ function sourceFailure(
 
 function selectPayload(
   source: UpstreamResult["source"],
-  payload: unknown,
+  payload: Schema.Json,
   checkedAt: string,
   freshness: UpstreamResult["freshness"],
-  select: (value: unknown) => ReleaseBaseline,
+  select: (value: Schema.Json) => ReleaseBaseline,
   age?: number,
 ): UpstreamResult {
   try {
@@ -680,7 +680,7 @@ async function appleSource(
   }
 
   const response = await io.fetch(appleUrl, userAgent, feedTimeoutMs);
-  let payload: unknown;
+  let payload: Schema.Json = null;
   let failure: { error: string; kind: FailureKind } | undefined;
 
   if (response.error) {
@@ -783,7 +783,7 @@ async function sofaSource(
   source: "sofa_macos" | "sofa_safari",
   url: string,
   nowIso: string,
-  select: (payload: unknown) => ReleaseBaseline,
+  select: (payload: Schema.Json) => ReleaseBaseline,
 ): Promise<UpstreamResult> {
   const response = await io.fetch(url, userAgent, feedTimeoutMs);
 

@@ -89,7 +89,7 @@ const LockedPluginIdentity = Schema.Struct({
   marketplace: MarketplaceSource,
   marketplaceId: SafeName,
   name: SafeName,
-  harnesses: Schema.Unknown,
+  harnesses: Schema.Json,
 });
 
 const Plugin = Schema.Struct({
@@ -101,7 +101,7 @@ const Plugin = Schema.Struct({
 
 export type Plugin = typeof Plugin.Type;
 
-const PluginManifest = Schema.Struct({ plugins: Schema.Unknown });
+const PluginManifest = Schema.Struct({ plugins: Schema.Json });
 
 const PendingReplacement = Schema.Struct({
   harness: Schema.Literals(["grok-build", "antigravity"]),
@@ -111,7 +111,7 @@ const PendingReplacement = Schema.Struct({
 const PluginLockDocument = Schema.Struct({
   pending: Schema.optionalKey(Schema.Array(PendingReplacement)),
   version: Schema.Literal(1),
-  plugins: Schema.Array(Schema.Unknown),
+  plugins: Schema.Array(Schema.Json),
 });
 
 type PlannedCommand = {
@@ -155,7 +155,7 @@ export function pluginRef(plugin: Plugin): string {
   return `${plugin.name}@${plugin.marketplaceId}`;
 }
 
-function readPlugin(value: unknown, context: string): Plugin {
+function readPlugin(value: Schema.Json, context: string): Plugin {
   const { name } = decodeOr(
     PluginIdentity,
     value,
@@ -186,9 +186,9 @@ function readPlugin(value: unknown, context: string): Plugin {
   };
 }
 
-function parsePlugins(value: unknown, context: string): Array<Plugin> {
+function parsePlugins(value: Schema.Json, context: string): Array<Plugin> {
   const entries = decodeOr(
-    Schema.Array(Schema.Unknown),
+    Schema.Array(Schema.Json),
     value,
     `${context}: expected a plugins array`,
   );
@@ -292,7 +292,7 @@ type PluginLock = {
   overlays?: OverlayOwnership;
 };
 
-function readLockedPlugin(value: unknown, lockPath: string): Plugin {
+function readLockedPlugin(value: Schema.Json, lockPath: string): Plugin {
   const label = `Invalid managed plugins lock at ${lockPath}`;
 
   const { name } = decodeOr(

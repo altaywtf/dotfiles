@@ -23,10 +23,10 @@ type Capability = {
   teamIdentifier?: string;
 };
 
-const isArray = Schema.is(Schema.Array(Schema.Unknown));
+const isArray = Schema.is(Schema.Array(Schema.Json));
 
 const xml = (capabilities: ReadonlyArray<Capability>) => {
-  const value = (input: unknown): string => {
+  const value = (input: Schema.Json): string => {
     if (Predicate.isString(input)) {
       return `<string>${input.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</string>`;
     }
@@ -39,7 +39,7 @@ const xml = (capabilities: ReadonlyArray<Capability>) => {
       return `<array>${input.map(value).join("")}</array>`;
     }
 
-    if (Predicate.isObject(input)) {
+    if (Schema.is(Schema.JsonObject)(input)) {
       return `<dict>${Object.entries(input)
         .map(([key, item]) => `<key>${key}</key>${value(item)}`)
         .join("")}</dict>`;

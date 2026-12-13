@@ -13,11 +13,11 @@ const Skill = Schema.Struct({
 
 export type Skill = typeof Skill.Type;
 
-const SkillManifest = Schema.Struct({ skills: Schema.Unknown });
+const SkillManifest = Schema.Struct({ skills: Schema.Json });
 
 const SkillLock = Schema.Struct({ version: Schema.Literal(1), skills: Schema.Array(Skill) });
 
-function parseSkills(value: unknown, label: string): ReadonlyArray<Skill> {
+function parseSkills(value: Schema.Json, label: string): ReadonlyArray<Skill> {
   const skills = decodeOr(
     Schema.Array(Skill),
     value,

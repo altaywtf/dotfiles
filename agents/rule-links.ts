@@ -23,7 +23,7 @@ const KnownMarketplaces = Schema.Record(
 );
 
 const MarketplaceCatalog = Schema.Struct({
-  plugins: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.Unknown })),
+  plugins: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.Json })),
 });
 
 type RulePlugin = { readonly name: string; readonly marketplaceId: string };
@@ -64,7 +64,7 @@ export function marketplacePluginRoot(
     throw new Error(`${catalogPath} does not list ${plugin.name}`);
   }
 
-  if (typeof entry.source !== "string") {
+  if (!Schema.is(Schema.String)(entry.source)) {
     throw new Error(`${catalogPath}: ${plugin.name} has no local source path`);
   }
 

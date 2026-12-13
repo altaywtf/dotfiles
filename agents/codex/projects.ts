@@ -1,14 +1,11 @@
 import { chmodSync, existsSync, lstatSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { Predicate } from "effect";
 import type { ConfigEdit } from "./config.ts";
-import type { Schema } from "effect";
+import { Schema } from "effect";
 
-function isMissingPathError(error: unknown): boolean {
-  return (
-    Predicate.hasProperty(error, "code") && (error.code === "ENOENT" || error.code === "ENOTDIR")
-  );
-}
+const isMissingPathError = Schema.is(
+  Schema.Struct({ code: Schema.Literals(["ENOENT", "ENOTDIR"]) }),
+);
 
 export const codexPrivateDirectories = [
   "",

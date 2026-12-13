@@ -153,7 +153,7 @@ function createFixture(): Fixture {
   return { repoDir, home };
 }
 
-function writeManifest(repoDir: string, layer: string, mcps: unknown): void {
+function writeManifest(repoDir: string, layer: string, mcps: Schema.Json): void {
   writeFileSync(
     join(repoDir, "agents", "mcps", `${layer}.json`),
     JSON.stringify({ mcps }, null, 2),
@@ -168,7 +168,7 @@ function mcpLockPath(home: string): string {
   return join(home, ".local/state/dotfiles/agents", "mcps.lock.json");
 }
 
-function writeMcpLock(home: string, mcps: unknown): void {
+function writeMcpLock(home: string, mcps: Schema.Json): void {
   mkdirSync(dirname(mcpLockPath(home)), { recursive: true });
   writeFileSync(mcpLockPath(home), JSON.stringify({ version: 1, mcps }, null, 2));
 }

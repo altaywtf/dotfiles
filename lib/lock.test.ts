@@ -28,7 +28,7 @@ test("acquiring records owner metadata and releasing removes the lock", (t) => {
   const release = acquireDirectoryLock(lock, silent);
   const metadata = JSON.parse(readFileSync(join(lock, "owner.json"), "utf8"));
   assert.equal(metadata.pid, process.pid);
-  assert.equal(typeof metadata.bootTime, "number");
+  assert.ok(Number.isFinite(metadata.bootTime));
   assert.throws(() => acquireDirectoryLock(lock, silent), /held by an active process/);
   release();
   assert.equal(existsSync(lock), false);

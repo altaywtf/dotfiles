@@ -190,8 +190,11 @@ const CaskInventory = Schema.Struct({
   ),
 });
 
-function reconcileCaskVersions(backlog: BrewBacklog, inventory: unknown): BrewBacklog {
-  const apps = Schema.is(CaskInventory)(inventory) ? inventory.casks : [];
+function reconcileCaskVersions(
+  backlog: BrewBacklog,
+  inventory: typeof CaskInventory.Type | undefined,
+): BrewBacklog {
+  const apps = inventory?.casks ?? [];
   const record_lag: Array<BrewItem> = [];
   const casks: Array<BrewItem> = [];
 
@@ -538,26 +541,21 @@ async function runBrewBacklogProbe(
     runner,
   );
 
-  if (backlog.status === "ok" && context.platform === "darwin") {
-    const value = Schema.decodeUnknownSync(BrewOutdated)(backlog.value);
+  const value = backlog.value;
 
-    if (value.casks.length > 0) {
-      const inventory = await runProbe(
-        probe(
-          "brew_cask_apps",
-          "brew",
-          ["info", "--json=v2", "--cask", ...value.casks.map((item) => item.name)],
-          (result) => Schema.decodeSync(Schema.fromJsonString(CaskInventory))(result.stdout),
-        ),
-        context,
-        runner,
-      );
+  if (value && context.platform === "darwin" && value.casks.length > 0) {
+    const inventory = await runProbe(
+      probe(
+        "brew_cask_apps",
+        "brew",
+        ["info", "--json=v2", "--cask", ...value.casks.map((item) => item.name)],
+        (result) => Schema.decodeSync(Schema.fromJsonString(CaskInventory))(result.stdout),
+      ),
+      context,
+      runner,
+    );
 
-      backlog.value = reconcileCaskVersions(
-        value,
-        inventory.status === "ok" ? inventory.value : undefined,
-      );
-    }
+    backlog.value = reconcileCaskVersions(value, inventory.value);
   }
 
   return { ...backlog, duration_ms: Math.round(performance.now() - started) };

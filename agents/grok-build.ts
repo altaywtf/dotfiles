@@ -30,7 +30,7 @@ const MANIFEST_DIRS = [".cursor-plugin", ".claude-plugin"] as const;
 type GrokBuildPlugin = Pick<Plugin, "marketplace" | "marketplaceId" | "name">;
 
 const Marketplace = Schema.Struct({
-  plugins: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.Unknown })),
+  plugins: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.Json })),
 });
 
 const PluginManifest = Schema.Struct({ name: Schema.String });
