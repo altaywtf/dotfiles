@@ -107,6 +107,28 @@ fnox -c "$config" exec -- restic snapshots --tag transcripts --tag codex-history
 fnox -c "$config" exec -- restic restore "$id" --target "$(mktemp -d)" --verify
 ```
 
+For `codex-history`, open the restored files together in an isolated directory.
+Run this from the restored `history-staging` directory for each history file:
+
+```sh
+test -f thread_projects.sqlite && sqlite3 -readonly \
+  'file:thread_history_1.sqlite?immutable=1' <<'SQL'
+PRAGMA quick_check;
+ATTACH 'file:thread_projects.sqlite?mode=ro' AS projects;
+PRAGMA projects.quick_check;
+SELECT p.cwd, p.source, count(DISTINCT h.thread_id)
+FROM thread_items h LEFT JOIN projects.threads p ON p.id=h.thread_id
+GROUP BY p.cwd, p.source;
+SQL
+```
+
+Use `immutable=1` only on a standalone restored copy. `source='subagent'`
+marks delegated sessions. A null path means missing or conflicting attribution.
+Keep unknown sources and unmapped threads out of scoped results. Older
+snapshots without `thread_projects.sqlite` still contain messages. Recover
+attribution only from a trusted matching state database. Never install the
+project map as a live state database.
+
 ## Host Hygiene
 
 Preview before deleting anything:

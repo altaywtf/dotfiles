@@ -164,3 +164,83 @@ console.log(process.env.SNAPSHOTS);
   assert.match(result.stderr, /codex-history missing or stale/);
   assert.match(result.stderr, /archive counts dropped/);
 });
+
+test("a clean history restore identifies projects and subagents without the original state", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "history-restore."));
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, ".codex");
+  const archive = join(home, "restore");
+  const directory = join(home, ".local/state/dotfiles/transcripts");
+  mkdirSync(root);
+  mkdirSync(archive);
+  mkdirSync(directory, { recursive: true });
+  mkdirSync(join(home, ".config/fnox"), { recursive: true });
+  writeFileSync(join(home, ".config/fnox/transcripts.toml"), "");
+  writeFileSync(join(directory, "codex-history"), "");
+  writeFileSync(
+    join(home, "fnox"),
+    `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (!args.includes("codex-history")) process.exit(1);
+for (const file of args.slice(args.indexOf("codex-history") + 1)) {
+  fs.copyFileSync(file, path.join(process.env.HOME, "restore", path.basename(file)));
+}
+`,
+    { mode: 0o700 },
+  );
+  const history = new DatabaseSync(join(root, "thread_history_1.sqlite"));
+  history.exec(`CREATE TABLE thread_items(thread_id TEXT);
+    INSERT INTO thread_items VALUES ('a'),('a'),('b'),('child'),('lost'),('conflict')`);
+  history.close();
+  const state = new DatabaseSync(join(root, "state_5.sqlite"));
+  state.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE threads(id TEXT, cwd TEXT, source TEXT, title TEXT);
+    INSERT INTO threads VALUES ('a','/one','cli','private'),('b','/two','vscode','private'),
+      ('child','/two','{"subagent":{"other":"private"}}','private'),
+      ('conflict','/one','cli','private'),('unrelated','/other','cli','private')`);
+  writeFileSync(join(root, "state_3.sqlite"), "unreadable");
+  const older = new DatabaseSync(join(root, "state_4.sqlite"));
+  older.exec(`CREATE TABLE threads(id TEXT, cwd TEXT, source TEXT);
+    INSERT INTO threads VALUES ('conflict','/two','cli')`);
+  older.close();
+
+  const result = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "transcripts.ts"), "--history"],
+    {
+      env: { HOME: home, PATH: home },
+      encoding: "utf8",
+    },
+  );
+
+  state.close();
+  rmSync(root, { recursive: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /2 unmapped threads, 1 unreadable/);
+  const restored = new DatabaseSync(join(archive, "thread_history_1.sqlite"), { readOnly: true });
+
+  try {
+    assert.equal(restored.prepare("PRAGMA quick_check").get()?.quick_check, "ok");
+    restored.prepare("ATTACH DATABASE ? AS projects").run(join(archive, "thread_projects.sqlite"));
+    assert.deepEqual(
+      restored
+        .prepare(`SELECT DISTINCT t.thread_id,p.cwd,p.source FROM thread_items t
+        LEFT JOIN projects.threads p ON p.id=t.thread_id ORDER BY t.thread_id`)
+        .all()
+        .map((row) => Object.values(row)),
+      [
+        ["a", "/one", "cli"],
+        ["b", "/two", "vscode"],
+        ["child", "/two", "subagent"],
+        ["conflict", null, null],
+        ["lost", null, null],
+      ],
+    );
+    assert.equal(restored.prepare("SELECT count(*) AS n FROM projects.threads").get()?.n, 5);
+    assert.equal(readFileSync(join(archive, "thread_projects.sqlite")).includes("private"), false);
+  } finally {
+    restored.close();
+  }
+});

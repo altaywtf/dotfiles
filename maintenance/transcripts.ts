@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { snapshotHistory } from "./transcript-history.ts";
+import { snapshotHistory, snapshotProjects } from "./transcript-history.ts";
 import { CommandRunner, runChecked } from "../lib/command.ts";
 import { acquireDirectoryLock } from "../lib/lock.ts";
 import { fail, runMain, toCliFailure } from "../lib/program.ts";
@@ -76,7 +76,9 @@ const history = Effect.gen(function* () {
 
   const root = process.env.CODEX_HOME || join(homedir(), ".codex");
 
-  const sources = readdirSync(root, { withFileTypes: true }).filter(
+  const entries = readdirSync(root, { withFileTypes: true });
+
+  const sources = entries.filter(
     (entry) => entry.isFile() && /^thread_history_\d+\.sqlite$/.test(entry.name),
   );
 
@@ -96,6 +98,17 @@ const history = Effect.gen(function* () {
     files.push(target);
   }
 
+  const states = entries
+    .filter((entry) => entry.isFile() && /^state_\d+\.sqlite$/.test(entry.name))
+    .map((entry) => join(root, entry.name));
+
+  const projects = join(staging, "thread_projects.sqlite");
+
+  const { unmapped, unavailable } = yield* Effect.try(() =>
+    snapshotProjects(files, states, projects),
+  ).pipe(Effect.mapError(toCliFailure));
+
+  files.push(projects);
   yield* restic("backup", "--tag", "codex-history", ...files);
   writeFileSync(receipt, "", { mode: 0o600 });
 
@@ -103,7 +116,9 @@ const history = Effect.gen(function* () {
     rmSync(file);
   }
 
-  yield* Console.log("Uploaded verified Codex history.");
+  yield* Console.log(
+    `Uploaded verified Codex history: ${unmapped} unmapped threads, ${unavailable} unreadable state databases.`,
+  );
 });
 
 const Snapshots = Schema.fromJsonString(
