@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { test } from "vite-plus/test";
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { CommandRunner } from "../../lib/command.ts";
 import type { CommandResult } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
@@ -51,6 +54,7 @@ function fakeMac(
     imageBuild?: number;
     team?: string;
     swapFails?: boolean;
+    restoreFails?: boolean;
     downloadExits?: Array<number>;
     cliMissing?: boolean;
   } = {},
@@ -89,6 +93,9 @@ function fakeMac(
           ? undefined
           : { status: downloadExit, stdout: "", stderr: `curl: (${downloadExit}) failed` }) ??
         (options.swapFails && [command, ...args].join(" ") === swap ? missing : undefined) ??
+        (options.restoreFails && [command, ...args].join(" ") === restore
+          ? { ...missing, stderr: "restore denied" }
+          : undefined) ??
         byPath.get(key) ??
         byCommand.get(command) ??
         (command === "ls" ? missing : undefined) ??
@@ -185,6 +192,51 @@ test("a failed swap puts the installed app back", async () => {
   assert.ok(isCliFailure(failure));
   assert.ok(lines.indexOf(restore) > lines.indexOf(swap));
   assert.ok(!lines.includes("rm -rf /Applications/Rex.app.old"));
+});
+
+test("interrupt after backup leaves a live app", async ({ onTestFinished }) => {
+  const dir = mkdtempSync(join(tmpdir(), "rex-swap-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const live = join(dir, "Rex.app");
+  writeFileSync(live, "installed");
+  writeFileSync(`${live}.new`, "verified");
+  const mac = fakeMac();
+
+  const runner = CommandRunner.of({
+    run: (command, args = [], options) => {
+      if (command !== "mv") {
+        return mac.runner.run(command, args, options);
+      }
+
+      return Effect.withFiberSucceed((fiber) => {
+        const [from, to] = args;
+        assert.ok(from && to);
+        renameSync(join(dir, basename(from)), join(dir, basename(to)));
+
+        if (to.endsWith(".old")) {
+          fiber.interruptUnsafe();
+        }
+
+        return ok();
+      });
+    },
+  });
+
+  const exit = await Effect.runPromiseExit(
+    updateRex(true).pipe(Effect.provideService(CommandRunner, runner)),
+  );
+
+  assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+  assert.equal(readFileSync(live, "utf8"), "verified");
+});
+
+test("reports both failures and preserves the backup when restore fails", async () => {
+  const { runner, calls } = fakeMac({ swapFails: true, restoreFails: true });
+  const failure = await run(updateRex(true).pipe(Effect.flip), runner);
+  assert.match(failure.message, /missing/);
+  assert.match(failure.message, /restore denied/);
+  assert.match(failure.message, /Rex\.app\.old/);
+  assert.ok(!calls.some((args) => args.join(" ") === "rm -rf /Applications/Rex.app.old"));
 });
 
 const terminfoSetup = `${rexCli} terminfo setup --color never`;

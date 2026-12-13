@@ -1,8 +1,8 @@
-import { Console, Effect, Option, Schedule, Schema } from "effect";
+import { Cause, Console, Effect, Exit, Option, Schedule, Schema } from "effect";
 import { join } from "node:path";
 import { CommandRunner } from "../command.ts";
-import type { CliFailure } from "../program.ts";
-import { fail, isCliFailure } from "../program.ts";
+import { errorMessage } from "../diagnostics.ts";
+import { CliFailure, fail, isCliFailure } from "../program.ts";
 
 export const HttpsUrl = Schema.String.pipe(Schema.check(Schema.isPattern(/^https:\/\/[^\s"]+$/)));
 
@@ -118,6 +118,27 @@ const downloadImage = (url: string, image: string, label: string) =>
     Effect.catchTag("CliFailure", (error) => fail(error.message)),
   );
 
+const replaceApp = Effect.fnUntraced(function* (target: string, staged: string, previous: string) {
+  yield* runChecked("mv", [target, previous]);
+  const install = yield* Effect.exit(runChecked("mv", [staged, target]));
+
+  if (Exit.isSuccess(install)) {
+    return;
+  }
+
+  const restore = yield* Effect.exit(runChecked("mv", [previous, target], 60_000));
+
+  if (Exit.isSuccess(restore)) {
+    return yield* Effect.failCause(install.cause);
+  }
+
+  return yield* new CliFailure({
+    exitCode: 1,
+    message: `${errorMessage(Cause.squash(install.cause))}; rollback failed: ${errorMessage(Cause.squash(restore.cause))}. Check ${previous} before retrying.`,
+    cause: Cause.combine(install.cause, restore.cause),
+  });
+});
+
 export const installAppFromDmg = Effect.fn("installAppFromDmg")(function* (
   options: DmgInstallOptions,
 ) {
@@ -160,14 +181,7 @@ export const installAppFromDmg = Effect.fn("installAppFromDmg")(function* (
     yield* runChecked("ditto", [join(mount, name), staged], 300_000);
 
     if (options.replaceExisting) {
-      yield* runChecked("mv", [options.target, previous]);
-
-      yield* runChecked("mv", [staged, options.target]).pipe(
-        Effect.onError(() =>
-          runner.run("mv", [previous, options.target], { timeoutMs: 60_000 }).pipe(Effect.ignore),
-        ),
-        Effect.uninterruptible,
-      );
+      yield* replaceApp(options.target, staged, previous).pipe(Effect.uninterruptible);
 
       yield* runChecked("rm", ["-rf", previous]);
     } else {
