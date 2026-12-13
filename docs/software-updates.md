@@ -77,14 +77,33 @@ fnox -c "$config" exec -- restic init
 ```
 
 The job uploads `latest.jsonl` after verification. The next scheduled run retries
-a failed upload. Remove the config to stop uploads. Snapshots remain until the
-repository owner expires them.
+a failed upload. Remove the config to stop uploads.
+
+Remote snapshots have no expiry. The job never removes a remote snapshot.
+Keep the repository free of object expiry rules. Losing the machine requires
+the repository credentials and encryption password from the vault.
+
+Codex can retain messages in SQLite after deleting its rollout files. To
+include the entire local Codex thread history in a separate daily encrypted
+snapshot, enable it only on a machine whose whole Codex store belongs in this
+repository:
+
+```sh
+touch "$HOME/.local/state/dotfiles/transcripts/codex-history"
+mise run maintenance:transcript-history
+mise run maintenance:transcript-health
+```
+
+Remove the `codex-history` marker to stop that job. The `enabled` marker
+controls both scheduled jobs. Health verifies local exports and checks live
+per-host snapshots for gaps over 48 hours. It reports count drops and bytes
+added by the latest snapshot. A snapshot listing does not test recovery.
 
 List snapshots and recover one by ID into an empty directory:
 
 ```sh
 config="$HOME/.config/fnox/transcripts.toml"
-fnox -c "$config" exec -- restic snapshots --tag transcripts
+fnox -c "$config" exec -- restic snapshots --tag transcripts --tag codex-history --tag transcript-recovery
 fnox -c "$config" exec -- restic restore "$id" --target "$(mktemp -d)" --verify
 ```
 

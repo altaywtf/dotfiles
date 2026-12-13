@@ -111,6 +111,14 @@ run = "node ./bootstrap/darwin/xcode.ts --check"
 description = "Trust mise configs in generated agent worktrees"
 run = "./bootstrap/trust-agent-worktrees.ts"
 
+[tasks."maintenance:transcript-health"]
+description = "Verify local archives and remote snapshot freshness"
+run = "node ./maintenance/transcripts.ts --health"
+
+[tasks."maintenance:transcript-history"]
+description = "Back up native Codex thread history"
+run = "node ./maintenance/transcripts.ts --history"
+
 [tasks."maintenance:transcripts"]
 description = "Index local agent transcripts and verify a private snapshot"
 run = "node ./maintenance/transcripts.ts"

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { snapshotHistory } from "./transcript-history.ts";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
 
@@ -80,4 +82,85 @@ process.exit(Number(process.env.STATUS));
 
   const args = ["-c", path, "exec", "--", "restic", "backup", "--tag", "transcripts", latest];
   assert.equal(readFileSync(attempts, "utf8"), (JSON.stringify(args) + "\n").repeat(2));
+});
+
+test("history snapshot includes committed WAL rows and rejects an empty database", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "history."));
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const source = join(home, "source.sqlite");
+  const target = join(home, "backup.sqlite");
+  const writer = new DatabaseSync(source);
+
+  try {
+    writer.exec("PRAGMA journal_mode=WAL; CREATE TABLE thread_items(thread_id TEXT)");
+    await assert.rejects(snapshotHistory(source, target), /empty Codex/);
+    writer.exec(
+      "INSERT INTO thread_items VALUES ('committed'); BEGIN; INSERT INTO thread_items VALUES ('pending')",
+    );
+    await snapshotHistory(source, target);
+    const copy = new DatabaseSync(target, { readOnly: true });
+
+    try {
+      assert.deepEqual(
+        copy
+          .prepare("SELECT thread_id FROM thread_items")
+          .all()
+          .map((row) => row.thread_id),
+        ["committed"],
+      );
+    } finally {
+      copy.close();
+    }
+  } finally {
+    writer.close();
+  }
+});
+
+test("health flags another host's fresh snapshot, stale history and count drops", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "transcript-health."));
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const directory = join(home, ".local/state/dotfiles/transcripts");
+  const latest = join(directory, "latest.jsonl");
+  mkdirSync(directory, { recursive: true });
+  mkdirSync(join(home, ".config/fnox"), { recursive: true });
+  writeFileSync(join(home, ".config/fnox/transcripts.toml"), "");
+
+  for (const file of ["enabled", "codex-history", "latest.jsonl", "previous.jsonl"]) {
+    writeFileSync(join(directory, file), "");
+  }
+
+  writeFileSync(
+    join(home, "cass"),
+    `#!${process.execPath}
+console.log(JSON.stringify({integrity_verified:true,tables:{messages:10,conversations:process.argv.at(-1).endsWith("previous.jsonl") ? 5 : 4}}));
+`,
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    join(home, "fnox"),
+    `#!${process.execPath}
+console.log(process.env.SNAPSHOTS);
+`,
+    { mode: 0o700 },
+  );
+  const base = { short_id: "abc", hostname: hostname(), paths: [latest], time: new Date() };
+
+  const snapshots = [
+    { ...base, hostname: "other", tags: ["transcripts"] },
+    { ...base, time: new Date(0), tags: ["codex-history"] },
+  ];
+
+  const result = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "transcripts.ts"), "--health"],
+    {
+      env: { HOME: home, PATH: home, SNAPSHOTS: JSON.stringify(snapshots) },
+      encoding: "utf8",
+    },
+  );
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /transcripts missing or stale/);
+  assert.match(result.stderr, /codex-history missing or stale/);
+  assert.match(result.stderr, /archive counts dropped/);
 });
