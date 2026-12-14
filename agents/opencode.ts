@@ -88,10 +88,10 @@ const Remote = Schema.Struct({
 const PluginMcps = Schema.Struct({ mcpServers: Schema.Record(SafeName, Remote) });
 
 export function openCodeCommand(runtime: Runtime): string | undefined {
-  const rune = "/Applications/OpenCode (Rune).app/Contents/Resources/opencode-cli";
+  const openCodeDev = "/Applications/OpenCode Dev.app/Contents/Resources/opencode-cli";
 
-  if (runtime.env.HOME === homedir() && existsSync(rune)) {
-    return rune;
+  if (runtime.env.HOME === homedir() && existsSync(openCodeDev)) {
+    return openCodeDev;
   }
 
   return runtime.commandExists("opencode") ? "opencode" : undefined;

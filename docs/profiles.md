@@ -21,8 +21,8 @@ capabilities, Homebrew layers, agent selections, install steps, and required
 [installer](../bootstrap/install.ts).
 
 Both devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
-Both workstation profiles install [OpenCode (Rune)](https://github.com/anomalyco/opencode-rune)
-from the dev channel. Rune handles updates after installation.
+Both workstation profiles install [OpenCode Dev](https://github.com/anomalyco/opencode/tree/dev/packages/desktop)
+from the dev channel. OpenCode Dev handles updates after installation.
 
 ## Host and User Boundaries
 

@@ -514,7 +514,7 @@ function openCodeFindings(
         check: "installation",
         status: "failed",
         detail: "missing",
-        repair: layers.includes("devbox") ? "Install the OpenCode CLI" : "Install OpenCode Rune",
+        repair: layers.includes("devbox") ? "Install the OpenCode CLI" : "Install OpenCode Dev",
       },
     ];
   }
@@ -525,7 +525,7 @@ function openCodeFindings(
     rows.push({ harness: "opencode", check, status, detail, repair });
   }
 
-  add("installation", "ok", cli === "opencode" ? "CLI" : "Rune");
+  add("installation", "ok", cli === "opencode" ? "CLI" : "OpenCode Dev");
 
   const probe = (cmd: string, args: Array<string>) =>
     runtime.run(cmd, args, {
@@ -573,7 +573,7 @@ function openCodeFindings(
       "server",
       "failed",
       "service unavailable",
-      cli === "opencode" ? "opencode service start" : "Open Rune",
+      cli === "opencode" ? "opencode service start" : "Open OpenCode Dev",
     );
 
     return rows;
@@ -606,7 +606,7 @@ function openCodeFindings(
       "server",
       "failed",
       "MCP status unavailable",
-      cli === "opencode" ? "opencode service status" : "Check Rune server status",
+      cli === "opencode" ? "opencode service status" : "Check OpenCode Dev server status",
     );
 
     return rows;
