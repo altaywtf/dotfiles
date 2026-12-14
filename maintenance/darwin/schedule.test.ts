@@ -22,6 +22,7 @@ const RenderedJob = Schema.fromJsonString(
   Schema.Struct({
     Label: Schema.String,
     Disabled: Schema.Boolean,
+    ProcessType: Schema.String,
     RunAtLoad: Schema.Boolean,
     KeepAlive: Schema.optionalKey(Schema.Json),
     StartCalendarInterval: Schema.Json,
@@ -551,6 +552,7 @@ test("rendered profiles keep updater scope, scheduling, and paths valid", async 
       assert.equal(parsed.status, 0, parsed.stderr);
       const job = Schema.decodeSync(RenderedJob)(parsed.stdout);
       assert.equal(job.Label, "local.dotfiles.software-update");
+      assert.equal(job.ProcessType, "Standard", "archive scans need timely reads from lsof");
       assert.equal(job.Disabled, true, "applying dotfiles alone must not enroll a scheduler");
       assert.equal(job.RunAtLoad, true);
       assert.equal(job.KeepAlive, undefined, "failures must not spin in a restart loop");

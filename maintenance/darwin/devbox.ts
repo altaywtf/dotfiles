@@ -76,7 +76,7 @@ export function updateJobs(options: UpdateOptions, prefix: string) {
         stderr: log,
         arguments: [node, join(repository, "maintenance/run.ts"), service, "--", ...args],
         keepAlive: false,
-        processType: "Background",
+        processType: "Standard",
         environment,
         calendar: [0, 6, 12, 18].map((hour) => ({ hour, minute })),
       }),

@@ -30,6 +30,7 @@ test("system updates keep packages and tools in one headless owner job", async (
   const plist = JSON.parse(result.stdout);
   assert.partialDeepStrictEqual(plist, {
     UserName: "example",
+    ProcessType: "Standard",
     GroupName: "staff",
     WorkingDirectory: repository,
     EnvironmentVariables: {

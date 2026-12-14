@@ -175,7 +175,8 @@ mise run maintenance:disable
 ```
 
 - macOS: to reload changed plists, wait for idle, disable, apply dotfiles, then
-  enable. Script-only changes need no reload.
+  enable. Keep the standard process class so transcript indexing can read
+  the list of open files before its deadline. Script-only changes need no reload.
 - Linux: `./dotfiles apply` reloads changed units.
 - An interrupted run leaves its receipt at `cleanupComplete: false`, and later
   runs exit `125` until the host reboots or the receipt is removed. Inspect
