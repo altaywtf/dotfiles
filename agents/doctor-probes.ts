@@ -448,7 +448,15 @@ const McpResponse = Schema.fromJsonString(
   }),
 );
 
-const BrowserResponse = Schema.fromJsonString(Schema.Struct({ connected: Schema.Boolean }));
+const BrowserResponse = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({ connected: Schema.Boolean }),
+    Schema.Struct({
+      setup: Schema.Struct({ installed: Schema.Literal(true) }),
+      relay: Schema.Struct({ running: Schema.Literal(false) }),
+    }),
+  ]),
+);
 
 function grokFindings(
   runtime: Runtime,
@@ -559,6 +567,8 @@ function openCodeFindings(
 
     if (result.status !== 0 || Option.isNone(parsed)) {
       add("browser", "failed", "status unavailable", "browse status");
+    } else if (!("connected" in parsed.value)) {
+      add("browser", "ok", "idle (starts on demand)");
     } else if (parsed.value.connected) {
       add("browser", "ok", "connected");
     } else {

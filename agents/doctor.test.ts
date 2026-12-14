@@ -321,6 +321,30 @@ test("OpenCode checks managed servers even when live responses include other ser
   assert.doesNotMatch(runtime.stdout.value, /other|private-value/);
 });
 
+test("an installed on-demand browser can be idle without hiding a disconnected extension", () => {
+  const { repoDir, home } = createFixture();
+  const replies = new Map(healthy);
+  const browse = join(home, ".local/bin/browse");
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  writeFileSync(browse, "");
+
+  function check(stdout: string) {
+    replies.set(`${browse} status --json`, { stdout });
+    const runtime = new FixtureRuntime(repoDir, home, replies);
+    runtime.profile = "personal-workstation";
+    syncOpenCode(runtime, runtime.profile, []);
+    runtime.stdout.value = "";
+    main(["--json"], runtime);
+
+    return parseReport(runtime.stdout.value).findings.find((row) => row.check === "browser")
+      ?.status;
+  }
+
+  assert.equal(check('{"setup":{"installed":true},"relay":{"running":false}}'), "ok");
+  assert.equal(check('{"connected":false}'), "failed");
+  assert.equal(check('{"relay":{"running":false}}'), "failed");
+});
+
 test("reports managed OpenCode auth failures and missing servers without leaking provider errors", () => {
   const { repoDir, home } = createFixture();
   const replies = new Map(healthy);
