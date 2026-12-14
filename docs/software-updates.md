@@ -48,6 +48,12 @@ cass search "search terms"
 Use separate OS accounts for separate archives. Remove the `enabled` marker
 to stop scheduled collection. Manual runs always refresh the archive.
 
+All profiles use the [cass fork](https://github.com/altaywtf/coding_agent_session_search).
+Its index includes Codex SQLite history when a rollout is missing, including
+recovered threads. Run `cass index` to refresh the archive before a lookup.
+Use `printf '%s\n' 'search terms' | cass recall --workspace "$PWD"` for original
+prompts. Add `--all` to include delegated and synthetic prompts.
+
 The two most recent verified snapshots (`latest.jsonl` and `previous.jsonl`)
 contain private messages, tool output and metadata in plaintext. Keep them
 outside Git. For device loss, include the directory in an encrypted backup.

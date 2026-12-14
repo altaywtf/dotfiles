@@ -15,7 +15,7 @@ rust = "1.100.1"
 "npm:@openai/codex" = "0.177.4"
 "aqua:google-antigravity/antigravity-cli" = "1.5.30"
 
-"github:Dicklesworthstone/coding_agent_session_search" = "0.12.0"
+"github:altaywtf/coding_agent_session_search" = "0.12.0.1"
 gh = "2.107.0"
 jq = "1.8.2"
 ripgrep = "16.0.0"

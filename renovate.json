@@ -4,6 +4,13 @@
   "platformAutomerge": true,
   "packageRules": [
     {
+      "description": "Track stable cass releases with a fourth component for fork fixes",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["github:altaywtf/coding_agent_session_search"],
+      "extractVersion": "^v?(?<version>[0-9]+(?:[.][0-9]+){3})$",
+      "versioning": "regex:^(?<major>[0-9]+)[.](?<minor>[0-9]+)[.](?<patch>[0-9]+)[.](?<build>[0-9]+)$"
+    },
+    {
       "description": "Hold the changelog preset for release-notes-generator 14; newer presets require writer 9 and must be upgraded together",
       "matchPackageNames": ["conventional-changelog-conventionalcommits"],
       "allowedVersions": "10.2.1"
@@ -18,6 +25,7 @@
       "description": "Harness and stable CLI patch and minor pins have no release age; every other pin keeps the shared three-day gate",
       "matchManagers": ["mise"],
       "matchDepNames": [
+        "github:altaywtf/coding_agent_session_search",
         "npm:@openai/codex",
         "github:anomalyco/opencode",
         "aqua:google-antigravity/antigravity-cli",

@@ -5,6 +5,9 @@
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate "devbox/mise.toml" .) "" }}
 {{- end }}
 {{ includeTemplate "mise-tasks.toml" . }}
+[env]
+CASS_CODEX_SQLITE = "1"
+CASS_CODEX_RECOVERY_DIR = {{ joinPath .chezmoi.homeDir ".local/state/dotfiles/transcripts" | quote }}
 [settings]
 node.npm_shim = false
 idiomatic_version_file_enable_tools = ["java", "rust"]
@@ -12,6 +15,7 @@ trusted_config_paths = ["~/.codex/worktrees", "~/.claude/worktrees"]
 # Match the shared three-day Renovate gate for runtimes, package managers, and held tools.
 minimum_release_age = "3d"
 minimum_release_age_excludes = [
+  "github:altaywtf/coding_agent_session_search",
   "npm:@openai/codex",
   "github:anomalyco/opencode",
   "aqua:google-antigravity/antigravity-cli",

@@ -152,6 +152,8 @@ const program = Effect.scoped(
     );
 
     for (const rendered of [darwinMise.stdout, linuxMise.stdout]) {
+      assert.match(rendered, /^"github:altaywtf\/coding_agent_session_search" = /m);
+      assert.match(rendered, /^CASS_CODEX_SQLITE = "1"$/m);
       assert.equal(
         rendered.match(/^\[tools\]$/gm)?.length,
         1,
