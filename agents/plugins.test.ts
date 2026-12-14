@@ -98,14 +98,19 @@ class FixtureRuntime implements Runtime {
       writeFixtureMarketplace(args.at(-1) ?? "");
     }
 
-    if (command === "codex" && args.join(" ") === "plugin list --json") {
+    if (
+      command === "codex" &&
+      args[0] === "plugin" &&
+      args[1] === "list" &&
+      args[2] === "--marketplace"
+    ) {
       return {
         status: 0,
         stdout: JSON.stringify({
           available: [],
           installed: this.codexPlugins.map((name) => ({
             name,
-            marketplaceName: "shared-market",
+            marketplaceName: args[3],
             version: "1.0.0",
             installed: true,
           })),
@@ -327,7 +332,11 @@ test("local overlay plugins install after profile layers and skip Codex upgrade 
   assert.match(runtime.stdout.value, /Plugin layers: developer, workstation, local/);
   assert.deepEqual(
     harnessCalls(runtime, "codex").filter((call) => call.includes("local")),
-    ["plugin marketplace add /srv/fixture/local-market", "plugin add local@local-market"],
+    [
+      "plugin marketplace add /srv/fixture/local-market",
+      "plugin add local@local-market",
+      "plugin list --marketplace local-market --json",
+    ],
   );
   assert.ok(harnessCalls(runtime, "claude").includes("plugin install local@local-market"));
 });
@@ -379,7 +388,7 @@ test("applies the developer layer across every installed harness", () => {
     "plugin marketplace add fixture/shared-market",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
-    "plugin list --json",
+    "plugin list --marketplace shared-market --json",
   ]);
   assert.match(runtime.stdout.value, /Plugin layers: developer/);
   assert.match(runtime.stdout.value, /Done\./);
@@ -402,7 +411,7 @@ test("refreshes installed plugins and marketplaces on --update", () => {
     "plugin marketplace upgrade shared-market",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
-    "plugin list --json",
+    "plugin list --marketplace shared-market --json",
   ]);
 });
 
@@ -424,7 +433,7 @@ test("skips refresh commands after their marketplace add or plugin install fails
     "plugin marketplace add fixture/shared-market",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
-    "plugin list --json",
+    "plugin list --marketplace shared-market --json",
   ]);
   assert.deepEqual(harnessCalls(runtime, "claude"), [
     "plugin marketplace add fixture/shared-market",
@@ -1033,4 +1042,30 @@ test("builds Codex rules only from plugins selected for Codex", () => {
   runtime.codexPlugins = ["shared-plugin", "second-plugin"];
   assert.equal(main([], runtime), 0, runtime.stderr.value);
   assert.equal(readFileSync(join(home, ".codex/AGENTS.md"), "utf8"), "## shared-plugin\n");
+});
+
+test("keeps existing Codex rules when a later marketplace cannot be listed", () => {
+  const { repoDir, home } = createFixture();
+  writeManifest(repoDir, "developer", [
+    { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["codex"] },
+    { marketplace: "fixture/other-market", name: "other-plugin", harnesses: ["codex"] },
+  ]);
+  const target = join(home, ".codex/AGENTS.md");
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(target, "existing rules\n");
+
+  const runtime = new FixtureRuntime(repoDir, home, {
+    failures: new Map([
+      [
+        "codex plugin list --marketplace other-market --json",
+        { stdout: "", stderr: "unavailable" },
+      ],
+    ]),
+  });
+
+  runtime.codexPlugins = ["shared-plugin"];
+
+  assert.equal(main([], runtime), 1);
+  assert.match(runtime.stderr.value, /other-market --json.*unavailable/s);
+  assert.equal(readFileSync(target, "utf8"), "existing rules\n");
 });

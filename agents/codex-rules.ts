@@ -55,23 +55,33 @@ export function syncCodexRules(
   const target = join(codexHome, "AGENTS.md");
 
   try {
-    const listArgs = ["plugin", "list", "--json"];
-    const listed = runtime.run("codex", listArgs, { stdout: "capture", stderr: "capture" });
+    const installed: Array<(typeof CodexPluginList.Type.installed)[number]> = [];
 
-    if (listed.status !== 0) {
-      failures.push({
-        diagnostic: sanitizeDiagnostic(`${listed.stdout}\n${listed.stderr}`),
-        summary: `${LABEL}: codex ${listArgs.join(" ")} (exit ${listed.status})`,
-      });
+    for (const marketplace of new Set(plugins.map((plugin) => plugin.marketplaceId))) {
+      const listArgs = ["plugin", "list", "--marketplace", marketplace, "--json"];
+      const listed = runtime.run("codex", listArgs, { stdout: "capture", stderr: "capture" });
 
-      return;
+      if (listed.status !== 0) {
+        failures.push({
+          diagnostic: sanitizeDiagnostic(`${listed.stdout}\n${listed.stderr}`),
+          summary: `${LABEL}: codex ${listArgs.join(" ")} (exit ${listed.status})`,
+        });
+
+        return;
+      }
+
+      const list = decodeOrThrow(
+        Schema.fromJsonString(CodexPluginList),
+        listed.stdout,
+        (detail) => `unexpected plugin list for ${marketplace}: ${detail}`,
+      );
+
+      installed.push(
+        ...list.installed.filter(
+          (plugin) => plugin.installed && plugin.marketplaceName === marketplace,
+        ),
+      );
     }
-
-    const installed = decodeOrThrow(
-      Schema.fromJsonString(CodexPluginList),
-      listed.stdout,
-      (detail) => `unexpected plugin list: ${detail}`,
-    ).installed.filter((plugin) => plugin.installed);
 
     const cacheRoot = join(codexHome, "plugins/cache");
 
