@@ -17,6 +17,8 @@ test("export follows the indexed store and releases the lock after a failed veri
 const fs = require("node:fs");
 const [command, action, ...args] = process.argv.slice(2);
 const store = "/custom/data store";
+const expected = command === "index" && process.env.SCHEDULED === "1" ? "1" : undefined;
+if (process.env.CASS_INCREMENTAL_AUTHORITATIVE_LEXICAL_REPAIR !== expected) process.exit(9);
 if (command === "index") {
   console.log(JSON.stringify({success:true, data_dir:store, quarantined_conversations:0,
     indexing_stats:{scan_had_errors:false,incomplete_remote_sources:false}}));
@@ -31,14 +33,22 @@ if (command === "index") {
     { mode: 0o700 },
   );
 
-  const run = (result: string) =>
-    spawnSync(process.execPath, [join(import.meta.dirname, "transcripts.ts")], {
-      env: { HOME: home, PATH: home, RESULT: result },
-      encoding: "utf8",
-    });
+  const run = (result: string, scheduled = false) =>
+    spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "transcripts.ts"), ...(scheduled ? ["--scheduled"] : [])],
+      {
+        env: { HOME: home, PATH: home, RESULT: result, SCHEDULED: scheduled ? "1" : "0" },
+        encoding: "utf8",
+      },
+    );
 
-  const first = run("good");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "enabled"), "");
+  const first = run("good", true);
   assert.equal(first.status, 0, first.stderr);
+  const manual = run("good");
+  assert.equal(manual.status, 0, manual.stderr);
   assert.notEqual(run("bad").status, 0);
   assert.equal(existsSync(join(directory, "lock")), false);
   assert.equal(readFileSync(join(directory, "latest.jsonl"), "utf8"), "good");

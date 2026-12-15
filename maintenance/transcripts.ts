@@ -271,7 +271,12 @@ const archive = Effect.gen(function* () {
   }
 
   const cass = Effect.fn("cass")(function* (...args: Array<string>) {
-    const result = yield* runner.run("cass", args);
+    const result = yield* runner.run("cass", args, {
+      env:
+        scheduled && args[0] === "index"
+          ? { CASS_INCREMENTAL_AUTHORITATIVE_LEXICAL_REPAIR: "1" }
+          : undefined,
+    });
 
     if (result.status !== 0) {
       return yield* fail(
