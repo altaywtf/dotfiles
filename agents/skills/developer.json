@@ -2,27 +2,27 @@
   "skills": [
     {
       "name": "codebase-design",
-      "source": "https://github.com/mattpocock/skills/tree/dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf"
+      "source": "https://github.com/mattpocock/skills/tree/665a2d04a818b88e57e5f535f958794134857c25"
     },
     {
       "name": "diagnosing-bugs",
-      "source": "https://github.com/mattpocock/skills/tree/dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf"
+      "source": "https://github.com/mattpocock/skills/tree/665a2d04a818b88e57e5f535f958794134857c25"
     },
     {
       "name": "grilling",
-      "source": "https://github.com/mattpocock/skills/tree/dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf"
+      "source": "https://github.com/mattpocock/skills/tree/665a2d04a818b88e57e5f535f958794134857c25"
     },
     {
       "name": "handoff",
-      "source": "https://github.com/mattpocock/skills/tree/dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf"
+      "source": "https://github.com/mattpocock/skills/tree/665a2d04a818b88e57e5f535f958794134857c25"
     },
     {
       "name": "in-your-own-words",
-      "source": "https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435"
+      "source": "https://github.com/cursor/plugins/tree/7ec19946f5c1ff5b82155f0b52f60f3c57781abe"
     },
     {
       "name": "writing-for-agents",
-      "source": "https://github.com/mattpocock/skills/tree/dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf"
+      "source": "https://github.com/mattpocock/skills/tree/665a2d04a818b88e57e5f535f958794134857c25"
     }
   ]
 }
