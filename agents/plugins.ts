@@ -18,6 +18,7 @@ import {
   PLUGIN_HARNESSES,
   PluginLockedHarnesses,
   PluginManifestHarnesses,
+  RETIRED_HARNESSES,
   SafeName,
   safeName,
 } from "./harness.ts";
@@ -25,12 +26,6 @@ import { openCodeAvailable, syncOpenCode } from "./opencode.ts";
 import { syncClaudeRules } from "./rule-links.ts";
 import { syncCodexRules } from "./codex-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
-import {
-  GROK_BUILD_LABEL,
-  grokBuildAvailable,
-  removeGrokBuildPlugin,
-  syncGrokBuildPlugins,
-} from "./grok-build.ts";
 import { readLocalOverlay } from "./local.ts";
 import { reconcile, mergeLockEntries } from "./ownership.ts";
 import { writeAgentTrust } from "./agent-trust.ts";
@@ -104,12 +99,17 @@ export type Plugin = typeof Plugin.Type;
 const PluginManifest = Schema.Struct({ plugins: Schema.Json });
 
 const PendingReplacement = Schema.Struct({
-  harness: Schema.Literals(["grok-build", "antigravity"]),
+  harness: Schema.Literal("antigravity"),
+  name: SafeName,
+});
+
+const LockedPendingReplacement = Schema.Struct({
+  harness: Schema.Literals(["antigravity", ...RETIRED_HARNESSES]),
   name: SafeName,
 });
 
 const PluginLockDocument = Schema.Struct({
-  pending: Schema.optionalKey(Schema.Array(PendingReplacement)),
+  pending: Schema.optionalKey(Schema.Array(LockedPendingReplacement)),
   version: Schema.Literal(1),
   plugins: Schema.Array(Schema.Json),
 });
@@ -317,14 +317,21 @@ function readPluginLock(lockPath: string): Pick<PluginLock, "plugins" | "pending
     `Invalid managed plugins lock at ${lockPath}: expected version 1 and a plugins array`,
   );
 
-  const plugins = lock.plugins.map((plugin) => readLockedPlugin(plugin, lockPath));
+  const plugins = lock.plugins
+    .map((plugin) => readLockedPlugin(plugin, lockPath))
+    .filter((plugin) => plugin.harnesses.length > 0);
+
   const refs = plugins.map(pluginRef);
 
   if (new Set(refs).size !== refs.length) {
     throw new Error(`Invalid managed plugins lock at ${lockPath}: plugin refs must be unique`);
   }
 
-  return { plugins, pending: lock.pending ?? [] };
+  const pending = (lock.pending ?? []).flatMap(({ harness, name }) =>
+    harness === "antigravity" ? [{ harness, name }] : [],
+  );
+
+  return { plugins, pending };
 }
 
 function writePluginLock(
@@ -362,21 +369,17 @@ function alreadyUninstalled(harness: Harness, output: string): boolean {
   );
 }
 
-function nameSlots(
-  harness: "grok-build" | "antigravity",
-  previous: ReadonlyArray<Plugin>,
-  selected: ReadonlyArray<Plugin>,
-) {
+function agyNameSlots(previous: ReadonlyArray<Plugin>, selected: ReadonlyArray<Plugin>) {
   const claimed = new Set<string>();
   const replacements = new Set<string>();
 
   for (const plugin of selected) {
-    if (!plugin.harnesses.includes(harness)) {
+    if (!plugin.harnesses.includes("antigravity")) {
       continue;
     }
 
     if (claimed.has(plugin.name)) {
-      throw new Error(`Conflicting sources for ${plugin.name} on ${harness}`);
+      throw new Error(`Conflicting sources for ${plugin.name} on antigravity`);
     }
 
     claimed.add(plugin.name);
@@ -385,7 +388,7 @@ function nameSlots(
       previous.some(
         (old) =>
           old.name === plugin.name &&
-          old.harnesses.includes(harness) &&
+          old.harnesses.includes("antigravity") &&
           (old.marketplace !== plugin.marketplace || old.marketplaceId !== plugin.marketplaceId),
       )
     ) {
@@ -399,7 +402,7 @@ function nameSlots(
 function removeStalePlugins(
   runtime: Runtime,
   stale: ReadonlyArray<Plugin>,
-  slots: Record<"grok-build" | "antigravity", ReturnType<typeof nameSlots>>,
+  agySlots: ReturnType<typeof agyNameSlots>,
   available: ReadonlyArray<PluginHarness>,
   failures: Array<PluginFailure>,
 ): Array<Plugin> {
@@ -413,34 +416,15 @@ function removeStalePlugins(
         continue;
       }
 
-      if (
-        (harness === "antigravity" || harness === "grok-build") &&
-        available.includes(harness) &&
-        slots[harness].claimed.has(plugin.name)
-      ) {
-        continue;
-      }
-
       if (harness === "antigravity") {
         if (!available.includes(harness)) {
           leftoverHarnesses.push(harness);
           writeLine(runtime.stdout, "Skipping Antigravity plugin removal: 'agy' is not installed");
-        } else if (!removeAgyPlugin(runtime, plugin, failures)) {
+        } else if (
+          !agySlots.claimed.has(plugin.name) &&
+          !removeAgyPlugin(runtime, plugin, failures)
+        ) {
           leftoverHarnesses.push(harness);
-        }
-
-        continue;
-      }
-
-      if (harness === "grok-build") {
-        if (!available.includes(harness)) {
-          leftoverHarnesses.push(harness);
-          writeLine(
-            runtime.stdout,
-            `Skipping ${GROK_BUILD_LABEL} plugin removal: app is not installed`,
-          );
-        } else {
-          removeGrokBuildPlugin(runtime, plugin);
         }
 
         continue;
@@ -757,7 +741,6 @@ function apply(runtime: Runtime, options: PluginOptions): number {
   const available: Array<PluginHarness> = [
     ...HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),
     ...(openCodeAvailable(runtime) ? (["opencode"] as const) : []),
-    ...(grokBuildAvailable(runtime) ? (["grok-build"] as const) : []),
     ...(runtime.commandExists("agy") ? (["antigravity"] as const) : []),
   ];
 
@@ -775,18 +758,16 @@ function apply(runtime: Runtime, options: PluginOptions): number {
 
   const rulePlugins = mergeLockEntries(PLUGIN_HARNESSES, plugins, keptOverlay, pluginRef);
 
-  const slots = {
-    "grok-build": nameSlots("grok-build", previouslyManaged ?? [], rulePlugins),
-    antigravity: nameSlots("antigravity", previouslyManaged ?? [], rulePlugins),
-  };
+  const agySlots = agyNameSlots(previouslyManaged ?? [], rulePlugins);
 
-  for (const { harness, name } of lock?.pending ?? []) {
-    slots[harness].replacements.add(name);
+  for (const { name } of lock?.pending ?? []) {
+    agySlots.replacements.add(name);
   }
 
-  const pending = (["grok-build", "antigravity"] as const).flatMap((harness) =>
-    [...slots[harness].replacements].map((name) => ({ harness, name })),
-  );
+  const pending = [...agySlots.replacements].map((name) => ({
+    harness: "antigravity" as const,
+    name,
+  }));
 
   if (previouslyManaged && pending.length) {
     writePluginLock(pluginLockPath, previouslyManaged, overlays, pending);
@@ -819,19 +800,12 @@ function apply(runtime: Runtime, options: PluginOptions): number {
         failures,
       );
 
-      syncGrokBuildPlugins(
-        runtime,
-        plugins.filter((plugin) => plugin.harnesses.includes("grok-build")),
-        failures,
-        options.update,
-        slots["grok-build"].replacements,
-      );
       syncAgyPlugins(
         runtime,
         plugins.filter((plugin) => plugin.harnesses.includes("antigravity")),
         failures,
         options.update,
-        slots.antigravity.replacements,
+        agySlots.replacements,
       );
       writeAgentTrust(runtime);
 
@@ -839,12 +813,12 @@ function apply(runtime: Runtime, options: PluginOptions): number {
         syncOpenCode(runtime, profileName, rulePlugins);
       }
     },
-    remove: (stale, failures) => removeStalePlugins(runtime, stale, slots, available, failures),
+    remove: (stale, failures) => removeStalePlugins(runtime, stale, agySlots, available, failures),
     commit(next) {
       const deferred = pending.filter(
         ({ harness, name }) =>
           !available.includes(harness) ||
-          (slots[harness].claimed.has(name) &&
+          (agySlots.claimed.has(name) &&
             !plugins.some((plugin) => plugin.name === name && plugin.harnesses.includes(harness))),
       );
 

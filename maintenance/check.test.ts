@@ -25,9 +25,6 @@ const profileConfig = {
     workstation: true,
     personal: false,
   },
-  options: {
-    "grok-build": { "sync-local-skills": false },
-  },
   brewfiles: ["homebrew/Brewfile"],
   agentLayers: ["developer"],
   installSteps: ["apply-dotfiles", "install-runtimes", "install-repository-dependencies"],

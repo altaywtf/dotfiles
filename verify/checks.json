@@ -338,7 +338,6 @@
         "test",
         "agents/sync.test.ts",
         "agents/skills/catalog.test.ts",
-        "agents/user-store.test.ts",
         "agents/local.test.ts"
       ],
       "output": "External agent skill installation and ownership"
