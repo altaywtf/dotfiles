@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { Effect } from "effect";
 import { runMain } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
-import { GROK_BUILD_LABEL } from "./grok-build.ts";
 import { HARNESS_INFO, parseSyncArgs } from "./harness.ts";
 import { readLayeredMcps } from "./mcps/catalog.ts";
 import { createRuntime, resolveProfileName, writeLine, type Runtime } from "./runtime.ts";
@@ -25,7 +24,6 @@ const MARK: Record<Finding["status"], string> = {
 const labels = {
   ...HARNESS_INFO,
   opencode: { label: "OpenCode" },
-  "grok-build": { label: GROK_BUILD_LABEL },
 };
 
 function report(

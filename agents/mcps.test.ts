@@ -707,7 +707,6 @@ test("personal profiles own Paper on all installed harnesses and remove it on pr
     });
 
     runtime.installedCommands.add("agy");
-    runtime.installedCommands.add("grok");
     assert.equal(main([], runtime), 0, runtime.stderr.value);
 
     return runtime.calls

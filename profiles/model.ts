@@ -23,17 +23,8 @@ const InstallStep = Schema.Literals([
   "configure-default-apps",
 ]);
 
-const GrokBuildOptions = Schema.Struct({
-  "sync-local-skills": Schema.Boolean,
-});
-
-const ProfileOptions = Schema.Struct({
-  "grok-build": GrokBuildOptions,
-});
-
 const ProfileConfig = Schema.Struct({
   capabilities: Capabilities,
-  options: ProfileOptions,
   brewfiles: Schema.NonEmptyArray(Schema.NonEmptyString),
   externalHomebrew: Schema.optionalKey(
     Schema.Array(
@@ -62,7 +53,7 @@ const ProfileConfig = Schema.Struct({
 });
 
 const ProfileModel = Schema.Struct({
-  version: Schema.Literal(2),
+  version: Schema.Literal(3),
   profiles: Schema.Record(Schema.String, ProfileConfig),
 });
 

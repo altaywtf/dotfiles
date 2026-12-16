@@ -45,10 +45,6 @@ home directory, independent of the current project. Sign in through `/mcps`.
 
 The doctor compares running OpenCode skills with managed `SKILL.md` files.
 Run `/reload` in OpenCode if the catalog is stale, then check again.
-For Grok Build, it
-compares installed skill entries and Cursor rules with the local Claude
-marketplace checkout. Mixed cache versions cannot identify the active copy.
-Refresh marketplace installs in the app, then reload the window.
 
 The doctor also checks Claude and Codex login state. OpenCode reports enabled
 chat models and matching stored connections. External credentials can work
@@ -115,11 +111,6 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   `~/.codex/config.toml` for Codex.
 - An MCP `headersHelper` prints headers as JSON. Read the token from a
   mode-0600 file or a secret manager.
-- Reload the Grok Build app window after a sync.
-- In the Grok Build app, turn off Settings (`Cmd+Shift+J`) → Third-Party
-  Imports → Include Third-Party Plugins, Skills, and Other Configs, or it
-  loads Claude Code plugins beside its own copies. An unset value shows as off
-  but acts as on: switch it on, then off.
 
 ## Agent Logins
 

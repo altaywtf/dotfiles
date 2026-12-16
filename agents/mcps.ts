@@ -88,9 +88,7 @@ function readMcpLock(lockPath: string): Array<LockedMcp> | undefined {
   }
 
   return mcps.flatMap(({ name, harnesses }) => {
-    const active = harnesses.filter(
-      (harness) => harness !== "grok-build" && harness !== "opencode",
-    );
+    const active = harnesses.filter((harness) => harness !== "opencode");
 
     return active.length ? [{ name, harnesses: active }] : [];
   });

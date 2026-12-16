@@ -1,6 +1,6 @@
 {
   "profileModel": {
-    "version": 2,
+    "version": 3,
     "profiles": {
       "developer": {
         "capabilities": {
@@ -8,9 +8,6 @@
           "devbox": false,
           "workstation": false,
           "personal": false
-        },
-        "options": {
-          "grok-build": { "sync-local-skills": false }
         },
         "brewfiles": ["homebrew/Brewfile"],
         "agentLayers": ["developer"],
@@ -31,9 +28,6 @@
           "devbox": false,
           "workstation": true,
           "personal": true
-        },
-        "options": {
-          "grok-build": { "sync-local-skills": false }
         },
         "brewfiles": [
           "homebrew/Brewfile",
@@ -62,9 +56,6 @@
           "workstation": false,
           "personal": true
         },
-        "options": {
-          "grok-build": { "sync-local-skills": false }
-        },
         "brewfiles": [
           "homebrew/Brewfile",
           "homebrew/Brewfile.devbox",
@@ -89,9 +80,6 @@
           "workstation": true,
           "personal": false
         },
-        "options": {
-          "grok-build": { "sync-local-skills": true }
-        },
         "brewfiles": ["homebrew/Brewfile", "homebrew/Brewfile.workstation"],
         "agentLayers": ["developer", "workstation"],
         "installSteps": [
@@ -113,9 +101,6 @@
           "devbox": true,
           "workstation": false,
           "personal": false
-        },
-        "options": {
-          "grok-build": { "sync-local-skills": false }
         },
         "brewfiles": ["homebrew/Brewfile", "homebrew/Brewfile.devbox"],
         "agentLayers": ["developer", "devbox"],

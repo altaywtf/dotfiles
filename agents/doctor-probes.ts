@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { Option, Result, Schema } from "effect";
 import type { AgentLayer } from "../profiles/model.ts";
-import { grokBuildAvailable, grokPluginStatus } from "./grok-build.ts";
 import { openCodeCommand, staleSkills, syncOpenCode } from "./opencode.ts";
 import { readLayeredPlugins } from "./plugins.ts";
 import { HARNESS_INFO, HARNESSES, type Harness } from "./harness.ts";
@@ -23,7 +22,7 @@ const CodexMcpList = Schema.fromJsonString(Schema.Array(CodexMcpEntry));
 type Status = "ok" | "needs_login" | "unknown" | "failed";
 
 export type Finding = {
-  harness: Harness | "opencode" | "grok-build";
+  harness: Harness | "opencode";
   check: string;
   status: Status;
   detail: string;
@@ -458,50 +457,6 @@ const BrowserResponse = Schema.fromJsonString(
   ]),
 );
 
-function grokFindings(
-  runtime: Runtime,
-  profile: string,
-  repoDir: string,
-  layers: ReadonlyArray<AgentLayer>,
-): Array<Finding> {
-  if (!grokBuildAvailable(runtime)) {
-    return [];
-  }
-
-  const { plugins } = readLayeredPlugins(repoDir, profile, layers);
-
-  return plugins
-    .filter((p) => p.harnesses.includes("grok-build"))
-    .map((plugin): Finding => {
-      const row = { harness: "grok-build" as const, check: plugin.name };
-      const result = Result.try(() => grokPluginStatus(runtime, plugin));
-      const state = Result.isSuccess(result) ? result.success : "unknown";
-
-      switch (state) {
-        case "current":
-          return { ...row, status: "ok", detail: "installed guidance matches checkout" };
-        case "mixed":
-          return {
-            ...row,
-            status: "unknown",
-            detail: "mixed cache versions; check active marketplace",
-          };
-        case "unknown":
-          return { ...row, status: "unknown", detail: "cannot compare installed guidance" };
-        case "missing":
-        case "stale":
-          return {
-            ...row,
-            status: "failed",
-            detail:
-              state === "missing" ? "not installed" : "no installed guidance matches checkout",
-            repair:
-              "Update the marketplace or run mise run agents:update for local plugins, then reload the window",
-          };
-      }
-    });
-}
-
 function openCodeFindings(
   runtime: Runtime,
   profile: string,
@@ -657,9 +612,5 @@ export function probeAgents(
   layers: ReadonlyArray<AgentLayer>,
   mcps: ReadonlyArray<Mcp>,
 ): Array<Finding> {
-  return [
-    ...openCodeFindings(runtime, profile, repoDir, layers),
-    ...grokFindings(runtime, profile, repoDir, layers),
-    ...collect(runtime, mcps),
-  ];
+  return [...openCodeFindings(runtime, profile, repoDir, layers), ...collect(runtime, mcps)];
 }

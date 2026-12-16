@@ -3,17 +3,17 @@
     {
       "marketplace": "altaywtf/taste",
       "name": "taste",
-      "harnesses": ["claude", "codex", "grok-build", "antigravity", "opencode"]
+      "harnesses": ["claude", "codex", "antigravity", "opencode"]
     },
     {
       "marketplace": "altaywtf/ops",
       "name": "ops",
-      "harnesses": ["claude", "codex", "grok-build", "antigravity", "opencode"]
+      "harnesses": ["claude", "codex", "antigravity", "opencode"]
     },
     {
       "marketplace": "putdotio/putstack",
       "name": "putstack",
-      "harnesses": ["claude", "codex", "grok-build", "antigravity", "opencode"]
+      "harnesses": ["claude", "codex", "antigravity", "opencode"]
     }
   ]
 }
