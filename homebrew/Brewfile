@@ -15,6 +15,7 @@ brew "xcodes"
 brew "gh"
 
 # Development CLI
+brew "oath-toolkit"
 brew "watchman"
 
 # Platform development
