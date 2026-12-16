@@ -14,8 +14,6 @@ export const PLUGIN_HARNESSES = [...HARNESSES, "antigravity", "opencode"] as con
 
 export type PluginHarness = (typeof PLUGIN_HARNESSES)[number];
 
-export const RETIRED_HARNESSES = ["grok-build"] as const;
-
 export const HARNESS_INFO: Record<Harness, { binary: string; label: string }> = {
   claude: { binary: "claude", label: "Claude Code" },
   codex: { binary: "codex", label: "Codex" },
@@ -33,22 +31,19 @@ export function safeName(message: string) {
 
 export const SafeName = safeName("must be a safe name");
 
-function harnessSet<const H extends string, const R extends string = never>(
-  harnesses: readonly [H, ...Array<H>],
-  message: string,
-  retired: ReadonlyArray<R> = [],
-) {
-  const accepted = Schema.Literals([...harnesses, ...retired]);
+function harnessSet<const H extends string>(harnesses: readonly [H, ...Array<H>], message: string) {
+  const literal = Schema.Literals(harnesses);
 
-  return Schema.Array(accepted.annotate({ message }))
+  return Schema.Array(literal.annotate({ message }))
     .annotate({ message })
     .check(Schema.isMinLength(1, { message }), Schema.isUnique({ message }))
     .pipe(
       Schema.decodeTo(
-        Schema.Array(Schema.Literals(harnesses)),
-        SchemaTransformation.transform<ReadonlyArray<H>, ReadonlyArray<H | R>>({
-          decode: (selected) => harnesses.filter((harness) => selected.includes(harness)),
-          encode: (selected) => selected,
+        Schema.Array(literal),
+        SchemaTransformation.transform({
+          decode: (selected: ReadonlyArray<H>): ReadonlyArray<H> =>
+            harnesses.filter((harness) => selected.includes(harness)),
+          encode: (selected: ReadonlyArray<H>) => selected,
         }),
       ),
     )
@@ -65,7 +60,6 @@ function harnessSchemas<const H extends string>(harnesses: readonly [H, ...Array
     locked: harnessSet(
       harnesses,
       `harnesses must be an explicit unique non-empty subset of ${list}`,
-      RETIRED_HARNESSES,
     ),
   };
 }

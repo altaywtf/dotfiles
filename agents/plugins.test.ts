@@ -821,38 +821,6 @@ test("rejects two sources competing for one name-only installation before writes
   assert.ok(!existsSync(pluginLockPath(home)));
 });
 
-test("forgets a retired harness in an existing lock and leaves its files alone", () => {
-  const { repoDir, home } = createFixture();
-  const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
-  const installed = join(home, ".cursor/plugins/local/retired-plugin/plugin.json");
-  mkdirSync(dirname(installed), { recursive: true });
-  writeFileSync(installed, "{}");
-  writeFileSync(
-    pluginLockPath(home),
-    JSON.stringify({
-      version: 1,
-      pending: [{ harness: "grok-build", name: "shared-plugin" }],
-      plugins: [
-        ...fixtureSharedPlugins.map((plugin) =>
-          lockPlugin({ ...plugin, harnesses: [...HARNESSES, "grok-build"] }),
-        ),
-        lockPlugin({ ...retired, harnesses: ["grok-build"] }),
-      ],
-    }),
-  );
-
-  const runtime = new FixtureRuntime(repoDir, home);
-  assert.equal(main([], runtime), 0, runtime.stderr.value);
-  assert.ok(runtime.calls.every((call) => !call.args.join(" ").includes("retired-plugin")));
-  assert.ok(existsSync(installed));
-  const lock = readFileSync(pluginLockPath(home), "utf8");
-  assert.doesNotMatch(lock, /grok-build|retired-plugin|pending/);
-  assert.deepEqual(
-    Schema.decodeSync(LockedPlugins)(lock).plugins.map((plugin) => plugin.name),
-    ["shared-plugin", "second-plugin"],
-  );
-});
-
 test("installs only Antigravity-selected plugins into agy and skips sources it cannot install", () => {
   const { repoDir, home } = createFixture();
   const local = join(home, "local-market");

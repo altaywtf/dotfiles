@@ -716,7 +716,7 @@ test("personal profiles own Paper on all installed harnesses and remove it on pr
 
   const bin = join(home, ".paper/bin/paper");
 
-  writeMcpLock(home, [{ name: "paper", harnesses: ["grok-build"] }]);
+  writeMcpLock(home, [{ name: "paper", harnesses: ["opencode"] }]);
   assert.deepEqual(sync("workstation"), []);
   assert.deepEqual(
     sync("personal-workstation").filter((call) => call.includes(" add ")),

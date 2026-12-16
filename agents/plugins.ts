@@ -18,7 +18,6 @@ import {
   PLUGIN_HARNESSES,
   PluginLockedHarnesses,
   PluginManifestHarnesses,
-  RETIRED_HARNESSES,
   SafeName,
   safeName,
 } from "./harness.ts";
@@ -103,13 +102,8 @@ const PendingReplacement = Schema.Struct({
   name: SafeName,
 });
 
-const LockedPendingReplacement = Schema.Struct({
-  harness: Schema.Literals(["antigravity", ...RETIRED_HARNESSES]),
-  name: SafeName,
-});
-
 const PluginLockDocument = Schema.Struct({
-  pending: Schema.optionalKey(Schema.Array(LockedPendingReplacement)),
+  pending: Schema.optionalKey(Schema.Array(PendingReplacement)),
   version: Schema.Literal(1),
   plugins: Schema.Array(Schema.Json),
 });
@@ -317,21 +311,14 @@ function readPluginLock(lockPath: string): Pick<PluginLock, "plugins" | "pending
     `Invalid managed plugins lock at ${lockPath}: expected version 1 and a plugins array`,
   );
 
-  const plugins = lock.plugins
-    .map((plugin) => readLockedPlugin(plugin, lockPath))
-    .filter((plugin) => plugin.harnesses.length > 0);
-
+  const plugins = lock.plugins.map((plugin) => readLockedPlugin(plugin, lockPath));
   const refs = plugins.map(pluginRef);
 
   if (new Set(refs).size !== refs.length) {
     throw new Error(`Invalid managed plugins lock at ${lockPath}: plugin refs must be unique`);
   }
 
-  const pending = (lock.pending ?? []).flatMap(({ harness, name }) =>
-    harness === "antigravity" ? [{ harness, name }] : [],
-  );
-
-  return { plugins, pending };
+  return { plugins, pending: lock.pending ?? [] };
 }
 
 function writePluginLock(

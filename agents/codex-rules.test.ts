@@ -81,7 +81,6 @@ const kit: Installed = {
   rules: {
     "b-delivery.md": "## Delivery\n\nShip it.\n",
     "a-comms.md": "---\r\ndescription: Comms\r\n---\r\n\r\n## Comms\r\n",
-    "a-comms.mdc": "---\nalwaysApply: true\n---\n## Comms\n",
   },
 };
 

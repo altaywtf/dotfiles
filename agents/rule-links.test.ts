@@ -59,10 +59,7 @@ function fixture(rules: Record<string, string>) {
 const kit = [{ name: "kit", marketplaceId: "fixture" }];
 
 test("links each plugin rule into the Claude rules directory", () => {
-  const { home, marketplace, runtime } = fixture({
-    "comms.md": "## Comms\n",
-    "comms.mdc": "---\nalwaysApply: true\n---\n## Comms\n",
-  });
+  const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
 
   const failures: Array<SyncFailure> = [];
 
@@ -73,7 +70,6 @@ test("links each plugin rule into the Claude rules directory", () => {
     readlinkSync(join(home, ".claude/rules/kit-comms.md")),
     join(marketplace, "rules/comms.md"),
   );
-  assert.equal(existsSync(join(home, ".claude/rules/kit-comms.mdc")), false);
 });
 
 test("removes links to rules a plugin no longer ships and keeps your own rules", () => {

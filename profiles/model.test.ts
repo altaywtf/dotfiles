@@ -113,13 +113,7 @@ const capabilities = (model: RawModel) => workstation(model).capabilities;
 
 const invalidModels: Array<[string, (model: RawModel) => void, RegExp?]> = [
   ["unsupported version", (model) => (model.version = 2), /Expected 3/],
-  [
-    "leftover options",
-    (model) => {
-      workstation(model).options = { "grok-build": { "sync-local-skills": false } };
-    },
-    /Expected no excess property/,
-  ],
+  ["leftover options", (model) => (workstation(model).options = {}), /Expected no excess property/],
   ["missing key", (model) => delete capabilities(model).devbox, /Missing key/],
   ["wrong type", (model) => (capabilities(model).devbox = "yes"), /Expected boolean/],
   [
