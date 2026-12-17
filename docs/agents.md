@@ -28,9 +28,6 @@ environment. This skips automatic discovery in `.claude/skills` while keeping
 `.agents/skills` and explicit plugin sources. When sync changes the flag,
 restart the service after active sessions finish.
 
-Both personal profiles disable OpenCode’s automatic Amazon Bedrock provider
-so an inherited AWS profile does not add models to unrelated sessions.
-
 On a personal workstation, install [Browse](https://opencode.ai/browse) at
 `~/.local/bin/browse` before the first sync. Pair Chrome with `browse pair`.
 Sync registers the local server when the binary is present.

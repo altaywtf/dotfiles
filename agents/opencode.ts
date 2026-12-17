@@ -294,7 +294,6 @@ export function syncOpenCode(
 
   const settings = {
     $schema: "https://opencode.ai/config.json",
-    plugins: personal ? ["-opencode.provider.amazon.bedrock"] : undefined,
     providers: local
       ? { "claude-agent": { settings: { configDir: local.claudeConfigDirs } } }
       : undefined,
