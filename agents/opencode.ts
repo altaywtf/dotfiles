@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { Schema } from "effect";
@@ -7,7 +7,8 @@ import parseFrontmatter from "front-matter";
 import { isInside } from "../lib/paths.ts";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { decodeOr, decodeOrThrow, readJsonFile } from "./decode.ts";
-import { SafeName } from "./harness.ts";
+import { isPersonalProfile, SafeName } from "./harness.ts";
+import { checkLocalFile } from "./local.ts";
 import { personalMcps } from "./mcps/catalog.ts";
 import { pluginRules } from "./plugin-rules.ts";
 import type { Plugin } from "./plugins.ts";
@@ -103,8 +104,23 @@ export function openCodeCommand(runtime: Runtime): string | undefined {
   return runtime.commandExists("opencode") ? "opencode" : undefined;
 }
 
-export function openCodeAvailable(runtime: Runtime): boolean {
-  return openCodeCommand(runtime) !== undefined;
+function personalProviders(home: string) {
+  const path = join(home, ".config/dotfiles/opencode.json");
+  const file = lstatSync(path, { throwIfNoEntry: false });
+
+  if (!file) {
+    return undefined;
+  }
+
+  checkLocalFile(path, file.isSymbolicLink() ? statSync(path) : file);
+
+  const { claudeConfigDirs } = decodeOrThrow(
+    LocalSettings,
+    readJsonFile(path, path),
+    (detail) => `${path}: invalid claudeConfigDirs: ${detail}`,
+  );
+
+  return { "claude-agent": { settings: { configDir: claudeConfigDirs } } };
 }
 
 function generated(json: string): string {
@@ -280,23 +296,9 @@ export function syncOpenCode(
     });
   }
 
-  const personal = profile === "personal-workstation" || profile === "personal-devbox";
-  const fragment = join(home, ".config/dotfiles/opencode.json");
-
-  const local =
-    personal && existsSync(fragment)
-      ? decodeOrThrow(
-          LocalSettings,
-          readJsonFile(fragment, fragment),
-          (detail) => `${fragment}: ${detail}`,
-        )
-      : undefined;
-
   const settings = {
     $schema: "https://opencode.ai/config.json",
-    providers: local
-      ? { "claude-agent": { settings: { configDir: local.claudeConfigDirs } } }
-      : undefined,
+    providers: isPersonalProfile(profile) ? personalProviders(home) : undefined,
     compaction: { buffer: 600_000 },
     instructions: [...rules.keys()],
     skills,

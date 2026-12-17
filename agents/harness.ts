@@ -6,6 +6,10 @@ import type { Runtime } from "./runtime.ts";
 
 export const HARNESSES = ["claude", "codex"] as const;
 
+export function isPersonalProfile(profile: string) {
+  return profile === "personal-workstation" || profile === "personal-devbox";
+}
+
 export const Harness = Schema.Literals(HARNESSES);
 
 export type Harness = typeof Harness.Type;

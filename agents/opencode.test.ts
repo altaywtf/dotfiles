@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
@@ -95,7 +104,8 @@ test("personal profiles preserve the configured Claude login order across syncs"
   const runtime = createRuntime({ HOME: home });
   const dir = join(home, ".config/dotfiles");
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, "opencode.json");
+  const path = join(home, "private.json");
+  symlinkSync(path, join(dir, "opencode.json"));
   const claudeConfigDirs = ["~/.claude", "~/.claude-other"];
   writeFileSync(path, JSON.stringify({ claudeConfigDirs }));
 
@@ -108,8 +118,11 @@ test("personal profiles preserve the configured Claude login order across syncs"
   }
 
   assert.equal(syncOpenCode(runtime, "devbox", []).providers, undefined);
+  chmodSync(path, 0o620);
+  assert.throws(() => syncOpenCode(runtime, "personal-devbox", []), /group or world writable/);
+  chmodSync(path, 0o600);
   writeFileSync(path, '{"claudeConfigDirs":[]}');
-  assert.throws(() => syncOpenCode(runtime, "personal-devbox", []), /opencode.json/);
+  assert.throws(() => syncOpenCode(runtime, "personal-devbox", []), /claudeConfigDirs/);
 });
 
 test("OpenCode sync isolates Claude skills while preserving private service settings", ({

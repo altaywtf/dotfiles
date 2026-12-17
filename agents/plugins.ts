@@ -21,7 +21,7 @@ import {
   SafeName,
   safeName,
 } from "./harness.ts";
-import { openCodeAvailable, syncOpenCode } from "./opencode.ts";
+import { openCodeCommand, syncOpenCode } from "./opencode.ts";
 import { syncClaudeRules } from "./rule-links.ts";
 import { syncCodexRules } from "./codex-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
@@ -727,7 +727,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
 
   const available: Array<PluginHarness> = [
     ...HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),
-    ...(openCodeAvailable(runtime) ? (["opencode"] as const) : []),
+    ...(openCodeCommand(runtime) ? (["opencode"] as const) : []),
     ...(runtime.commandExists("agy") ? (["antigravity"] as const) : []),
   ];
 

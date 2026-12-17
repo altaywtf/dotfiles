@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
 
@@ -21,6 +21,20 @@ export type LocalOverlay = {
   document: typeof LocalOverlayDocument.Type;
 };
 
+export function checkLocalFile(path: string, info: Stats) {
+  if (!info.isFile()) {
+    throw new Error(`${path} must be a regular file`);
+  }
+
+  if (info.uid !== process.getuid?.()) {
+    throw new Error(`${path} must be owned by the current user`);
+  }
+
+  if ((info.mode & 0o022) !== 0) {
+    throw new Error(`${path} must not be group or world writable`);
+  }
+}
+
 export function readLocalOverlay(repoDir: string): LocalOverlay | undefined {
   const path = join(repoDir, "agents", "local.json");
   const info = lstatSync(path, { throwIfNoEntry: false });
@@ -29,17 +43,7 @@ export function readLocalOverlay(repoDir: string): LocalOverlay | undefined {
     return undefined;
   }
 
-  if (!info.isFile()) {
-    throw new Error(`Invalid local agent overlay: ${path} must be a regular file`);
-  }
-
-  if (info.uid !== process.getuid?.()) {
-    throw new Error(`Unsafe local agent overlay: ${path} must be owned by the current user`);
-  }
-
-  if ((info.mode & 0o022) !== 0) {
-    throw new Error(`Unsafe local agent overlay: ${path} must not be group or world writable`);
-  }
+  checkLocalFile(path, info);
 
   const label = `Invalid local agent overlay at ${path}`;
 

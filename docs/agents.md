@@ -13,39 +13,32 @@ rewrites `~/.codex/AGENTS.md`; change rules in the plugin.
 
 ## OpenCode
 
-Install OpenCode on a workstation or use the devbox CLI. `mise run agents:sync`
-reads the selected plugins from Claude’s marketplace checkouts. Select both
-`claude` and `opencode` for these plugins. Keep their `skills/`, `rules/*.md`
-and HTTPS servers in `.mcp.json` at the plugin root.
+Select both `claude` and `opencode` for shared plugins. `mise run agents:sync`
+reads `skills/`, `rules/*.md` and HTTPS servers in `.mcp.json` from the root
+of each plugin in Claude’s marketplace checkouts.
 
-On personal Macs, the [OpenCode LaunchAgent](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)
-starts the shared service at graphical login. After a reboot, sign in to macOS
-before connecting remotely. To start it before the next login, run
-`opencode service start` on a devbox or open OpenCode on a workstation.
+After rebooting a personal Mac, sign in to macOS to start the
+[shared service](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)
+before connecting remotely. For a manual start, open OpenCode on a workstation
+or run `opencode service start` on a devbox.
 
-Sync sets `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1` in the OpenCode service
-environment. This skips automatic discovery in `.claude/skills` while keeping
-`.agents/skills` and explicit plugin sources. When sync changes the flag,
-restart the service after active sessions finish.
+Use `.agents/skills` or a plugin for shared skills. OpenCode skips `.claude/skills`.
+If sync reports a change to skill discovery, restart the service when idle.
 
 On a personal workstation, install [Browse](https://opencode.ai/browse) at
 `~/.local/bin/browse` before the first sync. Pair Chrome with `browse pair`.
-Sync registers the local server when the binary is present.
 
 The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`
 and `dotfiles-rules/`. Move hand edits out of the generated config before
 syncing. Use `~/.config/opencode/AGENTS.md` for additional global instructions.
 Call plugin skills by directory name without the marketplace prefix.
-`mise run agents:doctor` checks generated files, the running local OpenCode
-service, managed MCP connections and Browse when configured. It checks the
-home directory, independent of the current project. Sign in through `/mcps`.
+Sign in to MCP servers through `/mcps`. If the skill catalog is stale, run `/reload`.
 
-The doctor compares running OpenCode skills with managed `SKILL.md` files.
-Run `/reload` in OpenCode if the catalog is stale, then check again.
+## Agent Checks
 
-The doctor also checks Claude and Codex login state. OpenCode reports enabled
-chat models and matching stored connections. External credentials can work
-without a stored connection. These checks do not send prompts.
+`mise run agents:doctor` checks the [local setup](../agents/doctor-probes.ts)
+from the home directory. It sends no prompts. External credentials can work
+without a stored connection.
 
 Use `mise run agents:doctor -- --json` for automation. Inspect `findings` by
 `harness` and `check`. Exit 1 means a failed check, a missing login or a
@@ -53,28 +46,24 @@ configuration error. Exit 2 means invalid arguments. An `unknown` status
 counts toward `unverified` and does not fail the command. A connection does
 not prove that a tool call or model inference works.
 
-OpenCode reserves 600,000 tokens for [compaction](https://opencode.ai/docs/compaction/#buffer).
-A 1M input window compacts at 400k. Windows of 600k or less use the default buffer.
-
 Codex settings writes time out after two minutes. If a write times out, check
 `~/.codex/config.toml` before retrying. The server may have saved the change.
 
 ## Local Settings
 
-Apply overwrites the managed
-[Claude](../chezmoi/private_dot_claude/modify_private_settings.json) and
-[Codex](../agents/codex/config.ts) settings. Put private changes in these
-fragments instead:
+Keep private settings outside the generated files:
 
-| File                                      | Effect                                                                                                                                                                         |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                                                                                                              |
-| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                                                                                                                   |
-| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                                                                                                                     |
-| `~/.config/dotfiles/opencode.json`        | Personal profiles: `claudeConfigDirs` lists [Claude login folders](https://opencode.ai/docs/claude-agent#rotate-between-accounts) in order. Sign in separately in each folder. |
-| `~/.config/dotfiles/codex.rules`          | Renders to `~/.codex/rules/local.rules`                                                                                                                                        |
-| `~/.config/dotfiles/gatewai.json`         | Personal profiles: Claude Code gateway `baseUrl` and `keyCommand`, provisioned per host                                                                                        |
+| File                                      | Effect                                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- |
+| `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                       |
+| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                            |
+| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                              |
+| `~/.config/dotfiles/opencode.json`        | Personal profiles: `claudeConfigDirs` sets the Claude account rotation order            |
+| `~/.config/dotfiles/codex.rules`          | Renders to `~/.codex/rules/local.rules`                                                 |
+| `~/.config/dotfiles/gatewai.json`         | Personal profiles: Claude Code gateway `baseUrl` and `keyCommand`, provisioned per host |
 
+- [Sign in to each Claude account](https://opencode.ai/docs/claude-agent#rotate-between-accounts)
+  on each host. Leave `CLAUDE_CONFIG_DIR` unset for the default login.
 - The user must own each fragment and its symlink target, and nobody else may
   write to it.
 - `keyCommand` runs without your shell's `PATH` or working directory.

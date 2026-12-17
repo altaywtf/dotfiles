@@ -4,7 +4,13 @@ import { Schema } from "effect";
 
 import type { AgentLayer } from "../../profiles/model.ts";
 import { ClosedStruct, decodeOr, decodeOrThrow, readJsonFile } from "../decode.ts";
-import { HARNESSES, composeLayers, ManifestHarnesses, SafeName } from "../harness.ts";
+import {
+  HARNESSES,
+  composeLayers,
+  isPersonalProfile,
+  ManifestHarnesses,
+  SafeName,
+} from "../harness.ts";
 import { readLocalOverlay } from "../local.ts";
 
 const CLIENT_ID_MESSAGE = "oauth clientId must match [A-Za-z0-9._-]+";
@@ -139,7 +145,7 @@ export function readMcps(manifestPath: string): Array<Mcp> {
 export type McpLayer = AgentLayer | "local";
 
 export function personalMcps(profile: string, home: string): Array<LocalMcp> {
-  return profile === "personal-workstation" || profile === "personal-devbox"
+  return isPersonalProfile(profile)
     ? [
         {
           name: "paper",
