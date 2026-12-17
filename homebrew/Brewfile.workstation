@@ -1,5 +1,7 @@
 # Run through brew-bundle.ts so the shared Brewfile installs first.
 
+tap "anomalyco/tap", trusted: true
+
 # Desktop defaults
 brew "duti"
 
@@ -10,3 +12,6 @@ cask "google-chrome"
 cask "slack"
 cask "claude"
 cask "chatgpt"
+
+# Voice dictation
+cask "anomalyco/tap/hex"
