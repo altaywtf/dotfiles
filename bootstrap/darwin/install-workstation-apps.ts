@@ -34,13 +34,13 @@ const clearly = {
   signer: "Clearly",
 };
 
-const openCodeDev = {
-  url: `https://opencode.ai/update/api/dev/desktop/opencode/macos-${process.arch === "arm64" ? "arm64" : "x64"}-dmg`,
-  target: "/Applications/OpenCode Dev.app",
-  tempPrefix: "opencode-dev-install",
-  dmgName: "OpenCode-Dev.dmg",
-  label: "OpenCode Dev",
-  bundleId: "ai.opencode.desktop.dev",
+const openCode = {
+  url: `https://github.com/anomalyco/opencode/releases/latest/download/opencode-desktop-mac-${process.arch === "arm64" ? "arm64" : "x64"}.dmg`,
+  target: "/Applications/OpenCode.app",
+  tempPrefix: "opencode-install",
+  dmgName: "OpenCode.dmg",
+  label: "OpenCode",
+  bundleId: "ai.opencode.desktop",
   teamId: "5NZ4Q7NXJ4",
   signer: "Anomaly",
 };
@@ -91,7 +91,7 @@ const main = Effect.gen(function* () {
   }
 
   yield* ensureClearly(checkOnly);
-  yield* ensureApp(openCodeDev, checkOnly);
+  yield* ensureApp(openCode, checkOnly);
 }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

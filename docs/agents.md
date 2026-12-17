@@ -13,7 +13,7 @@ rewrites `~/.codex/AGENTS.md`; change rules in the plugin.
 
 ## OpenCode
 
-Install OpenCode Dev on a workstation or use the devbox CLI. `mise run agents:sync`
+Install OpenCode on a workstation or use the devbox CLI. `mise run agents:sync`
 reads the selected plugins from Claude’s marketplace checkouts. Select both
 `claude` and `opencode` for these plugins. Keep their `skills/`, `rules/*.md`
 and HTTPS servers in `.mcp.json` at the plugin root.
@@ -21,7 +21,7 @@ and HTTPS servers in `.mcp.json` at the plugin root.
 On personal Macs, the [OpenCode LaunchAgent](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)
 starts the shared service at graphical login. After a reboot, sign in to macOS
 before connecting remotely. To start it before the next login, run
-`opencode service start` on a devbox or open OpenCode Dev on a workstation.
+`opencode service start` on a devbox or open OpenCode on a workstation.
 
 Sync sets `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1` in the OpenCode service
 environment. This skips automatic discovery in `.claude/skills` while keeping
