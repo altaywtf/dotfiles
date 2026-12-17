@@ -87,6 +87,12 @@ const Remote = Schema.Struct({
 
 const PluginMcps = Schema.Struct({ mcpServers: Schema.Record(SafeName, Remote) });
 
+const LocalSettings = Schema.Struct({
+  claudeConfigDirs: Schema.NonEmptyArray(
+    Schema.String.check(Schema.isPattern(/^~\/\.claude(?:-[a-zA-Z0-9_-]+)?$/)),
+  ),
+});
+
 export function openCodeCommand(runtime: Runtime): string | undefined {
   const desktopCli = "/Applications/OpenCode.app/Contents/Resources/opencode-cli";
 
@@ -274,12 +280,24 @@ export function syncOpenCode(
     });
   }
 
+  const personal = profile === "personal-workstation" || profile === "personal-devbox";
+  const fragment = join(home, ".config/dotfiles/opencode.json");
+
+  const local =
+    personal && existsSync(fragment)
+      ? decodeOrThrow(
+          LocalSettings,
+          readJsonFile(fragment, fragment),
+          (detail) => `${fragment}: ${detail}`,
+        )
+      : undefined;
+
   const settings = {
     $schema: "https://opencode.ai/config.json",
-    plugins:
-      profile === "personal-workstation" || profile === "personal-devbox"
-        ? ["-opencode.provider.amazon.bedrock"]
-        : undefined,
+    plugins: personal ? ["-opencode.provider.amazon.bedrock"] : undefined,
+    providers: local
+      ? { "claude-agent": { settings: { configDir: local.claudeConfigDirs } } }
+      : undefined,
     compaction: { buffer: 600_000 },
     instructions: [...rules.keys()],
     skills,

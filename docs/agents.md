@@ -69,13 +69,14 @@ Apply overwrites the managed
 [Codex](../agents/codex/config.ts) settings. Put private changes in these
 fragments instead:
 
-| File                                      | Effect                                                                                  |
-| ----------------------------------------- | --------------------------------------------------------------------------------------- |
-| `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                       |
-| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                            |
-| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                              |
-| `~/.config/dotfiles/codex.rules`          | Renders to `~/.codex/rules/local.rules`                                                 |
-| `~/.config/dotfiles/gatewai.json`         | Personal profiles: Claude Code gateway `baseUrl` and `keyCommand`, provisioned per host |
+| File                                      | Effect                                                                                                                                                                         |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                                                                                                              |
+| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                                                                                                                   |
+| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                                                                                                                     |
+| `~/.config/dotfiles/opencode.json`        | Personal profiles: `claudeConfigDirs` lists [Claude login folders](https://opencode.ai/docs/claude-agent#rotate-between-accounts) in order. Sign in separately in each folder. |
+| `~/.config/dotfiles/codex.rules`          | Renders to `~/.codex/rules/local.rules`                                                                                                                                        |
+| `~/.config/dotfiles/gatewai.json`         | Personal profiles: Claude Code gateway `baseUrl` and `keyCommand`, provisioned per host                                                                                        |
 
 - The user must own each fragment and its symlink target, and nobody else may
   write to it.

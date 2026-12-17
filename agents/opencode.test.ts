@@ -89,6 +89,31 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   assert.equal(readFileSync(config, "utf8"), "{}");
 });
 
+test("personal profiles preserve the configured Claude login order across syncs", ({
+  onTestFinished,
+}) => {
+  const home = mkdtempSync(join(tmpdir(), "opencode-accounts-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const runtime = createRuntime({ HOME: home });
+  const dir = join(home, ".config/dotfiles");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "opencode.json");
+  const claudeConfigDirs = ["~/.claude", "~/.claude-other"];
+  writeFileSync(path, JSON.stringify({ claudeConfigDirs }));
+
+  for (const profile of ["personal-workstation", "personal-devbox"]) {
+    const settings = syncOpenCode(runtime, profile, []);
+    assert.deepEqual(settings.providers, {
+      "claude-agent": { settings: { configDir: claudeConfigDirs } },
+    });
+    syncOpenCode(runtime, profile, [], true);
+  }
+
+  assert.equal(syncOpenCode(runtime, "devbox", []).providers, undefined);
+  writeFileSync(path, '{"claudeConfigDirs":[]}');
+  assert.throws(() => syncOpenCode(runtime, "personal-devbox", []), /opencode.json/);
+});
+
 test("OpenCode sync isolates Claude skills while preserving private service settings", ({
   onTestFinished,
 }) => {
