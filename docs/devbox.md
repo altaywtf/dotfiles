@@ -44,17 +44,6 @@ calls:
 
 A narrow sudoers allowlist stays the authorization boundary.
 
-## Rex
-
-On personal profiles, open Rex once after the first apply, then apply the
-profile again. Add the host in each Rex app under Settings > Remote Hosts. A Rex
-installed outside Homebrew needs `brew install --cask --adopt rex-app` once.
-
-If the [updater](../maintenance/darwin/rex.ts) reports a failed rollback,
-stop before retrying. Check both paths in the error. If the live app is
-missing, restore the previous bundle from `/Applications/Rex.app.old`
-to `/Applications/Rex.app` before running maintenance again.
-
 ## Updates and Cleanup
 
 - macOS: enroll [headless updates](software-updates.md#headless-devbox-updates)

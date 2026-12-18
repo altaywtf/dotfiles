@@ -3,9 +3,6 @@ tap "uinaf/tap", trusted: true
 tap "openclaw/tap", trusted: true
 tap "putdotio/tap", trusted: true
 
-# Terminal
-cask "rex-app"
-
 # Personal development tools
 cask "paper-design"
 brew "asc"

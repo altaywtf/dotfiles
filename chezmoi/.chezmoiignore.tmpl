@@ -3,11 +3,8 @@
 {{ if ne .chezmoi.os "darwin" }}
 Library
 {{ end }}
-{{ if not (and (eq .chezmoi.os "darwin") (stat "/Applications/Rex.app")) }}
-.local/bin/rex
-{{ end }}
-{{ if not (and $profile.capabilities.devbox (stat "/Applications/Rex.app")) }}
-Library/LaunchAgents/local.dotfiles.rex.plist
+{{ if not $profile.capabilities.workstation }}
+Library/Application Support/com.mitchellh.ghostty
 {{ end }}
 {{ if not $profile.capabilities.personal }}
 Library/LaunchAgents/local.dotfiles.opencode.plist

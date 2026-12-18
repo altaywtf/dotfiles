@@ -49,13 +49,6 @@
       "platform": "darwin"
     },
     {
-      "id": "rex-updates",
-      "domain": "maintenance",
-      "command": ["pnpm", "exec", "vp", "test", "maintenance/darwin/rex.test.ts"],
-      "output": "Rex feed parsing, running-app deferral, resumed downloads, and signature and build checks before replacing the app",
-      "platform": "darwin"
-    },
-    {
       "id": "update-run",
       "domain": "maintenance",
       "command": [

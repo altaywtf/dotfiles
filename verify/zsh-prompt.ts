@@ -95,7 +95,7 @@ const program = Effect.scoped(
     );
     yield* check(
       'source "$1" 2>/dev/null; [[ "$COLORTERM" == truecolor ]]',
-      { HOME: home, PATH: "/usr/bin:/bin", TERM: "xterm-rex" },
+      { HOME: home, PATH: "/usr/bin:/bin", TERM: "xterm-ghostty" },
       ["-dfc"],
     );
     yield* check(

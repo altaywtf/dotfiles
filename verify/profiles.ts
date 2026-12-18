@@ -203,6 +203,25 @@ const program = Effect.scoped(
 
       assert.equal(rendered.status, 0, rendered.stderr);
       assert.equal(rendered.stdout.trim(), profile);
+
+      const managed = yield* run("chezmoi", [
+        "--source",
+        join(repoRoot, "chezmoi"),
+        "--destination",
+        destination,
+        "--override-data",
+        data,
+        "managed",
+      ]);
+
+      assert.equal(managed.status, 0, managed.stderr);
+      assert.equal(
+        managed.stdout
+          .split("\n")
+          .includes("Library/Application Support/com.mitchellh.ghostty/config"),
+        process.platform === "darwin" && profile.endsWith("workstation"),
+        profile,
+      );
     }
 
     const appliedHome = join(temporary, "devbox-applied");

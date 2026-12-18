@@ -4,7 +4,7 @@ import { CommandRunner, type CommandError } from "../command.ts";
 import { errorMessage } from "../diagnostics.ts";
 import { CliFailure, fail, isCliFailure } from "../program.ts";
 
-export const HttpsUrl = Schema.String.pipe(Schema.check(Schema.isPattern(/^https:\/\/[^\s"]+$/)));
+const HttpsUrl = Schema.String.pipe(Schema.check(Schema.isPattern(/^https:\/\/[^\s"]+$/)));
 
 const AppBundleInfoSchema = Schema.Struct({
   CFBundleIdentifier: Schema.String,
@@ -33,7 +33,7 @@ const downloadTimeoutMs = 600_000;
 const downloadRetries = 2;
 const transientCurlExits: ReadonlySet<number> = new Set([6, 7, 18, 28, 35, 52, 55, 56]);
 
-export const runChecked = Effect.fnUntraced(function* (
+const runChecked = Effect.fnUntraced(function* (
   command: string,
   args: ReadonlyArray<string>,
   timeoutMs: number = commandTimeoutMs,
