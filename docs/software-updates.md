@@ -54,9 +54,6 @@ recovered threads. Run `cass index` to refresh the archive before a lookup.
 Use `printf '%s\n' 'search terms' | cass recall --workspace "$PWD"` for original
 prompts. Add `--all` to include delegated and synthetic prompts.
 
-If recall misses OpenCode sessions indexed before the upgrade, refresh their
-parent information once with `cass index --watch-once "$HOME/.local/share/opencode/opencode.db"`.
-
 The two most recent verified snapshots (`latest.jsonl` and `previous.jsonl`)
 contain private messages, tool output and metadata in plaintext. Keep them
 outside Git. For device loss, include the directory in an encrypted backup.
