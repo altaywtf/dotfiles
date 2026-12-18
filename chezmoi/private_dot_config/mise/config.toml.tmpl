@@ -10,7 +10,7 @@ CASS_CODEX_SQLITE = "1"
 CASS_CODEX_RECOVERY_DIR = {{ joinPath .chezmoi.homeDir ".local/state/dotfiles/transcripts" | quote }}
 [settings]
 node.npm_shim = false
-idiomatic_version_file_enable_tools = ["java", "rust"]
+idiomatic_version_file_enable_tools = ["java", "node", "rust"]
 trusted_config_paths = ["~/.codex/worktrees", "~/.claude/worktrees"]
 # Match the shared three-day Renovate gate for runtimes, package managers, and held tools.
 minimum_release_age = "3d"
