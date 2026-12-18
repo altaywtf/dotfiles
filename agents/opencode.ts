@@ -105,11 +105,12 @@ export function openCodeCommand(runtime: Runtime): string | undefined {
 }
 
 function personalProviders(home: string) {
+  const openrouter = { discovery: { format: "openrouter", path: "/api/v1/models/user" } };
   const path = join(home, ".config/dotfiles/opencode.json");
   const file = lstatSync(path, { throwIfNoEntry: false });
 
   if (!file) {
-    return undefined;
+    return { openrouter };
   }
 
   checkLocalFile(path, file.isSymbolicLink() ? statSync(path) : file);
@@ -120,7 +121,7 @@ function personalProviders(home: string) {
     (detail) => `${path}: invalid claudeConfigDirs: ${detail}`,
   );
 
-  return { "claude-agent": { settings: { configDir: claudeConfigDirs } } };
+  return { openrouter, "claude-agent": { settings: { configDir: claudeConfigDirs } } };
 }
 
 function generated(json: string): string {

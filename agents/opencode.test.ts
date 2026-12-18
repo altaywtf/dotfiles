@@ -96,7 +96,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   assert.equal(readFileSync(config, "utf8"), "{}");
 });
 
-test("personal profiles preserve the configured Claude login order across syncs", ({
+test("personal profiles discover OpenRouter models and preserve Claude login order", ({
   onTestFinished,
 }) => {
   const home = mkdtempSync(join(tmpdir(), "opencode-accounts-"));
@@ -104,6 +104,8 @@ test("personal profiles preserve the configured Claude login order across syncs"
   const runtime = createRuntime({ HOME: home });
   const dir = join(home, ".config/dotfiles");
   mkdirSync(dir, { recursive: true });
+  const openrouter = { discovery: { format: "openrouter", path: "/api/v1/models/user" } };
+  assert.deepEqual(syncOpenCode(runtime, "personal-workstation", []).providers, { openrouter });
   const path = join(home, "private.json");
   symlinkSync(path, join(dir, "opencode.json"));
   const claudeConfigDirs = ["~/.claude", "~/.claude-other"];
@@ -112,6 +114,7 @@ test("personal profiles preserve the configured Claude login order across syncs"
   for (const profile of ["personal-workstation", "personal-devbox"]) {
     const settings = syncOpenCode(runtime, profile, []);
     assert.deepEqual(settings.providers, {
+      openrouter,
       "claude-agent": { settings: { configDir: claudeConfigDirs } },
     });
     syncOpenCode(runtime, profile, [], true);
