@@ -28,10 +28,6 @@ If sync reports a change to skill discovery, restart the service when idle.
 On a personal workstation, install [Browse](https://opencode.ai/browse) at
 `~/.local/bin/browse` before the first sync. Pair Chrome with `browse pair`.
 
-On personal profiles, connect OpenRouter through `/connect`. Allow time for
-[model discovery](https://opencode.ai/docs/providers/#gateway-model-discovery)
-to load the models available to your key.
-
 The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`
 and `dotfiles-rules/`. Move hand edits out of the generated config before
 syncing. Use `~/.config/opencode/AGENTS.md` for additional global instructions.
