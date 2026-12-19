@@ -1,8 +1,14 @@
-# dotfiles
+<p align="center">
+  <img src="assets/icon.png" width="72" alt="" />
+</p>
 
-Set up a macOS or Ubuntu account with shell defaults, runtimes and coding agents.
+<h1 align="center">dotfiles</h1>
 
-[Set up a new machine](docs/bootstrap.md) · [Update an existing machine](docs/bootstrap.md#update-an-existing-machine)
+<p align="center">
+  Set up a macOS or Ubuntu account with shell defaults, runtimes and coding agents.
+  <br />
+  <a href="docs/bootstrap.md"><b>Set up a new machine</b></a> · <a href="docs/bootstrap.md#update-an-existing-machine">Update an existing machine</a>
+</p>
 
 ## Guides
 
