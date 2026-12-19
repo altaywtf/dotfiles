@@ -34,7 +34,7 @@ jobs:
 
       - name: Install verification tools
         if: ${{ github.event_name != 'push' }}
-        run: brew install actionlint chezmoi mise shellcheck
+        run: brew install actionlint age chezmoi mise shellcheck
 
       - name: Verify repository
         if: ${{ github.event_name != 'push' }}

@@ -7,7 +7,7 @@ const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 export function decodeOrThrow<S extends Schema.ConstraintDecoder<unknown>>(
   schema: S,
   input: Schema.Json,
-  describe: (detail: string) => string,
+  describe: (detail: string, path: string) => string,
 ): S["Type"] {
   const result = Schema.decodeResult(schema)(input);
 
@@ -16,7 +16,8 @@ export function decodeOrThrow<S extends Schema.ConstraintDecoder<unknown>>(
   }
 
   const [issue] = formatIssues(result.failure.issue).issues;
-  throw new Error(describe(issue?.message ?? result.failure.message), {
+  const path = issue?.path?.map(String).join(".") ?? "";
+  throw new Error(describe(issue?.message ?? result.failure.message, path), {
     cause: result.failure,
   });
 }

@@ -70,7 +70,7 @@ Keep private settings outside the generated files:
 - To keep fragments in a private checkout, run
   `./dotfiles apply PROFILE --agent-source DIR` once
   ([agent-source.ts](../agents/agent-source.ts)). Ship that checkout's skills
-  and MCPs as a plugin listed in a [plugins/](../agents/plugins/) layer.
+  and MCPs as a plugin in the [personal layer](../agents/layers.json).
 
 ## Skill Sync
 
@@ -78,8 +78,11 @@ On `personal-workstation` and `personal-devbox`, launch Paper Desktop once to
 install `~/.paper/bin/paper`. The [stdio relay](https://paper.design/docs/mcp)
 lists tools with Desktop closed. Open a file on the agent’s Mac to read or edit it.
 
-Edit the selected layer's manifest under [skills/](../agents/skills/),
-[plugins/](../agents/plugins/), or [mcps/](../agents/mcps/), then sync:
+Edit the selected layer in [layers.json](../agents/layers.json). Keep all
+layers, even empty ones (`{}`). Each can list `skills`, `plugins` and `mcps`.
+Each reader validates all three categories in every tracked layer. An invalid
+entry stops sync even when the profile skips that layer. Then sync applies
+the selected layers in order and reads the matching local category last:
 
 ```zsh
 mise run agents:sync
@@ -87,11 +90,12 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
 ```
 
 - Keep stack-specific skills in the consuming repository. The `slopskills`
-  skill from the [workflow plugin](../agents/plugins/developer.json) installs
+  skill from the [workflow plugin](../agents/layers.json) installs
   them.
 - Put machine-specific skills, MCPs, and plugins in a gitignored
   `agents/local.json` ([local.ts](../agents/local.ts)). Keep credentials out
-  of it.
+  of it. Omit a category to preserve its local ownership. Set it to `[]`
+  to retire this checkout's entries for that category.
 - An MCP with `oauth.callbackPort` needs its callback registered with the
   provider: `http://localhost:PORT/callback` for Claude Code, and the
   `mcp_servers.NAME.oauth.callback_url` that sync writes to

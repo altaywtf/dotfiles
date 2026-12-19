@@ -1,31 +1,20 @@
 #!/usr/bin/env node
 
-import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
-
 import { statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { Effect, Schema } from "effect";
 
+import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { runMain } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import type { AgentLayer } from "../profiles/model.ts";
-import { decodeOr, decodeOrThrow, readJsonFile } from "./decode.ts";
-import {
-  composeLayers,
-  HARNESS_INFO,
-  HARNESSES,
-  parseSyncArgs,
-  PLUGIN_HARNESSES,
-  PluginLockedHarnesses,
-  PluginManifestHarnesses,
-  SafeName,
-  safeName,
-} from "./harness.ts";
+import { decodeOr, decodeOrThrow } from "./decode.ts";
+import { HARNESS_INFO, HARNESSES, parseSyncArgs, PLUGIN_HARNESSES, SafeName } from "./harness.ts";
 import { openCodeCommand, syncOpenCode } from "./opencode.ts";
 import { syncClaudeRules } from "./rule-links.ts";
 import { syncCodexRules } from "./codex-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
-import { readLocalOverlay } from "./local.ts";
+import { readCategory } from "./layers.ts";
 import { reconcile, mergeLockEntries } from "./ownership.ts";
 import { writeAgentTrust } from "./agent-trust.ts";
 import {
@@ -39,45 +28,17 @@ import {
 import type { OverlayOwnership } from "./lock.ts";
 import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
+import {
+  GITHUB_MARKETPLACE,
+  MarketplaceSource,
+  Plugin,
+  parsePlugins,
+  pluginRef,
+} from "./plugins/entries.ts";
+
+export { type Plugin, pluginRef } from "./plugins/entries.ts";
 
 export { PLUGIN_HARNESSES } from "./harness.ts";
-
-const GITHUB_MARKETPLACE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SCP_MARKETPLACE = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/;
-
-function isMarketplaceSource(source: string): boolean {
-  if (GITHUB_MARKETPLACE.test(source) || SCP_MARKETPLACE.test(source)) {
-    return true;
-  }
-
-  if (isAbsolute(source)) {
-    return true;
-  }
-
-  if (!URL.canParse(source)) {
-    return false;
-  }
-
-  const url = new URL(source);
-
-  return (
-    (url.protocol === "https:" && url.username === "" && url.password === "") ||
-    (url.protocol === "ssh:" && url.password === "")
-  );
-}
-
-const MarketplaceSource = Schema.String.check(Schema.makeFilter(isMarketplaceSource));
-
-const MarketplaceId = safeName("marketplaceId must be a safe name");
-
-const PluginIdentity = Schema.Struct({ marketplace: MarketplaceSource, name: SafeName });
-
-const PluginEntry = Schema.Struct({
-  marketplace: MarketplaceSource,
-  name: SafeName,
-  marketplaceId: Schema.optionalKey(MarketplaceId),
-  harnesses: PluginManifestHarnesses,
-});
 
 const LockedPluginIdentity = Schema.Struct({
   marketplace: MarketplaceSource,
@@ -85,17 +46,6 @@ const LockedPluginIdentity = Schema.Struct({
   name: SafeName,
   harnesses: Schema.Json,
 });
-
-const Plugin = Schema.Struct({
-  marketplace: MarketplaceSource,
-  marketplaceId: SafeName,
-  name: SafeName,
-  harnesses: PluginLockedHarnesses,
-});
-
-export type Plugin = typeof Plugin.Type;
-
-const PluginManifest = Schema.Struct({ plugins: Schema.Json });
 
 const PendingReplacement = Schema.Struct({
   harness: Schema.Literal("antigravity"),
@@ -145,115 +95,20 @@ const HARNESS_SPECS: Record<Harness, HarnessSpec> = {
   },
 };
 
-export function pluginRef(plugin: Plugin): string {
-  return `${plugin.name}@${plugin.marketplaceId}`;
-}
-
-function readPlugin(value: Schema.Json, context: string): Plugin {
-  const { name } = decodeOr(
-    PluginIdentity,
-    value,
-    `${context}: expected a marketplace (owner/repo, HTTPS or SSH Git URL without credentials, or absolute path) and a safe plugin name`,
-  );
-
-  const entry = decodeOrThrow(PluginEntry, value, (detail) => `${context}: ${name} ${detail}`);
-
-  const marketplaceId =
-    entry.marketplaceId ??
-    (GITHUB_MARKETPLACE.test(entry.marketplace) ? entry.marketplace.split("/")[1] : undefined);
-
-  if (marketplaceId === undefined) {
-    throw new Error(
-      `${context}: ${name} needs a marketplaceId because its marketplace is not owner/repo`,
-    );
-  }
-
-  return {
-    marketplace: entry.marketplace,
-    marketplaceId: decodeOrThrow(
-      MarketplaceId,
-      marketplaceId,
-      (detail) => `${context}: ${name} ${detail}`,
-    ),
-    name,
-    harnesses: entry.harnesses,
-  };
-}
-
-function parsePlugins(value: Schema.Json, context: string): Array<Plugin> {
-  const entries = decodeOr(
-    Schema.Array(Schema.Json),
-    value,
-    `${context}: expected a plugins array`,
-  );
-
-  const plugins = entries.map((plugin) => readPlugin(plugin, context));
-  const refs = new Set<string>();
-
-  for (const plugin of plugins) {
-    const ref = pluginRef(plugin);
-
-    if (refs.has(ref)) {
-      throw new Error(`${context}: ${ref} is defined more than once`);
-    }
-
-    refs.add(ref);
-  }
-
-  return plugins;
-}
-
-export function readPlugins(manifestPath: string): Array<Plugin> {
-  const context = `Invalid plugins manifest at ${manifestPath}`;
-
-  const { plugins } = decodeOr(
-    PluginManifest,
-    readJsonFile(manifestPath, context),
-    `${context}: expected a plugins array`,
-  );
-
-  return parsePlugins(plugins, context);
-}
-
-export type PluginLayer = AgentLayer | "local";
-
 export function readLayeredPlugins(
   repoDir: string,
   profile: string,
   layers: ReadonlyArray<AgentLayer>,
-): {
-  layers: ReadonlyArray<PluginLayer>;
-  plugins: Array<Plugin>;
-  localPath?: string;
-  localNames?: Array<string>;
-} {
+) {
   if (layers.length === 0) {
     throw new Error(`Profile ${profile} does not manage agent plugins`);
   }
 
-  const manifests = new Map<PluginLayer, Array<Plugin>>();
-
-  for (const layer of ["developer", "workstation", "devbox", "personal"] as const) {
-    manifests.set(layer, readPlugins(join(repoDir, "agents", "plugins", `${layer}.json`)));
-  }
-
-  const selected: Array<PluginLayer> = [...layers];
-  const local = readLocalOverlay(repoDir);
-
-  if (local?.document.plugins !== undefined) {
-    manifests.set(
-      "local",
-      parsePlugins(local.document.plugins, `Invalid local agent overlay at ${local.path}`),
-    );
-    selected.push("local");
-  }
-
-  const plugins = composeLayers(
-    selected,
-    manifests,
-    pluginRef,
-    (ref) => `Invalid layered plugins: ${ref} is defined more than once`,
-  );
+  const { entries: plugins, ...selection } = readCategory(repoDir, layers, "plugins", {
+    parseLocal: (value, path) => parsePlugins(value, `Invalid local agent overlay at ${path}`),
+    keyOf: pluginRef,
+    conflict: (ref) => `Invalid layered plugins: ${ref} is defined more than once`,
+  });
 
   const marketplaceIds = new Map<string, string>();
 
@@ -269,14 +124,7 @@ export function readLayeredPlugins(
     marketplaceIds.set(plugin.marketplace, plugin.marketplaceId);
   }
 
-  return selected.includes("local") && local
-    ? {
-        layers: selected,
-        plugins,
-        localPath: local.path,
-        localNames: (manifests.get("local") ?? []).map(pluginRef),
-      }
-    : { layers: selected, plugins };
+  return { ...selection, plugins };
 }
 
 type PluginLock = {

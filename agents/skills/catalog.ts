@@ -1,114 +1,34 @@
-import { join } from "node:path";
 import { Schema } from "effect";
 import type { AgentLayer } from "../../profiles/model.ts";
-import { decodeOr, readJsonFile } from "../decode.ts";
-import { composeLayers } from "../harness.ts";
-import { readLocalOverlay } from "../local.ts";
+import { decodeOr } from "../decode.ts";
+import { readCategory } from "../layers.ts";
 import { readLockFile } from "../lock.ts";
+import { Skill, parseSkills } from "./entries.ts";
 
-const Skill = Schema.Struct({
-  name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*$/)),
-  source: Schema.NonEmptyString,
-});
-
-export type Skill = typeof Skill.Type;
-
-const SkillManifest = Schema.Struct({ skills: Schema.Json });
+export type { Skill } from "./entries.ts";
 
 const SkillLock = Schema.Struct({ version: Schema.Literal(1), skills: Schema.Array(Skill) });
-
-function parseSkills(value: Schema.Json, label: string): ReadonlyArray<Skill> {
-  const skills = decodeOr(
-    Schema.Array(Skill),
-    value,
-    `${label}: expected non-empty name/source strings`,
-  );
-
-  const names = skills.map((skill) => skill.name);
-
-  if (new Set(names).size !== names.length) {
-    throw new Error(`${label}: skill names must be unique`);
-  }
-
-  return skills;
-}
-
-const MANIFEST_SOURCE = /^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+|https:\/\/\S+)$/;
-
-function readSkills(manifestPath: string): ReadonlyArray<Skill> {
-  const label = `Invalid skills manifest at ${manifestPath}`;
-
-  const manifest = decodeOr(
-    SkillManifest,
-    readJsonFile(manifestPath, label),
-    `${label}: expected non-empty name/source strings`,
-  );
-
-  const skills = parseSkills(manifest.skills, label);
-  const invalid = skills.find((skill) => !MANIFEST_SOURCE.test(skill.source));
-
-  if (invalid !== undefined) {
-    throw new Error(`${label}: ${invalid.name} source must be owner/repository or an HTTPS URL`);
-  }
-
-  return skills;
-}
-
-export type SkillLayer = AgentLayer | "local";
 
 export function readLayeredSkills(
   repoDir: string,
   profile: string,
   layers: ReadonlyArray<AgentLayer>,
-): {
-  layers: ReadonlyArray<SkillLayer>;
-  skills: Array<Skill>;
-  localPath?: string;
-  localNames?: Array<string>;
-} {
+) {
   if (layers.length === 0) {
     throw new Error(`Profile ${profile} does not manage agent skills`);
   }
 
-  const manifests = new Map<SkillLayer, ReadonlyArray<Skill>>();
-
-  for (const layer of ["developer", "workstation", "devbox", "personal"] as const) {
-    const manifestPath = join(repoDir, "agents", "skills", `${layer}.json`);
-    manifests.set(layer, readSkills(manifestPath));
-  }
-
-  const selected: Array<SkillLayer> = [...layers];
-  const local = readLocalOverlay(repoDir);
-
-  if (local?.document.skills !== undefined) {
-    manifests.set(
-      "local",
-      parseSkills(local.document.skills, `Invalid local agent overlay at ${local.path}`),
-    );
-    selected.push("local");
-  }
-
-  const skills = composeLayers(
-    selected,
-    manifests,
-    (skill) => skill.name,
-    (name) => {
-      const sources = selected
-        .flatMap((layer) => manifests.get(layer) ?? [])
-        .flatMap((skill) => (skill.name === name ? [skill.source] : []));
+  const { entries: skills, ...selection } = readCategory(repoDir, layers, "skills", {
+    parseLocal: (value, path) => parseSkills(value, `Invalid local agent overlay at ${path}`),
+    keyOf: (skill) => skill.name,
+    conflict: (name, candidates) => {
+      const sources = candidates.flatMap((skill) => (skill.name === name ? [skill.source] : []));
 
       return `Invalid layered skills: ${name} is defined more than once (${sources.join(" and ")})`;
     },
-  );
+  });
 
-  return selected.includes("local") && local
-    ? {
-        layers: selected,
-        skills,
-        localPath: local.path,
-        localNames: (manifests.get("local") ?? []).map((skill) => skill.name),
-      }
-    : { layers: selected, skills };
+  return { ...selection, skills };
 }
 
 export function readSkillLock(lockPath: string): ReadonlyArray<Skill> | undefined {

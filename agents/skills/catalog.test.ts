@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, test } from "vite-plus/test";
+import { writeLayer } from "../layer-fixture.ts";
 import { readLayeredSkills, readSkillLock } from "./catalog.ts";
 
 const roots: Array<string> = [];
@@ -12,22 +13,15 @@ afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "skill-catalog-"));
   roots.push(root);
-  mkdirSync(join(root, "agents/skills"), { recursive: true });
+  mkdirSync(join(root, "agents"), { recursive: true });
 
-  for (const layer of ["developer", "workstation", "devbox", "personal"]) {
-    writeFileSync(join(root, `agents/skills/${layer}.json`), '{"skills":[]}');
-  }
+  writeLayer(root, "developer", {});
 
   return root;
 }
 
 function manifest(root: string, layer: string, source: string) {
-  writeFileSync(
-    join(root, `agents/skills/${layer}.json`),
-    JSON.stringify({
-      skills: [{ name: "example", source }],
-    }),
-  );
+  writeLayer(root, layer, { skills: [{ name: "example", source }] });
 }
 
 test("composed skills deduplicate identical declarations and reject conflicting sources", () => {
@@ -41,15 +35,6 @@ test("composed skills deduplicate identical declarations and reject conflicting 
   assert.throws(
     () => readLayeredSkills(root, "workstation", ["developer", "workstation"]),
     /defined more than once/,
-  );
-});
-
-test("catalog validates unselected manifests before composing selected layers", () => {
-  const root = fixture();
-  writeFileSync(join(root, "agents/skills/personal.json"), '{"skills":[{"name":"invalid"}]}');
-  assert.throws(
-    () => readLayeredSkills(root, "developer", ["developer"]),
-    /Invalid skills manifest/,
   );
 });
 
@@ -102,6 +87,8 @@ test("local overlay skills append after profile layers and reject conflicts", ()
   const skillsOnlyLayers = readLayeredSkills(root, "developer", ["developer"]);
   assert.deepEqual(skillsOnlyLayers.layers, ["developer"]);
   assert.equal(skillsOnlyLayers.localPath, undefined);
+  writeFileSync(path, '{"skills":[]}');
+  assert.deepEqual(readLayeredSkills(root, "developer", ["developer"]).localNames, []);
 });
 
 test("manifests reject a source that is neither owner/repository nor an HTTPS URL", () => {
@@ -113,16 +100,4 @@ test("manifests reject a source that is neither owner/repository nor an HTTPS UR
       /source must be owner\/repository or an HTTPS URL/,
     );
   }
-});
-
-test("every tracked skill manifest composes", () => {
-  const manifests = resolve(import.meta.dirname);
-  const root = fixture();
-  const layers = ["developer", "workstation", "devbox", "personal"] as const;
-
-  for (const layer of layers) {
-    copyFileSync(join(manifests, `${layer}.json`), join(root, `agents/skills/${layer}.json`));
-  }
-
-  readLayeredSkills(root, "all", layers);
 });

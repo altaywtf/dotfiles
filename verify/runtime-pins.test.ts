@@ -21,7 +21,9 @@ const Renovate = Schema.fromJsonString(
     packageRules: Schema.Array(
       Schema.Struct({
         groupName: Schema.optionalKey(Schema.String),
+        automerge: Schema.optionalKey(Schema.Boolean),
         matchManagers: Schema.optionalKey(Schema.Array(Schema.String)),
+        matchFileNames: Schema.optionalKey(Schema.Array(Schema.String)),
         matchDepNames: Schema.optionalKey(Schema.Array(Schema.String)),
         matchPackageNames: Schema.optionalKey(Schema.Array(Schema.String)),
         matchUpdateTypes: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -32,6 +34,7 @@ const Renovate = Schema.fromJsonString(
     customManagers: Schema.Array(
       Schema.Struct({
         customType: Schema.String,
+        currentValueTemplate: Schema.optionalKey(Schema.String),
         managerFilePatterns: Schema.Array(Schema.String),
         matchStrings: Schema.Array(Schema.String),
         depNameTemplate: Schema.optionalKey(Schema.String),
@@ -63,6 +66,62 @@ function miseSettings() {
 
   return Schema.decodeSync(MiseSettings)(parsed.stdout);
 }
+
+test("Renovate extracts skill digests from the tracked catalog only", () => {
+  const { customManagers, packageRules } = Schema.decodeSync(Renovate)(read("renovate.json"));
+  const path = "agents/layers.json";
+
+  const manager = customManagers.find((m) =>
+    m.matchStrings.some(
+      (pattern) => pattern.includes("github") && pattern.includes("currentDigest"),
+    ),
+  );
+
+  assert.ok(manager);
+  assert.equal(manager.customType, "regex");
+  assert.equal(manager.datasourceTemplate, "git-refs");
+  assert.equal(manager.currentValueTemplate, "main");
+
+  const patterns = manager.managerFilePatterns.map((pattern) => {
+    assert.match(pattern, /^\/.+\/$/);
+
+    return new RegExp(pattern.slice(1, -1));
+  });
+
+  const accepts = (file: string) => patterns.some((pattern) => pattern.test(file));
+
+  assert.ok(accepts(path));
+  assert.ok(!accepts("agents/local.json"));
+  assert.ok(!accepts("agents/skills/developer.json"));
+  const depName = "https://github.com/example/skills";
+  const currentDigest = "a".repeat(40);
+
+  const catalog = JSON.stringify(
+    {
+      developer: { skills: [{ name: "example", source: `${depName}/tree/${currentDigest}` }] },
+      devbox: {},
+      workstation: {},
+      personal: { skills: [{ name: "unpinned", source: `${depName}/tree/main` }] },
+    },
+    null,
+    2,
+  );
+
+  const matches = manager.matchStrings.flatMap((pattern) => [
+    ...catalog.matchAll(new RegExp(pattern, "g")),
+  ]);
+
+  assert.deepEqual(
+    matches.map((match) => ({ ...match.groups })),
+    [{ depName, currentDigest }],
+  );
+  const rule = packageRules.find((item) => item.groupName === "agent skill digests");
+  assert.ok(rule);
+  assert.deepEqual(rule.matchFileNames, [path]);
+  assert.deepEqual(rule.matchManagers, ["custom.regex"]);
+  assert.deepEqual(rule.matchUpdateTypes, ["digest"]);
+  assert.equal(rule.automerge, true);
+});
 
 test("Xcode pin is a dotted release and its build", () => {
   const xcode = Schema.decodeSync(XcodePin)(read("chezmoi/.chezmoidata/xcode.json"));

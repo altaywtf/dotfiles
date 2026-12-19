@@ -25,8 +25,8 @@ function allowed(file: string, content: string): boolean {
         "client-id: ${{ vars.UINAF_CI_APP_CLIENT_ID }}",
         "private-key: ${{ secrets.UINAF_CI_APP_PRIVATE_KEY }}",
       ]);
-    case "agents/plugins/developer.json":
-      return content.includes("uinaf/ffss");
+    case "agents/layers.json":
+      return /^"marketplace": "uinaf\/ffss",?$/.test(content.trim());
     case "package.json":
     case "pnpm-lock.yaml":
       return content.includes("@uinaf/oxlint-");

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, test } from "vite-plus/test";
 
 import { readProfileModel } from "../profiles/model.ts";
+import { writeLayer } from "./layer-fixture.ts";
 import { DEFAULT_SKILLS_CLI_VERSION, main } from "./sync.ts";
 import type { Runtime } from "./sync.ts";
 
@@ -174,28 +175,15 @@ function createFixture(): Fixture {
   const repoDir = join(root, "repo");
   const home = join(root, "home");
 
-  mkdirSync(join(repoDir, "agents", "skills"), { recursive: true });
+  mkdirSync(join(repoDir, "agents"), { recursive: true });
   mkdirSync(join(repoDir, "chezmoi", ".chezmoidata"), { recursive: true });
   mkdirSync(home, { recursive: true });
   writeFileSync(
     join(repoDir, "chezmoi", ".chezmoidata", "profiles.json"),
     readFileSync(join(repoRoot, "chezmoi", ".chezmoidata", "profiles.json")),
   );
-  writeFileSync(
-    join(repoDir, "agents", "skills", "developer.json"),
-    JSON.stringify({ skills: fixtureSkills }, null, 2),
-  );
-  writeFileSync(
-    join(repoDir, "agents", "skills", "personal.json"),
-    JSON.stringify({ skills: fixturePersonalSkills }, null, 2),
-  );
-
-  for (const axis of ["workstation", "devbox"]) {
-    writeFileSync(
-      join(repoDir, "agents", "skills", `${axis}.json`),
-      JSON.stringify({ skills: [] }, null, 2),
-    );
-  }
+  writeLayer(repoDir, "developer", { skills: fixtureSkills });
+  writeLayer(repoDir, "personal", { skills: fixturePersonalSkills });
 
   mkdirSync(dirname(skillLockPath(home)), { recursive: true });
   writeFileSync(
@@ -289,20 +277,13 @@ test("reports every installer failure after attempting the full manifest", () =>
 
 test("clones each source once for all of its skills", () => {
   const { repoDir, home } = createFixture();
-  writeFileSync(
-    join(repoDir, "agents", "skills", "developer.json"),
-    JSON.stringify(
-      {
-        skills: [
-          { name: "shared-a", source: "fixture/shared" },
-          { name: "solo", source: "fixture/solo" },
-          { name: "shared-b", source: "fixture/shared" },
-        ],
-      },
-      null,
-      2,
-    ),
-  );
+  writeLayer(repoDir, "developer", {
+    skills: [
+      { name: "shared-a", source: "fixture/shared" },
+      { name: "solo", source: "fixture/solo" },
+      { name: "shared-b", source: "fixture/shared" },
+    ],
+  });
 
   const runtime = new FixtureRuntime(repoDir, home, {
     failures: new Map([["shared-b", { stdout: "", stderr: "HTTP 429" }]]),
@@ -380,10 +361,9 @@ test("installs the personal layer only for personal profiles", () => {
 
 test("rejects duplicate names across selected layers before installing skills", () => {
   const { repoDir, home } = createFixture();
-  writeFileSync(
-    join(repoDir, "agents", "skills", "personal.json"),
-    JSON.stringify({ skills: [{ name: fixtureSkills[0]?.name, source: "fixture/conflict" }] }),
-  );
+  writeLayer(repoDir, "personal", {
+    skills: [{ name: fixtureSkills[0]?.name, source: "fixture/conflict" }],
+  });
   const runtime = new FixtureRuntime(repoDir, home, { profile: "personal-workstation" });
 
   assert.equal(main([], runtime), 1);
@@ -533,11 +513,7 @@ test.each([
   ],
   [
     "an invalid manifest",
-    (repoDir: string) =>
-      writeFileSync(
-        join(repoDir, "agents", "skills", "developer.json"),
-        '{"skills":[{"name":"missing-source"}]}',
-      ),
+    (repoDir: string) => writeLayer(repoDir, "developer", { skills: [{ name: "missing-source" }] }),
     /Invalid skills manifest.*expected non-empty name\/source strings/,
   ],
 ])("rejects %s before changing skills", (_case, corrupt, message) => {
@@ -625,10 +601,9 @@ test("ownership survives the deletion of the checkout that provisioned it", () =
   rmSync(repoDir, { recursive: true });
 
   const fresh = createFixture().repoDir;
-  writeFileSync(
-    join(fresh, "agents", "skills", "developer.json"),
-    JSON.stringify({ skills: fixtureSkills.filter((skill) => skill.name !== "ok-after") }),
-  );
+  writeLayer(fresh, "developer", {
+    skills: fixtureSkills.filter((skill) => skill.name !== "ok-after"),
+  });
   const runtime = new FixtureRuntime(fresh, home);
 
   assert.equal(main([], runtime), 0);
