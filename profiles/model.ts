@@ -1,167 +1,164 @@
 import { Effect, FileSystem, Schema } from "effect";
 import { readFileSync } from "node:fs";
+import { facts, selections, type Selection } from "./selection.ts";
 
-const Capabilities = Schema.Struct({
-  devbox: Schema.Boolean,
-  workstation: Schema.Boolean,
-  personal: Schema.Boolean,
-});
-
-const AgentLayer = Schema.Literals(["developer", "workstation", "devbox", "personal"]);
-
-const InstallStep = Schema.Literals([
-  "apply-dotfiles",
-  "install-oh-my-zsh",
-  "trust-agent-worktrees",
-  "install-gh-extensions",
-  "install-runtimes",
-  "install-repository-dependencies",
-  "configure-codex",
-  "sync-agents",
-  "install-workstation-apps",
-  "configure-default-apps",
-]);
-
-const HumanProfile = Schema.Struct({
-  capabilities: Capabilities,
-  brewfiles: Schema.NonEmptyArray(Schema.NonEmptyString),
-  externalHomebrew: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        packageType: Schema.Literals(["brew", "cask"]),
-        name: Schema.NonEmptyString,
-      }),
-    ),
-  ),
-  agentLayers: Schema.Array(AgentLayer).pipe(
-    Schema.check(
-      Schema.makeFilter(
-        (layers: ReadonlyArray<AgentLayer>) =>
-          layers.includes("developer") || "must include developer",
-      ),
-    ),
-  ),
-  installSteps: Schema.TupleWithRest(
-    Schema.Tuple([
-      Schema.Literal("apply-dotfiles"),
-      Schema.Literal("install-runtimes"),
-      Schema.Literal("install-repository-dependencies"),
+const HumanSteps = Schema.TupleWithRest(
+  Schema.Tuple([
+    Schema.Literal("apply-dotfiles"),
+    Schema.Literal("install-runtimes"),
+    Schema.Literal("install-repository-dependencies"),
+  ]),
+  [
+    Schema.Literals([
+      "install-oh-my-zsh",
+      "trust-agent-worktrees",
+      "install-gh-extensions",
+      "configure-codex",
+      "sync-agents",
     ]),
-    [InstallStep],
-  ),
-});
+  ],
+);
 
-const ProfileConfig = Schema.Union([
-  HumanProfile,
-  Schema.Struct({
-    capabilities: Schema.Struct({
-      devbox: Schema.Literal(false),
-      workstation: Schema.Literal(false),
-      personal: Schema.Literal(false),
-    }),
-    brewfiles: Schema.Tuple([]),
-    externalHomebrew: HumanProfile.fields.externalHomebrew,
-    agentLayers: Schema.Tuple([]),
-    installSteps: Schema.Tuple([Schema.Literal("agent-runtime")]),
-  }),
+const DesktopSteps = Schema.Tuple([
+  Schema.Literal("install-workstation-apps"),
+  Schema.Literal("configure-default-apps"),
 ]);
 
-const ProfileModel = Schema.Struct({
-  version: Schema.Literal(3),
-  profiles: Schema.Record(Schema.String, ProfileConfig),
-});
+const externalHomebrew = Schema.optionalKey(
+  Schema.Array(
+    Schema.Struct({
+      packageType: Schema.Literals(["brew", "cask"]),
+      name: Schema.NonEmptyString,
+    }),
+  ),
+);
 
-const ProfileDocument = Schema.Struct({ profileModel: ProfileModel });
+const host = {
+  brewfiles: Schema.NonEmptyArray(Schema.NonEmptyString),
+  personalBrewfiles: Schema.NonEmptyArray(Schema.NonEmptyString),
+  externalHomebrew,
+};
 
-export type InstallStep = typeof InstallStep.Type;
+const Document = Schema.fromJsonString(
+  Schema.Struct({
+    base: Schema.Struct({
+      brewfiles: Schema.Tuple([Schema.Literal("homebrew/Brewfile")]),
+      installSteps: HumanSteps,
+      externalHomebrew,
+    }),
+    workstation: Schema.Struct({ ...host, installSteps: DesktopSteps }),
+    devbox: Schema.Struct(host),
+    agent: Schema.Struct({ installSteps: Schema.Tuple([Schema.Literal("agent-runtime")]) }),
+  }),
+);
 
-export type AgentLayer = typeof AgentLayer.Type;
+export type InstallStep = (typeof HumanSteps.Type)[number] | (typeof DesktopSteps.Type)[number];
 
-export type ProfileConfig = typeof ProfileConfig.Type;
+export type AgentLayer = Exclude<Selection, "agent" | `${string} personal`> | "personal";
 
-export type ProfileModel = typeof ProfileModel.Type;
+export type ProfileConfig = {
+  readonly capabilities: Pick<ReturnType<typeof facts>, "personal" | "devbox" | "workstation">;
+  readonly brewfiles: ReadonlyArray<string>;
+  readonly agentLayers: ReadonlyArray<AgentLayer>;
+  readonly installSteps: ReadonlyArray<InstallStep> | readonly ["agent-runtime"];
+  readonly externalHomebrew?: typeof externalHomebrew.Type;
+};
+
+export type ProfileModel = { readonly profiles: Readonly<Record<string, ProfileConfig>> };
 
 class ProfileModelError extends Schema.TaggedError<
   ProfileModelError,
   { readonly brand: unique symbol }
 >()("ProfileModelError", {
   message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
-function hasUniqueValues(values: ReadonlyArray<string>): boolean {
-  return new Set(values).size === values.length;
+function compose(model: typeof Document.Type, name: Selection): ProfileConfig {
+  const { personal, workstation, devbox, agent } = facts(name);
+  const capabilities = { personal, workstation, devbox };
+
+  if (agent) {
+    return { capabilities, brewfiles: [], agentLayers: [], installSteps: model.agent.installSteps };
+  }
+
+  const role = workstation ? "workstation" : devbox ? "devbox" : undefined;
+  const addition = role && model[role];
+  const agentLayers: Array<AgentLayer> = ["base"];
+
+  if (role) {
+    agentLayers.push(role);
+  }
+
+  if (personal) {
+    agentLayers.push("personal");
+  }
+
+  return {
+    capabilities,
+    agentLayers,
+    brewfiles: [
+      ...model.base.brewfiles,
+      ...(addition?.brewfiles ?? []),
+      ...(personal ? (addition?.personalBrewfiles ?? []) : []),
+    ],
+    externalHomebrew: [
+      ...(model.base.externalHomebrew ?? []),
+      ...(addition?.externalHomebrew ?? []),
+    ],
+    installSteps: [
+      ...model.base.installSteps,
+      ...(workstation ? model.workstation.installSteps : []),
+    ],
+  };
 }
 
-const validateProfile = Effect.fn("validateProfile")(function* (
-  name: string,
-  profile: ProfileConfig,
-) {
-  if (!/^[a-z][a-z-]*$/.test(name)) {
-    return yield* new ProfileModelError({ message: `profile name ${name} is invalid` });
-  }
-
-  for (const [field, values] of [
-    ["brewfiles", profile.brewfiles],
-    ["agentLayers", profile.agentLayers],
-    ["installSteps", profile.installSteps],
-  ] as const) {
-    if (!hasUniqueValues(values)) {
-      return yield* new ProfileModelError({
-        message: `profile ${name} ${field} must contain unique values`,
-      });
-    }
-  }
-
-  if ((name === "agent") !== (profile.installSteps[0] === "agent-runtime")) {
-    return yield* new ProfileModelError({ message: "Only agent uses agent-runtime" });
-  }
-
-  if (name === "agent" && profile.externalHomebrew?.length) {
-    return yield* new ProfileModelError({ message: "agent cannot install Homebrew packages" });
-  }
-
-  if (name !== "agent" && profile.brewfiles[0] !== "homebrew/Brewfile") {
-    return yield* new ProfileModelError({
-      message: `profile ${name} must start with the shared Brewfile`,
-    });
-  }
-});
-
 const parseProfileModelEffect = Effect.fn("parseProfileModel")(function* (contents: string) {
-  const document = yield* Schema.decodeEffect(Schema.fromJsonString(ProfileDocument), {
-    errors: "all",
-    onExcessProperty: "error",
-  })(contents).pipe(
+  const model = yield* Schema.decodeEffect(Document, { errors: "all", onExcessProperty: "error" })(
+    contents,
+  ).pipe(
     Effect.mapError(
-      (error) =>
-        new ProfileModelError({ message: `profile model has an invalid shape: ${error.message}` }),
+      (cause) =>
+        new ProfileModelError({
+          message: `profile model has an invalid shape: ${cause.message}`,
+          cause,
+        }),
     ),
   );
 
-  const entries = Object.entries(document.profileModel.profiles);
+  const profiles: Record<string, ProfileConfig> = {};
 
-  if (entries.length === 0) {
-    return yield* new ProfileModelError({
-      message: "profile model must contain at least one profile",
-    });
+  for (const name of selections) {
+    const profile = compose(model, name);
+
+    for (const field of ["brewfiles", "installSteps"] as const) {
+      const values = profile[field];
+
+      if (new Set<string>(values).size !== values.length) {
+        return yield* new ProfileModelError({
+          message: `profile ${name} ${field} must contain unique values`,
+        });
+      }
+    }
+
+    profiles[name] = profile;
   }
 
-  yield* Effect.forEach(entries, ([name, profile]) => validateProfile(name, profile));
-
-  return document.profileModel;
+  return { profiles };
 });
 
 export const readProfileModelEffect = Effect.fn("readProfileModel")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
 
-  const contents = yield* fs
-    .readFileString(path)
-    .pipe(
-      Effect.mapError(
-        (error) =>
-          new ProfileModelError({ message: `cannot read profile model ${path}: ${error.message}` }),
-      ),
-    );
+  const contents = yield* fs.readFileString(path).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ProfileModelError({
+          message: `cannot read profile model ${path}: ${cause.message}`,
+          cause,
+        }),
+    ),
+  );
 
   return yield* parseProfileModelEffect(contents);
 });

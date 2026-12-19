@@ -2,27 +2,25 @@
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Layer } from "effect";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
-import { saveAgentSource } from "../agents/agent-source.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
-import { resolveProfile } from "../profiles/current.ts";
-import { readProfileModelEffect } from "../profiles/model.ts";
+import { preflight, resolveProfile } from "../profiles/current.ts";
+import { roleArguments, selectRole, validatePlatform } from "../profiles/selection.ts";
 
 const sourceRoot = resolve(import.meta.dirname, "..");
 const repoRoot = process.env.DOTFILES_OPERATOR_REPO_ROOT || sourceRoot;
-const defaultProfile = "developer";
 
-const usage = `Usage: ./dotfiles diff|check [PROFILE]
-       ./dotfiles apply [PROFILE] [--switch-profile] [--agent-source DIR]
+const usage = `Usage: ./dotfiles diff|check [ROLE [--personal]]
+       ./dotfiles apply [ROLE [--personal] [--switch-profile]] [--agent-source DIR]
 
   diff   Preview per-user convergence
   apply  Converge the selected per-user profile
   check  Check the live per-user profile
 
-PROFILE defaults to the stored ~/.config/dotfiles/profile, then ${defaultProfile}.
-apply refuses a PROFILE other than the stored one unless --switch-profile is given.
+Choose base, devbox, workstation (macOS), or agent (Linux, no --personal).
+Omit ROLE to use ~/.config/dotfiles/profile, then base.
+Use --switch-profile to change the role or personal option.
 --agent-source stores DIR as this machine's private agent source.
 Homebrew packages, identities, secrets, and host-wide settings remain separate.`;
 
@@ -65,16 +63,18 @@ const program = Effect.gen(function* () {
   }
 
   const switchProfile = argv.includes("--switch-profile");
+  const personal = argv.includes("--personal");
   const agentSourceIndex = argv.indexOf("--agent-source");
   const agentSource = agentSourceIndex === -1 ? undefined : argv[agentSourceIndex + 1];
 
   const args = argv.filter(
     (argument, index) =>
       argument !== "--switch-profile" &&
+      argument !== "--personal" &&
       (agentSourceIndex === -1 || (index !== agentSourceIndex && index !== agentSourceIndex + 1)),
   );
 
-  const optionCount = (switchProfile ? 1 : 0) + (agentSourceIndex === -1 ? 0 : 2);
+  const optionCount = Number(personal) + Number(switchProfile) + (agentSourceIndex === -1 ? 0 : 2);
 
   if (
     args.length < 1 ||
@@ -90,30 +90,18 @@ const program = Effect.gen(function* () {
 
   const commandName = args[0];
 
-  const requestedProfile =
-    args[1] ??
-    (yield* resolveProfile(undefined, { ...process.env, DOTFILES_PROFILE: defaultProfile }).pipe(
-      Effect.mapError(
-        (error) => new CliFailure({ exitCode: error.exitCode, message: error.message }),
-      ),
-    ));
+  const requested = yield* selectRole(args[1], personal, switchProfile);
 
-  const model = yield* readProfileModelEffect(
-    resolve(repoRoot, "chezmoi/.chezmoidata/profiles.json"),
-  );
+  const profile =
+    commandName === "apply"
+      ? yield* preflight({ requested, guarded: switchProfile, source: agentSource })
+      : yield* resolveProfile(requested, { HOME: process.env.HOME }).pipe(
+          Effect.flatMap(validatePlatform),
+        );
 
-  if (!Object.hasOwn(model.profiles, requestedProfile)) {
-    yield* Console.error(`unsupported profile: ${requestedProfile}`);
-    yield* Console.error(usage);
-
-    return yield* fail("unsupported profile", 2);
-  }
-
-  const profile = requestedProfile;
-
-  if (profile === "agent" && agentSource !== undefined) {
-    return yield* fail("agent does not install personal sources", 2);
-  }
+  const retry = roleArguments(profile)
+    .concat(switchProfile ? ["--switch-profile"] : [])
+    .join(" ");
 
   yield* Console.error(
     "Not included: Homebrew packages, identities, secrets, or host-wide settings.",
@@ -126,7 +114,7 @@ const program = Effect.gen(function* () {
         "bootstrap/install.ts",
         ["--print-steps", "--profile", profile],
         commandName,
-        profile,
+        retry,
       );
       yield* Console.log("\nDotfile changes:");
 
@@ -134,27 +122,32 @@ const program = Effect.gen(function* () {
         "bootstrap/apply-dotfiles.ts",
         ["--profile", profile, "--dry-run", "--verbose"],
         commandName,
-        profile,
+        retry,
       );
     case "apply":
-      if (agentSource !== undefined) {
-        yield* saveAgentSource(resolve(homedir(), ".config/dotfiles"), agentSource);
-      }
-
       return yield* delegate(
         "bootstrap/install.ts",
-        ["--profile", profile, ...(switchProfile ? ["--switch-profile"] : [])],
+        [
+          ...(requested ? ["--profile", requested] : []),
+          ...(switchProfile ? ["--switch-profile"] : []),
+          ...(agentSource ? ["--agent-source", agentSource] : []),
+        ],
         commandName,
-        profile,
+        retry,
       );
     case "check":
-      return yield* delegate("verify/bootstrap.ts", ["--profile", profile], commandName, profile);
+      return yield* delegate("verify/bootstrap.ts", ["--profile", profile], commandName, retry);
     default:
       yield* Console.error(`unsupported command: ${commandName}`);
       yield* Console.error(usage);
 
       return yield* fail("unsupported command", 2);
   }
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(
+  Effect.catchTag("ProfileResolutionError", (cause) =>
+    Effect.fail(new CliFailure({ exitCode: cause.exitCode, message: cause.message, cause })),
+  ),
+  Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+);
 
 runMain(program);

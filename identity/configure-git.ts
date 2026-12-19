@@ -12,12 +12,12 @@ import {
   resolveGitPath,
 } from "../lib/git-identities.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
-import { normalizeProfile, profileModelFile, resolveProfile } from "../profiles/current.ts";
+import { profileModelFile, resolveProfile } from "../profiles/current.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
 import type { ProfileConfig } from "../profiles/model.ts";
 import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
 
-const usage = `usage: identity/configure-git.ts [--profile developer|devbox|workstation|personal-devbox|personal-workstation] [--non-interactive]
+const usage = `usage: identity/configure-git.ts [--profile PROFILE] [--non-interactive]
 
 Personal and devbox/workstation profiles configure human
 identity.
@@ -108,41 +108,6 @@ const prompt = Effect.fn("promptConfigureGit")(function* (
   );
 
   return value || fallback;
-});
-
-const resolveSelectedProfile = Effect.fn("resolveConfigureGitProfile")(function* (args: Arguments) {
-  if (args.profile !== undefined) {
-    return yield* normalizeProfile(args.profile).pipe(
-      Effect.mapError(
-        () => new CliFailure({ exitCode: 2, message: `unsupported profile: ${args.profile}` }),
-      ),
-    );
-  }
-
-  const fs = yield* FileSystem.FileSystem;
-  const marker = join(process.env.HOME || "", ".config/dotfiles/profile");
-  const markerExists = yield* fs.exists(marker);
-  const markerLink = yield* fs.readLink(marker).pipe(Effect.option);
-
-  if (markerExists || Option.isSome(markerLink) || process.env.DOTFILES_PROFILE !== undefined) {
-    return yield* resolveProfile(undefined).pipe(
-      Effect.mapError(
-        () => new CliFailure({ exitCode: 2, message: "stored or environment profile is invalid" }),
-      ),
-    );
-  }
-
-  const selected = yield* prompt(
-    "Profile (personal-workstation/personal-devbox/workstation/devbox)",
-    "workstation",
-    args.nonInteractive,
-  );
-
-  return yield* normalizeProfile(selected).pipe(
-    Effect.mapError(
-      () => new CliFailure({ exitCode: 2, message: `unsupported profile: ${selected}` }),
-    ),
-  );
 });
 
 const validatePrivateKey = Effect.fn("validateLocalSshPrivateKey")(function* (
@@ -529,7 +494,11 @@ const program = Effect.gen(function* () {
   }
 
   const args = yield* parseArguments(rawArgs).pipe(Effect.tapError(() => Console.error(usage)));
-  const profile = yield* resolveSelectedProfile(args);
+  const profile = yield* resolveProfile(args.profile);
+
+  if (profile === "agent") {
+    return yield* fail("agent does not configure human Git identities", 2);
+  }
 
   const model = yield* readProfileModelEffect(profileModelFile()).pipe(
     Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),

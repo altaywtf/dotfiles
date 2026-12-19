@@ -38,7 +38,7 @@ cd ~/projects/dotfiles
 export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 ```
 
-- `workstation` profiles are macOS-only; use `developer` or `devbox`.
+- `workstation` profiles are macOS-only; use `base` or `devbox`.
 - The [sudo wrapper](../identity/devbox-sudo.ts) calls `age` by fixed path.
 - `devbox` profiles also need Tailscale installed and joined, and systemd
   lingering: `sudo loginctl enable-linger <user>`. Without lingering the
@@ -113,7 +113,7 @@ Profile checks fail while Spotlight indexes. To keep indexing, skip
 ### Workstation Options
 
 - Install licensed Berkeley Mono Variable manually; Ghostty falls back to Menlo.
-- On `personal-workstation`, `./bootstrap/darwin/app-store/personal.ts`
+- On `workstation --personal`, `./bootstrap/darwin/app-store/personal.ts`
   removes unused bundled App Store apps; it may prompt for a password.
 - Quit Chrome, then run `./bootstrap/darwin/configure-chrome.ts`. Rerun it
   after adding a Chrome profile.
@@ -151,7 +151,8 @@ cd ~/projects/dotfiles
 git pull --ff-only
 ```
 
-Then follow [Apply a Profile](#apply-a-profile) with the installed profile.
+Run `./dotfiles apply` and `./dotfiles check` to reuse the saved selection.
+Follow [Switch or Recover](profiles.md#switch-or-recover) for retired names.
 For package-only refreshes, use [Software updates](software-updates.md).
 
 ## Troubleshooting

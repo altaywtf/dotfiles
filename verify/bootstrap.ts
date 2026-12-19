@@ -15,9 +15,10 @@ import {
   runHomebrewRaw,
   withLocalBrewfile,
 } from "../homebrew/homebrew.ts";
-import { CliFailure, fail, runMain } from "../lib/program.ts";
+import { fail, runMain } from "../lib/program.ts";
 import { checkMiseDoctor, resolveZsh, runCleanZsh } from "./shell-probe.ts";
-import { resolveProfile } from "../profiles/current.ts";
+import { readPersistedProfile } from "../profiles/current.ts";
+import { validatePlatform } from "../profiles/selection.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
 
@@ -55,11 +56,15 @@ const program = Effect.gen(function* () {
     }
   }
 
-  const profile = yield* resolveProfile(requested).pipe(
-    Effect.mapError(() => new CliFailure({ exitCode: 1, message: usage })),
-  );
+  const profile = yield* readPersistedProfile(
+    join(process.env.HOME ?? "", ".config/dotfiles/profile"),
+  ).pipe(Effect.flatMap(validatePlatform));
 
-  const model = yield* readProfileModelEffect(join(repoRoot, "chezmoi/.chezmoidata/profiles.json"));
+  if (requested !== undefined && requested !== profile) {
+    return yield* fail(`installed profile does not match ${requested}`);
+  }
+
+  const model = yield* readProfileModelEffect(join(repoRoot, "profiles/profiles.json"));
   const config = requireProfile(model, profile);
 
   if (profile === "agent" && !desktop) {
@@ -269,7 +274,11 @@ const program = Effect.gen(function* () {
   });
 
   const profileTools = Effect.gen(function* () {
-    if (config.capabilities.personal) {
+    if (
+      darwin &&
+      config.capabilities.personal &&
+      (config.capabilities.devbox || config.capabilities.workstation)
+    ) {
       yield* shellChecks(["asc --version", "crabbox --version", "gitcrawl --version"]);
     }
 
@@ -359,7 +368,7 @@ const program = Effect.gen(function* () {
       }
     }
 
-    if ((yield* resolveProfile(undefined)) !== profile) {
+    if ((yield* readPersistedProfile(join(home, ".config/dotfiles/profile"))) !== profile) {
       return yield* fail(`installed profile does not match ${profile}`);
     }
 

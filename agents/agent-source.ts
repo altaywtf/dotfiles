@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { CliFailure, fail, isCliFailure } from "../lib/program.ts";
 import { agentSourceLinks } from "./agent-source-links.ts";
+import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
 
 const settingName = "agent-source";
 
@@ -22,8 +23,7 @@ export const saveAgentSource = Effect.fn("saveAgentSource")(function* (
   }
 
   yield* fs.makeDirectory(configDir, { recursive: true, mode: 0o700 });
-  yield* fs.writeFileString(join(configDir, settingName), `${source}\n`, { mode: 0o600 });
-  yield* fs.chmod(join(configDir, settingName), 0o600);
+  yield* writeFileAtomicEffect(join(configDir, settingName), `${source}\n`);
 }, Effect.mapError(asCliFailure));
 
 const readAgentSource = Effect.fn("readAgentSource")(function* (configDir: string) {

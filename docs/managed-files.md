@@ -13,7 +13,9 @@ mise run dotfiles:diff workstation
 mise run dotfiles:apply workstation
 ```
 
-- `./dotfiles apply <profile>` also runs the remaining
+- Pass the full saved selection as one argument, e.g. `mise run dotfiles:apply 'devbox personal'`.
+  Use [the guarded installer](profiles.md#switch-or-recover) to change it.
+- `./dotfiles apply` also runs the remaining
   [bootstrap steps](bootstrap.md).
 - Apply backs up conflicting files, keeping the newest backup per target.
 - Use `private_` for owner-only files. `exact_` at home-directory scope deletes

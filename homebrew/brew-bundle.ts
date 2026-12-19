@@ -23,7 +23,7 @@ import { readProfileModelEffect } from "../profiles/model.ts";
 const repoRoot = resolve(import.meta.dirname, "..");
 
 const usage = `Usage:
-  homebrew/brew-bundle.ts developer|devbox|workstation|personal-devbox|personal-workstation
+  homebrew/brew-bundle.ts PROFILE
   homebrew/brew-bundle.ts --shared-only PROFILE
   homebrew/brew-bundle.ts --print-files PROFILE
   homebrew/brew-bundle.ts --cleanup PROFILE
@@ -135,6 +135,10 @@ const program = Effect.gen(function* () {
   );
 
   const model = yield* readProfileModelEffect(profileModelFile());
+
+  if (profile === "agent") {
+    return yield* fail("agent has no Homebrew packages", 2);
+  }
 
   const files = args.sharedOnly
     ? profileBrewfiles(model, profile).slice(0, 1)

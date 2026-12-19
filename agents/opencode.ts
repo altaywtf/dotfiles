@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { Schema } from "effect";
@@ -10,7 +10,7 @@ import { decodeOr, decodeOrThrow, readJsonFile } from "./decode.ts";
 import { isPersonalProfile, SafeName } from "./harness.ts";
 import { checkLocalFile } from "./local.ts";
 import { personalMcps } from "./mcps/catalog.ts";
-import { pluginRules } from "./plugin-rules.ts";
+import { ownedRule, pluginRules } from "./plugin-rules.ts";
 import type { Plugin } from "./plugins.ts";
 import { marketplacePluginRoot, readMarketplaces } from "./rule-links.ts";
 import { writeLine, type Runtime } from "./runtime.ts";
@@ -280,7 +280,7 @@ export function syncOpenCode(
   const browse = join(home, ".local/bin/browse");
   const configured = Object.fromEntries(servers);
 
-  if (profile === "personal-workstation" && existsSync(browse)) {
+  if (profile === "workstation personal" && existsSync(browse)) {
     if (servers.has("browse")) {
       throw new Error("Duplicate OpenCode MCP: browse");
     }
@@ -311,8 +311,13 @@ export function syncOpenCode(
 
   for (const [path, content] of [...rules, [target, desired] as const]) {
     const before = current(path);
+    const rule = path === target ? undefined : ownedRule(runtime, path);
 
     if (before === content) {
+      if (!checkOnly) {
+        rule?.remember(content);
+      }
+
       continue;
     }
 
@@ -324,12 +329,22 @@ export function syncOpenCode(
       throw new Error(`Refusing to replace unmanaged rule at ${path}`);
     }
 
+    if (rule && before !== undefined && !rule.canChange(before)) {
+      continue;
+    }
+
     writeFileAtomic(path, content);
+    rule?.remember(content);
   }
 
   for (const path of previous) {
     if (!checkOnly && dirname(path) === rulesRoot && !rules.has(path)) {
-      rmSync(path, { force: true });
+      const rule = ownedRule(runtime, path);
+      const before = current(path);
+
+      if (before !== undefined && rule.canChange(before)) {
+        rule.remove();
+      }
     }
   }
 

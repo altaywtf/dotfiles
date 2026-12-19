@@ -1,185 +1,147 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Effect, Schema } from "effect";
 import { test } from "vite-plus/test";
+import { parseProfileModel, requireProfile } from "./model.ts";
+import {
+  decide,
+  facts,
+  roleArguments,
+  selectRole,
+  Selection,
+  selections,
+  templateData,
+} from "./selection.ts";
 
-import { parseProfileModel, readProfileModel, requireProfile } from "./model.ts";
-import { Schema } from "effect";
+const source = readFileSync(join(import.meta.dirname, "profiles.json"), "utf8");
+const model = parseProfileModel(source);
 
-const repoRoot = resolve(import.meta.dirname, "..");
-const modelPath = join(repoRoot, "chezmoi/.chezmoidata/profiles.json");
-const sourceDir = join(repoRoot, "chezmoi");
+test("selection round-trips through role arguments, markers, layers and template facts", () => {
+  assert.deepEqual([...selections].sort(), [
+    "agent",
+    "base",
+    "base personal",
+    "devbox",
+    "devbox personal",
+    "workstation",
+    "workstation personal",
+  ]);
 
-const profileNames = [
-  "agent",
-  "devbox",
-  "developer",
-  "personal-devbox",
-  "personal-workstation",
-  "workstation",
-];
+  for (const selection of selections) {
+    const [role, option] = roleArguments(selection);
+    const decoded = Effect.runSync(selectRole(role, option === "--personal", false));
+    assert.equal(decoded, selection);
+    assert.equal(Schema.encodeSync(Selection)(selection), selection);
+    const profile = requireProfile(model, selection);
+    const { personal, devbox, workstation } = profile.capabilities;
+    assert.deepEqual(templateData(selection).profile, {
+      personal,
+      devbox,
+      workstation,
+      agent: role === "agent",
+      managedHost: personal && (workstation || devbox),
+    });
 
-type RawProfile = Record<string, Schema.Json> & { capabilities: Record<string, Schema.Json> };
+    const layers =
+      role === "agent"
+        ? []
+        : ["base", ...(role === "base" ? [] : [role]), ...(option ? ["personal"] : [])];
 
-type RawModel = Record<string, Schema.Json> & { profiles: Record<string, RawProfile> };
+    assert.deepEqual(profile.agentLayers, layers);
 
-const JsonRecord = Schema.Record(Schema.String, Schema.Json);
+    for (const platform of ["darwin", "linux"] as const) {
+      const resolve = () =>
+        Effect.runSync(decide({ recorded: selection, pending: undefined }, {}, platform));
 
-const isRawDocument = Schema.is(
-  Schema.Struct({
-    profileModel: Schema.StructWithRest(
-      Schema.Struct({
-        profiles: Schema.Record(
-          Schema.String,
-          Schema.StructWithRest(Schema.Struct({ capabilities: JsonRecord }), [JsonRecord]),
-        ),
-      }),
-      [JsonRecord],
-    ),
-  }),
-);
-
-function rawModel(): RawModel {
-  const document: unknown = JSON.parse(readFileSync(modelPath, "utf8"));
-  assert.ok(isRawDocument(document));
-
-  return document.profileModel;
-}
-
-function renderProfile(profile: string, profileData?: string) {
-  const root = mkdtempSync(join(tmpdir(), "dotfiles-profile-render-"));
-  let source = sourceDir;
-
-  if (profileData !== undefined) {
-    source = join(root, "source");
-    mkdirSync(join(source, ".chezmoidata"), { recursive: true });
-    mkdirSync(join(source, ".chezmoitemplates"));
-    writeFileSync(join(source, ".chezmoidata/profiles.json"), profileData);
-    writeFileSync(
-      join(source, ".chezmoitemplates/profile"),
-      readFileSync(join(sourceDir, ".chezmoitemplates/profile")),
-    );
+      if ((role === "agent" && platform === "darwin") || (workstation && platform === "linux")) {
+        assert.throws(resolve, /requires/);
+      } else {
+        assert.equal(resolve().target, selection);
+      }
+    }
   }
 
-  mkdirSync(join(root, "home"));
-  mkdirSync(join(root, "tmp"));
-
-  const result = spawnSync(
-    "chezmoi",
-    [
-      "--source",
-      source,
-      "--override-data",
-      JSON.stringify({ dotfilesProfile: profile }),
-      "execute-template",
-      '{{ includeTemplate "profile" . }}',
-    ],
-    {
-      cwd: repoRoot,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        HOME: join(root, "home"),
-        XDG_CONFIG_HOME: join(root, "xdg/config"),
-        XDG_CACHE_HOME: join(root, "xdg/cache"),
-        TMPDIR: join(root, "tmp"),
-        NO_COLOR: "1",
-      },
-    },
-  );
-
-  rmSync(root, { recursive: true, force: true });
-
-  return result;
-}
-
-test("canonical model covers every profile and renders through chezmoi", () => {
-  const model = readProfileModel(modelPath);
-  assert.deepEqual(Object.keys(model.profiles).sort(), profileNames);
-
-  for (const profile of profileNames) {
-    const result = renderProfile(profile);
-    assert.equal(result.status, 0, String(result.stderr));
-    assert.deepEqual(JSON.parse(String(result.stdout)), model.profiles[profile]);
-  }
-
-  const copied = renderProfile("workstation", JSON.stringify({ profileModel: rawModel() }));
-  assert.equal(copied.status, 0, copied.stderr);
+  assert.equal(facts("base personal").managedHost, false);
+  assert.deepEqual(model.profiles["base personal"].brewfiles, ["homebrew/Brewfile"]);
+  assert.deepEqual(model.profiles["base personal"].installSteps, model.profiles.base.installSteps);
+  assert.deepEqual(model.profiles.agent.installSteps, ["agent-runtime"]);
+  assert.deepEqual(model.profiles.agent.brewfiles, []);
 });
 
-const workstation = (model: RawModel) => model.profiles.workstation;
-const capabilities = (model: RawModel) => workstation(model).capabilities;
+test("reject malformed and unsupported declarations in any role", () => {
+  for (const input of [
+    "{",
+    "{}",
+    source.replace('"base":', '"extra":{}, "base":'),
+    source.replace('"agent-runtime"', '"sync-agents"'),
+    source.replace('"install-runtimes"', '"configure-codex"'),
+    source.replace('"sync-agents"', '"unknown"'),
+    source.replace('"sync-agents"', '"configure-codex"'),
+    source.replace('"homebrew/Brewfile.devbox"', '"homebrew/Brewfile"'),
+    source.replace('"workstation": {', '"workstation": {"externalHomebrew":[{}],'),
+    source.replace('"agent": {', '"agent": {"agentLayers":["base"],'),
+  ]) {
+    assert.throws(() => parseProfileModel(input));
+  }
 
-const invalidModels: Array<[string, (model: RawModel) => void, RegExp?]> = [
-  ["unsupported version", (model) => (model.version = 2), /Expected 3/],
-  ["leftover options", (model) => (workstation(model).options = {}), /Expected no excess property/],
-  ["missing key", (model) => delete capabilities(model).devbox, /Missing key/],
-  ["wrong type", (model) => (capabilities(model).devbox = "yes"), /Expected boolean/],
-  [
-    "leftover runtimeGroup",
-    (model) => (workstation(model).runtimeGroup = "developer"),
-    /Expected no excess property/,
-  ],
-  [
-    "leftover developer capability",
-    (model) => (capabilities(model).developer = true),
-    /Expected no excess property/,
-  ],
-  [
-    "missing runtime step",
-    (model) =>
-      (workstation(model).installSteps = [
-        "apply-dotfiles",
-        "trust-agent-worktrees",
-        "configure-codex",
-      ]),
-    /install-runtimes/,
-  ],
-  [
-    "empty agent layers",
-    (model) => (workstation(model).agentLayers = []),
-    /must include developer/,
-  ],
-  [
-    "duplicate agent layers",
-    (model) => (workstation(model).agentLayers = ["developer", "developer"]),
-  ],
-  ["agent layers without developer", (model) => (workstation(model).agentLayers = ["workstation"])],
-  ...(
-    [
-      null,
-      "example",
-      ["example"],
-      [{ packageType: "tap", name: "example/tap" }],
-      [{ packageType: "cask", name: "" }],
-      [{ packageType: "cask", name: "example", extra: true }],
-    ] as const
-  ).map((externalHomebrew): [string, (model: RawModel) => void] => [
-    `external Homebrew ${JSON.stringify(externalHomebrew)}`,
-    (model) => (workstation(model).externalHomebrew = externalHomebrew),
-  ]),
-];
+  for (const name of [
+    "constructor",
+    "__proto__",
+    "agent personal",
+    "base  personal",
+    " base",
+    "devbox\n",
+    "developer",
+    "personal-devbox",
+    "personal-workstation",
+  ]) {
+    assert.throws(() => requireProfile(model, name));
+    assert.throws(() => Schema.decodeUnknownSync(Selection)(name));
+  }
+});
 
-test.each(invalidModels)(
-  "TypeScript and chezmoi both reject %s",
-  (_name, mutate, message = /./) => {
-    const model = rawModel();
-    mutate(model);
-    assert.throws(() => parseProfileModel(JSON.stringify({ profileModel: model })), message);
-    const rendered = renderProfile("workstation", JSON.stringify({ profileModel: model }));
-    assert.notEqual(rendered.status, 0);
-    assert.match(rendered.stderr, /error calling fail/);
-  },
-);
+test("only the exact guarded command can start or resume a migration", () => {
+  for (const [from, to] of [
+    ["developer", "base"],
+    ["personal-devbox", "devbox personal"],
+    ["personal-workstation", "workstation personal"],
+  ] as const) {
+    for (const state of [
+      { recorded: from, pending: undefined },
+      { recorded: from, pending: { from, to } },
+      { recorded: to, pending: { from, to } },
+    ]) {
+      for (const requested of [undefined, ...selections]) {
+        for (const guarded of [true, false]) {
+          const run = () => Effect.runSync(decide(state, { requested, guarded }, "darwin"));
 
-test("both consumers reject malformed JSON and unknown profiles", () => {
-  assert.throws(() => parseProfileModel('{"profileModel":'), /valid JSON/);
-  const model = readProfileModel(modelPath);
-  assert.throws(() => requireProfile(model, "unknown"), /unknown profile/);
-  assert.throws(() => requireProfile(model, "constructor"), /unknown profile/);
-  assert.notEqual(renderProfile("unknown").status, 0);
+          if (requested === to && guarded) {
+            assert.deepEqual(run(), { target: to, change: { from, to } });
+          } else {
+            assert.throws(run, /--switch-profile/);
+          }
+        }
+      }
+    }
+  }
 
-  assert.notEqual(renderProfile("workstation", '{"profileModel":').status, 0);
+  for (const recorded of selections) {
+    for (const requested of selections) {
+      const run = () =>
+        Effect.runSync(
+          decide(
+            { recorded, pending: undefined },
+            { requested, guarded: true },
+            requested === "agent" ? "linux" : "darwin",
+          ),
+        );
+
+      if ((recorded === "agent") !== (requested === "agent")) {
+        assert.throws(run, /separate account/);
+      } else {
+        assert.equal(run().target, requested);
+      }
+    }
+  }
 });

@@ -60,7 +60,7 @@ test("agent identity lifecycle preserves keys and reports drift without leaking 
   );
   chmodSync(signer, 0o700);
   mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
-  writeFileSync(join(home, ".config/dotfiles/profile"), "developer\n");
+  writeFileSync(join(home, ".config/dotfiles/profile"), "base\n");
   writeFileSync(
     join(home, ".gitconfig"),
     "[gpg]\nformat = ssh\n[include]\npath = ~/.gitconfig.local\n",

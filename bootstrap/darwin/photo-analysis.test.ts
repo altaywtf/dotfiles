@@ -6,7 +6,14 @@ import { isCliFailure } from "../../lib/program.ts";
 import { NodeServices } from "@effect/platform-node";
 import { checkDevboxPhotoAnalysis, disableDevboxPhotoAnalysis } from "./photo-analysis.ts";
 
-const profiles = ["developer", "workstation", "personal-workstation", "devbox", "personal-devbox"];
+const profiles = [
+  "base",
+  "base personal",
+  "workstation",
+  "workstation personal",
+  "devbox",
+  "devbox personal",
+];
 
 function run<A, E>(
   effect: Effect.Effect<A, E, CommandRunner | NodeServices.NodeServices>,
@@ -40,7 +47,7 @@ test("Photos analysis policy applies only to macOS devbox profiles", async () =>
         await run(disableDevboxPhotoAnalysis(profile, 501, dryRun, platform), runner);
         assert.deepEqual(
           calls,
-          platform === "darwin" && !dryRun && ["devbox", "personal-devbox"].includes(profile)
+          platform === "darwin" && !dryRun && ["devbox", "devbox personal"].includes(profile)
             ? [["launchctl", "disable", "gui/501/com.apple.photoanalysisd"]]
             : [],
         );
@@ -81,7 +88,7 @@ for (const profile of profiles) {
       await run(checkDevboxPhotoAnalysis(profile, 501, platform), runner);
       assert.deepEqual(
         calls,
-        platform === "darwin" && profile.endsWith("devbox")
+        platform === "darwin" && profile.startsWith("devbox")
           ? [["launchctl", "print-disabled", "gui/501"]]
           : [],
       );

@@ -10,9 +10,11 @@ import type { ChezmoiContext } from "./managed-files.ts";
 import { convergeUserManager } from "./linux/user-manager.ts";
 import { CommandRunner } from "../lib/command.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
-import { resolveProfile } from "../profiles/current.ts";
+import { dotfilesTarget, resolveProfile } from "../profiles/current.ts";
+import { templateData, validatePlatform } from "../profiles/selection.ts";
 import { disableDevboxPhotoAnalysis } from "./darwin/photo-analysis.ts";
 import { checkTemporarySource } from "./temporary-source.ts";
+import { cleanupPersonal } from "./personal.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const sourceDir = join(repoRoot, "chezmoi");
@@ -158,9 +160,17 @@ const program = Effect.gen(function* () {
     return yield* fail("HOME is required");
   }
 
-  const profile = yield* resolveProfile(args.profile).pipe(
-    Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
-  );
+  const {
+    target: profile,
+    publish,
+    change,
+  } = args.dryRun
+    ? {
+        target: yield* resolveProfile(args.profile).pipe(Effect.flatMap(validatePlatform)),
+        publish: Effect.void,
+        change: undefined,
+      }
+    : yield* dotfilesTarget(args.profile);
 
   if (profile === "agent") {
     if (!args.dryRun) {
@@ -202,7 +212,7 @@ const program = Effect.gen(function* () {
       home,
       "--override-data",
       JSON.stringify({
-        dotfilesProfile: profile,
+        ...templateData(profile),
         temporarySource,
       }),
     ],
@@ -211,6 +221,11 @@ const program = Effect.gen(function* () {
 
   yield* linkAgentSource(configDir, args.dryRun);
   yield* validateLocalAgentFragments(configDir, args.dryRun);
+
+  if (change) {
+    yield* cleanupPersonal(home, sourceDir, change);
+  }
+
   yield* backupPreexistingTargets(context);
   process.umask(0o022);
   const applyArgs = [...context.baseArgs, "--force", "apply"];
@@ -226,10 +241,11 @@ const program = Effect.gen(function* () {
   yield* runCommand("chezmoi", applyArgs, "inherit");
   yield* disableDevboxPhotoAnalysis(profile, process.getuid?.() ?? -1, args.dryRun);
   yield* convergeUserManager(home, args.dryRun);
+  yield* publish;
   yield* Console.log(
     `dotfiles ${args.dryRun ? "previewed" : "applied"} for ${profile} with chezmoi source ${sourceDir}`,
   );
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   runMain(program);

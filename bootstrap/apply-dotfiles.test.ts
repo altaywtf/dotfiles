@@ -33,7 +33,7 @@ test("a failed bootstrap tool provision reports the mise error", (t) => {
     "#!/bin/sh\nprintf 'mise ERROR fixture download failed\\n' >&2\nexit 1\n",
   );
 
-  const result = spawnSync(process.execPath, [script, "--profile", "developer"], {
+  const result = spawnSync(process.execPath, [script, "--profile", "base"], {
     encoding: "utf8",
     env,
   });
@@ -53,7 +53,7 @@ test("a failed chezmoi query reports its stderr", (t) => {
     "#!/bin/sh\nprintf 'chezmoi: fixture template error\\n' >&2\nexit 1\n",
   );
 
-  const result = spawnSync(process.execPath, [script, "--profile", "developer"], {
+  const result = spawnSync(process.execPath, [script, "--profile", "base"], {
     encoding: "utf8",
     env,
   });
@@ -72,7 +72,7 @@ test("chezmoi applies with a 022 umask whatever the caller's", (t) => {
 
   const result = spawnSync(
     "/bin/sh",
-    ["-c", 'umask 002; exec "$@"', "sh", process.execPath, script, "--profile", "developer"],
+    ["-c", 'umask 002; exec "$@"', "sh", process.execPath, script, "--profile", "base"],
     { encoding: "utf8", env },
   );
 

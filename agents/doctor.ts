@@ -66,7 +66,7 @@ function run(runtime: Runtime, profileOverride: string | undefined, json: boolea
   const scriptDir = import.meta.dirname;
   const repoDir = runtime.repoDir ?? resolve(scriptDir, "..");
   const profileName = resolveProfileName(runtime, scriptDir, profileOverride);
-  const model = readProfileModel(resolve(repoDir, "chezmoi/.chezmoidata/profiles.json"));
+  const model = readProfileModel(resolve(repoDir, "profiles/profiles.json"));
   const profile = requireProfile(model, profileName);
   const { mcps } = readLayeredMcps(repoDir, profileName, profile.agentLayers, runtime.env.HOME);
 

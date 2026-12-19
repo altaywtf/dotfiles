@@ -20,13 +20,12 @@ import { join, resolve } from "node:path";
 import { runMain, toCliFailure } from "../lib/program.ts";
 
 import { readProfileModel } from "../profiles/model.ts";
+import { templateData } from "../profiles/selection.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const sourceDir = resolve(repoRoot, "chezmoi");
 
-const profiles = Object.keys(
-  readProfileModel(join(sourceDir, ".chezmoidata/profiles.json")).profiles,
-);
+const profiles = Object.keys(readProfileModel(join(repoRoot, "profiles/profiles.json")).profiles);
 
 export function runApply(
   profile: string,
@@ -52,7 +51,7 @@ export function runApply(
 
   return new Promise((finish, reject) => {
     const data = JSON.stringify({
-      dotfilesProfile: profile,
+      ...templateData(profile),
       temporarySource: options.temporarySource ?? false,
     });
 
@@ -106,12 +105,7 @@ export function runApply(
         return;
       }
 
-      const storedProfile = readFileSync(
-        join(paths.home, ".config/dotfiles/profile"),
-        "utf8",
-      ).trim();
-
-      assert.equal(storedProfile, profile);
+      assert.equal(existsSync(join(paths.home, ".config/dotfiles/profile")), false);
       assert.equal(existsSync(join(paths.home, ".gemini/GEMINI.md")), false);
       assert.equal(readlinkSync(join(paths.home, ".gemini/config/skills")), "../../.agents/skills");
       assert.ok(realpathSync(paths.home).startsWith(`${realpathSync(fixtureRoot)}/`));

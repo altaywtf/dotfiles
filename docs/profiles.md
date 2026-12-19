@@ -1,28 +1,53 @@
 # User Profiles
 
 A profile configures one Unix user; host permissions provide isolation.
-[profiles.json](../chezmoi/.chezmoidata/profiles.json) owns each profile's
-capabilities, Homebrew layers, agent selections, and install steps.
+[The resolver](../profiles/model.ts) composes the role and personal option
+from [profiles.json](../profiles/profiles.json).
 
 ## Choose a Profile
 
-| Profile                | Role                                                  |
-| ---------------------- | ----------------------------------------------------- |
-| `developer`            | Default: runtimes and coding agents for any Unix user |
-| `agent`                | Unattended Linux service account                      |
-| `devbox`               | Human-operated SSH coding host                        |
-| `workstation`          | Human laptop or desktop (macOS only)                  |
-| `personal-devbox`      | Single-owner devbox with personal tools               |
-| `personal-workstation` | Workstation with personal apps (macOS only)           |
+| Profile       | Role                                             |
+| ------------- | ------------------------------------------------ |
+| `base`        | Default: human shell, runtimes and coding agents |
+| `agent`       | Unattended Linux service account                 |
+| `devbox`      | Human-operated SSH coding host                   |
+| `workstation` | Human laptop or desktop (macOS only)             |
 
-`node bootstrap/cli.ts --help` covers the stored-profile default and
-`--switch-profile`. To add an install step, declare it in the
+`./dotfiles apply` reuses the complete saved selection. Naming a role
+starts with personal preferences off. Add `--personal` for personal plugins
+and settings, for example `./dotfiles apply base --personal` on either OS.
+Only personal devboxes and workstations use the gateway, personal Homebrew
+packages and macOS OpenCode startup. The Linux `agent` requires its own
+account. It cannot switch to or from a human role or use `--personal`.
+
+To add an install step, declare it in the
 [profile validator](../profiles/model.ts) and handle it in the
 [installer](../bootstrap/install.ts).
 
 Both devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
 Both workstation profiles install [OpenCode](https://opencode.ai/download)
 from the stable channel. OpenCode handles updates after installation.
+
+## Switch or Recover
+
+Preview the complete target with `./dotfiles diff devbox --personal`.
+Confirm a change with `./dotfiles apply devbox --personal --switch-profile`.
+Change the agent source separately. Run `./dotfiles check` afterward.
+Review any reported local edits or uncertain leftovers. Remove unwanted
+packages manually. Existing processes can continue until logout.
+
+If maintenance reports a retired marker, run its exact replacement first:
+
+| Saved marker           | Command                                                    |
+| ---------------------- | ---------------------------------------------------------- |
+| `developer`            | `./dotfiles apply base --switch-profile`                   |
+| `personal-devbox`      | `./dotfiles apply devbox --personal --switch-profile`      |
+| `personal-workstation` | `./dotfiles apply workstation --personal --switch-profile` |
+
+After interruption, rerun the guarded command printed by `./dotfiles check`.
+Leave `~/.config/dotfiles/profile.pending` in place until the installer finishes.
+If the files disagree, inspect both and restore the recorded original or target
+from a trusted backup before retrying.
 
 ## Host and User Boundaries
 
@@ -40,6 +65,10 @@ from the stable channel. OpenCode handles updates after installation.
 Machine-specific packages go in an optional, gitignored `Brewfile.local` at the
 checkout root, owned by the current user and writable by nobody else. Its Ruby
 runs on every bundle, so review it before setup or cleanup.
+
+`HOMEBREW_BUNDLE_DOTFILES_PROFILE` matches the single line in
+`~/.config/dotfiles/profile`, for example `devbox personal`. Pass this
+as one quoted argument to internal tools: `./homebrew/brew-bundle.ts 'devbox personal'`.
 
 ## Externally Managed Homebrew Capabilities
 

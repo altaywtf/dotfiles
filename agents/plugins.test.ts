@@ -13,7 +13,7 @@ import { PLUGIN_HARNESSES, main, pluginRef, readLayeredPlugins } from "./plugins
 import { createRuntime, type Runtime } from "./runtime.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const profileModel = readProfileModel(join(repoRoot, "chezmoi/.chezmoidata/profiles.json"));
+const profileModel = readProfileModel(join(repoRoot, "profiles/profiles.json"));
 
 type CommandCall = {
   command: string;
@@ -158,14 +158,14 @@ function createFixture(): Fixture {
   const home = join(root, "home");
 
   mkdirSync(join(repoDir, "agents"), { recursive: true });
-  mkdirSync(join(repoDir, "chezmoi", ".chezmoidata"), { recursive: true });
+  mkdirSync(join(repoDir, "profiles"), { recursive: true });
   mkdirSync(home, { recursive: true });
   mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
   writeFileSync(
-    join(repoDir, "chezmoi", ".chezmoidata", "profiles.json"),
-    readFileSync(join(repoRoot, "chezmoi", ".chezmoidata", "profiles.json")),
+    join(repoDir, "profiles", "profiles.json"),
+    readFileSync(join(repoRoot, "profiles", "profiles.json")),
   );
-  writeManifest(repoDir, "developer", fixtureSharedPlugins);
+  writeManifest(repoDir, "base", fixtureSharedPlugins);
   writeManifest(repoDir, "personal", fixturePersonalPlugins);
 
   return { repoDir, home };
@@ -206,7 +206,7 @@ function writePluginLock(home: string, plugins: Array<Parameters<typeof lockPlug
 
 test("defaults a manifest entry to every harness and derives the marketplace id", () => {
   const { repoDir } = createFixture();
-  const plugins = readLayeredPlugins(repoDir, "developer", ["developer"]).plugins;
+  const plugins = readLayeredPlugins(repoDir, "base", ["base"]).plugins;
   const first = plugins[0];
 
   assert.ok(first !== undefined);
@@ -217,14 +217,11 @@ test("defaults a manifest entry to every harness and derives the marketplace id"
 
 test("honours an explicit marketplaceId when the marketplace name diverges", () => {
   const { repoDir } = createFixture();
-  writeManifest(repoDir, "developer", [
+  writeManifest(repoDir, "base", [
     { marketplace: "fixture/dotfiles-marketplace", name: "one", marketplaceId: "renamed" },
   ]);
 
-  assert.equal(
-    readLayeredPlugins(repoDir, "developer", ["developer"]).plugins[0]?.marketplaceId,
-    "renamed",
-  );
+  assert.equal(readLayeredPlugins(repoDir, "base", ["base"]).plugins[0]?.marketplaceId, "renamed");
 });
 
 const INVALID_ENTRY = /expected a marketplace .* and a safe plugin name/;
@@ -258,9 +255,9 @@ test.each([
   ["an empty harness list", { marketplace: "f/m", name: "one", harnesses: [] }, HARNESS_SET],
 ])("rejects a manifest entry with %s", (_case, entry, message) => {
   const { repoDir } = createFixture();
-  writeManifest(repoDir, "developer", [entry]);
+  writeManifest(repoDir, "base", [entry]);
 
-  assert.throws(() => readLayeredPlugins(repoDir, "developer", ["developer"]).plugins, message);
+  assert.throws(() => readLayeredPlugins(repoDir, "base", ["base"]).plugins, message);
 });
 
 test.each([
@@ -270,9 +267,9 @@ test.each([
   "/srv/fixture/market",
 ])("accepts the marketplace source %s with an explicit marketplaceId", (marketplace) => {
   const { repoDir } = createFixture();
-  writeManifest(repoDir, "developer", [{ marketplace, marketplaceId: "market", name: "one" }]);
+  writeManifest(repoDir, "base", [{ marketplace, marketplaceId: "market", name: "one" }]);
 
-  assert.deepEqual(readLayeredPlugins(repoDir, "developer", ["developer"]).plugins, [
+  assert.deepEqual(readLayeredPlugins(repoDir, "base", ["base"]).plugins, [
     { marketplace, marketplaceId: "market", name: "one", harnesses: PLUGIN_HARNESSES },
   ]);
 });
@@ -291,7 +288,7 @@ test("local overlay plugins install after profile layers and skip Codex upgrade 
   const runtime = new FixtureRuntime(repoDir, home);
 
   assert.equal(main(["--update"], runtime), 0);
-  assert.match(runtime.stdout.value, /Plugin layers: developer, workstation, local/);
+  assert.match(runtime.stdout.value, /Plugin layers: base, workstation, local/);
   assert.deepEqual(
     harnessCalls(runtime, "codex").filter((call) => call.includes("local")),
     [
@@ -336,7 +333,7 @@ test("dropping a plugin from this checkout's overlay uninstalls it", () => {
   assert.ok(harnessCalls(runtime, "codex").includes("plugin remove local@local-market"));
 });
 
-test("applies the developer layer across every installed harness", () => {
+test("applies the base layer across every installed harness", () => {
   const { repoDir, home } = createFixture();
   const runtime = new FixtureRuntime(repoDir, home);
 
@@ -352,7 +349,7 @@ test("applies the developer layer across every installed harness", () => {
     "plugin add second-plugin@shared-market",
     "plugin list --marketplace shared-market --json",
   ]);
-  assert.match(runtime.stdout.value, /Plugin layers: developer/);
+  assert.match(runtime.stdout.value, /Plugin layers: base/);
   assert.match(runtime.stdout.value, /Done\./);
 });
 
@@ -445,10 +442,10 @@ test("does not prune or advance ownership when an install or refresh fails", () 
 
 test("adds the personal layer only for personal profiles", () => {
   const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "personal-devbox" });
+  const runtime = new FixtureRuntime(repoDir, home, { profile: "devbox personal" });
 
-  assert.equal(main(["--profile", "personal-devbox"], runtime), 0);
-  assert.match(runtime.stdout.value, /Plugin layers: developer, devbox, personal/);
+  assert.equal(main(["--profile", "devbox personal"], runtime), 0);
+  assert.match(runtime.stdout.value, /Plugin layers: base, devbox, personal/);
   assert.ok(
     harnessCalls(runtime, "claude").includes("plugin install personal-plugin@personal-market"),
   );
@@ -489,7 +486,7 @@ test("rejects a conflicting plugin definition across selected layers", () => {
   writeManifest(repoDir, "personal", [
     { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["claude"] },
   ]);
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "personal-workstation" });
+  const runtime = new FixtureRuntime(repoDir, home, { profile: "workstation personal" });
 
   assert.equal(main([], runtime), 1);
   assert.match(runtime.stderr.value, /shared-plugin@shared-market is defined more than once/);
@@ -501,7 +498,7 @@ test("rejects one marketplace registered under different ids across layers", () 
   writeManifest(repoDir, "personal", [
     { marketplace: "fixture/shared-market", marketplaceId: "other-id", name: "third-plugin" },
   ]);
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "personal-workstation" });
+  const runtime = new FixtureRuntime(repoDir, home, { profile: "workstation personal" });
 
   assert.equal(main([], runtime), 1);
   assert.match(
@@ -514,7 +511,7 @@ test("rejects one marketplace registered under different ids across layers", () 
 test("collapses an identical plugin selected by more than one layer", () => {
   const { repoDir, home } = createFixture();
   writeManifest(repoDir, "personal", fixtureSharedPlugins);
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "personal-workstation" });
+  const runtime = new FixtureRuntime(repoDir, home, { profile: "workstation personal" });
 
   assert.equal(main([], runtime), 0);
 
@@ -559,7 +556,7 @@ test("initializes a missing ownership lock without removing unowned plugins", ()
   );
   assert.deepEqual(JSON.parse(readFileSync(pluginLockPath(home), "utf8")), {
     version: 1,
-    plugins: readLayeredPlugins(repoDir, "workstation", ["developer", "workstation"]).plugins.map(
+    plugins: readLayeredPlugins(repoDir, "workstation", ["base", "workstation"]).plugins.map(
       (plugin) => ({ ...plugin, harnesses: HARNESSES }),
     ),
   });
@@ -727,9 +724,7 @@ test("a marketplace move replaces name-only installs even when the harness retur
     const name = "shared-plugin";
     const harnesses = ["antigravity", "claude"];
     writePluginLock(home, [{ name, marketplace: "fixture/old", harnesses }]);
-    writeManifest(repoDir, "developer", [
-      { name, marketplace: "fixture/shared-market", harnesses },
-    ]);
+    writeManifest(repoDir, "base", [{ name, marketplace: "fixture/shared-market", harnesses }]);
 
     if (absent) {
       const without = new FixtureRuntime(repoDir, home);
@@ -759,7 +754,7 @@ test("reverting after a partial migration restores the original source on retry"
   const harnesses = ["antigravity", "claude"];
   const original = { name, marketplace: "fixture/old", harnesses };
   writePluginLock(home, [original]);
-  writeManifest(repoDir, "developer", [{ ...original, marketplace: "fixture/new" }]);
+  writeManifest(repoDir, "base", [{ ...original, marketplace: "fixture/new" }]);
 
   const first = new FixtureRuntime(repoDir, home, {
     failures: new Map([
@@ -772,7 +767,7 @@ test("reverting after a partial migration restores the original source on retry"
   assert.equal(main([], first), 1);
   assert.match(first.stderr.value, /offline/);
   assert.ok(harnessCalls(first, "agy").includes("plugin install https://github.com/fixture/new"));
-  writeManifest(repoDir, "developer", [original]);
+  writeManifest(repoDir, "base", [original]);
 
   const retry = new FixtureRuntime(repoDir, home);
   assert.equal(main([], retry), 0);
@@ -795,7 +790,7 @@ test("rejects two sources competing for one name-only installation before writes
   const { repoDir, home } = createFixture();
   writeManifest(
     repoDir,
-    "developer",
+    "base",
     ["one", "two"].map((marketplaceId) => ({
       marketplace: `fixture/${marketplaceId}`,
       name: "shared-plugin",
@@ -814,7 +809,7 @@ test("installs only Antigravity-selected plugins into agy and skips sources it c
   const { repoDir, home } = createFixture();
   const local = join(home, "local-market");
   mkdirSync(local);
-  writeManifest(repoDir, "developer", [
+  writeManifest(repoDir, "base", [
     { marketplace: "fixture/shared-market", name: "shared-plugin" },
     { marketplace: "fixture/claude-market", name: "claude-plugin", harnesses: ["claude"] },
     {
@@ -871,7 +866,7 @@ test("removes a dropped Antigravity plugin with agy", () => {
 
 test("builds Codex rules only from plugins selected for Codex", () => {
   const { repoDir, home } = createFixture();
-  writeManifest(repoDir, "developer", [
+  writeManifest(repoDir, "base", [
     { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["codex"] },
     { marketplace: "fixture/shared-market", name: "second-plugin", harnesses: ["claude"] },
   ]);
@@ -890,7 +885,7 @@ test("builds Codex rules only from plugins selected for Codex", () => {
 
 test("keeps existing Codex rules when a later marketplace cannot be listed", () => {
   const { repoDir, home } = createFixture();
-  writeManifest(repoDir, "developer", [
+  writeManifest(repoDir, "base", [
     { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["codex"] },
     { marketplace: "fixture/other-market", name: "other-plugin", harnesses: ["codex"] },
   ]);

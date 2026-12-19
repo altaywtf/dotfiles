@@ -13,7 +13,7 @@ import { HARNESSES } from "./harness.ts";
 import type { Runtime } from "./runtime.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const profileModel = readProfileModel(join(repoRoot, "chezmoi/.chezmoidata/profiles.json"));
+const profileModel = readProfileModel(join(repoRoot, "profiles/profiles.json"));
 
 type CommandCall = {
   command: string;
@@ -139,14 +139,14 @@ function createFixture(): Fixture {
   const home = join(root, "home");
 
   mkdirSync(join(repoDir, "agents"), { recursive: true });
-  mkdirSync(join(repoDir, "chezmoi", ".chezmoidata"), { recursive: true });
+  mkdirSync(join(repoDir, "profiles"), { recursive: true });
   mkdirSync(home, { recursive: true });
   mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
   writeFileSync(
-    join(repoDir, "chezmoi", ".chezmoidata", "profiles.json"),
-    readFileSync(join(repoRoot, "chezmoi", ".chezmoidata", "profiles.json")),
+    join(repoDir, "profiles", "profiles.json"),
+    readFileSync(join(repoRoot, "profiles", "profiles.json")),
   );
-  writeManifest(repoDir, "developer", fixtureSharedMcps);
+  writeManifest(repoDir, "base", fixtureSharedMcps);
   writeManifest(repoDir, "personal", fixturePersonalMcps);
 
   return { repoDir, home };
@@ -185,7 +185,7 @@ test("adds each mcp its harness config does not know", () => {
     "mcp get shared-mcp",
     "mcp add shared-mcp --url https://mcp.fixture.test/mcp",
   ]);
-  assert.match(runtime.stdout.value, /MCP layers: developer, workstation/);
+  assert.match(runtime.stdout.value, /MCP layers: base, workstation/);
   assert.match(runtime.stdout.value, /Done\./);
 });
 
@@ -225,7 +225,7 @@ test("replaces a Claude mcp whose URL changed", () => {
 });
 
 function writeHelperMcp(repoDir: string): void {
-  writeManifest(repoDir, "developer", [
+  writeManifest(repoDir, "base", [
     {
       name: "auth-mcp",
       url: "https://auth.fixture.test/mcp",
@@ -342,7 +342,7 @@ const codexOAuthAdd =
 
 test("adds an OAuth mcp with its pre-registered client on both harnesses", () => {
   const { repoDir, home } = createFixture();
-  writeManifest(repoDir, "developer", [oauthMcp]);
+  writeManifest(repoDir, "base", [oauthMcp]);
 
   const runtime = new FixtureRuntime(repoDir, home, {
     failures: new Map([
@@ -358,7 +358,7 @@ test("adds an OAuth mcp with its pre-registered client on both harnesses", () =>
 
 test("keeps an OAuth mcp whose saved client matches", () => {
   const { repoDir, home } = createFixture();
-  writeManifest(repoDir, "developer", [oauthMcp]);
+  writeManifest(repoDir, "base", [oauthMcp]);
   writeSavedOAuth(home, "client-1", 8080);
   const runtime = new FixtureRuntime(repoDir, home, { outputs: configuredOAuthMcp });
 
@@ -372,7 +372,7 @@ test.each([
   ["callback port", "client-1", 9090],
 ])("re-adds an OAuth mcp whose saved %s drifted", (_case, clientId, port) => {
   const { repoDir, home } = createFixture();
-  writeManifest(repoDir, "developer", [oauthMcp]);
+  writeManifest(repoDir, "base", [oauthMcp]);
   writeSavedOAuth(home, clientId, port);
   const runtime = new FixtureRuntime(repoDir, home, { outputs: configuredOAuthMcp });
 
@@ -417,14 +417,14 @@ test("narrows an MCP to its selected harnesses", () => {
   const { repoDir, home } = createFixture();
 
   const runtime = new FixtureRuntime(repoDir, home, {
-    profile: "personal-workstation",
+    profile: "workstation personal",
     failures: new Map([
       ["claude mcp get shared-mcp", { stdout: "", stderr: "not found" }],
       ["claude mcp get personal-mcp", { stdout: "", stderr: "not found" }],
     ]),
   });
 
-  assert.equal(main(["--profile", "personal-workstation"], runtime), 0);
+  assert.equal(main(["--profile", "workstation personal"], runtime), 0);
   assert.ok(
     harnessCalls(runtime, "claude").includes(
       "mcp add -t http -s user personal-mcp https://personal.fixture.test/mcp",
@@ -505,7 +505,7 @@ test("initializes a missing ownership lock without removing unowned MCPs", () =>
 
 test("prunes dropped mcps on present harnesses and defers absent ones until their CLI returns", () => {
   const { repoDir, home } = createFixture();
-  writeManifest(repoDir, "developer", [
+  writeManifest(repoDir, "base", [
     ...fixtureSharedMcps,
     { name: "second-mcp", url: "https://second.fixture.test/mcp" },
   ]);
@@ -715,14 +715,14 @@ test("personal profiles own Paper on all installed harnesses and remove it on pr
   writeMcpLock(home, [{ name: "paper", harnesses: ["opencode"] }]);
   assert.deepEqual(sync("workstation"), []);
   assert.deepEqual(
-    sync("personal-workstation").filter((call) => call.includes(" add ")),
+    sync("workstation personal").filter((call) => call.includes(" add ")),
     [
       `claude mcp add -s user paper -- ${bin} mcp`,
       `codex mcp add paper -- ${bin} mcp`,
       `agy mcp add paper ${bin} mcp`,
     ],
   );
-  assert.ok(sync("personal-devbox").some((call) => call.includes("claude mcp add")));
+  assert.ok(sync("devbox personal").some((call) => call.includes("claude mcp add")));
   assert.deepEqual(sync("devbox"), [
     "claude mcp remove -s user paper",
     "codex mcp remove paper",

@@ -31,6 +31,10 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 diverged checkout, or [agent source](agents.md#local-settings) checkout, with
 only a warning. Push or discard local work.
 
+A retired marker or interrupted switch pauses managed profile changes.
+Follow [Switch or Recover](profiles.md#switch-or-recover). Checkout updates,
+mise trust, dependency preparation and independent Topgrade tasks can still run.
+
 ## Local Transcript Archives
 
 After applying the profile, run a manual snapshot before enabling daily

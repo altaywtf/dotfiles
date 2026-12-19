@@ -5,7 +5,8 @@ import { Console, Effect, Layer } from "effect";
 import { join, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
-import { guardProfileSwitch, profileModelFile, resolveProfile } from "../profiles/current.ts";
+import { beginProfile, profileModelFile, resolveProfile } from "../profiles/current.ts";
+import { saveAgentSource } from "../agents/agent-source.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
 import type { InstallStep } from "../profiles/model.ts";
 
@@ -13,7 +14,7 @@ const sourceRoot = resolve(import.meta.dirname, "..");
 const repoRoot = process.env.DOTFILES_INSTALL_REPO_ROOT || sourceRoot;
 
 const usage = `Usage:
-  bootstrap/install.ts --profile agent|developer|devbox|workstation|personal-devbox|personal-workstation [--switch-profile]
+  bootstrap/install.ts [--profile PROFILE] [--switch-profile | --agent-source DIR]
   bootstrap/install.ts --print-steps --profile PROFILE
   bootstrap/install.ts --maintenance [--profile PROFILE]
 
@@ -27,11 +28,12 @@ const execute = Effect.fn("executeInstallCommand")(function* (
   label: string,
   command: string,
   args: ReadonlyArray<string>,
+  env?: Readonly<Record<string, string>>,
 ) {
   const runner = yield* CommandRunner;
 
   const result = yield* runner
-    .run(command, args, { cwd: repoRoot, stdin: "inherit", output: "inherit" })
+    .run(command, args, { cwd: repoRoot, stdin: "inherit", output: "inherit", env })
     .pipe(
       Effect.mapError(
         (error) => new CliFailure({ exitCode: 1, message: `${label}: ${error.message}` }),
@@ -47,12 +49,21 @@ const bootstrap = (name: string) => resolve(repoRoot, "bootstrap", name);
 
 const runStep = Effect.fn("runInstallStep")(function* (
   step: InstallStep,
-  profile: string,
+  transaction: Effect.Success<ReturnType<typeof beginProfile>>,
   maintenance: boolean,
 ) {
+  const profile = transaction.target;
+
   switch (step) {
     case "apply-dotfiles":
-      return yield* execute(step, bootstrap("apply-dotfiles.ts"), ["--profile", profile]);
+      yield* execute(
+        step,
+        bootstrap("apply-dotfiles.ts"),
+        ["--profile", profile],
+        yield* transaction.delegate("apply"),
+      );
+
+      return yield* transaction.publish;
     case "install-oh-my-zsh":
       return yield* execute(step, bootstrap("install-oh-my-zsh.ts"), []);
     case "trust-agent-worktrees":
@@ -77,11 +88,12 @@ const runStep = Effect.fn("runInstallStep")(function* (
       return yield* execute(step, bootstrap("configure-codex.ts"), []);
     case "sync-agents":
       for (const name of ["sync.ts", "plugins.ts", "mcps.ts"]) {
-        yield* execute(`${step} ${name}`, resolve(repoRoot, "agents", name), [
-          "--profile",
-          profile,
-          ...(maintenance && name !== "mcps.ts" ? ["--update"] : []),
-        ]);
+        yield* execute(
+          `${step} ${name}`,
+          resolve(repoRoot, "agents", name),
+          ["--profile", profile, ...(maintenance && name !== "mcps.ts" ? ["--update"] : [])],
+          yield* transaction.delegate("sync"),
+        );
       }
 
       return;
@@ -111,6 +123,7 @@ const program = Effect.gen(function* () {
   let printSteps = false;
   let maintenance = false;
   let switchProfile = false;
+  let source: string | undefined;
   const args = process.argv.slice(2);
 
   for (let index = 0; index < args.length; index += 1) {
@@ -127,11 +140,19 @@ const program = Effect.gen(function* () {
 
       profileInput = value;
       index += 1;
+    } else if (argument === "--agent-source") {
+      const value = args[++index];
+
+      if (!value || value.startsWith("--") || source !== undefined) {
+        return yield* fail("invalid --agent-source", 2);
+      }
+
+      source = value;
     } else if (argument === "--print-steps") {
       printSteps = true;
     } else if (argument === "--maintenance") {
       maintenance = true;
-    } else if (argument === "--switch-profile") {
+    } else if (argument === "--switch-profile" && !switchProfile) {
       switchProfile = true;
     } else if (argument === "-h" || argument === "--help") {
       yield* Console.log(usage);
@@ -144,45 +165,45 @@ const program = Effect.gen(function* () {
     }
   }
 
-  const profile = yield* resolveProfile(profileInput).pipe(
-    Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
-  );
+  if ((printSteps && (maintenance || switchProfile || source)) || (maintenance && source)) {
+    return yield* fail("invalid installer options", 2);
+  }
 
   const modelPath =
-    repoRoot === sourceRoot
-      ? profileModelFile()
-      : resolve(repoRoot, "chezmoi/.chezmoidata/profiles.json");
+    repoRoot === sourceRoot ? profileModelFile() : resolve(repoRoot, "profiles/profiles.json");
 
   const model = yield* readProfileModelEffect(modelPath).pipe(
     Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
   );
 
-  const selected = requireProfile(model, profile);
-  const steps = selected.installSteps;
-
   if (printSteps) {
-    yield* Console.log(steps.join("\n"));
+    const profile = yield* resolveProfile(profileInput);
+    yield* Console.log(requireProfile(model, profile).installSteps.join("\n"));
 
     return;
   }
 
-  if (!switchProfile) {
-    yield* guardProfileSwitch(profile).pipe(
-      Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
-    );
+  const transaction = yield* beginProfile({
+    requested: profileInput,
+    guarded: switchProfile,
+    maintenance,
+    source,
+  });
+
+  const profile = transaction.target;
+  const steps = requireProfile(model, profile).installSteps;
+
+  if (source) {
+    yield* saveAgentSource(join(process.env.HOME ?? "", ".config/dotfiles"), source);
   }
 
   if (steps[0] === "agent-runtime") {
     const { agentRuntime } = yield* Effect.promise(() => import("./agent.ts"));
 
-    return yield* agentRuntime("apply");
-  }
+    yield* agentRuntime("apply");
+    yield* transaction.publish;
 
-  if (selected.capabilities.workstation && process.platform !== "darwin") {
-    return yield* fail(
-      `${profile} configures a macOS desktop; use developer or devbox on ${process.platform}`,
-      2,
-    );
+    return yield* transaction.finish;
   }
 
   if (maintenance && process.platform === "darwin") {
@@ -192,7 +213,19 @@ const program = Effect.gen(function* () {
     ]);
   }
 
-  yield* Effect.forEach(steps, (step) => runStep(step, profile, maintenance));
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+  for (const step of steps) {
+    if (step !== "agent-runtime") {
+      yield* runStep(step, transaction, maintenance);
+    }
+  }
+
+  yield* transaction.finish;
+}).pipe(
+  Effect.scoped,
+  Effect.catchTag("ProfileResolutionError", (cause) =>
+    Effect.fail(new CliFailure({ exitCode: cause.exitCode, message: cause.message, cause })),
+  ),
+  Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+);
 
 runMain(program);

@@ -354,7 +354,7 @@ function apply(runtime: Runtime, options: McpOptions): number {
   const repoDir = runtime.repoDir ?? resolve(scriptDir, "..");
   const profileName = resolveProfileName(runtime, scriptDir, options.profile);
 
-  const model = readProfileModel(resolve(repoDir, "chezmoi/.chezmoidata/profiles.json"));
+  const model = readProfileModel(resolve(repoDir, "profiles/profiles.json"));
   const profile = requireProfile(model, profileName);
 
   const { layers, mcps, localPath, localNames } = readLayeredMcps(

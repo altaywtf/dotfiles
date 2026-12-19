@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentLayer } from "../../profiles/model.ts";
 import { isPersonalProfile } from "../harness.ts";
@@ -20,7 +21,8 @@ export function expandHeadersHelper(path: string, home: string | undefined): str
 }
 
 export function personalMcps(profile: string, home: string): Array<LocalMcp> {
-  return isPersonalProfile(profile)
+  return isPersonalProfile(profile) &&
+    (profile !== "base personal" || existsSync(join(home, ".paper/bin/paper")))
     ? [
         {
           name: "paper",

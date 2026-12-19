@@ -96,16 +96,16 @@ function createFixture(): Fixture {
   temporaryDirectories.push(root);
   const repoDir = join(root, "repo");
   const home = join(root, "home");
-  mkdirSync(join(repoDir, "chezmoi/.chezmoidata"), { recursive: true });
+  mkdirSync(join(repoDir, "profiles"), { recursive: true });
   mkdirSync(join(repoDir, "agents"), { recursive: true });
   mkdirSync(home, { recursive: true });
   syncOpenCode(new FixtureRuntime(repoDir, home, new Map()), "workstation", []);
   writeFileSync(
-    join(repoDir, "chezmoi/.chezmoidata/profiles.json"),
-    readFileSync(join(repoRoot, "chezmoi/.chezmoidata/profiles.json")),
+    join(repoDir, "profiles/profiles.json"),
+    readFileSync(join(repoRoot, "profiles/profiles.json")),
   );
 
-  writeLayer(repoDir, "developer", {
+  writeLayer(repoDir, "base", {
     mcps: [{ name: "shared-mcp", url: "https://mcp.fixture.test/mcp" }],
   });
 
@@ -137,7 +137,7 @@ const healthy = new Map<string, Reply>([
 test("uses one Codex inventory per run, including failed reads", () => {
   const { repoDir, home } = createFixture();
   const names = ["first", "second"];
-  writeLayer(repoDir, "developer", {
+  writeLayer(repoDir, "base", {
     mcps: names.map((name) => ({
       name,
       url: `https://${name}.fixture.test`,
@@ -195,7 +195,7 @@ test("checks the managed relay from home and rejects disabled, redirected or sil
     replies.set("claude mcp get paper", { stdout: "Status: ✔ Connected" });
     replies.set(`${command} mcp`, { stdout: response });
     const runtime = new FixtureRuntime(repoDir, home, replies);
-    runtime.profile = "personal-devbox";
+    runtime.profile = "devbox personal";
     main(["--json"], runtime);
     const rows = parseReport(runtime.stdout.value).findings.filter((row) => row.check === "paper");
     assert.equal(rows.find((row) => row.harness === "codex")?.status, expected);
@@ -239,7 +239,7 @@ test("skips harnesses that are not installed", () => {
 });
 
 function writeHelperManifest(repoDir: string): void {
-  writeLayer(repoDir, "developer", {
+  writeLayer(repoDir, "base", {
     mcps: [
       {
         name: "shared-mcp",
@@ -316,7 +316,7 @@ test("an installed on-demand browser can be idle without hiding a disconnected e
   function check(stdout: string) {
     replies.set(`${browse} status --json`, { stdout });
     const runtime = new FixtureRuntime(repoDir, home, replies);
-    runtime.profile = "personal-workstation";
+    runtime.profile = "workstation personal";
     syncOpenCode(runtime, runtime.profile, []);
     runtime.stdout.value = "";
     main(["--json"], runtime);
@@ -339,7 +339,7 @@ test("reports managed OpenCode auth failures and missing servers without leaking
     }),
   });
   const runtime = new FixtureRuntime(repoDir, home, replies);
-  runtime.profile = "personal-workstation";
+  runtime.profile = "workstation personal";
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(join(home, ".local/bin/browse"), "");
   syncOpenCode(runtime, runtime.profile, []);
@@ -405,7 +405,7 @@ test("compares live skills with the checkout without printing skill text", () =>
     join(home, ".claude/plugins/known_marketplaces.json"),
     JSON.stringify({ fixture: { installLocation: source } }),
   );
-  writeLayer(repoDir, "developer", { plugins: [plugin] });
+  writeLayer(repoDir, "base", { plugins: [plugin] });
   const replies = new Map(healthy);
   replies.set("opencode api get /api/skill", {
     stdout: JSON.stringify({

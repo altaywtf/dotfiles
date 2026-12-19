@@ -18,14 +18,11 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $profile := includeTemplate "profile" . | fromJson -}}
-{{- if $profile.capabilities.personal -}}
+{{- if .profile.personal -}}
 {{- $managed = $managed | setValueAtPath "env.ENABLE_CLAUDEAI_MCP_SERVERS" "false" -}}
-{{- else -}}
-{{- $_ := unset $managed.env "ENABLE_CLAUDEAI_MCP_SERVERS" -}}
 {{- end -}}
 {{- $gatewayPath := joinPath .chezmoi.homeDir ".config/dotfiles/gatewai.json" -}}
-{{- if and (or $profile.capabilities.workstation $profile.capabilities.devbox) $profile.capabilities.personal (stat $gatewayPath) -}}
+{{- if and .profile.managedHost (stat $gatewayPath) -}}
 {{- $gateway := includeTemplate "fragment" $gatewayPath | fromJson -}}
 {{- $managed = $managed | setValueAtPath "apiKeyHelper" $gateway.keyCommand | setValueAtPath "env.ANTHROPIC_BASE_URL" (trimSuffix "/v1" $gateway.baseUrl) -}}
 {{- end -}}
@@ -37,4 +34,4 @@
 {{- if $local -}}
 {{- $managed = mergeOverwrite $managed ($local | fromJson) -}}
 {{- end -}}
-{{ if eq (toJson $managed) $before }}{{ .chezmoi.stdin }}{{ else }}{{ $managed | toPrettyJson }}{{ end }}
+{{ if eq (toJson $managed) $before }}{{ .chezmoi.stdin }}{{ else }}{{ $managed | toPrettyJson }}{{ end -}}

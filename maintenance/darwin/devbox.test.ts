@@ -70,7 +70,7 @@ test("system updates keep packages and tools in one headless owner job", async (
 
 const enrollments = [
   ["devbox", "headless"],
-  ["personal-devbox", "headless"],
+  ["devbox personal", "headless"],
   ["devbox", "consumer"],
   ["devbox", "loaded"],
   ["devbox", "plist"],

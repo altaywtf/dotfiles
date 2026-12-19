@@ -312,7 +312,7 @@ function sync(runtime: Runtime, options: SyncOptions): number {
 
   const cliVersion = runtime.env.SKILLS_CLI_VERSION || DEFAULT_SKILLS_CLI_VERSION;
 
-  const model = readProfileModel(resolve(repoDir, "chezmoi/.chezmoidata/profiles.json"));
+  const model = readProfileModel(resolve(repoDir, "profiles/profiles.json"));
   const profile = requireProfile(model, profileName);
 
   const { layers, skills, localPath, localNames } = readLayeredSkills(

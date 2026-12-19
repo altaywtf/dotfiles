@@ -11,7 +11,7 @@ import { DEFAULT_SKILLS_CLI_VERSION, main } from "./sync.ts";
 import type { Runtime } from "./sync.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const profileModel = readProfileModel(join(repoRoot, "chezmoi/.chezmoidata/profiles.json"));
+const profileModel = readProfileModel(join(repoRoot, "profiles/profiles.json"));
 
 type CommandCall = {
   command: string;
@@ -176,13 +176,13 @@ function createFixture(): Fixture {
   const home = join(root, "home");
 
   mkdirSync(join(repoDir, "agents"), { recursive: true });
-  mkdirSync(join(repoDir, "chezmoi", ".chezmoidata"), { recursive: true });
+  mkdirSync(join(repoDir, "profiles"), { recursive: true });
   mkdirSync(home, { recursive: true });
   writeFileSync(
-    join(repoDir, "chezmoi", ".chezmoidata", "profiles.json"),
-    readFileSync(join(repoRoot, "chezmoi", ".chezmoidata", "profiles.json")),
+    join(repoDir, "profiles", "profiles.json"),
+    readFileSync(join(repoRoot, "profiles", "profiles.json")),
   );
-  writeLayer(repoDir, "developer", { skills: fixtureSkills });
+  writeLayer(repoDir, "base", { skills: fixtureSkills });
   writeLayer(repoDir, "personal", { skills: fixturePersonalSkills });
 
   mkdirSync(dirname(skillLockPath(home)), { recursive: true });
@@ -277,7 +277,7 @@ test("reports every installer failure after attempting the full manifest", () =>
 
 test("clones each source once for all of its skills", () => {
   const { repoDir, home } = createFixture();
-  writeLayer(repoDir, "developer", {
+  writeLayer(repoDir, "base", {
     skills: [
       { name: "shared-a", source: "fixture/shared" },
       { name: "solo", source: "fixture/solo" },
@@ -348,15 +348,15 @@ test("completes a successful skill sync without Git or rule changes", () => {
 
 test("installs the personal layer only for personal profiles", () => {
   const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "personal-devbox" });
+  const runtime = new FixtureRuntime(repoDir, home, { profile: "devbox personal" });
 
-  assert.equal(main(["--profile", "personal-devbox"], runtime), 0);
+  assert.equal(main(["--profile", "devbox personal"], runtime), 0);
   assert.deepEqual(
     installedSkillNames(runtime),
     [...fixtureSkills, ...fixturePersonalSkills].map((skill) => skill.name),
   );
-  assert.match(runtime.stdout.value, /Profile: personal-devbox/);
-  assert.match(runtime.stdout.value, /Skill layers: developer, devbox, personal/);
+  assert.match(runtime.stdout.value, /Profile: devbox personal/);
+  assert.match(runtime.stdout.value, /Skill layers: base, devbox, personal/);
 });
 
 test("rejects duplicate names across selected layers before installing skills", () => {
@@ -364,7 +364,7 @@ test("rejects duplicate names across selected layers before installing skills", 
   writeLayer(repoDir, "personal", {
     skills: [{ name: fixtureSkills[0]?.name, source: "fixture/conflict" }],
   });
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "personal-workstation" });
+  const runtime = new FixtureRuntime(repoDir, home, { profile: "workstation personal" });
 
   assert.equal(main([], runtime), 1);
   assert.match(runtime.stderr.value, /Invalid layered skills/);
@@ -513,7 +513,7 @@ test.each([
   ],
   [
     "an invalid manifest",
-    (repoDir: string) => writeLayer(repoDir, "developer", { skills: [{ name: "missing-source" }] }),
+    (repoDir: string) => writeLayer(repoDir, "base", { skills: [{ name: "missing-source" }] }),
     /Invalid skills manifest.*expected non-empty name\/source strings/,
   ],
 ])("rejects %s before changing skills", (_case, corrupt, message) => {
@@ -601,7 +601,7 @@ test("ownership survives the deletion of the checkout that provisioned it", () =
   rmSync(repoDir, { recursive: true });
 
   const fresh = createFixture().repoDir;
-  writeLayer(fresh, "developer", {
+  writeLayer(fresh, "base", {
     skills: fixtureSkills.filter((skill) => skill.name !== "ok-after"),
   });
   const runtime = new FixtureRuntime(fresh, home);

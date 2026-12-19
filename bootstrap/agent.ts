@@ -17,23 +17,16 @@ function reconcile(home: string, apply: boolean) {
   const changes: Array<string> = [];
   const node = readFileSync(join(import.meta.dirname, "../.node-version"), "utf8").trim();
   const config = join(home, ".config/mise/config.toml");
-  const marker = join(home, ".config/dotfiles/profile");
   const bin = join(home, ".local/share/mise/installs/node", node, "bin");
 
-  for (const path of [
-    join(home, ".config"),
-    join(home, ".config/mise"),
-    join(home, ".config/dotfiles"),
-    config,
-    marker,
-  ]) {
+  for (const path of [join(home, ".config"), join(home, ".config/mise"), config]) {
     const info = lstatSync(path, { throwIfNoEntry: false });
 
     if (
       info &&
       (info.uid !== process.getuid?.() ||
         info.mode & 0o022 ||
-        (path === config || path === marker ? !info.isFile() : !info.isDirectory()))
+        (path === config ? !info.isFile() : !info.isDirectory()))
     ) {
       throw new Error(`Unsafe path: ${path}`);
     }
@@ -100,13 +93,6 @@ function reconcile(home: string, apply: boolean) {
     )
   ) {
     step("mise.reshim", () => run("mise", ["reshim"]));
-  }
-
-  if (
-    !lstatSync(marker, { throwIfNoEntry: false }) ||
-    readFileSync(marker, "utf8").trim() !== "agent"
-  ) {
-    step("profile.record", () => writeFileAtomic(marker, "agent\n"));
   }
 
   return changes;

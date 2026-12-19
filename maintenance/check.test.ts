@@ -25,7 +25,7 @@ const profileConfig = {
     personal: false,
   },
   brewfiles: ["homebrew/Brewfile"],
-  agentLayers: ["developer"],
+  agentLayers: ["base"],
   installSteps: ["apply-dotfiles", "install-runtimes", "install-repository-dependencies"],
 } as const satisfies ProfileConfig;
 
@@ -125,7 +125,7 @@ test("single-owner Darwin devboxes retain the service probe without shared Homeb
     {
       ...context(),
       platform: "darwin",
-      profile: "personal-devbox",
+      profile: "devbox personal",
       profileConfig: {
         ...profileConfig,
         agentLayers: [],
@@ -144,8 +144,9 @@ test("single-owner Darwin devboxes retain the service probe without shared Homeb
 });
 
 for (const [name, capabilities, expected] of [
+  ["base personal", { workstation: false, personal: true }, false],
   ["workstation", { workstation: true }, false],
-  ["personal-workstation", { workstation: true, personal: true }, true],
+  ["workstation personal", { workstation: true, personal: true }, true],
   ["devbox", { workstation: false, devbox: true }, true],
 ] as const) {
   test(`${name} host checks ${expected ? "require" : "skip"} the Tailscale probes`, async () => {
@@ -520,7 +521,7 @@ test("maintenance rejects the same conflicting skill declarations as synchroniza
     await writeFile(
       join(root, "agents/layers.json"),
       JSON.stringify({
-        developer: { skills: [{ name: "example", source: "example/developer" }] },
+        base: { skills: [{ name: "example", source: "example/base" }] },
         workstation: { skills: [{ name: "example", source: "example/workstation" }] },
         devbox: {},
         personal: {},
@@ -532,7 +533,7 @@ test("maintenance rejects the same conflicting skill declarations as synchroniza
         {
           ...context(),
           repoRoot: root,
-          profileConfig: { ...profileConfig, agentLayers: ["developer", "workstation"] },
+          profileConfig: { ...profileConfig, agentLayers: ["base", "workstation"] },
         },
         async () => result("{}"),
       ),

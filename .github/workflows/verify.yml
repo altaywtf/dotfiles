@@ -86,19 +86,34 @@ jobs:
       - name: Verify repository
         run: ./verify/run.ts --skip-security
 
-      - name: Preview the developer profile in a fresh home
+      - name: Preview base in a fresh home
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          HOME="$home" ./dotfiles diff developer
+          HOME="$home" ./dotfiles diff base
+          HOME="$home" ./dotfiles diff base --personal
 
-      - name: Check the unattended profile in an empty home
+      - name: Converge an isolated unattended account twice
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          HOME="$home" ./dotfiles diff agent | grep -F 'node.install'
+          node_bin="$(dirname "$(node -p process.execPath)")"
+          agent() {
+            env -i HOME="$home" CI=true PATH="$node_bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
+              MISE_DATA_DIR="$home/.local/share/mise" \
+              MISE_GLOBAL_CONFIG_FILE="$home/.config/mise/config.toml" \
+              ./dotfiles "$@" agent
+          }
+          agent diff | grep -F 'node.install'
           test ! -e "$home/.config/dotfiles/profile"
-          if HOME="$home" ./dotfiles check agent; then exit 1; fi
+          if agent check; then exit 1; fi
+          agent apply
+          agent check | grep -Fx '{"changes":[]}'
+          agent apply | grep -Fx '{"changes":[]}'
+          printf 'agent\n' | cmp - "$home/.config/dotfiles/profile"
+          for path in .zshrc .zshenv .oh-my-zsh .gitconfig .ssh .agents .claude .codex .config/gh .config/opencode .local/state/dotfiles/agents; do
+            test ! -e "$home/$path" && test ! -L "$home/$path" || exit 1
+          done
 
       - name: Resolve the rendered Linux mise config
         env:
@@ -106,7 +121,8 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          chezmoi --source chezmoi --destination "$home" --override-data '{"dotfilesProfile":"devbox"}' cat "$home/.config/mise/config.toml" > "$home/mise.toml"
+          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
+          chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
           MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
 
       # chezmoi resolves .chezmoi.homeDir from the real user, and systemd-analyze
@@ -116,10 +132,11 @@ jobs:
           set -euo pipefail
           home="$(mktemp -d)"
           units="$home/.config/systemd/user"
+          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
           mkdir -p "$units" "$HOME/.local/share/mise/installs/node/latest/bin"
           install -m 0755 /dev/null "$HOME/.local/share/mise/installs/node/latest/bin/node"
           for unit in dotfiles-software-update.service dotfiles-software-update.timer; do
-            rendered="$(chezmoi --source chezmoi --destination "$home" --override-data '{"dotfilesProfile":"devbox"}' cat "$units/$unit")"
+            rendered="$(chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$units/$unit")"
             printf '%s\n' "$rendered" > "$units/$unit"
           done
           systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"

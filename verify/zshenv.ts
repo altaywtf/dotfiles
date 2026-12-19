@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { templateData } from "../profiles/selection.ts";
 import { NodeServices } from "@effect/platform-node";
 import { Cause, Console, Effect, FileSystem, Layer } from "effect";
 import { join, resolve } from "node:path";
@@ -26,7 +27,7 @@ const program = Effect.scoped(
           "--destination",
           home,
           "--override-data",
-          '{"dotfilesProfile":"workstation"}',
+          JSON.stringify(templateData("workstation")),
           "--no-pager",
           "--force",
           ...args,

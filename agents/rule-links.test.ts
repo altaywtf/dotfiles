@@ -121,6 +121,6 @@ test("a conflicting rule leaves the old links in place until the whole plan is v
   rmSync(conflict);
   syncClaudeRules(runtime, kit, failures);
   assert.equal(failures.length, 1);
-  assert.equal(readlinkSync(first), join(marketplace, "rules/a.md"));
-  assert.deepEqual(readdirSync(rules).sort(), ["kit-a.md", "kit-z.md"]);
+  assert.equal(readlinkSync(first), old);
+  assert.deepEqual(readdirSync(rules).sort(), ["kit-a.md", "kit-z.md", "retired.md"]);
 });
