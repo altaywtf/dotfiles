@@ -8,7 +8,7 @@ import { parsePlugins, type Plugin } from "./plugins/entries.ts";
 import { parseTrackedSkills, type Skill } from "./skills/entries.ts";
 
 const sections = {
-  developer: LayerDocument,
+  base: LayerDocument,
   workstation: LayerDocument,
   devbox: LayerDocument,
   personal: LayerDocument,

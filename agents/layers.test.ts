@@ -21,7 +21,7 @@ const Plugins = Schema.Struct({
   ),
 });
 
-const RawCatalog = Schema.fromJsonString(Schema.Struct({ developer: Plugins, personal: Plugins }));
+const RawCatalog = Schema.fromJsonString(Schema.Struct({ base: Plugins, personal: Plugins }));
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "agent-layers-"));
@@ -36,9 +36,7 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
   copyFileSync(join(import.meta.dirname, "layers.json"), path);
   const raw = Schema.decodeSync(RawCatalog)(readFileSync(path, "utf8"));
 
-  const model = readProfileModel(
-    join(import.meta.dirname, "../chezmoi/.chezmoidata/profiles.json"),
-  );
+  const model = readProfileModel(join(import.meta.dirname, "../profiles/profiles.json"));
 
   for (const [name, profile] of Object.entries(model.profiles)) {
     const layers = profile.agentLayers;
@@ -56,13 +54,13 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
     const { personal, workstation, devbox } = profile.capabilities;
 
     const expected = [
-      "developer",
+      "base",
       ...(workstation ? ["workstation"] : []),
       ...(devbox ? ["devbox"] : []),
       ...(personal ? ["personal"] : []),
     ];
 
-    const plugins = [...raw.developer.plugins, ...(personal ? raw.personal.plugins : [])].map(
+    const plugins = [...raw.base.plugins, ...(personal ? raw.personal.plugins : [])].map(
       (plugin) => ({ ...plugin, marketplaceId: plugin.marketplace.split("/")[1] }),
     );
 
@@ -70,15 +68,16 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
     assert.deepEqual(readLayeredSkills(root, name, layers), { layers: expected, skills: [] });
     assert.deepEqual(readLayeredMcps(root, name, layers, root), {
       layers: expected,
-      mcps: personal
-        ? [
-            {
-              name: "paper",
-              command: [join(root, ".paper/bin/paper"), "mcp"],
-              harnesses: ["claude", "codex", "antigravity"],
-            },
-          ]
-        : [],
+      mcps:
+        personal && (workstation || devbox)
+          ? [
+              {
+                name: "paper",
+                command: [join(root, ".paper/bin/paper"), "mcp"],
+                harnesses: ["claude", "codex", "antigravity"],
+              },
+            ]
+          : [],
     });
   }
 });
@@ -98,10 +97,10 @@ test("each reader rejects malformed or unknown sections even outside the selecti
       /personal\.mcps: test url must use https/,
     ],
   ] as const) {
-    writeFileSync(path, JSON.stringify({ developer: {}, workstation: {}, devbox: {}, ...extra }));
+    writeFileSync(path, JSON.stringify({ base: {}, workstation: {}, devbox: {}, ...extra }));
 
     for (const read of readers) {
-      assert.throws(() => read(root, "developer", ["developer"]), error);
+      assert.throws(() => read(root, "base", ["base"]), error);
     }
   }
 });
@@ -113,14 +112,14 @@ test("only explicit local categories claim ownership, including empty arrays", (
 
   for (const read of readers) {
     writeFileSync(localPath, "{}", { mode: 0o600 });
-    const tracked = read(root, "developer", ["developer"]);
-    assert.deepEqual(tracked.layers, ["developer"]);
+    const tracked = read(root, "base", ["base"]);
+    assert.deepEqual(tracked.layers, ["base"]);
     assert.equal(tracked.localPath, undefined);
     assert.equal(tracked.localNames, undefined);
     writeFileSync(localPath, '{"plugins":[],"mcps":[],"skills":[]}');
-    assert.deepEqual(read(root, "developer", ["developer"]), {
+    assert.deepEqual(read(root, "base", ["base"]), {
       ...tracked,
-      layers: ["developer", "local"],
+      layers: ["base", "local"],
       localPath,
       localNames: [],
     });

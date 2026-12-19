@@ -10,7 +10,7 @@ import { readProfileModel } from "../../profiles/model.ts";
 import { composeBrewfile, profileBrewfiles, removeComposedBrewfile } from "../homebrew.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
-const model = readProfileModel(join(repoRoot, "chezmoi/.chezmoidata/profiles.json"));
+const model = readProfileModel(join(repoRoot, "profiles/profiles.json"));
 
 const evaluator = `require "json"
 entries = []
@@ -50,7 +50,7 @@ for (const profile of Object.keys(model.profiles)) {
       for (const entry of desktop) {
         assert.equal(
           entries.includes(entry),
-          profile === "personal-workstation",
+          profile === "workstation personal",
           `${profile}: ${entry}`,
         );
       }

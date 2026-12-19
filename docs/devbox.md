@@ -55,7 +55,7 @@ A narrow sudoers allowlist stays the authorization boundary.
 Run as the intended Unix user:
 
 ```zsh
-./dotfiles check devbox # use personal-devbox for that profile
+./dotfiles check # reuse the installed devbox selection
 ./verify/darwin/devbox-services.ts # macOS only
 mise run audit devbox --format json
 ```

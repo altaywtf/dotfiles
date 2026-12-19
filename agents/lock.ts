@@ -1,5 +1,6 @@
 import { existsSync, realpathSync, mkdirSync } from "node:fs";
 import { acquireDirectoryLock } from "../lib/lock.ts";
+import { withProfileSync } from "../profiles/current.ts";
 import { dirname, join } from "node:path";
 import { Option, Schema } from "effect";
 
@@ -28,19 +29,26 @@ export function managedLockLocation(env: NodeJS.ProcessEnv, kind: LockKind): str
 
 type LockKind = "skills" | "plugins" | "mcps";
 
-export function withManagedLock<T>(env: NodeJS.ProcessEnv, kind: LockKind, sync: () => T): T {
-  const directory = dirname(managedLockLocation(env, kind));
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+export function withManagedLock<T>(
+  env: NodeJS.ProcessEnv,
+  kind: LockKind,
+  expected: string | undefined,
+  sync: () => T,
+): T {
+  return withProfileSync(env, expected, () => {
+    const directory = dirname(managedLockLocation(env, kind));
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
 
-  const release = acquireDirectoryLock(join(directory, `${kind}.sync.lock`), {
-    waitMs: 15 * 60_000,
+    const release = acquireDirectoryLock(join(directory, `${kind}.sync.lock`), {
+      waitMs: 15 * 60_000,
+    });
+
+    try {
+      return sync();
+    } finally {
+      release();
+    }
   });
-
-  try {
-    return sync();
-  } finally {
-    release();
-  }
 }
 
 const OverlayOwnership = Schema.Record(Schema.String, Schema.Array(Schema.String));

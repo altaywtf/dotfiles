@@ -176,7 +176,10 @@ test("failed fetch preserves the checkout and a held lock prevents a second upda
   assert.equal(git(repo, "rev-parse", "HEAD"), before);
   const lock = join(repo, ".git/dotfiles-converge.lock");
   mkdirSync(lock);
-  assert.throws(() => converge(repo, { waitMs: 0, log: () => {} }), /lock unavailable/);
+  assert.throws(
+    () => converge(repo, { waitMs: 0, log: () => {} }, join(repo, "no-home")),
+    /lock unavailable/,
+  );
   assert.ok(existsSync(lock));
 });
 
@@ -230,7 +233,7 @@ test("bootstrap failure preserves exit status and releases the lock", (t) => {
   const f = fixture(t);
   const { repo } = f;
   publishBootstrap(t, f, "exit 23");
-  assert.throws(() => converge(repo), { exitCode: 23 });
+  assert.throws(() => converge(repo, {}, join(repo, "no-home")), { exitCode: 23 });
   assert.equal(existsSync(join(repo, ".git/dotfiles-converge.lock")), false);
 });
 
@@ -312,12 +315,14 @@ function runInstall(t: TestContext, args: Array<string>, failure = false) {
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const source = resolve(import.meta.dirname, "..");
   const log = join(root, "steps");
+  mkdirSync(join(root, ".config/dotfiles"), { recursive: true });
+  writeFileSync(join(root, ".config/dotfiles/profile"), "devbox personal\n", { mode: 0o600 });
   const bin = join(root, "bin");
   mkdirSync(bin);
-  mkdirSync(join(root, "chezmoi/.chezmoidata"), { recursive: true });
+  mkdirSync(join(root, "profiles"), { recursive: true });
   writeFileSync(
-    join(root, "chezmoi/.chezmoidata/profiles.json"),
-    readFileSync(join(source, "chezmoi/.chezmoidata/profiles.json")),
+    join(root, "profiles/profiles.json"),
+    readFileSync(join(source, "profiles/profiles.json")),
   );
 
   function stub(path: string, name: string) {
@@ -365,14 +370,14 @@ for (const failure of [false, true]) {
   test(`maintenance reuses profile setup with saved logins preserved${failure ? " and stops on failure" : ""}`, (t) => {
     const { status, stderr, steps } = runInstall(
       t,
-      ["--profile", "personal-devbox", "--maintenance"],
+      ["--profile", "devbox personal", "--maintenance"],
       failure,
     );
 
     assert.equal(status, failure ? 19 : 0, stderr);
 
     if (process.platform === "darwin") {
-      assert.match(steps, /^brew-bundle.ts --maintenance personal-devbox$/m);
+      assert.match(steps, /^brew-bundle.ts --maintenance devbox personal$/m);
     } else {
       assert.doesNotMatch(steps, /brew-bundle/);
     }
@@ -384,9 +389,9 @@ for (const failure of [false, true]) {
     } else {
       assert.match(steps, /^mise install$/m);
       assert.match(steps, /^mise run dotfiles:runtime-packages$/m);
-      assert.match(steps, /^plugins.ts --profile personal-devbox --update$/m);
-      assert.match(steps, /^sync.ts --profile personal-devbox --update$/m);
-      assert.match(steps, /^mcps.ts --profile personal-devbox$/m);
+      assert.match(steps, /^plugins.ts --profile devbox personal --update$/m);
+      assert.match(steps, /^sync.ts --profile devbox personal --update$/m);
+      assert.match(steps, /^mcps.ts --profile devbox personal$/m);
     }
   });
 }

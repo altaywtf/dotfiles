@@ -85,10 +85,10 @@ exit "\${FAKE_BREW_EXIT:-0}"
       assert.ok(devbox.includes(`arg=${join(repoRoot, file)}`));
     }
 
-    const personal = yield* bundle("personal-devbox");
+    const personal = yield* bundle("devbox personal");
     assert.equal((yield* fs.stat(privateFile)).mode & 0o777, 0o600);
     assert.ok(personal.includes("arg=uinaf/tap\n"));
-    assert.ok((yield* bundle("personal-workstation")).includes("arg=uinaf/tap\n"));
+    assert.ok((yield* bundle("workstation personal")).includes("arg=uinaf/tap\n"));
     assert.equal((personal.match(/^arg=bundle$/gm) || []).length, 3);
 
     for (const file of [
@@ -101,7 +101,7 @@ exit "\${FAKE_BREW_EXIT:-0}"
 
     const shared = yield* bundle("devbox", ["--shared-only"]);
     assert.equal((shared.match(/^arg=bundle$/gm) || []).length, 1);
-    const maintenance = yield* bundle("personal-devbox", ["--maintenance"]);
+    const maintenance = yield* bundle("devbox personal", ["--maintenance"]);
     assert.equal((maintenance.match(/^arg=--no-upgrade$/gm) || []).length, 3);
     assert.doesNotMatch(maintenance, /^arg=(cleanup|trust)$/m);
     assert.equal((maintenance.match(/^arg=check$/gm) || []).length, 3);
@@ -121,7 +121,7 @@ exit "\${FAKE_BREW_EXIT:-0}"
 
     const failedInstall = yield* execute(
       "homebrew/brew-bundle.ts",
-      ["--maintenance", "personal-devbox"],
+      ["--maintenance", "devbox personal"],
       join(temporary, "failed-install.log"),
       { FAKE_BREW_CHECK_EXIT: "1", FAKE_BREW_EXIT: "19" },
     );

@@ -7,7 +7,7 @@ import { afterEach, test } from "vite-plus/test";
 
 import { HARNESSES } from "../harness.ts";
 import { writeLayer } from "../layer-fixture.ts";
-import { readLayeredMcps } from "./catalog.ts";
+import { personalMcps, readLayeredMcps } from "./catalog.ts";
 
 const temporaryDirectories: Array<string> = [];
 const fixtureSharedMcps = [{ name: "shared-mcp", url: "https://mcp.fixture.test/mcp" }];
@@ -24,7 +24,7 @@ function createFixture(): Fixture {
   const repoDir = mkdtempSync(join(tmpdir(), "dotfiles-mcp-catalog-"));
   temporaryDirectories.push(repoDir);
   mkdirSync(join(repoDir, "agents"), { recursive: true });
-  writeManifest(repoDir, "developer", fixtureSharedMcps);
+  writeManifest(repoDir, "base", fixtureSharedMcps);
 
   return { repoDir };
 }
@@ -35,7 +35,7 @@ function writeManifest(repoDir: string, layer: string, mcps: Schema.Json): void 
 
 test("defaults a manifest entry to every harness", () => {
   const { repoDir } = createFixture();
-  const mcps = readLayeredMcps(repoDir, "developer", ["developer"]).mcps;
+  const mcps = readLayeredMcps(repoDir, "base", ["base"]).mcps;
 
   assert.equal(mcps.length, 1);
   assert.deepEqual(mcps[0]?.harnesses, HARNESSES);
@@ -112,8 +112,8 @@ test.each([
   ],
 ])("rejects a manifest with %s", (_case, mcps, message) => {
   const { repoDir } = createFixture();
-  writeManifest(repoDir, "developer", mcps);
-  assert.throws(() => readLayeredMcps(repoDir, "developer", ["developer"]).mcps, message);
+  writeManifest(repoDir, "base", mcps);
+  assert.throws(() => readLayeredMcps(repoDir, "base", ["base"]).mcps, message);
 });
 
 test("rejects a conflicting layered definition and collapses an identical one", () => {
@@ -122,15 +122,14 @@ test("rejects a conflicting layered definition and collapses an identical one", 
     { name: "shared-mcp", url: "https://other.fixture.test/mcp" },
   ]);
   assert.throws(
-    () =>
-      readLayeredMcps(repoDir, "personal-workstation", ["developer", "workstation", "personal"]),
+    () => readLayeredMcps(repoDir, "workstation personal", ["base", "workstation", "personal"]),
     /shared-mcp is defined more than once/,
   );
 
   writeManifest(repoDir, "personal", fixtureSharedMcps);
 
-  const { mcps } = readLayeredMcps(repoDir, "personal-workstation", [
-    "developer",
+  const { mcps } = readLayeredMcps(repoDir, "workstation personal", [
+    "base",
     "workstation",
     "personal",
   ]);
@@ -139,6 +138,15 @@ test("rejects a conflicting layered definition and collapses an identical one", 
     mcps.map((mcp) => mcp.name),
     ["shared-mcp", "paper"],
   );
+});
+
+test("personal base discovers Paper only when installed", () => {
+  const { repoDir: home } = createFixture();
+  assert.deepEqual(personalMcps("base personal", home), []);
+  mkdirSync(join(home, ".paper/bin"), { recursive: true });
+  writeFileSync(join(home, ".paper/bin/paper"), "");
+  assert.equal(personalMcps("base personal", home)[0]?.name, "paper");
+  assert.deepEqual(personalMcps("base", home), []);
 });
 
 test("local overlay mcps append after profile layers and reject conflicts", () => {
@@ -151,8 +159,8 @@ test("local overlay mcps append after profile layers and reject conflicts", () =
     }),
     { mode: 0o600 },
   );
-  const result = readLayeredMcps(repoDir, "developer", ["developer"]);
-  assert.deepEqual(result.layers, ["developer", "local"]);
+  const result = readLayeredMcps(repoDir, "base", ["base"]);
+  assert.deepEqual(result.layers, ["base", "local"]);
   assert.equal(result.localPath, path);
   assert.deepEqual(
     result.mcps.map((mcp) => [mcp.name, mcp.harnesses]),
@@ -167,7 +175,7 @@ test("local overlay mcps append after profile layers and reject conflicts", () =
     JSON.stringify({ mcps: [{ name: "shared-mcp", url: "https://other.fixture.test/mcp" }] }),
   );
   assert.throws(
-    () => readLayeredMcps(repoDir, "developer", ["developer"]),
+    () => readLayeredMcps(repoDir, "base", ["base"]),
     /shared-mcp is defined more than once/,
   );
 
@@ -176,7 +184,7 @@ test("local overlay mcps append after profile layers and reject conflicts", () =
     JSON.stringify({ mcps: [{ name: "local-mcp", url: "http://local.fixture.test/mcp" }] }),
   );
   assert.throws(
-    () => readLayeredMcps(repoDir, "developer", ["developer"]),
+    () => readLayeredMcps(repoDir, "base", ["base"]),
     /agents\/local\.json: local-mcp url must use https/,
   );
 });

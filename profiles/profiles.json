@@ -1,0 +1,25 @@
+{
+  "base": {
+    "brewfiles": ["homebrew/Brewfile"],
+    "installSteps": [
+      "apply-dotfiles",
+      "install-runtimes",
+      "install-repository-dependencies",
+      "install-oh-my-zsh",
+      "trust-agent-worktrees",
+      "install-gh-extensions",
+      "configure-codex",
+      "sync-agents"
+    ]
+  },
+  "devbox": {
+    "brewfiles": ["homebrew/Brewfile.devbox"],
+    "personalBrewfiles": ["homebrew/Brewfile.personal"]
+  },
+  "workstation": {
+    "brewfiles": ["homebrew/Brewfile.workstation"],
+    "personalBrewfiles": ["homebrew/Brewfile.personal", "homebrew/Brewfile.personal-workstation"],
+    "installSteps": ["install-workstation-apps", "configure-default-apps"]
+  },
+  "agent": { "installSteps": ["agent-runtime"] }
+}

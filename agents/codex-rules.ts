@@ -1,8 +1,8 @@
-import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isInside } from "../lib/paths.ts";
 import { Schema } from "effect";
-import { pluginRules } from "./plugin-rules.ts";
+import { ownedRule, pluginRules } from "./plugin-rules.ts";
 
 import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { decodeOrThrow } from "./decode.ts";
@@ -38,6 +38,7 @@ export function syncCodexRules(
   runtime: Runtime,
   plugins: ReadonlyArray<RulePlugin>,
   failures: Array<SyncFailure>,
+  mode: "sync" | "adopt" = "sync",
 ): void {
   if (!runtime.commandExists("codex")) {
     return;
@@ -53,6 +54,10 @@ export function syncCodexRules(
 
   const codexHome = resolve(runtime.env.CODEX_HOME || join(home, ".codex"));
   const target = join(codexHome, "AGENTS.md");
+
+  if (mode === "adopt" && currentContents(target) === undefined) {
+    return;
+  }
 
   try {
     const installed: Array<(typeof CodexPluginList.Type.installed)[number]> = [];
@@ -125,9 +130,21 @@ export function syncCodexRules(
       return pluginRules(rulesDir).map(({ body }) => body);
     });
 
+    const rule = ownedRule(runtime, target);
+    const info = lstatSync(target, { throwIfNoEntry: false });
+    const current = currentContents(target);
+
+    if (mode === "adopt") {
+      if (fragments.length && current === `${fragments.join("\n\n")}\n`) {
+        rule.remember(current);
+      }
+
+      return;
+    }
+
     if (fragments.length === 0) {
-      if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) {
-        rmSync(target, { force: true });
+      if (info && rule.canChange(current)) {
+        rule.remove();
         writeLine(runtime.stdout, `${LABEL}: removed ${target}; no Codex plugin ships rules`);
       }
 
@@ -135,18 +152,20 @@ export function syncCodexRules(
     }
 
     const contents = `${fragments.join("\n\n")}\n`;
-    const info = lstatSync(target, { throwIfNoEntry: false });
 
-    if (
-      currentContents(target) === contents &&
-      info !== undefined &&
-      (info.mode & 0o777) === 0o600
-    ) {
+    if (info && current !== contents && !rule.canChange(current)) {
+      return;
+    }
+
+    if (current === contents && info !== undefined && (info.mode & 0o777) === 0o600) {
+      rule.remember(contents);
+
       return;
     }
 
     mkdirSync(codexHome, { recursive: true, mode: 0o700 });
     writeFileAtomic(target, contents);
+    rule.remember(contents);
     writeLine(runtime.stdout, `${LABEL}: wrote ${target}`);
   } catch (error) {
     failures.push({ summary: LABEL, diagnostic: errorMessage(error) });

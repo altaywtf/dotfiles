@@ -12,7 +12,7 @@ fi
 if [ "$#" -eq 1 ]; then
   case "$1" in
     -h|--help)
-      printf '%s\n' 'Usage: ./dotfiles prepare | maintain | diff|check PROFILE | apply PROFILE [--switch-profile] [--agent-source DIR]' \
+      printf '%s\n' 'Usage: ./dotfiles prepare | maintain | diff|check [ROLE [--personal]] | apply [ROLE [--personal] [--switch-profile]] [--agent-source DIR]' \
         './dotfiles identity init --from FILE | plan | apply | doctor | show [--json]' \
         'prepare installs repository dependencies; maintain converges the stored profile without retiring logins.'
       exit 0
@@ -39,4 +39,4 @@ if ! command -v mise >/dev/null 2>&1; then
 fi
 
 mise --no-config x "node@$node_version" "pnpm@$pnpm_version" -- pnpm --dir "$repo_root" install --frozen-lockfile
-exec mise --no-config x "node@$node_version" "pnpm@$pnpm_version" -- pnpm --dir "$repo_root" exec node "$repo_root/bootstrap/cli.ts" "$@"
+exec mise --no-config x "node@$node_version" -- node "$repo_root/bootstrap/cli.ts" "$@"

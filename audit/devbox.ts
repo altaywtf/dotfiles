@@ -26,9 +26,7 @@ const homeDotfiles = {
 
 const sshConfigs = { kind: "files", path: ".ssh", maxDepth: 0, namePrefix: "config" } as const;
 
-const profileModelPath = fileURLToPath(
-  new URL("../chezmoi/.chezmoidata/profiles.json", import.meta.url),
-);
+const profileModelPath = fileURLToPath(new URL("../profiles/profiles.json", import.meta.url));
 
 export function devboxPolicy(
   user: string,

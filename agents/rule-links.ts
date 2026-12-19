@@ -18,6 +18,7 @@ import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
 import { isInside } from "../lib/paths.ts";
+import { ownedRule } from "./plugin-rules.ts";
 
 const KnownMarketplaces = Schema.Record(
   Schema.String,
@@ -134,6 +135,10 @@ function applyLinks(
       throw new Error(`${link.path} links to ${target}; remove it to link ${link.target}`);
     }
 
+    if (target !== undefined && !ownedRule(runtime, link.path).canChange(target)) {
+      continue;
+    }
+
     changes.push(link);
   }
 
@@ -156,12 +161,24 @@ function applyLinks(
     }
   }
 
+  for (const link of links) {
+    if (currentLink(link.path) === link.target) {
+      ownedRule(runtime, link.path).remember(link.target);
+    }
+  }
+
   for (const name of readdirSync(rulesHome)) {
     const path = join(rulesHome, name);
     const target = currentLink(path);
 
     if (target !== undefined && owned(resolve(rulesHome, target)) && !wanted.has(path)) {
-      rmSync(path, { force: true });
+      const rule = ownedRule(runtime, path);
+
+      if (!rule.canChange(target)) {
+        continue;
+      }
+
+      rule.remove();
       writeLine(runtime.stdout, `${label}: removed rule link ${path}`);
     }
   }
@@ -171,6 +188,7 @@ export function syncClaudeRules(
   runtime: Runtime,
   plugins: ReadonlyArray<RulePlugin>,
   failures: Array<SyncFailure>,
+  mode: "sync" | "adopt" = "sync",
 ): void {
   const label = "Claude Code";
   const home = runtime.env.HOME;
@@ -199,6 +217,16 @@ export function syncClaudeRules(
 
       return linkRules(rulesHome, plugin, root && join(root, "rules"));
     });
+
+    if (mode === "adopt") {
+      for (const link of links) {
+        if (currentLink(link.path) === link.target) {
+          ownedRule(runtime, link.path).remember(link.target);
+        }
+      }
+
+      return;
+    }
 
     applyLinks(
       runtime,

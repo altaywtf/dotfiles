@@ -1,15 +1,14 @@
-{{ $profile := includeTemplate "profile" . | fromJson }}
-{{ if eq .dotfilesProfile "agent" }}
+{{ if .profile.agent }}
 **
 {{ end }}
 .config/dotfiles/zshenv.local
 {{ if ne .chezmoi.os "darwin" }}
 Library
 {{ end }}
-{{ if not $profile.capabilities.workstation }}
+{{ if not .profile.workstation }}
 Library/Application Support/com.mitchellh.ghostty
 {{ end }}
-{{ if not $profile.capabilities.personal }}
+{{ if not .profile.managedHost }}
 Library/LaunchAgents/local.dotfiles.opencode.plist
 {{ end }}
 {{ if ne .chezmoi.os "linux" }}

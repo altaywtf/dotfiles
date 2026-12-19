@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -27,9 +27,14 @@ export function createFixture(): AgentFragmentsFixture {
 
 export function runWrapperResult(
   home: string,
-  profile = "workstation",
+  profile = "base",
   extraArgs: ReadonlyArray<string> = [],
 ) {
+  const bin = mkdtempSync(join(tmpdir(), "dotfiles-host-stubs-"));
+  temporaryDirectories.push(bin);
+  writeFileSync(join(bin, "launchctl"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  writeFileSync(join(bin, "systemctl"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+
   return spawnSync(
     join(repoRoot, "bootstrap/apply-dotfiles.ts"),
     ["--profile", profile, ...extraArgs],
@@ -38,6 +43,7 @@ export function runWrapperResult(
       env: {
         ...process.env,
         HOME: home,
+        PATH: `${bin}:${process.env.PATH}`,
         XDG_CACHE_HOME: join(home, ".cache"),
         XDG_CONFIG_HOME: join(home, ".config"),
         XDG_DATA_HOME: join(home, ".local/share"),
@@ -47,7 +53,7 @@ export function runWrapperResult(
   );
 }
 
-export function runWrapper(home: string, profile = "workstation"): string {
+export function runWrapper(home: string, profile = "base"): string {
   const result = runWrapperResult(home, profile);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 

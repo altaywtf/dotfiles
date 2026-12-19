@@ -92,13 +92,13 @@ test("Renovate extracts skill digests from the tracked catalog only", () => {
 
   assert.ok(accepts(path));
   assert.ok(!accepts("agents/local.json"));
-  assert.ok(!accepts("agents/skills/developer.json"));
+  assert.ok(!accepts("agents/skills/base.json"));
   const depName = "https://github.com/example/skills";
   const currentDigest = "a".repeat(40);
 
   const catalog = JSON.stringify(
     {
-      developer: { skills: [{ name: "example", source: `${depName}/tree/${currentDigest}` }] },
+      base: { skills: [{ name: "example", source: `${depName}/tree/${currentDigest}` }] },
       devbox: {},
       workstation: {},
       personal: { skills: [{ name: "unpinned", source: `${depName}/tree/main` }] },

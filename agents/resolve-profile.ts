@@ -2,7 +2,7 @@
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect } from "effect";
-import { normalizeProfile, resolveProfile } from "../profiles/current.ts";
+import { normalizeProfile, syncProfile } from "../profiles/current.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
 
 const usage = "Usage: agents/resolve-profile.ts [--expected PROFILE]";
@@ -37,11 +37,7 @@ const program = Effect.gen(function* () {
           ),
         );
 
-  const profileEnv = { ...process.env };
-  delete profileEnv.DOTFILES_PROFILE;
-  delete profileEnv.DOTFILES_PROFILE_FILE;
-
-  const profile = yield* resolveProfile(undefined, profileEnv).pipe(
+  const profile = yield* syncProfile(normalizedExpected).pipe(
     Effect.mapError(
       (error) =>
         new CliFailure({

@@ -17,6 +17,7 @@ import { runMain, toCliFailure } from "../lib/program.ts";
 import { join, resolve } from "node:path";
 
 import { runApply } from "./home-fixture.ts";
+import { templateData } from "../profiles/selection.ts";
 
 type Settings = Record<string, Schema.Json | undefined> & {
   autoMemoryDirectory?: string;
@@ -110,11 +111,17 @@ const fixtures: Array<Fixture> = [
   },
   {
     contents: '{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false","KEEP":"yes"}}',
-    expected: { env: { KEEP: "yes" } },
+    expected: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", KEEP: "yes" } },
+  },
+  {
+    contents: "{}",
+    profile: "base personal",
+    gateway: '{"baseUrl":"https://gateway.test/v1","keyCommand":"/bin/echo key"}',
+    expected: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } },
   },
   {
     contents: '{"env":{"KEEP":"yes"}}',
-    profile: "personal-workstation",
+    profile: "workstation personal",
     expected: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", KEEP: "yes" } },
   },
   {
@@ -130,7 +137,7 @@ const fixtures: Array<Fixture> = [
   },
   {
     contents: '{"env":{"KEEP":"yes"}}',
-    profile: "personal-workstation",
+    profile: "workstation personal",
     gateway: '{"baseUrl":"https://gateway.test/v1","keyCommand":"/bin/echo key"}',
     expected: {
       apiKeyHelper: "/bin/echo key",
@@ -178,7 +185,7 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
         "--source",
         sourceDir,
         "--override-data",
-        JSON.stringify({ dotfilesProfile: fixture.profile ?? "workstation" }),
+        JSON.stringify(templateData(fixture.profile ?? "workstation")),
         "execute-template",
         "--with-stdin",
         "--file",

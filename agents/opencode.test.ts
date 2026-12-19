@@ -54,7 +54,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   const browse = join(home, ".local/bin/browse");
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(browse, "", { mode: 0o755 });
-  syncOpenCode(runtime, "personal-workstation", [plugin]);
+  syncOpenCode(runtime, "workstation personal", [plugin]);
 
   const original = readFileSync(config, "utf8");
   const settings = JSON.parse(original.slice(original.indexOf("\n") + 1));
@@ -72,24 +72,37 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   });
   assert.deepEqual(settings.mcp.servers.browse.command, [browse, "mcp"]);
 
-  syncOpenCode(runtime, "personal-devbox", [plugin]);
+  rmSync(join(home, ".local/state/dotfiles/agents/rules"), { recursive: true });
+  syncOpenCode(runtime, "workstation personal", [plugin], "adopt");
+  writeFileSync(join(root, "rules/a.md"), "Updated");
+  syncOpenCode(runtime, "devbox personal", [plugin]);
+  assert.equal(readFileSync(paths[0], "utf8"), "Updated\n");
   const devbox = readFileSync(config, "utf8");
   assert.match(devbox, /"paper"/);
   assert.doesNotMatch(devbox, /"browse"/);
-  syncOpenCode(runtime, "personal-workstation", [plugin]);
+  syncOpenCode(runtime, "workstation personal", [plugin]);
 
   writeFileSync(join(root, "rules/z.md"), "---\ninvalid");
   assert.throws(
-    () => syncOpenCode(runtime, "personal-devbox", [plugin]),
+    () => syncOpenCode(runtime, "devbox personal", [plugin]),
     /unterminated frontmatter/,
   );
   assert.equal(readFileSync(config, "utf8"), original);
 
   const other: Plugin = { ...plugin, harnesses: ["claude"] };
-  assert.throws(() => syncOpenCode(runtime, "devbox", [other], true), /drift/);
+  assert.throws(() => syncOpenCode(runtime, "devbox", [other], "check"), /drift/);
+  rmSync(paths[1]);
+  symlinkSync("unexpected", paths[1]);
+  assert.throws(() => syncOpenCode(runtime, "devbox", [other]), /regular file/);
+  assert.equal(readFileSync(config, "utf8"), original);
+  assert.equal(existsSync(paths[0]), false);
+  rmSync(paths[1]);
+  writeFileSync(paths[1], "Last\n");
+  writeFileSync(paths[0], "local edit\n");
   syncOpenCode(runtime, "devbox", [other]);
   assert.doesNotMatch(readFileSync(config, "utf8"), /paper|browse|example.org|fixture/);
-  assert.ok(paths.every((path) => !existsSync(path)));
+  assert.equal(readFileSync(paths[0], "utf8"), "local edit\n");
+  assert.equal(existsSync(paths[1]), false);
 
   writeFileSync(config, "{}");
   assert.throws(() => syncOpenCode(runtime, "devbox", [other]), /unmanaged edits/);
@@ -104,26 +117,26 @@ test("personal profiles preserve the configured Claude login order across syncs"
   const runtime = createRuntime({ HOME: home });
   const dir = join(home, ".config/dotfiles");
   mkdirSync(dir, { recursive: true });
-  assert.equal(syncOpenCode(runtime, "personal-workstation", []).providers, undefined);
+  assert.equal(syncOpenCode(runtime, "workstation personal", []).providers, undefined);
   const path = join(home, "private.json");
   symlinkSync(path, join(dir, "opencode.json"));
   const claudeConfigDirs = ["~/.claude", "~/.claude-other"];
   writeFileSync(path, JSON.stringify({ claudeConfigDirs }));
 
-  for (const profile of ["personal-workstation", "personal-devbox"]) {
+  for (const profile of ["workstation personal", "devbox personal"]) {
     const settings = syncOpenCode(runtime, profile, []);
     assert.deepEqual(settings.providers, {
       "claude-agent": { settings: { configDir: claudeConfigDirs } },
     });
-    syncOpenCode(runtime, profile, [], true);
+    syncOpenCode(runtime, profile, [], "check");
   }
 
   assert.equal(syncOpenCode(runtime, "devbox", []).providers, undefined);
   chmodSync(path, 0o620);
-  assert.throws(() => syncOpenCode(runtime, "personal-devbox", []), /group or world writable/);
+  assert.throws(() => syncOpenCode(runtime, "devbox personal", []), /group or world writable/);
   chmodSync(path, 0o600);
   writeFileSync(path, '{"claudeConfigDirs":[]}');
-  assert.throws(() => syncOpenCode(runtime, "personal-devbox", []), /claudeConfigDirs/);
+  assert.throws(() => syncOpenCode(runtime, "devbox personal", []), /claudeConfigDirs/);
 });
 
 test("OpenCode sync isolates Claude skills while preserving private service settings", ({
@@ -133,7 +146,10 @@ test("OpenCode sync isolates Claude skills while preserving private service sett
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const runtime = createRuntime({ HOME: home, XDG_CONFIG_HOME: join(home, "config") });
   const service = join(home, "config/opencode/service.json");
-  const sync = (checkOnly = false) => syncOpenCode(runtime, "personal-devbox", [], checkOnly);
+
+  const sync = (checkOnly = false) =>
+    syncOpenCode(runtime, "devbox personal", [], checkOnly ? "check" : "sync");
+
   sync();
   const flag = "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS";
   assert.deepEqual(JSON.parse(readFileSync(service, "utf8")), { env: { [flag]: "1" } });

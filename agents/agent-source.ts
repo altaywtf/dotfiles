@@ -3,27 +3,35 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { CliFailure, fail, isCliFailure } from "../lib/program.ts";
 import { agentSourceLinks } from "./agent-source-links.ts";
+import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
 
 const settingName = "agent-source";
 
-const expandHome = (path: string) =>
-  path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path;
+export const agentSourcePath = (path: string) =>
+  path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : resolve(path);
 
-export const saveAgentSource = Effect.fn("saveAgentSource")(function* (
+export const prepareAgentSource = Effect.fn("prepareAgentSource")(function* (
   configDir: string,
-  input: string,
+  input?: string,
 ) {
+  if (input === undefined) {
+    return { source: yield* readAgentSource(configDir), save: Effect.void };
+  }
+
   const fs = yield* FileSystem.FileSystem;
-  const source = resolve(expandHome(input));
+  const source = agentSourcePath(input);
   const info = yield* fs.stat(source).pipe(Effect.option);
 
   if (Option.isNone(info) || info.value.type !== "Directory") {
     return yield* fail(`agent source must be an existing directory: ${source}`, 2);
   }
 
-  yield* fs.makeDirectory(configDir, { recursive: true, mode: 0o700 });
-  yield* fs.writeFileString(join(configDir, settingName), `${source}\n`, { mode: 0o600 });
-  yield* fs.chmod(join(configDir, settingName), 0o600);
+  const save = Effect.gen(function* () {
+    yield* fs.makeDirectory(configDir, { recursive: true, mode: 0o700 });
+    yield* writeFileAtomicEffect(join(configDir, settingName), `${source}\n`);
+  }).pipe(Effect.mapError(asCliFailure));
+
+  return { source: Option.some(source), save };
 }, Effect.mapError(asCliFailure));
 
 const readAgentSource = Effect.fn("readAgentSource")(function* (configDir: string) {
@@ -65,10 +73,10 @@ const readAgentSource = Effect.fn("readAgentSource")(function* (configDir: strin
 
 export const linkAgentSource = Effect.fn("linkAgentSource")(function* (
   configDir: string,
+  source: Option.Option<string>,
   dryRun: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const source = yield* readAgentSource(configDir);
 
   if (Option.isNone(source)) {
     return;

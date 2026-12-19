@@ -65,9 +65,7 @@ const program = Effect.scoped(
     const fs = yield* FileSystem.FileSystem;
     const actual = yield* CommandRunner;
 
-    const model = yield* readProfileModelEffect(
-      join(repoRoot, "chezmoi/.chezmoidata/profiles.json"),
-    );
+    const model = yield* readProfileModelEffect(join(repoRoot, "profiles/profiles.json"));
 
     const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "dotfiles-external-homebrew." });
     const managed = join(temporary, "managed tool");
@@ -136,10 +134,10 @@ const program = Effect.scoped(
     yield* fs.chmod(managed, 0o755);
     yield* write([command("cask", "tailscale-app", ["--version"])]);
     assert.equal(
-      (yield* validate("personal-workstation")).HOMEBREW_BUNDLE_CASK_SKIP,
+      (yield* validate("workstation personal")).HOMEBREW_BUNDLE_CASK_SKIP,
       "tailscale-app",
     );
-    assert.equal((yield* validate("personal-devbox").pipe(Effect.option))._tag, "None");
+    assert.equal((yield* validate("devbox personal").pipe(Effect.option))._tag, "None");
     yield* write([command("brew", "not-declared", ["--version"])]);
     assert.equal((yield* validate().pipe(Effect.option))._tag, "None");
     yield* fs.writeFileString(local, 'brew "not-declared"\n', { mode: 0o600 });

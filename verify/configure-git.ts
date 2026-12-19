@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { templateData } from "../profiles/selection.ts";
 import { NodeServices } from "@effect/platform-node";
 import { Cause, Console, Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
@@ -61,7 +62,7 @@ const program = Effect.scoped(
         "--destination",
         home,
         "--override-data",
-        '{"dotfilesProfile":"devbox"}',
+        JSON.stringify(templateData("devbox")),
         "cat",
         join(home, ".ssh/config"),
       ]);
@@ -124,12 +125,20 @@ const program = Effect.scoped(
       return rendered.stdout;
     });
 
-    const source = yield* renderSsh('{"dotfilesProfile":"devbox"}');
+    const source = yield* renderSsh(JSON.stringify(templateData("devbox")));
     assert.equal(source.split("\n")[0], "Include ~/.ssh/github.config");
     assert.match(source, /^Include ~\/\.ssh\/config\.d\/\*\.conf$/m);
-    const darwin = yield* renderSsh('{"dotfilesProfile":"devbox","chezmoi":{"os":"darwin"}}');
+
+    const darwin = yield* renderSsh(
+      JSON.stringify({ ...templateData("devbox"), chezmoi: { os: "darwin" } }),
+    );
+
     assert.match(darwin, /^Include ~\/\.colima\/ssh_config$/m);
-    const linux = yield* renderSsh('{"dotfilesProfile":"devbox","chezmoi":{"os":"linux"}}');
+
+    const linux = yield* renderSsh(
+      JSON.stringify({ ...templateData("devbox"), chezmoi: { os: "linux" } }),
+    );
+
     assert.doesNotMatch(linux, /colima/);
 
     const personal = yield* makeHome("personal");
@@ -137,7 +146,7 @@ const program = Effect.scoped(
       join(personal.home, ".ssh/config.local"),
       `Host unrelated.example\n  User example\n\nHost *\n  IdentityAgent /tmp/preexisting-agent.sock\n  IdentityFile /tmp/preexisting-identity\n`,
     );
-    const configured = yield* configure(personal.home, "personal-workstation", personal.key);
+    const configured = yield* configure(personal.home, "workstation personal", personal.key);
     assert.equal(configured.status, 0, configured.stderr);
     const local = join(personal.home, ".gitconfig.local");
     assert.equal(
@@ -217,7 +226,7 @@ const program = Effect.scoped(
       })).status,
       0,
     );
-    const rerun = yield* configure(personal.home, "personal-workstation", personal.key);
+    const rerun = yield* configure(personal.home, "workstation personal", personal.key);
     assert.equal(rerun.status, 0, rerun.stderr);
     assert.match(rerun.stderr, /directory identity include file is missing: .*\/absent$/m);
     assert.equal(yield* fs.readFileString(identities), identitiesSource);
@@ -271,7 +280,7 @@ const program = Effect.scoped(
     );
 
     const encrypted = yield* makeHome("encrypted", true);
-    const encryptedResult = yield* configure(encrypted.home, "personal-workstation", encrypted.key);
+    const encryptedResult = yield* configure(encrypted.home, "workstation personal", encrypted.key);
     assert.equal(encryptedResult.status, 1);
     assert.match(encryptedResult.stderr, /must be an unencrypted SSH private key/);
     const permissive = yield* makeHome("permissive");
@@ -279,7 +288,7 @@ const program = Effect.scoped(
 
     const permissiveResult = yield* configure(
       permissive.home,
-      "personal-workstation",
+      "workstation personal",
       permissive.key,
     );
 
@@ -287,7 +296,7 @@ const program = Effect.scoped(
     assert.match(permissiveResult.stderr, /permissions must be owner-only/);
     const invalid = yield* makeHome("invalid");
     yield* fs.writeFileString(invalid.key, "not a private key\n", { mode: 0o600 });
-    const invalidResult = yield* configure(invalid.home, "personal-workstation", invalid.key);
+    const invalidResult = yield* configure(invalid.home, "workstation personal", invalid.key);
     assert.equal(invalidResult.status, 1);
     assert.match(invalidResult.stderr, /key file is not an SSH private key/);
 

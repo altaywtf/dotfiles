@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 import { Predicate } from "effect";
+import { CliFailure } from "../lib/program.ts";
 
 type CommandResult = {
   status: number;
@@ -109,7 +110,10 @@ export function resolveProfileName(
 
   if (result.status !== 0) {
     const detail = result.stderr.trim();
-    throw new Error(`Profile resolution failed${detail ? `: ${detail}` : ""}`);
+    throw new CliFailure({
+      exitCode: result.status === 2 || result.status === 3 ? result.status : 1,
+      message: `Profile resolution failed${detail ? `: ${detail}` : ""}`,
+    });
   }
 
   return result.stdout.trim();

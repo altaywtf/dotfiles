@@ -3,11 +3,11 @@
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Layer } from "effect";
 import { CommandRunner } from "../../lib/command.ts";
-import { CliFailure, fail, runMain } from "../../lib/program.ts";
-import { normalizeProfile } from "../../profiles/current.ts";
+import { fail, runMain } from "../../lib/program.ts";
+import { resolveProfile } from "../../profiles/current.ts";
 
 const usage = `Usage:
-  bootstrap/darwin/configure-power.ts [--profile developer|devbox|workstation|personal-devbox|personal-workstation] [--check]
+  bootstrap/darwin/configure-power.ts [--profile PROFILE] [--check]
 
 Configures plugged-in macOS power policy for managed Macs:
   - disables system sleep on AC power
@@ -72,7 +72,7 @@ const checkPolicy = Effect.fn("checkPowerPolicy")(function* () {
 });
 
 const program = Effect.gen(function* () {
-  let profileInput = "personal-workstation";
+  let profileInput: string | undefined;
   let profileSet = false;
   let checkOnly = false;
   const args = process.argv.slice(2);
@@ -106,9 +106,11 @@ const program = Effect.gen(function* () {
     }
   }
 
-  const profile = yield* normalizeProfile(profileInput).pipe(
-    Effect.mapError(() => new CliFailure({ exitCode: 1, message: "unsupported profile" })),
-  );
+  const profile = yield* resolveProfile(profileInput);
+
+  if (profile === "agent") {
+    return yield* fail("agent requires Linux", 2);
+  }
 
   if (process.platform !== "darwin") {
     return yield* fail("configure-power is macOS-only");

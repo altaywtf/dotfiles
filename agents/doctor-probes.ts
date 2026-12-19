@@ -503,7 +503,7 @@ function openCodeFindings(
 
   try {
     const { plugins } = readLayeredPlugins(repoDir, profile, layers);
-    const settings = syncOpenCode(runtime, profile, plugins, true);
+    const settings = syncOpenCode(runtime, profile, plugins, "check");
     managed = Object.keys(settings.mcp.servers);
     skillDirs = settings.skills;
     add("configuration", "ok", `synchronized; compaction buffer ${settings.compaction.buffer}`);
@@ -516,7 +516,7 @@ function openCodeFindings(
     );
   }
 
-  if (home && profile === "personal-workstation" && managed.includes("browse")) {
+  if (home && profile === "workstation personal" && managed.includes("browse")) {
     const result = probe(resolve(home, ".local/bin/browse"), ["status", "--json"]);
     const parsed = Schema.decodeOption(BrowserResponse)(result.stdout);
 

@@ -1,7 +1,7 @@
 {{ includeTemplate "mise.toml" . }}
 {{- /* The sibling files repeat the [tools] header so Renovate can parse them alone; drop it here. */}}
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate (printf "%s/mise.toml" .chezmoi.os) .) "" }}
-{{- if (includeTemplate "profile" . | fromJson).capabilities.devbox }}
+{{- if .profile.devbox }}
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate "devbox/mise.toml" .) "" }}
 {{- end }}
 {{ includeTemplate "mise-tasks.toml" . }}

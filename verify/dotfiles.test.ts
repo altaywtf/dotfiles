@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -21,7 +22,7 @@ import { Schema } from "effect";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const PackageManifest = Schema.fromJsonString(Schema.Struct({ packageManager: Schema.String }));
-const modelPath = join(repoRoot, "chezmoi/.chezmoidata/profiles.json");
+const modelPath = join(repoRoot, "profiles/profiles.json");
 const profiles = Object.keys(readProfileModel(modelPath).profiles);
 
 type RunResult = { status: number | null; stdout: string; stderr: string };
@@ -31,7 +32,7 @@ function writeDelegate(path: string, label: string): void {
     path,
     `#!/usr/bin/env bash
 printf '%s' '${label}' >> "\${DOTFILES_TEST_LOG:?}"
-printf ' %q' "$@" >> "\${DOTFILES_TEST_LOG:?}"
+for arg; do printf ' %q' "$arg" >> "\${DOTFILES_TEST_LOG:?}"; done
 printf '\\n' >> "\${DOTFILES_TEST_LOG:?}"
 if [ "\${DOTFILES_TEST_EXIT:-0}" -ne 0 ]; then exit "\${DOTFILES_TEST_EXIT}"; fi
 if [ '${label}' = install.ts ] && [ "\${1:-}" = --print-steps ]; then printf 'apply-dotfiles\\ninstall-runtimes\\n'; fi
@@ -41,13 +42,14 @@ if [ '${label}' = install.ts ] && [ "\${1:-}" = --print-steps ]; then printf 'ap
 }
 
 test("operator command validates and delegates every profile", async () => {
-  const fixture = mkdtempSync(join(tmpdir(), "dotfiles-command-"));
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), "dotfiles-command-")));
   const home = join(fixture, "home");
-  const command = join(repoRoot, "bootstrap/cli.ts");
+  const command = join(repoRoot, "dotfiles");
 
   const run = (args: Array<string>, log: string, exit = 0): Promise<RunResult> =>
     new Promise((resolvePromise, rejectPromise) => {
-      const child = spawn(process.execPath, [command, ...args], {
+      const child = spawn(command, args, {
+        cwd: fixture,
         env: {
           ...process.env,
           DOTFILES_OPERATOR_REPO_ROOT: join(fixture, "repo"),
@@ -72,9 +74,9 @@ test("operator command validates and delegates every profile", async () => {
   try {
     mkdirSync(join(fixture, "repo/bootstrap"), { recursive: true });
     mkdirSync(join(fixture, "repo/verify"), { recursive: true });
-    mkdirSync(join(fixture, "repo/chezmoi/.chezmoidata"), { recursive: true });
+    mkdirSync(join(fixture, "repo/profiles"), { recursive: true });
     mkdirSync(home);
-    cpSync(modelPath, join(fixture, "repo/chezmoi/.chezmoidata/profiles.json"));
+    cpSync(modelPath, join(fixture, "repo/profiles/profiles.json"));
     writeDelegate(join(fixture, "repo/bootstrap/install.ts"), "install.ts");
     writeDelegate(join(fixture, "repo/bootstrap/apply-dotfiles.ts"), "apply-dotfiles.ts");
     writeDelegate(join(fixture, "repo/verify/bootstrap.ts"), "verify-bootstrap.ts");
@@ -84,68 +86,103 @@ test("operator command validates and delegates every profile", async () => {
         const log = join(fixture, `commands-${profile}.log`);
 
         writeFileSync(log, "");
-        const diff = await run(["diff", profile], log);
+        const args = profile.replace(" personal", " --personal").split(" ");
+        const quoted = profile.replace(" ", String.raw`\ `);
+        const diff = await run(["diff", ...args], log);
+
+        if (
+          (profile === "agent" && process.platform !== "linux") ||
+          (profile.startsWith("workstation") && process.platform !== "darwin")
+        ) {
+          assert.equal(diff.status, 2, diff.stderr);
+          assert.equal((await run(["apply", ...args], log)).status, 2);
+          assert.equal(readFileSync(log, "utf8"), "");
+
+          return;
+        }
+
         assert.equal(diff.status, 0, diff.stderr);
         assert.match(diff.stdout, new RegExp(`Per-user convergence steps for ${profile}:`));
         assert.match(diff.stderr, /Homebrew packages, identities, secrets, or host-wide settings/);
         assert.equal(
           readFileSync(log, "utf8"),
-          `install.ts --print-steps --profile ${profile}\napply-dotfiles.ts --profile ${profile} --dry-run --verbose\n`,
+          `install.ts --print-steps --profile ${quoted}\napply-dotfiles.ts --profile ${quoted} --dry-run --verbose\n`,
         );
 
         writeFileSync(log, "");
-        const apply = await run(["apply", profile], log);
+        const apply = await run(["apply", ...args], log);
         assert.equal(apply.status, 0, apply.stderr);
         assert.match(apply.stderr, /Homebrew packages, identities, secrets, or host-wide settings/);
-        assert.equal(readFileSync(log, "utf8"), `install.ts --profile ${profile}\n`);
-        const secondApply = await run(["apply", profile], log);
+        assert.equal(readFileSync(log, "utf8"), `install.ts --profile ${quoted}\n`);
+        const secondApply = await run(["apply", ...args], log);
         assert.equal(secondApply.status, 0, secondApply.stderr);
         assert.equal(
           readFileSync(log, "utf8"),
-          `install.ts --profile ${profile}\ninstall.ts --profile ${profile}\n`,
+          `install.ts --profile ${quoted}\ninstall.ts --profile ${quoted}\n`,
         );
 
         writeFileSync(log, "");
-        const check = await run(["check", profile], log);
+        const check = await run(["check", ...args], log);
         assert.equal(check.status, 0, check.stderr);
         assert.match(check.stderr, /Homebrew packages, identities, secrets, or host-wide settings/);
-        assert.equal(readFileSync(log, "utf8"), `verify-bootstrap.ts --profile ${profile}\n`);
+        assert.equal(readFileSync(log, "utf8"), `verify-bootstrap.ts --profile ${quoted}\n`);
       }),
     );
 
     const log = join(fixture, "commands.log");
     writeFileSync(log, "");
     assert.equal((await run(["apply", "unknown"], log)).status, 2);
+
+    for (const args of [
+      ["base personal"],
+      ["--personal"],
+      ["--switch-profile"],
+      ["agent", "--personal"],
+      ["developer"],
+      ["personal-devbox"],
+      ["personal-workstation"],
+      ["devbox", "--personal", "--personal"],
+    ]) {
+      assert.equal((await run(["apply", ...args], log)).status, 2);
+    }
+
     assert.equal((await run(["unknown", "workstation"], log)).status, 2);
     assert.equal(readFileSync(log, "utf8"), "");
     const defaulted = await run(["apply"], log);
     assert.equal(defaulted.status, 0, defaulted.stderr);
-    assert.equal(readFileSync(log, "utf8"), "install.ts --profile developer\n");
+    assert.equal(readFileSync(log, "utf8"), "install.ts\n");
     mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
-    writeFileSync(join(home, ".config/dotfiles/profile"), "personal-devbox\n", { mode: 0o600 });
+    writeFileSync(join(home, ".config/dotfiles/profile"), "devbox personal\n", { mode: 0o600 });
     writeFileSync(log, "");
     const stored = await run(["apply"], log);
     assert.equal(stored.status, 0, stored.stderr);
-    assert.equal(readFileSync(log, "utf8"), "install.ts --profile personal-devbox\n");
+    assert.equal(readFileSync(log, "utf8"), "install.ts\n");
+    const preview = await run(["diff"], log);
+    assert.match(preview.stdout, /for devbox personal:/);
     chmodSync(join(home, ".config/dotfiles/profile"), 0o666);
     writeFileSync(log, "");
     assert.equal((await run(["apply"], log)).status, 3);
     assert.equal(readFileSync(log, "utf8"), "");
     rmSync(join(home, ".config/dotfiles/profile"));
     writeFileSync(log, "");
-    const switched = await run(["apply", "workstation", "--switch-profile"], log);
+    const switched = await run(["apply", "devbox", "--switch-profile"], log);
     assert.equal(switched.status, 0, switched.stderr);
-    assert.equal(readFileSync(log, "utf8"), "install.ts --profile workstation --switch-profile\n");
+    assert.equal(readFileSync(log, "utf8"), "install.ts --profile devbox --switch-profile\n");
     assert.equal((await run(["diff", "workstation", "--switch-profile"], log)).status, 2);
-    const agentSource = join(fixture, "rules");
+    const agentSource = join(fixture, "rules here");
     mkdirSync(agentSource);
     writeFileSync(log, "");
-    const withRules = await run(["apply", "workstation", "--agent-source", agentSource], log);
+    const withRules = await run(["apply", "devbox", "--agent-source", "rules here"], log);
     assert.equal(withRules.status, 0, withRules.stderr);
-    assert.equal(readFileSync(log, "utf8"), "install.ts --profile workstation\n");
     assert.equal(
-      readFileSync(join(home, ".config/dotfiles/agent-source"), "utf8"),
-      `${agentSource}\n`,
+      readFileSync(log, "utf8"),
+      `install.ts --profile devbox --agent-source ${agentSource.replaceAll(" ", String.raw`\ `)}\n`,
+    );
+    writeFileSync(log, "");
+    assert.equal((await run(["apply", "base", "--agent-source", "~/rules"], log)).status, 0);
+    assert.equal(
+      readFileSync(log, "utf8"),
+      `install.ts --profile base --agent-source ${home}/rules\n`,
     );
     writeFileSync(log, "");
     assert.equal(
@@ -154,14 +191,15 @@ test("operator command validates and delegates every profile", async () => {
     );
     assert.equal((await run(["apply", "workstation", "--agent-source"], log)).status, 2);
     assert.notEqual(
-      (await run(["apply", "workstation", "--agent-source", join(fixture, "missing")], log)).status,
+      (await run(["apply", "devbox", "--switch-profile", "--agent-source", agentSource], log))
+        .status,
       0,
     );
     assert.equal(readFileSync(log, "utf8"), "");
-    const failed = await run(["apply", "workstation"], log, 29);
+    const failed = await run(["apply", "devbox"], log, 29);
     assert.equal(failed.status, 29);
     assert.match(failed.stderr, /bootstrap\/install\.ts failed/);
-    assert.match(failed.stderr, /rerun \.\/dotfiles apply workstation/);
+    assert.match(failed.stderr, /rerun \.\/dotfiles apply devbox/);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }

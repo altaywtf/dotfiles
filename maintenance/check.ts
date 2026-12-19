@@ -429,7 +429,11 @@ function buildProbes(context: MaintenanceContext): Array<Probe> {
       );
     }
 
-    if (context.profileConfig.capabilities.devbox || context.profileConfig.capabilities.personal) {
+    if (
+      context.profileConfig.capabilities.devbox ||
+      (context.profileConfig.capabilities.workstation &&
+        context.profileConfig.capabilities.personal)
+    ) {
       probes.push(
         probe("tailscale_status", "tailscale", ["status", "--json"], parseTailscale),
         probe("tailscale_version", "tailscale", ["version"], firstLine),
@@ -755,9 +759,7 @@ const main = Effect.fn("maintenanceCheck")(function* () {
     process.getuid?.(),
   ).pipe(Effect.provide(NodeServices.layer));
 
-  const model = yield* Effect.try(() =>
-    readProfileModel(join(repoRoot, "chezmoi/.chezmoidata/profiles.json")),
-  );
+  const model = yield* Effect.try(() => readProfileModel(join(repoRoot, "profiles/profiles.json")));
 
   const profileConfig = yield* Effect.try(() => requireProfile(model, profile));
 

@@ -1,3 +1,4 @@
+import { templateData } from "../../profiles/selection.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
@@ -517,7 +518,7 @@ test("rendered profiles keep updater scope, scheduling, and paths valid", async 
     const home = join(root, "home & space");
     await mkdir(home);
 
-    for (const profile of ["workstation", "personal-workstation", "devbox", "personal-devbox"]) {
+    for (const profile of ["workstation", "workstation personal", "devbox", "devbox personal"]) {
       const render = (target: string) => {
         const result = spawnSync(
           "chezmoi",
@@ -527,7 +528,7 @@ test("rendered profiles keep updater scope, scheduling, and paths valid", async 
             "--destination",
             home,
             "--override-data",
-            JSON.stringify({ dotfilesProfile: profile }),
+            JSON.stringify(templateData(profile)),
             "cat",
             join(home, target),
           ],

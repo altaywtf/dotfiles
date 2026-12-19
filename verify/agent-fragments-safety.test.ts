@@ -33,7 +33,7 @@ test("restricts linked local fragment that a checkout update left group and othe
 test("a preview reports a readable local fragment target without changing it", () => {
   const { home, target } = linkReadableCheckout("codex.rules");
 
-  const result = runWrapperResult(home, "workstation", ["--dry-run"]);
+  const result = runWrapperResult(home, "base", ["--dry-run"]);
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /would restrict local agent fragment to owner-only access/);
@@ -56,7 +56,7 @@ test("rejects local fragment granting group or other write access", () => {
 });
 
 test("rejects a broken local fragment link", () => {
-  for (const profile of ["workstation", "personal-devbox"]) {
+  for (const profile of ["base", "devbox personal"]) {
     const { home } = createFixture();
     const fragment = join(home, ".config/dotfiles/codex.rules");
     mkdirSync(dirname(fragment), { recursive: true });

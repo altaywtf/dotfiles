@@ -1,7 +1,6 @@
-{{ $profile := includeTemplate "profile" . | fromJson -}}
 {{ $home := .chezmoi.homeDir | html -}}
 {{ $cli := "/Applications/OpenCode.app/Contents/Resources/opencode-cli" -}}
-{{ if $profile.capabilities.devbox -}}
+{{ if .profile.devbox -}}
 {{ $cli = printf "%s/.local/share/mise/shims/opencode" $home -}}
 {{ end -}}
 <?xml version="1.0" encoding="UTF-8"?>

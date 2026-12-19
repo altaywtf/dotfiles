@@ -14,7 +14,7 @@ export function writeLayer(root: string, layer: string, entries: FixtureEntries)
   writeFileSync(
     path,
     JSON.stringify({
-      developer: {},
+      base: {},
       workstation: {},
       devbox: {},
       personal: {},

@@ -118,7 +118,7 @@ test("leaves out installed plugins that are not selected for Codex", () => {
   assert.equal(readFileSync(target, "utf8"), "## Extra\n");
 });
 
-test("replaces a conflicting file or link at the rules path", () => {
+test("preserves a conflicting file or link at the rules path", () => {
   for (const conflict of ["file", "broken link"] as const) {
     const { home, runtime, target } = fixture([extra]);
     mkdirSync(join(home, ".codex"), { recursive: true });
@@ -133,8 +133,11 @@ test("replaces a conflicting file or link at the rules path", () => {
     syncCodexRules(runtime, [{ name: "extra", marketplaceId: "extra-market" }], failures);
 
     assert.deepEqual(failures, []);
-    assert.equal(lstatSync(target).isFile(), true);
-    assert.equal(readFileSync(target, "utf8"), "## Extra\n");
+    assert.equal(lstatSync(target).isFile(), conflict === "file");
+
+    if (conflict === "file") {
+      assert.equal(readFileSync(target, "utf8"), "unmanaged rules\n");
+    }
   }
 });
 
@@ -147,6 +150,19 @@ test("removes the rules file when no selected Codex plugin ships rules", () => {
 
   assert.deepEqual(failures, []);
   assert.equal(existsSync(target), false);
+});
+
+test("a profile switch keeps local edits to generated rules", () => {
+  const { runtime, target } = fixture([extra]);
+  const failures: Array<SyncFailure> = [];
+  const messages: Array<string> = [];
+  runtime.stderr.write = (message) => messages.push(message);
+  syncCodexRules(runtime, [{ name: "extra", marketplaceId: "extra-market" }], failures);
+  writeFileSync(target, "local edit\n");
+  syncCodexRules(runtime, [], failures);
+  assert.deepEqual(failures, []);
+  assert.equal(readFileSync(target, "utf8"), "local edit\n");
+  assert.match(messages.join(""), /Kept modified/);
 });
 
 test("leaves the rules file alone without the Codex CLI", () => {

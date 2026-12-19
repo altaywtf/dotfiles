@@ -9,11 +9,12 @@ import { CommandRunner } from "../lib/command.ts";
 import { fail, runMain } from "../lib/program.ts";
 import { readPersistedProfile, resolveProfile } from "../profiles/current.ts";
 import { readProfileModelEffect } from "../profiles/model.ts";
+import { templateData } from "../profiles/selection.ts";
 
-import { runWrapperResult } from "./agent-fragments-fixture.ts";
+import { runWrapperResult, cleanupFixtures } from "./agent-fragments-fixture.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const modelPath = join(repoRoot, "chezmoi/.chezmoidata/profiles.json");
+const modelPath = join(repoRoot, "profiles/profiles.json");
 
 const program = Effect.scoped(
   Effect.gen(function* () {
@@ -42,21 +43,21 @@ const program = Effect.scoped(
     const profileHome = join(temporary, "profile-resolution");
     const marker = join(profileHome, ".config/dotfiles/profile");
     yield* fs.makeDirectory(join(profileHome, ".config/dotfiles"), { recursive: true });
-    yield* fs.writeFileString(marker, " \tpersonal-devbox\r\n", { mode: 0o600 });
+    yield* fs.writeFileString(marker, "devbox personal\n", { mode: 0o600 });
     assert.equal(
       yield* resolveProfile(undefined, { HOME: profileHome, DOTFILES_PROFILE: "workstation" }),
-      "personal-devbox",
+      "devbox personal",
     );
     yield* fs.remove(marker);
     assert.equal(
-      yield* resolveProfile(undefined, { HOME: profileHome, DOTFILES_PROFILE: " devbox " }),
+      yield* resolveProfile(undefined, { HOME: profileHome, DOTFILES_PROFILE: "devbox" }),
       "devbox",
     );
     assert.equal(
       (yield* resolveProfile(undefined, { HOME: profileHome, DOTFILES_PROFILE: "" }).pipe(
         Effect.flip,
       )).exitCode,
-      1,
+      2,
     );
     assert.equal(
       (yield* resolveProfile(undefined, { HOME: profileHome, DOTFILES_PROFILE: "invalid" }).pipe(
@@ -85,23 +86,23 @@ const program = Effect.scoped(
       { env: { HOME: profileHome } },
     );
 
-    assert.equal(unsafeMarker.status, 2, unsafeMarker.stderr);
+    assert.equal(unsafeMarker.status, 3, unsafeMarker.stderr);
     assert.match(unsafeMarker.stderr, /profile marker is missing or unsafe: .*chmod 600/);
 
     const agentHome = join(temporary, "agent-home");
     yield* fs.makeDirectory(join(agentHome, ".config/dotfiles"), { recursive: true });
-    yield* fs.writeFileString(join(agentHome, ".config/dotfiles/profile"), "personal-devbox\n", {
+    yield* fs.writeFileString(join(agentHome, ".config/dotfiles/profile"), "devbox personal\n", {
       mode: 0o600,
     });
 
     const resolved = yield* run(
       process.execPath,
-      [join(repoRoot, "agents/resolve-profile.ts"), "--expected", "personal-devbox"],
+      [join(repoRoot, "agents/resolve-profile.ts"), "--expected", "devbox personal"],
       { env: { HOME: agentHome } },
     );
 
     assert.equal(resolved.status, 0, resolved.stderr);
-    assert.equal(resolved.stdout.trim(), "personal-devbox");
+    assert.equal(resolved.stdout.trim(), "devbox personal");
     assert.equal(
       (yield* run(
         process.execPath,
@@ -126,14 +127,14 @@ const program = Effect.scoped(
     );
     assert.deepEqual(yield* fs.readDirectory(canonicalTarget), []);
 
-    const renderedMise = (os: string, profile = "developer") =>
+    const renderedMise = (os: string, profile = "base") =>
       run("chezmoi", [
         "--source",
         join(repoRoot, "chezmoi"),
         "--destination",
         temporary,
         "--override-data",
-        `{"dotfilesProfile":"${profile}","chezmoi":{"os":"${os}","arch":"arm64"}}`,
+        JSON.stringify({ ...templateData(profile), chezmoi: { os, arch: "arm64" } }),
         "cat",
         join(temporary, ".config/mise/config.toml"),
       ]);
@@ -188,27 +189,13 @@ const program = Effect.scoped(
       assert.equal(mise.status, 0, mise.stderr);
       assert.equal(
         /^"github:anomalyco\/opencode" =/m.test(mise.stdout),
-        profile === "devbox" || profile === "personal-devbox",
+        profile === "devbox" || profile === "devbox personal",
         profile,
       );
 
       const destination = join(temporary, `render-${profile}`);
       yield* fs.makeDirectory(destination);
-      const data = JSON.stringify({ dotfilesProfile: profile });
-
-      const rendered = yield* run("chezmoi", [
-        "--source",
-        join(repoRoot, "chezmoi"),
-        "--destination",
-        destination,
-        "--override-data",
-        data,
-        "cat",
-        join(destination, ".config/dotfiles/profile"),
-      ]);
-
-      assert.equal(rendered.status, 0, rendered.stderr);
-      assert.equal(rendered.stdout.trim(), profile);
+      const data = JSON.stringify(templateData(profile));
 
       const managed = yield* run("chezmoi", [
         "--source",
@@ -225,7 +212,13 @@ const program = Effect.scoped(
         managed.stdout
           .split("\n")
           .includes("Library/Application Support/com.mitchellh.ghostty/config"),
-        process.platform === "darwin" && profile.endsWith("workstation"),
+        process.platform === "darwin" && profile.startsWith("workstation"),
+        profile,
+      );
+      assert.equal(
+        managed.stdout.split("\n").includes("Library/LaunchAgents/local.dotfiles.opencode.plist"),
+        process.platform === "darwin" &&
+          ["devbox personal", "workstation personal"].includes(profile),
         profile,
       );
     }
@@ -233,6 +226,7 @@ const program = Effect.scoped(
     const appliedHome = join(temporary, "devbox-applied");
     yield* fs.makeDirectory(appliedHome);
     const applied = runWrapperResult(appliedHome, "devbox");
+    cleanupFixtures();
     assert.equal(applied.status, 0, applied.stderr);
     assert.equal(
       (yield* fs.readFileString(join(appliedHome, ".config/dotfiles/profile"))).trim(),

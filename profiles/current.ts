@@ -1,150 +1,316 @@
-import { Effect, FileSystem, Option, Schema } from "effect";
-import { join, resolve } from "node:path";
-import { readProfileModelEffect, requireProfile } from "./model.ts";
+import { Effect, FileSystem, Schema } from "effect";
+import { lstatSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { toCliFailure } from "../lib/program.ts";
+import { acquireDirectoryLock, lockOwnerAlive } from "../lib/lock.ts";
+import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
+import {
+  decide,
+  normalizeProfile,
+  Pending,
+  Recorded,
+  readyProfile,
+  refusal,
+  validateState,
+  type Request,
+} from "./selection.ts";
 
-const repoRoot = resolve(import.meta.dirname, "..");
-const profileModelPath = resolve(repoRoot, "chezmoi/.chezmoidata/profiles.json");
+export { normalizeProfile } from "./selection.ts";
 
-export class ProfileResolutionError extends Schema.TaggedError<
-  ProfileResolutionError,
-  { readonly brand: unique symbol }
->()("ProfileResolutionError", {
-  exitCode: Schema.Int,
-  message: Schema.String,
-}) {}
+export const profileModelFile = () => join(import.meta.dirname, "profiles.json");
 
-function resolutionFailure(message: string, exitCode: number): ProfileResolutionError {
-  return new ProfileResolutionError({ exitCode, message });
-}
+const markerPath = (home: string) => join(home, ".config/dotfiles/profile");
+const lockPath = (home: string) => join(home, ".dotfiles-profile.lock");
+const PendingJson = Schema.fromJsonString(Pending);
 
-export const normalizeProfile = Effect.fn("normalizeProfile")(function* (requested: string) {
-  const name = requested.trim();
+function safe(path: string, directory: boolean, uid: number | undefined) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
 
-  if (!/^[a-z][a-z-]*$/.test(name)) {
-    return yield* resolutionFailure(`unsupported profile: ${requested}`, 2);
+  if (!info) {
+    return false;
   }
 
-  const model = yield* readProfileModelEffect(profileModelPath).pipe(
-    Effect.mapError((error) => resolutionFailure(error.message, 2)),
-  );
+  if (
+    (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1) ||
+    (uid !== undefined && info.uid !== uid) ||
+    (info.mode & 0o022) !== 0
+  ) {
+    throw new Error(
+      `unsafe ${directory ? "directory" : "file"}: ${path}; check ownership and links, then ${directory ? "chmod go-w" : "chmod 600"} ${path}`,
+    );
+  }
 
-  return yield* Effect.try({
+  return true;
+}
+
+const inspect = Effect.fn("inspectProfile")(function* (
+  path: string,
+  uid: number | undefined = process.getuid?.(),
+) {
+  const { line, json } = yield* Effect.try({
     try: () => {
-      requireProfile(model, name);
+      if (!isAbsolute(path)) {
+        throw new Error("absolute HOME required");
+      }
 
-      return name;
+      safe(dirname(dirname(path)), true, uid);
+      safe(dirname(path), true, uid);
+
+      const read = (file: string) =>
+        safe(file, false, uid) ? readFileSync(file, "utf8") : undefined;
+
+      return { line: read(path), json: read(`${path}.pending`) };
     },
-    catch: () => resolutionFailure(`unsupported profile: ${requested}`, 2),
+    catch: (cause) => refusal(`profile marker is missing or unsafe: ${String(cause)}`, 3, cause),
   });
+
+  const recorded =
+    line === undefined
+      ? undefined
+      : yield* Schema.decodeUnknownEffect(Recorded)(line.replace(/\r?\n$/, "")).pipe(
+          Effect.mapError((cause) =>
+            refusal(`corrupt profile marker: ${path}; inspect the saved selection`, 3, cause),
+          ),
+        );
+
+  const pending =
+    json === undefined
+      ? undefined
+      : yield* Schema.decodeEffect(PendingJson, { onExcessProperty: "error" })(json).pipe(
+          Effect.mapError((cause) =>
+            refusal(`corrupt ${path}.pending; inspect the interrupted switch`, 3, cause),
+          ),
+        );
+
+  return { recorded, pending };
 });
 
 export const readPersistedProfile = Effect.fn("readPersistedProfile")(function* (
   path: string,
   expectedUid?: number,
 ) {
-  const fs = yield* FileSystem.FileSystem;
+  const profile = yield* readyProfile(yield* inspect(path, expectedUid));
 
-  const unsafe = () =>
-    resolutionFailure(
-      `profile marker is missing or unsafe: ${path}; it must be a regular file you own that group and others cannot write (chmod 600 ${path})`,
-      3,
-    );
-
-  const link = yield* fs.readLink(path).pipe(Effect.option);
-
-  if (Option.isSome(link)) {
-    return yield* unsafe();
+  if (!profile) {
+    return yield* refusal(`profile marker is missing or unsafe: ${path}`, 3);
   }
 
-  const info = yield* fs.stat(path).pipe(Effect.mapError(unsafe));
-
-  if (info.type !== "File" || (info.mode & 0o022) !== 0) {
-    return yield* unsafe();
-  }
-
-  if (expectedUid !== undefined && Option.getOrUndefined(info.uid) !== expectedUid) {
-    return yield* unsafe();
-  }
-
-  const contents = yield* fs.readFileString(path).pipe(Effect.mapError(unsafe));
-
-  if (!/^[^\r\n]*(?:\r?\n)?$/.test(contents)) {
-    return yield* unsafe();
-  }
-
-  return yield* normalizeProfile(contents).pipe(Effect.mapError(unsafe));
-});
-
-function profileMarkerPath(env: NodeJS.ProcessEnv): string {
-  return env.DOTFILES_PROFILE_FILE || join(env.HOME || "", ".config/dotfiles/profile");
-}
-
-const readRecordedProfile = Effect.fn("readRecordedProfile")(function* (
-  env: NodeJS.ProcessEnv,
-  expectedUid: number | undefined,
-) {
-  const profileFile = profileMarkerPath(env);
-  const fs = yield* FileSystem.FileSystem;
-
-  const exists = yield* fs
-    .exists(profileFile)
-    .pipe(
-      Effect.mapError(() =>
-        resolutionFailure(`profile marker is missing or unsafe: ${profileFile}`, 3),
-      ),
-    );
-
-  const link = yield* fs.readLink(profileFile).pipe(Effect.option);
-
-  if (!exists && Option.isNone(link) && env.DOTFILES_PROFILE_FILE === undefined) {
-    return Option.none<string>();
-  }
-
-  return Option.some(yield* readPersistedProfile(profileFile, expectedUid));
-});
-
-export const guardProfileSwitch = Effect.fn("guardProfileSwitch")(function* (
-  requested: string,
-  env: NodeJS.ProcessEnv = process.env,
-  expectedUid: number | undefined = process.getuid?.(),
-) {
-  const recorded = yield* readRecordedProfile(env, expectedUid);
-
-  if (Option.isSome(recorded) && recorded.value !== requested) {
-    return yield* resolutionFailure(
-      `this user is recorded as ${recorded.value} in ${profileMarkerPath(env)}; rerun with --switch-profile to replace it with ${requested}`,
-      2,
-    );
-  }
+  return profile;
 });
 
 export const resolveProfile = Effect.fn("resolveProfile")(function* (
   requested: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
-  expectedUid: number | undefined = process.getuid?.(),
+  expectedUid?: number,
 ) {
-  let candidate = requested;
+  const path = env.DOTFILES_PROFILE_FILE ?? markerPath(env.HOME ?? "");
+  const recorded = yield* readyProfile(yield* inspect(path, expectedUid));
 
-  if (!candidate) {
-    const recorded = yield* readRecordedProfile(env, expectedUid);
-
-    if (Option.isSome(recorded)) {
-      return recorded.value;
-    }
-
-    candidate = env.DOTFILES_PROFILE;
+  if (!recorded && env.DOTFILES_PROFILE_FILE !== undefined) {
+    return yield* refusal(`profile marker is missing or unsafe: ${path}`, 3);
   }
 
-  if (!candidate?.trim()) {
-    return yield* resolutionFailure(
-      "a supported profile is required: agent, developer, devbox, workstation, personal-devbox, or personal-workstation",
-      1,
-    );
-  }
-
-  return yield* normalizeProfile(candidate);
+  return yield* normalizeProfile(requested ?? recorded ?? env.DOTFILES_PROFILE ?? "base");
 });
 
-export function profileModelFile(): string {
-  return profileModelPath;
+const homeDirectory = Effect.fn("profileHome")(function* () {
+  const home = process.env.HOME;
+
+  if (!home || !isAbsolute(home)) {
+    return yield* refusal("absolute HOME is required", 3);
+  }
+
+  return home;
+});
+
+export const preflight = Effect.fn("preflightProfile")(function* (request: Request) {
+  const state = yield* inspect(markerPath(yield* homeDirectory()));
+
+  return (yield* decide(state, request)).target;
+});
+
+const checkDelegation = Effect.fn("checkProfileDelegation")(function* (
+  home: string,
+  target: string | undefined,
+  step: "apply" | "sync",
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const id = env.DOTFILES_PROFILE_RUN;
+
+  if (!id) {
+    return false;
+  }
+
+  const lock = lockPath(home);
+
+  const valid = yield* Effect.try({
+    try: () =>
+      safe(lock, true, process.getuid?.()) &&
+      lockOwnerAlive(lock) &&
+      readFileSync(join(lock, "step"), "utf8") === `${id}:${step}:${target}`,
+    catch: (cause) => refusal("profile installer lock is unavailable", 3, cause),
+  });
+
+  if (!valid) {
+    return yield* refusal("profile installer delegation is invalid", 3);
+  }
+
+  return true;
+});
+
+export const syncProfile = Effect.fn("syncProfile")(function* (expected: string | undefined) {
+  const home = yield* homeDirectory();
+  const state = yield* inspect(markerPath(home));
+  yield* validateState(state);
+
+  if (yield* checkDelegation(home, expected, "sync")) {
+    if (
+      !expected ||
+      state.recorded !== expected ||
+      (state.pending && state.pending.to !== expected)
+    ) {
+      return yield* refusal("installer selection does not match the saved profile", 3);
+    }
+
+    return yield* normalizeProfile(expected);
+  }
+
+  const profile = yield* readyProfile(state);
+
+  if (!profile) {
+    return yield* refusal("a saved profile is required", 3);
+  }
+
+  return profile;
+});
+
+const lockHome = Effect.fn("lockProfileHome")(function* (home: string) {
+  if (!isAbsolute(home)) {
+    return yield* refusal("absolute HOME is required", 3);
+  }
+
+  const lock = lockPath(home);
+  yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        safe(lock, true, process.getuid?.());
+
+        return acquireDirectoryLock(lock);
+      },
+      catch: (cause) => refusal(`cannot acquire profile lock: ${String(cause)}`, 3, cause),
+    }),
+    (release) => Effect.sync(release),
+  );
+
+  return lock;
+});
+
+export function withProfileSync<T>(
+  env: NodeJS.ProcessEnv,
+  expected: string | undefined,
+  sync: () => T,
+): T {
+  return Effect.runSync(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = env.HOME ?? "";
+
+        if (!(yield* checkDelegation(home, expected, "sync", env))) {
+          yield* lockHome(home);
+        }
+
+        return yield* Effect.try({ try: sync, catch: toCliFailure });
+      }),
+    ),
+  );
 }
+
+export const beginProfile = Effect.fn("beginProfile")(function* (request: Request) {
+  const home = yield* homeDirectory();
+  const path = markerPath(home);
+  const fs = yield* FileSystem.FileSystem;
+  const lock = yield* lockHome(home);
+  const state = yield* inspect(path);
+  const { target, change } = yield* decide(state, request);
+  const pending = `${path}.pending`;
+
+  if (change && !state.pending) {
+    yield* writeFileAtomicEffect(pending, `${yield* Schema.encodeEffect(PendingJson)(change)}\n`);
+  }
+
+  const delegate = Effect.fn("delegateProfileStep")(function* (step: "apply" | "sync") {
+    const id = randomUUID();
+    yield* writeFileAtomicEffect(join(lock, "step"), `${id}:${step}:${target}`);
+
+    return { DOTFILES_PROFILE_RUN: id };
+  });
+
+  const assertState = Effect.fn("assertProfileState")(function* (recorded: typeof state.recorded) {
+    const current = yield* inspect(path);
+
+    if (
+      current.recorded !== recorded ||
+      current.pending?.from !== change?.from ||
+      current.pending?.to !== change?.to
+    ) {
+      return yield* refusal("profile changed during installation", 3);
+    }
+  });
+
+  const publish = Effect.gen(function* () {
+    yield* assertState(state.recorded);
+
+    if (state.recorded !== target) {
+      yield* writeFileAtomicEffect(path, `${target}\n`);
+
+      return true;
+    }
+
+    return false;
+  });
+
+  const finish = Effect.gen(function* () {
+    yield* assertState(target);
+
+    if (change) {
+      yield* fs.remove(pending);
+    }
+  });
+
+  const initial = state.recorded === undefined;
+
+  return {
+    target,
+    change,
+    delegate,
+    initial,
+    finish,
+    selectInitial: initial ? publish : Effect.succeed(false),
+    publish: initial ? assertState(target) : publish,
+  };
+});
+
+export const dotfilesTarget = Effect.fn("dotfilesTarget")(function* (
+  requested: string | undefined,
+) {
+  const home = yield* homeDirectory();
+
+  if (yield* checkDelegation(home, requested, "apply")) {
+    const state = yield* inspect(markerPath(home));
+    yield* validateState(state);
+
+    if (!requested || (state.pending?.to ?? state.recorded) !== requested) {
+      return yield* refusal("unexpected installer target", 3);
+    }
+
+    return {
+      target: yield* normalizeProfile(requested),
+      change: state.pending,
+      selectInitial: Effect.void,
+      publish: Effect.void,
+    };
+  }
+
+  return yield* beginProfile({ requested: requested ?? (yield* resolveProfile(undefined)) });
+});

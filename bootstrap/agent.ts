@@ -13,27 +13,21 @@ const configSchema = Schema.Struct({
   ),
 });
 
-function reconcile(home: string, apply: boolean) {
+function planRuntime(home: string, action: "diff" | "apply" | "check") {
   const changes: Array<string> = [];
+  const operations: Array<() => void> = [];
   const node = readFileSync(join(import.meta.dirname, "../.node-version"), "utf8").trim();
   const config = join(home, ".config/mise/config.toml");
-  const marker = join(home, ".config/dotfiles/profile");
   const bin = join(home, ".local/share/mise/installs/node", node, "bin");
 
-  for (const path of [
-    join(home, ".config"),
-    join(home, ".config/mise"),
-    join(home, ".config/dotfiles"),
-    config,
-    marker,
-  ]) {
+  for (const path of [join(home, ".config"), join(home, ".config/mise"), config]) {
     const info = lstatSync(path, { throwIfNoEntry: false });
 
     if (
       info &&
       (info.uid !== process.getuid?.() ||
         info.mode & 0o022 ||
-        (path === config || path === marker ? !info.isFile() : !info.isDirectory()))
+        (path === config ? !info.isFile() : !info.isDirectory()))
     ) {
       throw new Error(`Unsafe path: ${path}`);
     }
@@ -61,9 +55,7 @@ function reconcile(home: string, apply: boolean) {
   const step = (label: string, operation: () => void) => {
     changes.push(label);
 
-    if (apply) {
-      operation();
-    }
+    operations.push(operation);
   };
 
   if (existing?.tools.node !== node) {
@@ -103,14 +95,21 @@ function reconcile(home: string, apply: boolean) {
   }
 
   if (
-    !lstatSync(marker, { throwIfNoEntry: false }) ||
-    readFileSync(marker, "utf8").trim() !== "agent"
+    action === "diff" &&
+    !lstatSync(join(home, ".config/dotfiles/profile"), { throwIfNoEntry: false })
   ) {
-    step("profile.record", () => writeFileAtomic(marker, "agent\n"));
+    changes.push("profile.record");
   }
 
-  return changes;
+  return { changes, operations };
 }
+
+const runtimeFailure = (cause: unknown) =>
+  new CliFailure({
+    exitCode: 1,
+    message: "Cannot reconcile agent runtime; check mise config, ownership and package installs",
+    cause,
+  });
 
 export const agentRuntime = Effect.fn("agentRuntime")(function* (
   action: "diff" | "apply" | "check",
@@ -121,19 +120,28 @@ export const agentRuntime = Effect.fn("agentRuntime")(function* (
     return yield* fail("agent requires Linux and an absolute HOME");
   }
 
-  const changes = yield* Effect.try({
-    try: () => reconcile(home, action === "apply"),
-    catch: () =>
-      new CliFailure({
-        exitCode: 1,
-        message:
-          "Cannot reconcile agent runtime; check mise config, ownership and package installs",
-      }),
+  const { changes, operations } = yield* Effect.try({
+    try: () => planRuntime(home, action),
+    catch: runtimeFailure,
   });
 
-  yield* Console.log(JSON.stringify({ changes }));
+  if (action !== "apply") {
+    yield* Console.log(JSON.stringify({ changes }));
+  }
 
   if (action === "check" && changes.length) {
     return yield* fail("Agent runtime differs");
   }
+
+  return {
+    changes,
+    apply: Effect.try({
+      try: () => {
+        for (const operation of operations) {
+          operation();
+        }
+      },
+      catch: runtimeFailure,
+    }),
+  };
 });
