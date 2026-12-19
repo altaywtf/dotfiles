@@ -13,8 +13,9 @@ const configSchema = Schema.Struct({
   ),
 });
 
-function reconcile(home: string, action: "diff" | "apply" | "check") {
+function planRuntime(home: string, action: "diff" | "apply" | "check") {
   const changes: Array<string> = [];
+  const operations: Array<() => void> = [];
   const node = readFileSync(join(import.meta.dirname, "../.node-version"), "utf8").trim();
   const config = join(home, ".config/mise/config.toml");
   const bin = join(home, ".local/share/mise/installs/node", node, "bin");
@@ -54,9 +55,7 @@ function reconcile(home: string, action: "diff" | "apply" | "check") {
   const step = (label: string, operation: () => void) => {
     changes.push(label);
 
-    if (action === "apply") {
-      operation();
-    }
+    operations.push(operation);
   };
 
   if (existing?.tools.node !== node) {
@@ -102,8 +101,15 @@ function reconcile(home: string, action: "diff" | "apply" | "check") {
     changes.push("profile.record");
   }
 
-  return changes;
+  return { changes, operations };
 }
+
+const runtimeFailure = (cause: unknown) =>
+  new CliFailure({
+    exitCode: 1,
+    message: "Cannot reconcile agent runtime; check mise config, ownership and package installs",
+    cause,
+  });
 
 export const agentRuntime = Effect.fn("agentRuntime")(function* (
   action: "diff" | "apply" | "check",
@@ -114,14 +120,9 @@ export const agentRuntime = Effect.fn("agentRuntime")(function* (
     return yield* fail("agent requires Linux and an absolute HOME");
   }
 
-  const changes = yield* Effect.try({
-    try: () => reconcile(home, action),
-    catch: () =>
-      new CliFailure({
-        exitCode: 1,
-        message:
-          "Cannot reconcile agent runtime; check mise config, ownership and package installs",
-      }),
+  const { changes, operations } = yield* Effect.try({
+    try: () => planRuntime(home, action),
+    catch: runtimeFailure,
   });
 
   if (action !== "apply") {
@@ -132,5 +133,15 @@ export const agentRuntime = Effect.fn("agentRuntime")(function* (
     return yield* fail("Agent runtime differs");
   }
 
-  return changes;
+  return {
+    changes,
+    apply: Effect.try({
+      try: () => {
+        for (const operation of operations) {
+          operation();
+        }
+      },
+      catch: runtimeFailure,
+    }),
+  };
 });

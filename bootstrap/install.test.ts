@@ -51,8 +51,11 @@ function recoveryFixture(t: TestContext) {
   };
 
   stub("bin/mise", 'if [ "$STOP" = publish ]; then exit 23; fi');
-  stub("bin/systemctl", "exit 1");
-  stub("bin/launchctl");
+  stub(
+    "bin/systemctl",
+    'if [ "$STOP" != policy ]; then exit 1; fi\nif [ "$2" = daemon-reload ]; then exit 91; fi',
+  );
+  stub("bin/launchctl", 'if [ "$STOP" = policy ] && [ "$1" = disable ]; then exit 91; fi');
   stub("homebrew/brew-bundle.ts");
   stub(
     "bootstrap/apply-dotfiles.ts",
@@ -112,6 +115,69 @@ function recoveryFixture(t: TestContext) {
 
   return { run, save, root, home, config, marker, pending, log, settings, gateway };
 }
+
+for (const direct of [false, true]) {
+  test(`first ${direct ? "direct" : "operator"} apply keeps the selection after host policy fails`, (t) => {
+    const { run, home, marker, pending, root } = recoveryFixture(t);
+    rmSync(marker);
+    const command = direct ? "bootstrap/apply-dotfiles.ts" : cli;
+    const args = direct ? ["--profile", "devbox personal"] : ["apply", "devbox", "--personal"];
+
+    if (!direct) {
+      const invalid = run(cli, [...args, "--agent-source", join(root, "missing")]);
+      assert.equal(invalid.status, 2, invalid.stderr);
+      assert.equal(existsSync(marker), false);
+    }
+
+    const failed = run(command, args, "policy");
+    assert.equal(failed.status, 91, failed.stderr);
+    assert.doesNotMatch(failed.stdout, /dotfiles applied/);
+
+    if (process.platform === "darwin") {
+      assert.ok(existsSync(join(home, "Library/LaunchAgents/local.dotfiles.opencode.plist")));
+    }
+
+    assert.equal(read(marker), "devbox personal\n");
+    assert.equal(existsSync(pending), false);
+    const preview = run(cli, ["diff"]);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /for devbox personal:/);
+    assert.equal(run(cli, ["apply", "base"]).status, 2);
+    const retry = run(cli, ["apply"]);
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.match(retry.stdout, /dotfiles applied for devbox personal/);
+    assert.equal(read(marker), "devbox personal\n");
+  });
+}
+
+test.runIf(process.platform === "linux")(
+  "agent setup validates configuration before reserving the account and keeps it after a runtime failure",
+  (t) => {
+    const { root, home, marker, log } = recoveryFixture(t);
+    rmSync(marker);
+    const config = join(home, ".config/mise/config.toml");
+    mkdirSync(dirname(config), { recursive: true });
+    writeFileSync(config, "invalid toml");
+
+    const apply = (...args: Array<string>) =>
+      spawnSync(process.execPath, [join(source, installer), ...args], {
+        env: { HOME: home, PATH: join(root, "bin"), TEST_LOG: log, STOP: "publish" },
+        encoding: "utf8",
+      });
+
+    assert.equal(apply("--profile", "agent").status, 1);
+    assert.equal(existsSync(marker), false);
+    rmSync(config);
+    const failed = apply("--profile", "agent");
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.doesNotMatch(failed.stdout, /changes/);
+    assert.equal(read(log), "bin/mise\n");
+    assert.equal(read(marker), "agent\n");
+    assert.equal(apply("--profile", "base", "--switch-profile").status, 2);
+    assert.equal(apply().status, 1);
+    assert.equal(read(log), "bin/mise\nbin/mise\n");
+  },
+);
 
 test("competing writers, source changes and unsafe markers stop before setup", (t) => {
   const { run, save, root, home, config, marker, pending, log } = recoveryFixture(t);

@@ -30,6 +30,10 @@ from the stable channel. OpenCode handles updates after installation.
 
 ## Switch or Recover
 
+The first apply records your selection before setup. If setup fails, rerun
+`./dotfiles apply` and then `./dotfiles check`. The marker records your
+selection even when setup is incomplete.
+
 Preview the target with `./dotfiles diff devbox --personal`. The preview
 omits switch cleanup. Retired markers block preview until you migrate them.
 Confirm a change with `./dotfiles apply devbox --personal --switch-profile`.

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
 import { beginProfile, profileModelFile, resolveProfile } from "../profiles/current.ts";
-import { saveAgentSource } from "../agents/agent-source.ts";
+import { prepareAgentSource } from "../agents/agent-source.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
 import type { InstallStep } from "../profiles/model.ts";
 
@@ -193,22 +193,29 @@ const program = Effect.gen(function* () {
   const profile = transaction.target;
   const steps = requireProfile(model, profile).installSteps;
 
-  if (source) {
-    yield* saveAgentSource(join(process.env.HOME ?? "", ".config/dotfiles"), source);
-  }
-
   if (steps[0] === "agent-runtime") {
     const { agentRuntime } = yield* Effect.promise(() => import("./agent.ts"));
 
-    const changes = yield* agentRuntime("apply");
+    const { changes, apply } = yield* agentRuntime("apply");
 
-    if (yield* transaction.publish) {
+    if (yield* transaction.selectInitial) {
       changes.push("profile.record");
     }
 
+    yield* apply;
     yield* transaction.finish;
 
     return yield* Console.log(JSON.stringify({ changes }));
+  }
+
+  if (source || transaction.initial) {
+    const { save } = yield* prepareAgentSource(
+      join(process.env.HOME ?? "", ".config/dotfiles"),
+      source,
+    );
+
+    yield* transaction.selectInitial;
+    yield* save;
   }
 
   if (maintenance && process.platform === "darwin") {

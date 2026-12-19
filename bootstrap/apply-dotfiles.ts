@@ -4,7 +4,7 @@ import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { validateLocalAgentFragments } from "../agents/local-fragments.ts";
-import { linkAgentSource } from "../agents/agent-source.ts";
+import { linkAgentSource, prepareAgentSource } from "../agents/agent-source.ts";
 import { backupPreexistingTargets } from "./managed-files.ts";
 import type { ChezmoiContext } from "./managed-files.ts";
 import { convergeUserManager } from "./linux/user-manager.ts";
@@ -162,11 +162,13 @@ const program = Effect.gen(function* () {
 
   const {
     target: profile,
+    selectInitial,
     publish,
     change,
   } = args.dryRun
     ? {
         target: yield* resolveProfile(args.profile).pipe(Effect.flatMap(validatePlatform)),
+        selectInitial: Effect.void,
         publish: Effect.void,
         change: undefined,
       }
@@ -219,7 +221,9 @@ const program = Effect.gen(function* () {
     dryRun: args.dryRun,
   };
 
-  yield* linkAgentSource(configDir, args.dryRun);
+  const { source } = yield* prepareAgentSource(configDir);
+  yield* selectInitial;
+  yield* linkAgentSource(configDir, source, args.dryRun);
   yield* validateLocalAgentFragments(configDir, args.dryRun);
 
   if (change) {

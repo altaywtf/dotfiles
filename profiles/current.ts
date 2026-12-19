@@ -278,7 +278,17 @@ export const beginProfile = Effect.fn("beginProfile")(function* (request: Reques
     }
   });
 
-  return { target, change, delegate, publish, finish };
+  const initial = state.recorded === undefined;
+
+  return {
+    target,
+    change,
+    delegate,
+    initial,
+    finish,
+    selectInitial: initial ? publish : Effect.succeed(false),
+    publish: initial ? assertState(target) : publish,
+  };
 });
 
 export const dotfilesTarget = Effect.fn("dotfilesTarget")(function* (
@@ -290,14 +300,15 @@ export const dotfilesTarget = Effect.fn("dotfilesTarget")(function* (
     const state = yield* inspect(markerPath(home));
     yield* validateState(state);
 
-    if (!requested || (state.pending?.to ?? state.recorded ?? requested) !== requested) {
+    if (!requested || (state.pending?.to ?? state.recorded) !== requested) {
       return yield* refusal("unexpected installer target", 3);
     }
 
     return {
       target: yield* normalizeProfile(requested),
       change: state.pending,
-      publish: Effect.succeed(false),
+      selectInitial: Effect.void,
+      publish: Effect.void,
     };
   }
 
