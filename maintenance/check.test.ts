@@ -516,19 +516,16 @@ test("maintenance rejects the same conflicting skill declarations as synchroniza
   const root = await mkdtemp(join(tmpdir(), "maintenance-skills-"));
 
   try {
-    await mkdir(join(root, "agents/skills"), { recursive: true });
-
-    for (const layer of ["developer", "workstation", "devbox", "personal"]) {
-      await writeFile(
-        join(root, `agents/skills/${layer}.json`),
-        JSON.stringify({
-          skills:
-            layer === "developer" || layer === "workstation"
-              ? [{ name: "example", source: `example/${layer}` }]
-              : [],
-        }),
-      );
-    }
+    await mkdir(join(root, "agents"));
+    await writeFile(
+      join(root, "agents/layers.json"),
+      JSON.stringify({
+        developer: { skills: [{ name: "example", source: "example/developer" }] },
+        workstation: { skills: [{ name: "example", source: "example/workstation" }] },
+        devbox: {},
+        personal: {},
+      }),
+    );
 
     await assert.rejects(
       collectMaintenanceSnapshot(

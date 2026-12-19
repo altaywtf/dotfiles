@@ -324,6 +324,7 @@
         "vp",
         "test",
         "agents/sync.test.ts",
+        "agents/layers.test.ts",
         "agents/skills/catalog.test.ts",
         "agents/local.test.ts"
       ],

@@ -1,3 +1,4 @@
+import { writeLayer } from "./layer-fixture.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { afterEach, test } from "vite-plus/test";
 
 import { readProfileModel } from "../profiles/model.ts";
 import { HARNESSES } from "./harness.ts";
-import { PLUGIN_HARNESSES, main, pluginRef, readLayeredPlugins, readPlugins } from "./plugins.ts";
+import { PLUGIN_HARNESSES, main, pluginRef, readLayeredPlugins } from "./plugins.ts";
 import { createRuntime, type Runtime } from "./runtime.ts";
 import { Schema } from "effect";
 
@@ -156,7 +157,7 @@ function createFixture(): Fixture {
   const repoDir = join(root, "repo");
   const home = join(root, "home");
 
-  mkdirSync(join(repoDir, "agents", "plugins"), { recursive: true });
+  mkdirSync(join(repoDir, "agents"), { recursive: true });
   mkdirSync(join(repoDir, "chezmoi", ".chezmoidata"), { recursive: true });
   mkdirSync(home, { recursive: true });
   mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
@@ -165,22 +166,13 @@ function createFixture(): Fixture {
     readFileSync(join(repoRoot, "chezmoi", ".chezmoidata", "profiles.json")),
   );
   writeManifest(repoDir, "developer", fixtureSharedPlugins);
-  writeManifest(repoDir, "workstation", []);
-  writeManifest(repoDir, "devbox", []);
   writeManifest(repoDir, "personal", fixturePersonalPlugins);
 
   return { repoDir, home };
 }
 
 function writeManifest(repoDir: string, layer: string, plugins: Schema.Json): void {
-  writeFileSync(
-    join(repoDir, "agents", "plugins", `${layer}.json`),
-    JSON.stringify({ plugins }, null, 2),
-  );
-}
-
-function manifestPath(repoDir: string, layer: string): string {
-  return join(repoDir, "agents", "plugins", `${layer}.json`);
+  writeLayer(repoDir, layer, { plugins });
 }
 
 function harnessCalls(runtime: FixtureRuntime, binary: string): Array<string> {
@@ -214,7 +206,7 @@ function writePluginLock(home: string, plugins: Array<Parameters<typeof lockPlug
 
 test("defaults a manifest entry to every harness and derives the marketplace id", () => {
   const { repoDir } = createFixture();
-  const plugins = readPlugins(manifestPath(repoDir, "developer"));
+  const plugins = readLayeredPlugins(repoDir, "developer", ["developer"]).plugins;
   const first = plugins[0];
 
   assert.ok(first !== undefined);
@@ -229,7 +221,10 @@ test("honours an explicit marketplaceId when the marketplace name diverges", () 
     { marketplace: "fixture/dotfiles-marketplace", name: "one", marketplaceId: "renamed" },
   ]);
 
-  assert.equal(readPlugins(manifestPath(repoDir, "developer"))[0]?.marketplaceId, "renamed");
+  assert.equal(
+    readLayeredPlugins(repoDir, "developer", ["developer"]).plugins[0]?.marketplaceId,
+    "renamed",
+  );
 });
 
 const INVALID_ENTRY = /expected a marketplace .* and a safe plugin name/;
@@ -265,7 +260,7 @@ test.each([
   const { repoDir } = createFixture();
   writeManifest(repoDir, "developer", [entry]);
 
-  assert.throws(() => readPlugins(manifestPath(repoDir, "developer")), message);
+  assert.throws(() => readLayeredPlugins(repoDir, "developer", ["developer"]).plugins, message);
 });
 
 test.each([
@@ -277,7 +272,7 @@ test.each([
   const { repoDir } = createFixture();
   writeManifest(repoDir, "developer", [{ marketplace, marketplaceId: "market", name: "one" }]);
 
-  assert.deepEqual(readPlugins(manifestPath(repoDir, "developer")), [
+  assert.deepEqual(readLayeredPlugins(repoDir, "developer", ["developer"]).plugins, [
     { marketplace, marketplaceId: "market", name: "one", harnesses: PLUGIN_HARNESSES },
   ]);
 });
@@ -551,12 +546,6 @@ test("prints help without applying", () => {
     /Usage: \.\/agents\/plugins\.ts \[--profile PROFILE\] \[--update\]/,
   );
   assert.equal(helped.calls.length, 0);
-});
-
-test("every real plugin manifest parses", () => {
-  for (const layer of ["developer", "workstation", "devbox", "personal"]) {
-    readPlugins(join(repoRoot, `agents/plugins/${layer}.json`));
-  }
 });
 
 test("initializes a missing ownership lock without removing unowned plugins", () => {

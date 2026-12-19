@@ -1,3 +1,4 @@
+import { writeLayer } from "./layer-fixture.ts";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -96,27 +97,17 @@ function createFixture(): Fixture {
   const repoDir = join(root, "repo");
   const home = join(root, "home");
   mkdirSync(join(repoDir, "chezmoi/.chezmoidata"), { recursive: true });
-  mkdirSync(join(repoDir, "agents/mcps"), { recursive: true });
+  mkdirSync(join(repoDir, "agents"), { recursive: true });
   mkdirSync(home, { recursive: true });
-  mkdirSync(join(repoDir, "agents/plugins"), { recursive: true });
   syncOpenCode(new FixtureRuntime(repoDir, home, new Map()), "workstation", []);
   writeFileSync(
     join(repoDir, "chezmoi/.chezmoidata/profiles.json"),
     readFileSync(join(repoRoot, "chezmoi/.chezmoidata/profiles.json")),
   );
 
-  for (const layer of ["developer", "workstation", "devbox", "personal"]) {
-    writeFileSync(join(repoDir, "agents/plugins", layer + ".json"), '{"plugins":[]}');
-    writeFileSync(
-      join(repoDir, `agents/mcps/${layer}.json`),
-      JSON.stringify({
-        mcps:
-          layer === "developer"
-            ? [{ name: "shared-mcp", url: "https://mcp.fixture.test/mcp" }]
-            : [],
-      }),
-    );
-  }
+  writeLayer(repoDir, "developer", {
+    mcps: [{ name: "shared-mcp", url: "https://mcp.fixture.test/mcp" }],
+  });
 
   return { repoDir, home };
 }
@@ -146,16 +137,13 @@ const healthy = new Map<string, Reply>([
 test("uses one Codex inventory per run, including failed reads", () => {
   const { repoDir, home } = createFixture();
   const names = ["first", "second"];
-  writeFileSync(
-    join(repoDir, "agents/mcps/developer.json"),
-    JSON.stringify({
-      mcps: names.map((name) => ({
-        name,
-        url: `https://${name}.fixture.test`,
-        harnesses: ["codex"],
-      })),
-    }),
-  );
+  writeLayer(repoDir, "developer", {
+    mcps: names.map((name) => ({
+      name,
+      url: `https://${name}.fixture.test`,
+      harnesses: ["codex"],
+    })),
+  });
   const command = "codex mcp list --json";
 
   for (const stdout of [
@@ -251,19 +239,16 @@ test("skips harnesses that are not installed", () => {
 });
 
 function writeHelperManifest(repoDir: string): void {
-  writeFileSync(
-    join(repoDir, "agents/mcps/developer.json"),
-    JSON.stringify({
-      mcps: [
-        {
-          name: "shared-mcp",
-          url: "https://mcp.fixture.test/mcp",
-          harnesses: ["claude"],
-          headersHelper: "~/bin/auth-headers",
-        },
-      ],
-    }),
-  );
+  writeLayer(repoDir, "developer", {
+    mcps: [
+      {
+        name: "shared-mcp",
+        url: "https://mcp.fixture.test/mcp",
+        harnesses: ["claude"],
+        headersHelper: "~/bin/auth-headers",
+      },
+    ],
+  });
 }
 
 test("reports a missing headers helper before probing Claude", () => {
@@ -420,10 +405,7 @@ test("compares live skills with the checkout without printing skill text", () =>
     join(home, ".claude/plugins/known_marketplaces.json"),
     JSON.stringify({ fixture: { installLocation: source } }),
   );
-  writeFileSync(
-    join(repoDir, "agents/plugins/developer.json"),
-    JSON.stringify({ plugins: [plugin] }),
-  );
+  writeLayer(repoDir, "developer", { plugins: [plugin] });
   const replies = new Map(healthy);
   replies.set("opencode api get /api/skill", {
     stdout: JSON.stringify({

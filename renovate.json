@@ -69,7 +69,7 @@
     {
       "description": "Agent skill digests merge after checks in their own group",
       "matchManagers": ["custom.regex"],
-      "matchFileNames": ["agents/skills/*.json"],
+      "matchFileNames": ["agents/layers.json"],
       "matchUpdateTypes": ["digest"],
       "groupName": "agent skill digests",
       "automerge": true
@@ -116,7 +116,7 @@
     {
       "customType": "regex",
       "description": "Agent skills pinned to a commit, followed as a digest of the main branch",
-      "managerFilePatterns": ["/^agents/skills/[^/]+\\.json$/"],
+      "managerFilePatterns": ["/^agents/layers\\.json$/"],
       "matchStrings": [
         "\"source\": \"(?<depName>https://github\\.com/[^/\"]+/[^/\"]+)/tree/(?<currentDigest>[0-9a-f]{40})\""
       ],

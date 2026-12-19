@@ -1,0 +1,32 @@
+{
+  "developer": {
+    "plugins": [
+      {
+        "marketplace": "uinaf/ffss",
+        "name": "ffss",
+        "harnesses": ["claude", "codex", "antigravity", "opencode"]
+      }
+    ]
+  },
+  "workstation": {},
+  "devbox": {},
+  "personal": {
+    "plugins": [
+      {
+        "marketplace": "altaywtf/taste",
+        "name": "taste",
+        "harnesses": ["claude", "codex", "antigravity", "opencode"]
+      },
+      {
+        "marketplace": "altaywtf/ops",
+        "name": "ops",
+        "harnesses": ["claude", "codex", "antigravity", "opencode"]
+      },
+      {
+        "marketplace": "putdotio/putstack",
+        "name": "putstack",
+        "harnesses": ["claude", "codex", "antigravity", "opencode"]
+      }
+    ]
+  }
+}

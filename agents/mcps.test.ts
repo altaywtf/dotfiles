@@ -1,3 +1,4 @@
+import { writeLayer } from "./layer-fixture.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -137,7 +138,7 @@ function createFixture(): Fixture {
   const repoDir = join(root, "repo");
   const home = join(root, "home");
 
-  mkdirSync(join(repoDir, "agents", "mcps"), { recursive: true });
+  mkdirSync(join(repoDir, "agents"), { recursive: true });
   mkdirSync(join(repoDir, "chezmoi", ".chezmoidata"), { recursive: true });
   mkdirSync(home, { recursive: true });
   mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
@@ -146,18 +147,13 @@ function createFixture(): Fixture {
     readFileSync(join(repoRoot, "chezmoi", ".chezmoidata", "profiles.json")),
   );
   writeManifest(repoDir, "developer", fixtureSharedMcps);
-  writeManifest(repoDir, "workstation", []);
-  writeManifest(repoDir, "devbox", []);
   writeManifest(repoDir, "personal", fixturePersonalMcps);
 
   return { repoDir, home };
 }
 
 function writeManifest(repoDir: string, layer: string, mcps: Schema.Json): void {
-  writeFileSync(
-    join(repoDir, "agents", "mcps", `${layer}.json`),
-    JSON.stringify({ mcps }, null, 2),
-  );
+  writeLayer(repoDir, layer, { mcps });
 }
 
 function harnessCalls(runtime: FixtureRuntime, binary: string): Array<string> {

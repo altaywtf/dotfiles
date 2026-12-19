@@ -1,14 +1,14 @@
+import { writeLayer } from "../layer-fixture.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
 import { HARNESSES } from "../harness.ts";
-import { readLayeredMcps, readMcps } from "./catalog.ts";
+import { readLayeredMcps } from "./catalog.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../..");
 const temporaryDirectories: Array<string> = [];
 const fixtureSharedMcps = [{ name: "shared-mcp", url: "https://mcp.fixture.test/mcp" }];
 
@@ -23,27 +23,19 @@ type Fixture = { repoDir: string };
 function createFixture(): Fixture {
   const repoDir = mkdtempSync(join(tmpdir(), "dotfiles-mcp-catalog-"));
   temporaryDirectories.push(repoDir);
-  mkdirSync(join(repoDir, "agents", "mcps"), { recursive: true });
+  mkdirSync(join(repoDir, "agents"), { recursive: true });
   writeManifest(repoDir, "developer", fixtureSharedMcps);
-
-  for (const layer of ["workstation", "devbox", "personal"]) {
-    writeManifest(repoDir, layer, []);
-  }
 
   return { repoDir };
 }
 
-function manifestPath(repoDir: string, layer: string): string {
-  return join(repoDir, "agents", "mcps", `${layer}.json`);
-}
-
 function writeManifest(repoDir: string, layer: string, mcps: Schema.Json): void {
-  writeFileSync(manifestPath(repoDir, layer), JSON.stringify({ mcps }, null, 2));
+  writeLayer(repoDir, layer, { mcps });
 }
 
 test("defaults a manifest entry to every harness", () => {
   const { repoDir } = createFixture();
-  const mcps = readMcps(manifestPath(repoDir, "developer"));
+  const mcps = readLayeredMcps(repoDir, "developer", ["developer"]).mcps;
 
   assert.equal(mcps.length, 1);
   assert.deepEqual(mcps[0]?.harnesses, HARNESSES);
@@ -121,7 +113,7 @@ test.each([
 ])("rejects a manifest with %s", (_case, mcps, message) => {
   const { repoDir } = createFixture();
   writeManifest(repoDir, "developer", mcps);
-  assert.throws(() => readMcps(manifestPath(repoDir, "developer")), message);
+  assert.throws(() => readLayeredMcps(repoDir, "developer", ["developer"]).mcps, message);
 });
 
 test("rejects a conflicting layered definition and collapses an identical one", () => {
@@ -147,12 +139,6 @@ test("rejects a conflicting layered definition and collapses an identical one", 
     mcps.map((mcp) => mcp.name),
     ["shared-mcp", "paper"],
   );
-});
-
-test("every real MCP manifest parses", () => {
-  for (const layer of ["developer", "workstation", "devbox", "personal"]) {
-    readMcps(join(repoRoot, `agents/mcps/${layer}.json`));
-  }
 });
 
 test("local overlay mcps append after profile layers and reject conflicts", () => {

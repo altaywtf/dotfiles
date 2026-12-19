@@ -1,9 +1,0 @@
-{
-  "plugins": [
-    {
-      "marketplace": "uinaf/ffss",
-      "name": "ffss",
-      "harnesses": ["claude", "codex", "antigravity", "opencode"]
-    }
-  ]
-}
