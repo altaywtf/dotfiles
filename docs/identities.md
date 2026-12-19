@@ -4,6 +4,45 @@ Provision credentials per Unix user and host. Keep age, SSH, GitHub, and
 provider credentials independently replaceable; profiles select software, not
 access.
 
+## Agent Setup
+
+Apply the user's [profile](bootstrap.md#apply-a-profile) first. Run
+`./dotfiles identity show --json` to inspect local key paths, fingerprints,
+the public age recipient and default Git author. Keep the report private.
+
+Save a local TOML file outside the checkout:
+
+```toml
+[principal]
+name = "Developer Name"
+email = "developer@example.com"
+```
+
+Optionally set both `ssh.authentication` and `ssh.signing` to private key
+paths under `~/.ssh/`. Without them, setup adopts the keys in the managed
+GitHub SSH and Git signing configurations. On a fresh home it generates
+unencrypted Ed25519 keys named `identity_auth` and `identity_signing`.
+
+```sh
+./dotfiles identity init --from /path/to/identity.toml --json
+./dotfiles identity plan --json
+./dotfiles identity apply --json
+./dotfiles identity doctor --json
+```
+
+`init` stores the declaration in `~/.config/dotfiles/identity.toml`. Review
+`planned` before applying. `apply` manages the default [Git and SSH](#developer-git-and-ssh)
+files and `~/.config/fnox/age.txt`. It keeps an existing fnox key, links
+an existing SOPS age identity when fnox has none, or generates a new key.
+Keep the [sudo key](devbox.md#sudo-without-a-plaintext-password-file) separate.
+
+`doctor` exits 1 for local drift or failure. `needs_authorization` means
+local setup succeeded and external steps remain unverified. Register each
+public key with the correct account and [verify recovery](#verify-recovery)
+only with authorization. Remove confirmed tasks from `pending` in the local
+`~/.config/dotfiles/identity.json` record. Preserve its key paths and fingerprints.
+Restore missing keys before retrying. No command rotates keys or changes remote access.
+
 ## Developer Git and SSH
 
 Unattended signing needs an owner-only, unencrypted OpenSSH private key. Back

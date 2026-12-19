@@ -358,10 +358,12 @@ const program = Effect.gen(function* () {
       return yield* fail(`installed profile does not match ${profile}`);
     }
 
-    if (config.capabilities.requiresSopsIdentity) {
+    if (yield* fs.exists(join(home, ".config/dotfiles/identity.toml"))) {
       yield* command(process.execPath, [
-        join(repoRoot, "identity/configure-sops-age-identity.ts"),
-        "--check",
+        join(repoRoot, "bootstrap/cli.ts"),
+        "identity",
+        "doctor",
+        "--json",
       ]);
     }
 

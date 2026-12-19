@@ -24,10 +24,11 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if or (not (kindIs "map" $candidate.capabilities)) (ne (len $candidate.capabilities) 4) -}}
+{{- $capabilities := list "devbox" "workstation" "personal" -}}
+{{- if or (not (kindIs "map" $candidate.capabilities)) (ne (len $candidate.capabilities) (len $capabilities)) -}}
 {{- fail (printf "profile %s capabilities have an invalid shape" $name) -}}
 {{- end -}}
-{{- range $capability := list "requiresSopsIdentity" "devbox" "workstation" "personal" -}}
+{{- range $capability := $capabilities -}}
 {{- if or (not (hasKey $candidate.capabilities $capability)) (not (kindIs "bool" (index $candidate.capabilities $capability))) -}}
 {{- fail (printf "profile %s capability %s must be boolean" $name $capability) -}}
 {{- end -}}

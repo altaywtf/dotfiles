@@ -99,8 +99,9 @@ gh auth login
 - Configure [Git authorship and SSH keys](identities.md#developer-git-and-ssh).
 - On macOS, install [the pinned Xcode](mobile-and-tv-development.md) with
   `mise run xcode:install`.
-- Provision an [age identity](identities.md#age-identity) when the
-  profile sets `requiresSopsIdentity` or you consume secrets.
+- Use [noninteractive identity setup](identities.md#agent-setup) for managed
+  Git, SSH and fnox keys. Check [SOPS](identities.md#age-identity) separately
+  when a workload uses it.
 - Extra Homebrew packages go in a
   [local Brewfile](profiles.md#local-homebrew-additions) or
   [external capabilities](profiles.md#externally-managed-homebrew-capabilities).

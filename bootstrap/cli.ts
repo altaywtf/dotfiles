@@ -51,6 +51,13 @@ const delegate = Effect.fn("delegateDotfilesCommand")(function* (
 const program = Effect.gen(function* () {
   const argv = process.argv.slice(2);
 
+  if (argv[0] === "identity") {
+    const { identity } = yield* Effect.promise(() => import("../identity/cli.ts"));
+    yield* Effect.sync(() => identity(argv.slice(1)));
+
+    return;
+  }
+
   if (argv.length === 1 && (argv[0] === "-h" || argv[0] === "--help")) {
     yield* Console.log(usage);
 

@@ -20,7 +20,6 @@ import type { MacOSUpdateIO } from "./darwin/macos-updates.ts";
 
 const profileConfig = {
   capabilities: {
-    requiresSopsIdentity: false,
     devbox: false,
     workstation: true,
     personal: false,

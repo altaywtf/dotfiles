@@ -2,14 +2,12 @@
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { CommandRunner, runCommand } from "../../lib/command.ts";
 import { launchdLabel, resolveLaunchdNamespaceContract } from "../../lib/darwin/launchd.ts";
 import { CliFailure, fail, runMain } from "../../lib/program.ts";
 import { devboxConfigPath, parseDevboxConfig } from "../../lib/devbox-config.ts";
 
-const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const home = process.env.HOME || "";
 const configPath = devboxConfigPath();
 const Config = Schema.Struct({ DEVBOX_USER: Schema.optional(Schema.NonEmptyString) });
@@ -64,19 +62,6 @@ const program = Effect.gen(function* () {
   if (!/^[A-Za-z0-9._-]+$/.test(user)) {
     return yield* fail(`unsupported DEVBOX_USER: ${user}`);
   }
-
-  yield* Console.log("\n## SOPS age identity");
-
-  const sops = yield* run(process.execPath, [
-    join(repoRoot, "identity/configure-sops-age-identity.ts"),
-    "--check",
-  ]);
-
-  if (sops.status !== 0) {
-    return yield* fail(`SOPS age identity check exited ${sops.status}`);
-  }
-
-  yield* Console.log("ok owner, permissions, recipient, and SOPS round trip");
 
   yield* Console.log("\n## managed launchd daemons");
 

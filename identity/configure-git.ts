@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { NodeServices } from "@effect/platform-node";
+import { githubSshConfig } from "./github-ssh.ts";
 import { Console, Effect, FileSystem, Layer, Option, Schema, Terminal } from "effect";
 import { join } from "node:path";
 import { CommandRunner, runCommand } from "../lib/command.ts";
@@ -332,19 +333,7 @@ const writeGithubSshConfig = Effect.fn("writeGithubSshConfig")(function* (
   const target = join(sshDir, "github.config");
   yield* fs.makeDirectory(sshDir, { recursive: true });
   yield* fs.chmod(sshDir, 0o700);
-  yield* writeFileAtomicEffect(
-    target,
-    `# dotfiles: github-ssh begin
-Host github.com
-  HostName github.com
-  User git
-  IdentityFile ${identityFile}
-  IdentitiesOnly yes
-  IdentityAgent none
-  AddKeysToAgent no
-# dotfiles: github-ssh end
-`,
-  );
+  yield* writeFileAtomicEffect(target, githubSshConfig(identityFile));
   yield* Console.log(`wrote ${target}`);
 });
 

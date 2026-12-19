@@ -81,7 +81,7 @@ jobs:
           "$RUNNER_TEMP/bin/mise" --no-config use --global $tools
           printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
           printf 'MISE_DATA_DIR=%s\nMISE_GLOBAL_CONFIG_FILE=%s\n' "$HOME/.local/share/mise" "$HOME/.config/mise/config.toml" >> "$GITHUB_ENV"
-          sudo apt-get install -y -qq zsh >/dev/null
+          sudo apt-get install -y -qq age zsh >/dev/null
 
       - name: Verify repository
         run: ./verify/run.ts --skip-security

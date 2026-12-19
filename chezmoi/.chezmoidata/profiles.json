@@ -4,7 +4,6 @@
     "profiles": {
       "developer": {
         "capabilities": {
-          "requiresSopsIdentity": false,
           "devbox": false,
           "workstation": false,
           "personal": false
@@ -24,7 +23,6 @@
       },
       "personal-workstation": {
         "capabilities": {
-          "requiresSopsIdentity": true,
           "devbox": false,
           "workstation": true,
           "personal": true
@@ -51,7 +49,6 @@
       },
       "personal-devbox": {
         "capabilities": {
-          "requiresSopsIdentity": true,
           "devbox": true,
           "workstation": false,
           "personal": true
@@ -75,7 +72,6 @@
       },
       "workstation": {
         "capabilities": {
-          "requiresSopsIdentity": false,
           "devbox": false,
           "workstation": true,
           "personal": false
@@ -97,7 +93,6 @@
       },
       "devbox": {
         "capabilities": {
-          "requiresSopsIdentity": true,
           "devbox": true,
           "workstation": false,
           "personal": false

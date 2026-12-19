@@ -236,6 +236,12 @@
       "output": "Mise runtime path isolation"
     },
     {
+      "id": "identity-cli",
+      "domain": "identity",
+      "command": ["pnpm", "exec", "vp", "test", "identity/cli.test.ts"],
+      "output": "Agent identity lifecycle and signed commits"
+    },
+    {
       "id": "sops-age",
       "domain": "identity",
       "command": ["verify/sops-age-identity.ts"],
