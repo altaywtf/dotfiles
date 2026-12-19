@@ -353,6 +353,35 @@ test("applies the base layer across every installed harness", () => {
   assert.match(runtime.stdout.value, /Done\./);
 });
 
+test("the first update adopts only matching installed Codex rules before upgrading", () => {
+  for (const existing of ["old\n", "mine\n"]) {
+    const { repoDir, home } = createFixture();
+    writePluginLock(home, fixtureSharedPlugins);
+    const runtime = new FixtureRuntime(repoDir, home);
+    runtime.codexPlugins = fixtureSharedPlugins.map((plugin) => plugin.name);
+    const rule = join(home, ".codex/plugins/cache/shared-market/shared-plugin/1.0.0/rules/test.md");
+    const target = join(home, ".codex/AGENTS.md");
+    mkdirSync(dirname(rule), { recursive: true });
+    writeFileSync(rule, "old\n");
+    writeFileSync(target, existing);
+    const run = runtime.run.bind(runtime);
+    runtime.run = (command, args) => {
+      if (command === "codex" && args[2] === "upgrade") {
+        writeFileSync(rule, "new\n");
+      }
+
+      return run(command, args);
+    };
+
+    assert.equal(main(["--update"], runtime), 0, runtime.stderr.value);
+    assert.equal(readFileSync(target, "utf8"), existing === "old\n" ? "new\n" : existing);
+
+    if (existing === "mine\n") {
+      assert.match(runtime.stderr.value, /move it aside/);
+    }
+  }
+});
+
 test("refreshes installed plugins and marketplaces on --update", () => {
   const { repoDir, home } = createFixture();
   const runtime = new FixtureRuntime(repoDir, home);
@@ -529,7 +558,7 @@ test("refuses an unknown profile before touching a harness", () => {
   const { repoDir, home } = createFixture();
   const runtime = new FixtureRuntime(repoDir, home, { profile: "unsupported" });
 
-  assert.equal(main([], runtime), 1);
+  assert.equal(main([], runtime), 3);
   assert.match(runtime.stderr.value, /Plugin sync failed: Profile resolution failed/);
   assert.equal(runtime.calls.length, 1);
 });

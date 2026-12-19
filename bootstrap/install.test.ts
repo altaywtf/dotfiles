@@ -83,7 +83,7 @@ function recoveryFixture(t: TestContext) {
         TEST_LOG: log,
         SOURCE: source,
         STOP: stop,
-        PATH: `${bin}:${process.env.PATH}`,
+        PATH: file.startsWith("agents/") ? bin : `${bin}:${process.env.PATH}`,
         DOTFILES_INSTALL_REPO_ROOT: root,
         MISE_DATA_DIR:
           process.env.MISE_DATA_DIR ?? join(process.env.HOME ?? "", ".local/share/mise"),
@@ -115,18 +115,34 @@ function recoveryFixture(t: TestContext) {
 
 test("competing writers, source changes and unsafe markers stop before setup", (t) => {
   const { run, save, root, home, config, marker, pending, log } = recoveryFixture(t);
+  symlinkSync(process.execPath, join(root, "bin/node"));
   const unlock = acquireDirectoryLock(join(home, ".dotfiles-profile.lock"));
 
   try {
     assert.match(run(cli, guarded).stderr, /profile lock/);
+
+    for (const command of ["sync", "plugins", "mcps"]) {
+      const result = run(`agents/${command}.ts`, ["--profile", "devbox personal"]);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /profile lock/);
+    }
   } finally {
     unlock();
   }
 
   assert.notEqual(run(cli, ["apply", "base", "--agent-source", root]).status, 0);
   assert.notEqual(run(cli, [...guarded, "--agent-source", root]).status, 0);
+  const missing = run(cli, ["apply", "--agent-source", join(root, "absent")]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /existing directory/);
   assert.equal(existsSync(join(config, "agent-source")), false);
-  assert.notEqual(run("bootstrap/apply-dotfiles.ts", ["--profile", "base"]).status, 0);
+  assert.equal(run("bootstrap/apply-dotfiles.ts", ["--profile", "base"]).status, 2);
+  chmodSync(config, 0o777);
+  const unsafe = run("verify/bootstrap.ts", []);
+  assert.equal(unsafe.status, 3);
+  assert.ok(unsafe.stderr.includes(`unsafe directory: ${config}`), unsafe.stderr);
+  assert.doesNotMatch(unsafe.stderr, /chmod 600/);
+  chmodSync(config, 0o700);
   assert.equal(existsSync(pending), false);
   assert.equal(existsSync(log), false);
   chmodSync(marker, 0o666);
@@ -143,6 +159,23 @@ test("competing writers, source changes and unsafe markers stop before setup", (
   assert.match(run(cli, guarded).stderr, /unsafe/);
   rmSync(pending);
   assert.equal(existsSync(log), false);
+});
+
+test("the installer delegates the held lock to a real skill sync during a switch", (t) => {
+  const { root, run, pending } = recoveryFixture(t);
+  symlinkSync(process.execPath, join(root, "bin/node"));
+  writeFileSync(
+    join(root, "agents/sync.ts"),
+    `#!/bin/sh\nPATH="${join(root, "bin")}" exec "$SOURCE/agents/sync.ts" "$@"\n`,
+  );
+  const result = run(cli, guarded);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /No supported agent installations/);
+  assert.equal(existsSync(pending), false);
+
+  if (process.platform === "darwin") {
+    assert.match(result.stderr, /Photos analysis remains disabled/);
+  }
 });
 
 test("a guarded switch resumes only forward across apply, publication and agent sync", (t) => {

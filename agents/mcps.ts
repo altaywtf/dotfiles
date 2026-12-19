@@ -5,7 +5,7 @@ import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { resolve } from "node:path";
 import { Effect, Schema } from "effect";
 
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { decodeOr, decodeOrThrow } from "./decode.ts";
 import {
@@ -429,11 +429,13 @@ export function main(args: ReadonlyArray<string>, runtime: Runtime = createRunti
   }
 
   try {
-    return withManagedLock(runtime.env, "mcps", () => apply(runtime, { profile: parsed.profile }));
+    return withManagedLock(runtime.env, "mcps", parsed.profile, () =>
+      apply(runtime, { profile: parsed.profile }),
+    );
   } catch (error) {
     writeLine(runtime.stderr, `MCP sync failed: ${errorMessage(error)}`);
 
-    return 1;
+    return toCliFailure(error).exitCode;
   }
 }
 

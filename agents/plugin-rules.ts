@@ -28,7 +28,10 @@ export function ownedRule(runtime: Runtime, path: string) {
         return true;
       }
 
-      writeLine(runtime.stderr, `Kept modified or unverified rule at ${path}; review manually`);
+      writeLine(
+        runtime.stderr,
+        `Kept modified or unverified rule at ${path}; review it, move it aside and rerun mise run agents:sync to regenerate selected rules`,
+      );
 
       return false;
     },

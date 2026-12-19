@@ -346,6 +346,40 @@ test("completes a successful skill sync without Git or rule changes", () => {
   assert.equal(readFileSync(join(home, ".codex", "AGENTS.md"), "utf8"), "existing Codex rules\n");
 });
 
+test("a switch cannot publish while a standalone personal skill install is writing", () => {
+  const { repoDir, home } = createFixture();
+  const runtime = new FixtureRuntime(repoDir, home, { profile: "devbox personal" });
+  const marker = join(home, ".config/dotfiles/profile");
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, "devbox personal\n", { mode: 0o600 });
+  const run = runtime.run.bind(runtime);
+  let attempted = false;
+  runtime.run = (command, args) => {
+    if (command === "pnpm" && !attempted) {
+      attempted = true;
+
+      const result = spawnSync(
+        process.execPath,
+        [join(repoRoot, "bootstrap/install.ts"), "--profile", "base", "--switch-profile"],
+        {
+          env: { HOME: home, PATH: "/usr/bin:/bin", DOTFILES_INSTALL_REPO_ROOT: repoDir },
+          encoding: "utf8",
+        },
+      );
+
+      assert.equal(result.status, 3, result.stderr);
+      assert.match(result.stderr, /profile lock/);
+    }
+
+    return run(command, args);
+  };
+
+  assert.equal(main([], runtime), 0, runtime.stderr.value);
+  assert.ok(attempted);
+  assert.equal(existsSync(`${marker}.pending`), false);
+  assert.equal(existsSync(join(home, ".dotfiles-profile.lock")), false);
+});
+
 test("installs the personal layer only for personal profiles", () => {
   const { repoDir, home } = createFixture();
   const runtime = new FixtureRuntime(repoDir, home, { profile: "devbox personal" });
@@ -375,7 +409,7 @@ test("refuses an unknown profile before managing skills", () => {
   const { repoDir, home } = createFixture();
   const runtime = new FixtureRuntime(repoDir, home, { profile: "unsupported" });
 
-  assert.equal(main([], runtime), 1);
+  assert.equal(main([], runtime), 3);
   assert.match(runtime.stderr.value, /Profile resolution failed/);
   assert.equal(runtime.calls.length, 1);
   assert.ok(runtime.calls[0]?.command.endsWith("/resolve-profile.ts"));

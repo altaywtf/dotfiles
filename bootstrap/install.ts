@@ -200,10 +200,15 @@ const program = Effect.gen(function* () {
   if (steps[0] === "agent-runtime") {
     const { agentRuntime } = yield* Effect.promise(() => import("./agent.ts"));
 
-    yield* agentRuntime("apply");
-    yield* transaction.publish;
+    const changes = yield* agentRuntime("apply");
 
-    return yield* transaction.finish;
+    if (yield* transaction.publish) {
+      changes.push("profile.record");
+    }
+
+    yield* transaction.finish;
+
+    return yield* Console.log(JSON.stringify({ changes }));
   }
 
   if (maintenance && process.platform === "darwin") {
@@ -220,12 +225,6 @@ const program = Effect.gen(function* () {
   }
 
   yield* transaction.finish;
-}).pipe(
-  Effect.scoped,
-  Effect.catchTag("ProfileResolutionError", (cause) =>
-    Effect.fail(new CliFailure({ exitCode: cause.exitCode, message: cause.message, cause })),
-  ),
-  Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
-);
+}).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

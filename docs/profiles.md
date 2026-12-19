@@ -30,11 +30,15 @@ from the stable channel. OpenCode handles updates after installation.
 
 ## Switch or Recover
 
-Preview the complete target with `./dotfiles diff devbox --personal`.
+Preview the target with `./dotfiles diff devbox --personal`. The preview
+omits switch cleanup. Retired markers block preview until you migrate them.
 Confirm a change with `./dotfiles apply devbox --personal --switch-profile`.
 Change the agent source separately. Run `./dotfiles check` afterward.
 Review any reported local edits or uncertain leftovers. Remove unwanted
 packages manually. Existing processes can continue until logout.
+On macOS, review `~/Library/Application Support/com.mitchellh.ghostty/config`
+after leaving a workstation. After leaving a devbox,
+[restore Photos analysis](devbox.md#photos-analysis-on-macos) if needed.
 
 If maintenance reports a retired marker, run its exact replacement first:
 

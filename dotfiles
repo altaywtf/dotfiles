@@ -39,4 +39,4 @@ if ! command -v mise >/dev/null 2>&1; then
 fi
 
 mise --no-config x "node@$node_version" "pnpm@$pnpm_version" -- pnpm --dir "$repo_root" install --frozen-lockfile
-exec mise --no-config x "node@$node_version" "pnpm@$pnpm_version" -- pnpm --dir "$repo_root" exec node "$repo_root/bootstrap/cli.ts" "$@"
+exec mise --no-config x "node@$node_version" -- node "$repo_root/bootstrap/cli.ts" "$@"

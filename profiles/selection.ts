@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { CliFailure } from "../lib/program.ts";
 
 const humanRoles = ["base", "devbox", "workstation"] as const;
 const Role = Schema.Literals([...humanRoles, "agent"]);
@@ -34,17 +35,8 @@ export function roleArguments(selection: Selection) {
   return selection.replace(" personal", " --personal").split(" ");
 }
 
-class ProfileResolutionError extends Schema.TaggedError<
-  ProfileResolutionError,
-  { readonly brand: unique symbol }
->()("ProfileResolutionError", {
-  exitCode: Schema.Int,
-  message: Schema.String,
-  cause: Schema.optionalKey(Schema.Defect()),
-}) {}
-
 export function refusal(message: string, exitCode = 2, cause?: unknown) {
-  return new ProfileResolutionError({ message, exitCode, cause });
+  return new CliFailure({ message, exitCode, cause });
 }
 
 export const normalizeProfile = (value: string) =>

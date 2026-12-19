@@ -77,6 +77,12 @@ update or contribution.
 
 ## Apply a Profile
 
+Use a role and `--personal` with `./dotfiles`, for example
+`./dotfiles apply workstation --personal`. Pass the same selection as one
+argument to internal tools: `./homebrew/brew-bundle.ts 'workstation personal'`
+and `./identity/configure-git.ts --profile 'workstation personal'`.
+For a workstation without personal settings:
+
 ```zsh
 profile=workstation # choose your profile
 ./homebrew/brew-bundle.ts "$profile" # macOS only

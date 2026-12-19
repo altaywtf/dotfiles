@@ -4,7 +4,8 @@ import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Layer } from "effect";
 import { resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
-import { CliFailure, fail, runMain } from "../lib/program.ts";
+import { agentSourcePath } from "../agents/agent-source.ts";
+import { fail, runMain } from "../lib/program.ts";
 import { preflight, resolveProfile } from "../profiles/current.ts";
 import { roleArguments, selectRole, validatePlatform } from "../profiles/selection.ts";
 
@@ -109,6 +110,12 @@ const program = Effect.gen(function* () {
 
   switch (commandName) {
     case "diff":
+      if (profile !== "agent") {
+        yield* Console.error(
+          "Preview excludes switch cleanup. Review docs/profiles.md before changing roles or personal settings.",
+        );
+      }
+
       yield* Console.log(`Per-user convergence steps for ${profile}:`);
       yield* delegate(
         "bootstrap/install.ts",
@@ -130,7 +137,7 @@ const program = Effect.gen(function* () {
         [
           ...(requested ? ["--profile", requested] : []),
           ...(switchProfile ? ["--switch-profile"] : []),
-          ...(agentSource ? ["--agent-source", agentSource] : []),
+          ...(agentSource ? ["--agent-source", agentSourcePath(agentSource)] : []),
         ],
         commandName,
         retry,
@@ -143,11 +150,6 @@ const program = Effect.gen(function* () {
 
       return yield* fail("unsupported command", 2);
   }
-}).pipe(
-  Effect.catchTag("ProfileResolutionError", (cause) =>
-    Effect.fail(new CliFailure({ exitCode: cause.exitCode, message: cause.message, cause })),
-  ),
-  Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
-);
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 runMain(program);

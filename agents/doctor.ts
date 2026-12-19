@@ -2,7 +2,7 @@
 
 import { resolve } from "node:path";
 import { Effect } from "effect";
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { HARNESS_INFO, parseSyncArgs } from "./harness.ts";
 import { readLayeredMcps } from "./mcps/catalog.ts";
@@ -98,7 +98,7 @@ export function main(args: ReadonlyArray<string>, runtime: Runtime = createRunti
 
   try {
     return run(runtime, parsed.profile, json);
-  } catch {
+  } catch (cause) {
     if (json) {
       writeLine(
         runtime.stdout,
@@ -111,7 +111,7 @@ export function main(args: ReadonlyArray<string>, runtime: Runtime = createRunti
       );
     }
 
-    return 1;
+    return toCliFailure(cause).exitCode;
   }
 }
 

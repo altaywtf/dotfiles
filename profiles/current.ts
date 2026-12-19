@@ -2,6 +2,7 @@ import { Effect, FileSystem, Schema } from "effect";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { toCliFailure } from "../lib/program.ts";
 import { acquireDirectoryLock, lockOwnerAlive } from "../lib/lock.ts";
 import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
 import {
@@ -35,7 +36,9 @@ function safe(path: string, directory: boolean, uid: number | undefined) {
     (uid !== undefined && info.uid !== uid) ||
     (info.mode & 0o022) !== 0
   ) {
-    throw new Error(`unsafe ${directory ? "directory" : "file"}: ${path}`);
+    throw new Error(
+      `unsafe ${directory ? "directory" : "file"}: ${path}; check ownership and links, then ${directory ? "chmod go-w" : "chmod 600"} ${path}`,
+    );
   }
 
   return true;
@@ -59,12 +62,7 @@ const inspect = Effect.fn("inspectProfile")(function* (
 
       return { line: read(path), json: read(`${path}.pending`) };
     },
-    catch: (cause) =>
-      refusal(
-        `profile marker is missing or unsafe: ${path}; check ownership and parent directories (chmod 600 ${path})`,
-        3,
-        cause,
-      ),
+    catch: (cause) => refusal(`profile marker is missing or unsafe: ${String(cause)}`, 3, cause),
   });
 
   const recorded =
@@ -136,8 +134,9 @@ const checkDelegation = Effect.fn("checkProfileDelegation")(function* (
   home: string,
   target: string | undefined,
   step: "apply" | "sync",
+  env: NodeJS.ProcessEnv = process.env,
 ) {
-  const id = process.env.DOTFILES_PROFILE_RUN;
+  const id = env.DOTFILES_PROFILE_RUN;
 
   if (!id) {
     return false;
@@ -186,11 +185,12 @@ export const syncProfile = Effect.fn("syncProfile")(function* (expected: string 
   return profile;
 });
 
-export const beginProfile = Effect.fn("beginProfile")(function* (request: Request) {
-  const home = yield* homeDirectory();
-  const path = markerPath(home);
+const lockHome = Effect.fn("lockProfileHome")(function* (home: string) {
+  if (!isAbsolute(home)) {
+    return yield* refusal("absolute HOME is required", 3);
+  }
+
   const lock = lockPath(home);
-  const fs = yield* FileSystem.FileSystem;
   yield* Effect.acquireRelease(
     Effect.try({
       try: () => {
@@ -202,6 +202,35 @@ export const beginProfile = Effect.fn("beginProfile")(function* (request: Reques
     }),
     (release) => Effect.sync(release),
   );
+
+  return lock;
+});
+
+export function withProfileSync<T>(
+  env: NodeJS.ProcessEnv,
+  expected: string | undefined,
+  sync: () => T,
+): T {
+  return Effect.runSync(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = env.HOME ?? "";
+
+        if (!(yield* checkDelegation(home, expected, "sync", env))) {
+          yield* lockHome(home);
+        }
+
+        return yield* Effect.try({ try: sync, catch: toCliFailure });
+      }),
+    ),
+  );
+}
+
+export const beginProfile = Effect.fn("beginProfile")(function* (request: Request) {
+  const home = yield* homeDirectory();
+  const path = markerPath(home);
+  const fs = yield* FileSystem.FileSystem;
+  const lock = yield* lockHome(home);
   const state = yield* inspect(path);
   const { target, change } = yield* decide(state, request);
   const pending = `${path}.pending`;
@@ -234,7 +263,11 @@ export const beginProfile = Effect.fn("beginProfile")(function* (request: Reques
 
     if (state.recorded !== target) {
       yield* writeFileAtomicEffect(path, `${target}\n`);
+
+      return true;
     }
+
+    return false;
   });
 
   const finish = Effect.gen(function* () {
@@ -264,7 +297,7 @@ export const dotfilesTarget = Effect.fn("dotfilesTarget")(function* (
     return {
       target: yield* normalizeProfile(requested),
       change: state.pending,
-      publish: Effect.void,
+      publish: Effect.succeed(false),
     };
   }
 

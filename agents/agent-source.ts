@@ -7,15 +7,15 @@ import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
 
 const settingName = "agent-source";
 
-const expandHome = (path: string) =>
-  path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path;
+export const agentSourcePath = (path: string) =>
+  path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : resolve(path);
 
 export const saveAgentSource = Effect.fn("saveAgentSource")(function* (
   configDir: string,
   input: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const source = resolve(expandHome(input));
+  const source = agentSourcePath(input);
   const info = yield* fs.stat(source).pipe(Effect.option);
 
   if (Option.isNone(info) || info.value.type !== "Directory") {

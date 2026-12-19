@@ -77,14 +77,15 @@ test("removes links to rules a plugin no longer ships and keeps your own rules",
   const rulesHome = join(home, ".claude/rules");
   mkdirSync(rulesHome, { recursive: true });
   symlinkSync(join(marketplace, "rules/gone.md"), join(rulesHome, "kit-gone.md"));
+  symlinkSync(join(marketplace, "rules/comms.md"), join(rulesHome, "kit-comms.md"));
   writeFileSync(join(rulesHome, "mine.md"), "## Mine\n");
   const failures: Array<SyncFailure> = [];
 
-  syncClaudeRules(runtime, kit, failures);
+  syncClaudeRules(runtime, kit, failures, "adopt");
   syncClaudeRules(runtime, [], failures);
 
   assert.deepEqual(failures, []);
-  assert.equal(existsSync(join(rulesHome, "kit-gone.md")), false);
+  assert.equal(readlinkSync(join(rulesHome, "kit-gone.md")), join(marketplace, "rules/gone.md"));
   assert.equal(existsSync(join(rulesHome, "kit-comms.md")), false);
   assert.equal(existsSync(join(rulesHome, "mine.md")), true);
 });

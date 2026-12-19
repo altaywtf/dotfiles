@@ -188,6 +188,7 @@ export function syncClaudeRules(
   runtime: Runtime,
   plugins: ReadonlyArray<RulePlugin>,
   failures: Array<SyncFailure>,
+  mode: "sync" | "adopt" = "sync",
 ): void {
   const label = "Claude Code";
   const home = runtime.env.HOME;
@@ -216,6 +217,16 @@ export function syncClaudeRules(
 
       return linkRules(rulesHome, plugin, root && join(root, "rules"));
     });
+
+    if (mode === "adopt") {
+      for (const link of links) {
+        if (currentLink(link.path) === link.target) {
+          ownedRule(runtime, link.path).remember(link.target);
+        }
+      }
+
+      return;
+    }
 
     applyLinks(
       runtime,

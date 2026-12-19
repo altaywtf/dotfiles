@@ -179,7 +179,7 @@ const program = Effect.gen(function* () {
 
     const { agentRuntime } = yield* Effect.promise(() => import("./agent.ts"));
 
-    return yield* agentRuntime("diff");
+    return yield* Effect.asVoid(agentRuntime("diff"));
   }
 
   yield* ensureBootstrapTools();

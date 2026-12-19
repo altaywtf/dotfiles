@@ -110,6 +110,12 @@ jobs:
           agent apply
           agent check | grep -Fx '{"changes":[]}'
           agent apply | grep -Fx '{"changes":[]}'
+          rm "$home/.config/dotfiles/profile"
+          agent diff | grep -Fx '{"changes":["profile.record"]}'
+          test ! -e "$home/.config/dotfiles/profile"
+          if agent check; then exit 1; fi
+          agent apply | grep -Fx '{"changes":["profile.record"]}'
+          agent check | grep -Fx '{"changes":[]}'
           printf 'agent\n' | cmp - "$home/.config/dotfiles/profile"
           for path in .zshrc .zshenv .oh-my-zsh .gitconfig .ssh .agents .claude .codex .config/gh .config/opencode .local/state/dotfiles/agents; do
             test ! -e "$home/$path" && test ! -L "$home/$path" || exit 1

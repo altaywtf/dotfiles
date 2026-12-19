@@ -201,7 +201,7 @@ export function syncOpenCode(
   runtime: Runtime,
   profile: string,
   plugins: ReadonlyArray<Plugin>,
-  checkOnly = false,
+  mode: "sync" | "check" | "adopt" = "sync",
 ) {
   const home = runtime.env.HOME;
 
@@ -305,17 +305,28 @@ export function syncOpenCode(
     mcp: { servers: configured },
   };
 
+  if (mode === "adopt") {
+    for (const [path, content] of rules) {
+      if (previous.includes(path) && current(path) === content) {
+        ownedRule(runtime, path).remember(content);
+      }
+    }
+
+    return settings;
+  }
+
+  const checkOnly = mode === "check";
   syncServiceSkills(runtime, join(config, "service.json"), checkOnly);
 
   const desired = generated(`${JSON.stringify(settings, null, 2)}\n`);
 
-  for (const [path, content] of [...rules, [target, desired] as const]) {
+  for (const [path, content] of rules) {
     const before = current(path);
-    const rule = path === target ? undefined : ownedRule(runtime, path);
+    const rule = ownedRule(runtime, path);
 
     if (before === content) {
       if (!checkOnly) {
-        rule?.remember(content);
+        rule.remember(content);
       }
 
       continue;
@@ -325,16 +336,16 @@ export function syncOpenCode(
       throw new Error(`OpenCode configuration drift: ${path}; run mise run agents:sync`);
     }
 
-    if (path !== target && before !== undefined && !previous.includes(path)) {
+    if (before !== undefined && !previous.includes(path)) {
       throw new Error(`Refusing to replace unmanaged rule at ${path}`);
     }
 
-    if (rule && before !== undefined && !rule.canChange(before)) {
+    if (before !== undefined && !rule.canChange(before)) {
       continue;
     }
 
     writeFileAtomic(path, content);
-    rule?.remember(content);
+    rule.remember(content);
   }
 
   for (const path of previous) {
@@ -346,6 +357,18 @@ export function syncOpenCode(
         rule.remove();
       }
     }
+  }
+
+  if (existing !== desired) {
+    if (checkOnly) {
+      throw new Error(`OpenCode configuration drift: ${target}; run mise run agents:sync`);
+    }
+
+    if (current(target) !== existing) {
+      throw new Error(`OpenCode configuration changed during sync: ${target}`);
+    }
+
+    writeFileAtomic(target, desired);
   }
 
   if (!checkOnly) {

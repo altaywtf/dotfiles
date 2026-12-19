@@ -8,7 +8,7 @@ import { Effect } from "effect";
 
 import { readLayeredSkills, readSkillLock } from "./skills/catalog.ts";
 import type { Skill } from "./skills/catalog.ts";
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import {
   guardOverlay,
@@ -399,11 +399,13 @@ export function main(args: ReadonlyArray<string>, runtime: Runtime = createRunti
   }
 
   try {
-    return withManagedLock(runtime.env, "skills", () => sync(runtime, parsed.options));
+    return withManagedLock(runtime.env, "skills", parsed.options.profile, () =>
+      sync(runtime, parsed.options),
+    );
   } catch (error) {
     writeLine(runtime.stderr, `Sync failed: ${errorMessage(error)}`);
 
-    return 1;
+    return toCliFailure(error).exitCode;
   }
 }
 

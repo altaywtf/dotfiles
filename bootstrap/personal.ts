@@ -107,6 +107,18 @@ export const cleanupPersonal = Effect.fn("cleanupPersonal")(function* (
   const removePersonal = before.personal && !after.personal;
   const removeGateway = before.managedHost && !after.managedHost;
 
+  if (process.platform === "darwin" && before.devbox && !after.devbox) {
+    yield* Console.warn(
+      "Photos analysis remains disabled. To restore it, run launchctl enable gui/$(id -u)/com.apple.photoanalysisd",
+    );
+  }
+
+  if (process.platform === "darwin" && before.workstation && !after.workstation) {
+    yield* Console.warn(
+      "Review the retained Ghostty settings at ~/Library/Application Support/com.mitchellh.ghostty/config",
+    );
+  }
+
   if (!removePersonal && !removeGateway) {
     return;
   }
@@ -132,7 +144,13 @@ export const cleanupPersonal = Effect.fn("cleanupPersonal")(function* (
   const directory = join(home, "Library/LaunchAgents");
   const path = join(directory, "local.dotfiles.opencode.plist");
 
-  if (!lstatSync(path, { throwIfNoEntry: false })) {
+  const exists = yield* Effect.try({
+    try: () => lstatSync(path, { throwIfNoEntry: false }) !== undefined,
+    catch: (cause) =>
+      new CliFailure({ exitCode: 1, message: `Cannot inspect startup plist: ${path}`, cause }),
+  });
+
+  if (!exists) {
     return;
   }
 

@@ -38,6 +38,7 @@ export function syncCodexRules(
   runtime: Runtime,
   plugins: ReadonlyArray<RulePlugin>,
   failures: Array<SyncFailure>,
+  mode: "sync" | "adopt" = "sync",
 ): void {
   if (!runtime.commandExists("codex")) {
     return;
@@ -53,6 +54,10 @@ export function syncCodexRules(
 
   const codexHome = resolve(runtime.env.CODEX_HOME || join(home, ".codex"));
   const target = join(codexHome, "AGENTS.md");
+
+  if (mode === "adopt" && currentContents(target) === undefined) {
+    return;
+  }
 
   try {
     const installed: Array<(typeof CodexPluginList.Type.installed)[number]> = [];
@@ -128,6 +133,14 @@ export function syncCodexRules(
     const rule = ownedRule(runtime, target);
     const info = lstatSync(target, { throwIfNoEntry: false });
     const current = currentContents(target);
+
+    if (mode === "adopt") {
+      if (fragments.length && current === `${fragments.join("\n\n")}\n`) {
+        rule.remember(current);
+      }
+
+      return;
+    }
 
     if (fragments.length === 0) {
       if (info && rule.canChange(current)) {

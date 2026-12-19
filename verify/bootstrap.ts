@@ -70,7 +70,7 @@ const program = Effect.gen(function* () {
   if (profile === "agent" && !desktop) {
     const { agentRuntime } = yield* Effect.promise(() => import("../bootstrap/agent.ts"));
 
-    return yield* agentRuntime("check");
+    return yield* Effect.asVoid(agentRuntime("check"));
   }
 
   if (desktop && !config.capabilities.devbox) {

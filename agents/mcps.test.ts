@@ -463,7 +463,7 @@ test("refuses an unknown profile before touching a harness", () => {
   const { repoDir, home } = createFixture();
   const runtime = new FixtureRuntime(repoDir, home, { profile: "unsupported" });
 
-  assert.equal(main([], runtime), 1);
+  assert.equal(main([], runtime), 3);
   assert.match(runtime.stderr.value, /MCP sync failed: Profile resolution failed/);
   assert.equal(runtime.calls.length, 1);
 });

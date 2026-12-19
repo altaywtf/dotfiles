@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -31,7 +32,7 @@ function writeDelegate(path: string, label: string): void {
     path,
     `#!/usr/bin/env bash
 printf '%s' '${label}' >> "\${DOTFILES_TEST_LOG:?}"
-for arg; do printf ' %s' "$arg" >> "\${DOTFILES_TEST_LOG:?}"; done
+for arg; do printf ' %q' "$arg" >> "\${DOTFILES_TEST_LOG:?}"; done
 printf '\\n' >> "\${DOTFILES_TEST_LOG:?}"
 if [ "\${DOTFILES_TEST_EXIT:-0}" -ne 0 ]; then exit "\${DOTFILES_TEST_EXIT}"; fi
 if [ '${label}' = install.ts ] && [ "\${1:-}" = --print-steps ]; then printf 'apply-dotfiles\\ninstall-runtimes\\n'; fi
@@ -41,13 +42,14 @@ if [ '${label}' = install.ts ] && [ "\${1:-}" = --print-steps ]; then printf 'ap
 }
 
 test("operator command validates and delegates every profile", async () => {
-  const fixture = mkdtempSync(join(tmpdir(), "dotfiles-command-"));
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), "dotfiles-command-")));
   const home = join(fixture, "home");
-  const command = join(repoRoot, "bootstrap/cli.ts");
+  const command = join(repoRoot, "dotfiles");
 
   const run = (args: Array<string>, log: string, exit = 0): Promise<RunResult> =>
     new Promise((resolvePromise, rejectPromise) => {
-      const child = spawn(process.execPath, [command, ...args], {
+      const child = spawn(command, args, {
+        cwd: fixture,
         env: {
           ...process.env,
           DOTFILES_OPERATOR_REPO_ROOT: join(fixture, "repo"),
@@ -85,6 +87,7 @@ test("operator command validates and delegates every profile", async () => {
 
         writeFileSync(log, "");
         const args = profile.replace(" personal", " --personal").split(" ");
+        const quoted = profile.replace(" ", String.raw`\ `);
         const diff = await run(["diff", ...args], log);
 
         if (
@@ -103,26 +106,26 @@ test("operator command validates and delegates every profile", async () => {
         assert.match(diff.stderr, /Homebrew packages, identities, secrets, or host-wide settings/);
         assert.equal(
           readFileSync(log, "utf8"),
-          `install.ts --print-steps --profile ${profile}\napply-dotfiles.ts --profile ${profile} --dry-run --verbose\n`,
+          `install.ts --print-steps --profile ${quoted}\napply-dotfiles.ts --profile ${quoted} --dry-run --verbose\n`,
         );
 
         writeFileSync(log, "");
         const apply = await run(["apply", ...args], log);
         assert.equal(apply.status, 0, apply.stderr);
         assert.match(apply.stderr, /Homebrew packages, identities, secrets, or host-wide settings/);
-        assert.equal(readFileSync(log, "utf8"), `install.ts --profile ${profile}\n`);
+        assert.equal(readFileSync(log, "utf8"), `install.ts --profile ${quoted}\n`);
         const secondApply = await run(["apply", ...args], log);
         assert.equal(secondApply.status, 0, secondApply.stderr);
         assert.equal(
           readFileSync(log, "utf8"),
-          `install.ts --profile ${profile}\ninstall.ts --profile ${profile}\n`,
+          `install.ts --profile ${quoted}\ninstall.ts --profile ${quoted}\n`,
         );
 
         writeFileSync(log, "");
         const check = await run(["check", ...args], log);
         assert.equal(check.status, 0, check.stderr);
         assert.match(check.stderr, /Homebrew packages, identities, secrets, or host-wide settings/);
-        assert.equal(readFileSync(log, "utf8"), `verify-bootstrap.ts --profile ${profile}\n`);
+        assert.equal(readFileSync(log, "utf8"), `verify-bootstrap.ts --profile ${quoted}\n`);
       }),
     );
 
@@ -166,14 +169,20 @@ test("operator command validates and delegates every profile", async () => {
     assert.equal(switched.status, 0, switched.stderr);
     assert.equal(readFileSync(log, "utf8"), "install.ts --profile devbox --switch-profile\n");
     assert.equal((await run(["diff", "workstation", "--switch-profile"], log)).status, 2);
-    const agentSource = join(fixture, "rules");
+    const agentSource = join(fixture, "rules here");
     mkdirSync(agentSource);
     writeFileSync(log, "");
-    const withRules = await run(["apply", "devbox", "--agent-source", agentSource], log);
+    const withRules = await run(["apply", "devbox", "--agent-source", "rules here"], log);
     assert.equal(withRules.status, 0, withRules.stderr);
     assert.equal(
       readFileSync(log, "utf8"),
-      `install.ts --profile devbox --agent-source ${agentSource}\n`,
+      `install.ts --profile devbox --agent-source ${agentSource.replaceAll(" ", String.raw`\ `)}\n`,
+    );
+    writeFileSync(log, "");
+    assert.equal((await run(["apply", "base", "--agent-source", "~/rules"], log)).status, 0);
+    assert.equal(
+      readFileSync(log, "utf8"),
+      `install.ts --profile base --agent-source ${home}/rules\n`,
     );
     writeFileSync(log, "");
     assert.equal(

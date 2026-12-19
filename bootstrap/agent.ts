@@ -13,7 +13,7 @@ const configSchema = Schema.Struct({
   ),
 });
 
-function reconcile(home: string, apply: boolean) {
+function reconcile(home: string, action: "diff" | "apply" | "check") {
   const changes: Array<string> = [];
   const node = readFileSync(join(import.meta.dirname, "../.node-version"), "utf8").trim();
   const config = join(home, ".config/mise/config.toml");
@@ -54,7 +54,7 @@ function reconcile(home: string, apply: boolean) {
   const step = (label: string, operation: () => void) => {
     changes.push(label);
 
-    if (apply) {
+    if (action === "apply") {
       operation();
     }
   };
@@ -95,6 +95,13 @@ function reconcile(home: string, apply: boolean) {
     step("mise.reshim", () => run("mise", ["reshim"]));
   }
 
+  if (
+    action === "diff" &&
+    !lstatSync(join(home, ".config/dotfiles/profile"), { throwIfNoEntry: false })
+  ) {
+    changes.push("profile.record");
+  }
+
   return changes;
 }
 
@@ -108,7 +115,7 @@ export const agentRuntime = Effect.fn("agentRuntime")(function* (
   }
 
   const changes = yield* Effect.try({
-    try: () => reconcile(home, action === "apply"),
+    try: () => reconcile(home, action),
     catch: () =>
       new CliFailure({
         exitCode: 1,
@@ -117,9 +124,13 @@ export const agentRuntime = Effect.fn("agentRuntime")(function* (
       }),
   });
 
-  yield* Console.log(JSON.stringify({ changes }));
+  if (action !== "apply") {
+    yield* Console.log(JSON.stringify({ changes }));
+  }
 
   if (action === "check" && changes.length) {
     return yield* fail("Agent runtime differs");
   }
+
+  return changes;
 });

@@ -9,8 +9,12 @@ fetch that auto mode, Remote Control, and cross-machine messaging need.
 ## Global Rules
 
 Each harness gets the `rules/*.md` of the plugins selected for it. Plugin sync
-updates `~/.codex/AGENTS.md`; change rules in the plugin. Move locally
-edited rules aside if sync reports that it kept them.
+updates `~/.codex/AGENTS.md`; change rules in the plugin. Before updates,
+sync can verify existing files and links against the installed plugins.
+If sync keeps an edited or unverified rule, inspect the reported path.
+Move it outside the rules directory and run `mise run agents:sync`.
+Compare your copy with the regenerated rule before restoring local edits.
+Rules outside the current selection will not regenerate.
 
 ## OpenCode
 

@@ -5,7 +5,7 @@ import { isAbsolute, resolve } from "node:path";
 import { Effect, Schema } from "effect";
 
 import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
-import { runMain } from "../lib/program.ts";
+import { runMain, toCliFailure } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import type { AgentLayer } from "../profiles/model.ts";
 import { decodeOr, decodeOrThrow } from "./decode.ts";
@@ -617,6 +617,41 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     keyOf: pluginRef,
     kept: overlay.kept,
     apply(failures) {
+      if (options.update && previouslyManaged?.length) {
+        const skipped: Array<SyncFailure> = [];
+
+        if (available.includes("claude")) {
+          syncClaudeRules(
+            runtime,
+            previouslyManaged.filter((plugin) => plugin.harnesses.includes("claude")),
+            skipped,
+            "adopt",
+          );
+        }
+
+        syncCodexRules(
+          runtime,
+          previouslyManaged.filter((plugin) => plugin.harnesses.includes("codex")),
+          skipped,
+          "adopt",
+        );
+
+        if (available.includes("opencode")) {
+          try {
+            syncOpenCode(runtime, profileName, previouslyManaged, "adopt");
+          } catch (error) {
+            skipped.push({ summary: "OpenCode rules", diagnostic: errorMessage(error) });
+          }
+        }
+
+        for (const failure of skipped) {
+          writeLine(
+            runtime.stderr,
+            `Could not verify existing ${failure.summary} before update: ${failure.diagnostic}; review retained files after sync`,
+          );
+        }
+      }
+
       for (const harness of HARNESSES) {
         applyHarness(runtime, harness, plugins, available, failures, options.update);
       }
@@ -678,13 +713,13 @@ export function main(args: ReadonlyArray<string>, runtime: Runtime = createRunti
   }
 
   try {
-    return withManagedLock(runtime.env, "plugins", () =>
+    return withManagedLock(runtime.env, "plugins", parsed.profile, () =>
       apply(runtime, { profile: parsed.profile, update: parsed.update }),
     );
   } catch (error) {
     writeLine(runtime.stderr, `Plugin sync failed: ${errorMessage(error)}`);
 
-    return 1;
+    return toCliFailure(error).exitCode;
   }
 }
 

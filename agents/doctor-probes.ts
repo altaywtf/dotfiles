@@ -503,7 +503,7 @@ function openCodeFindings(
 
   try {
     const { plugins } = readLayeredPlugins(repoDir, profile, layers);
-    const settings = syncOpenCode(runtime, profile, plugins, true);
+    const settings = syncOpenCode(runtime, profile, plugins, "check");
     managed = Object.keys(settings.mcp.servers);
     skillDirs = settings.skills;
     add("configuration", "ok", `synchronized; compaction buffer ${settings.compaction.buffer}`);
