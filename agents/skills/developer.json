@@ -1,28 +1,3 @@
 {
-  "skills": [
-    {
-      "name": "codebase-design",
-      "source": "https://github.com/mattpocock/skills/tree/349eb107553f051004ac8fb48323ba4e0e804193"
-    },
-    {
-      "name": "diagnosing-bugs",
-      "source": "https://github.com/mattpocock/skills/tree/349eb107553f051004ac8fb48323ba4e0e804193"
-    },
-    {
-      "name": "grilling",
-      "source": "https://github.com/mattpocock/skills/tree/349eb107553f051004ac8fb48323ba4e0e804193"
-    },
-    {
-      "name": "handoff",
-      "source": "https://github.com/mattpocock/skills/tree/349eb107553f051004ac8fb48323ba4e0e804193"
-    },
-    {
-      "name": "in-your-own-words",
-      "source": "https://github.com/cursor/plugins/tree/37a77f767cd0a409a746e00bff005f6a9166d218"
-    },
-    {
-      "name": "writing-for-agents",
-      "source": "https://github.com/mattpocock/skills/tree/349eb107553f051004ac8fb48323ba4e0e804193"
-    }
-  ]
+  "skills": []
 }
