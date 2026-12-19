@@ -1,6 +1,5 @@
 import { Effect, Schema, SchemaTransformation } from "effect";
 
-import type { AgentLayer } from "../profiles/model.ts";
 import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 
@@ -153,33 +152,4 @@ export function parseSyncArgs(
   }
 
   return { kind: "run", profile, update };
-}
-
-export function composeLayers<T, Layer extends string = AgentLayer>(
-  selected: ReadonlyArray<Layer>,
-  manifests: ReadonlyMap<Layer, ReadonlyArray<T>>,
-  keyOf: (entry: T) => string,
-  conflictMessage: (key: string) => string,
-): Array<T> {
-  const seen = new Map<string, string>();
-  const entries: Array<T> = [];
-
-  for (const entry of selected.flatMap((layer) => manifests.get(layer) ?? [])) {
-    const key = keyOf(entry);
-    const serialized = JSON.stringify(entry);
-    const previous = seen.get(key);
-
-    if (previous === serialized) {
-      continue;
-    }
-
-    if (previous !== undefined) {
-      throw new Error(conflictMessage(key));
-    }
-
-    seen.set(key, serialized);
-    entries.push(entry);
-  }
-
-  return entries;
 }

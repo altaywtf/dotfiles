@@ -1,29 +1,20 @@
 #!/usr/bin/env node
 
-import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
-
 import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { Effect, Schema } from "effect";
 
+import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { runMain } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import type { AgentLayer } from "../profiles/model.ts";
 import { decodeOr, decodeOrThrow } from "./decode.ts";
-import {
-  composeLayers,
-  HARNESS_INFO,
-  HARNESSES,
-  parseSyncArgs,
-  PLUGIN_HARNESSES,
-  SafeName,
-} from "./harness.ts";
+import { HARNESS_INFO, HARNESSES, parseSyncArgs, PLUGIN_HARNESSES, SafeName } from "./harness.ts";
 import { openCodeCommand, syncOpenCode } from "./opencode.ts";
 import { syncClaudeRules } from "./rule-links.ts";
 import { syncCodexRules } from "./codex-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
-import { readLayers } from "./layers.ts";
-import { readLocalOverlay } from "./local.ts";
+import { readCategory } from "./layers.ts";
 import { reconcile, mergeLockEntries } from "./ownership.ts";
 import { writeAgentTrust } from "./agent-trust.ts";
 import {
@@ -104,40 +95,20 @@ const HARNESS_SPECS: Record<Harness, HarnessSpec> = {
   },
 };
 
-export type PluginLayer = AgentLayer | "local";
-
 export function readLayeredPlugins(
   repoDir: string,
   profile: string,
   layers: ReadonlyArray<AgentLayer>,
-): {
-  layers: ReadonlyArray<PluginLayer>;
-  plugins: Array<Plugin>;
-  localPath?: string;
-  localNames?: Array<string>;
-} {
+) {
   if (layers.length === 0) {
     throw new Error(`Profile ${profile} does not manage agent plugins`);
   }
 
-  const { plugins: manifests } = readLayers(repoDir);
-  const selected: Array<PluginLayer> = [...layers];
-  const local = readLocalOverlay(repoDir);
-
-  if (local?.document.plugins !== undefined) {
-    manifests.set(
-      "local",
-      parsePlugins(local.document.plugins, `Invalid local agent overlay at ${local.path}`),
-    );
-    selected.push("local");
-  }
-
-  const plugins = composeLayers(
-    selected,
-    manifests,
-    pluginRef,
-    (ref) => `Invalid layered plugins: ${ref} is defined more than once`,
-  );
+  const { entries: plugins, ...selection } = readCategory(repoDir, layers, "plugins", {
+    parseLocal: (value, path) => parsePlugins(value, `Invalid local agent overlay at ${path}`),
+    keyOf: pluginRef,
+    conflict: (ref) => `Invalid layered plugins: ${ref} is defined more than once`,
+  });
 
   const marketplaceIds = new Map<string, string>();
 
@@ -153,14 +124,7 @@ export function readLayeredPlugins(
     marketplaceIds.set(plugin.marketplace, plugin.marketplaceId);
   }
 
-  return selected.includes("local") && local
-    ? {
-        layers: selected,
-        plugins,
-        localPath: local.path,
-        localNames: (manifests.get("local") ?? []).map(pluginRef),
-      }
-    : { layers: selected, plugins };
+  return { ...selection, plugins };
 }
 
 type PluginLock = {

@@ -1,4 +1,3 @@
-import { writeLayer } from "./layer-fixture.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, test } from "vite-plus/test";
 
 import { readProfileModel } from "../profiles/model.ts";
+import { writeLayer } from "./layer-fixture.ts";
 import { DEFAULT_SKILLS_CLI_VERSION, main } from "./sync.ts";
 import type { Runtime } from "./sync.ts";
 

@@ -1,4 +1,3 @@
-import { writeLayer } from "../layer-fixture.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +6,7 @@ import type { Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
 import { HARNESSES } from "../harness.ts";
+import { writeLayer } from "../layer-fixture.ts";
 import { readLayeredMcps } from "./catalog.ts";
 
 const temporaryDirectories: Array<string> = [];

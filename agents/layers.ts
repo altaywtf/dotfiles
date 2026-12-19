@@ -1,8 +1,8 @@
 import { join } from "node:path";
-import { Record as Records } from "effect";
+import { Record as Records, type Schema } from "effect";
 import type { AgentLayer } from "../profiles/model.ts";
 import { ClosedStruct, decodeOrThrow, readJsonFile } from "./decode.ts";
-import { LayerDocument } from "./local.ts";
+import { LayerDocument, readLocalOverlay } from "./local.ts";
 import { parseMcps, type Mcp } from "./mcps/entries.ts";
 import { parsePlugins, type Plugin } from "./plugins/entries.ts";
 import { parseTrackedSkills, type Skill } from "./skills/entries.ts";
@@ -19,34 +19,82 @@ const Catalog = ClosedStruct(sections, {
   unsupported: (keys) => `unsupported layers ${keys}`,
 });
 
-type Layer = AgentLayer | "local";
+type Entry = { plugins: Plugin; skills: Skill; mcps: Mcp };
 
-export function readLayers(repoDir: string) {
+type Section = { [K in keyof Entry]: ReadonlyArray<Entry[K]> };
+
+function readLayers(repoDir: string) {
   const path = join(repoDir, "agents/layers.json");
   const label = `Invalid agent catalog at ${path}`;
 
-  const catalog = decodeOrThrow(
-    Catalog,
-    readJsonFile(path, label),
-    (detail) => `${label}: ${detail}`,
+  const catalog = decodeOrThrow(Catalog, readJsonFile(path, label), (detail, section) =>
+    [label, section, detail].filter(Boolean).join(": "),
   );
 
-  const plugins = new Map<Layer, Array<Plugin>>();
-  const skills = new Map<Layer, ReadonlyArray<Skill>>();
-  const mcps = new Map<Layer, Array<Mcp>>();
-
-  for (const layer of Records.keys(sections)) {
-    const {
-      plugins: pluginEntries = [],
-      skills: skillEntries = [],
-      mcps: mcpEntries = [],
-    } = catalog[layer];
-
+  return Records.map(catalog, ({ plugins = [], skills = [], mcps = [] }, layer): Section => {
     const location = `${path}:${layer}`;
-    plugins.set(layer, parsePlugins(pluginEntries, `Invalid plugins manifest at ${location}`));
-    skills.set(layer, parseTrackedSkills(skillEntries, location));
-    mcps.set(layer, parseMcps(mcpEntries, location));
+
+    return {
+      plugins: parsePlugins(plugins, `Invalid plugins manifest at ${location}.plugins`),
+      skills: parseTrackedSkills(skills, `${location}.skills`),
+      mcps: parseMcps(mcps, `${location}.mcps`),
+    };
+  });
+}
+
+export function readCategory<K extends keyof Entry>(
+  repoDir: string,
+  layers: ReadonlyArray<AgentLayer>,
+  category: K,
+  policy: {
+    parseLocal: (value: Schema.Json, path: string) => ReadonlyArray<Entry[K]>;
+    keyOf: (entry: Entry[K]) => string;
+    conflict: (key: string, entries: ReadonlyArray<Entry[K]>) => string;
+    personal?: ReadonlyArray<Entry[K]>;
+  },
+) {
+  const catalog = readLayers(repoDir);
+  const selected: Array<AgentLayer | "local"> = [...layers];
+  const candidates: Array<Entry[K]> = [];
+
+  for (const layer of layers) {
+    candidates.push(...catalog[layer][category]);
+
+    if (layer === "personal" && policy.personal) {
+      candidates.push(...policy.personal);
+    }
   }
 
-  return { plugins, skills, mcps };
+  const local = readLocalOverlay(repoDir);
+  const value = local?.document[category];
+  const overlay = local && value !== undefined ? policy.parseLocal(value, local.path) : undefined;
+
+  if (overlay !== undefined) {
+    selected.push("local");
+    candidates.push(...overlay);
+  }
+
+  const seen = new Map<string, string>();
+  const entries: Array<Entry[K]> = [];
+
+  for (const entry of candidates) {
+    const key = policy.keyOf(entry);
+    const serialized = JSON.stringify(entry);
+    const previous = seen.get(key);
+
+    if (previous === serialized) {
+      continue;
+    }
+
+    if (previous !== undefined) {
+      throw new Error(policy.conflict(key, candidates));
+    }
+
+    seen.set(key, serialized);
+    entries.push(entry);
+  }
+
+  return local && overlay !== undefined
+    ? { entries, layers: selected, localPath: local.path, localNames: overlay.map(policy.keyOf) }
+    : { entries, layers: selected };
 }

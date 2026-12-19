@@ -1,16 +1,16 @@
-import { writeLayer } from "./layer-fixture.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
 import { readProfileModel } from "../profiles/model.ts";
 import { HARNESSES } from "./harness.ts";
+import { writeLayer } from "./layer-fixture.ts";
 import { PLUGIN_HARNESSES, main, pluginRef, readLayeredPlugins } from "./plugins.ts";
 import { createRuntime, type Runtime } from "./runtime.ts";
-import { Schema } from "effect";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const profileModel = readProfileModel(join(repoRoot, "chezmoi/.chezmoidata/profiles.json"));

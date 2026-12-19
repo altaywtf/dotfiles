@@ -1,5 +1,5 @@
-import { Schema } from "effect";
 import { isAbsolute } from "node:path";
+import { Schema } from "effect";
 import { decodeOr, decodeOrThrow } from "../decode.ts";
 import { PluginManifestHarnesses, PluginLockedHarnesses, SafeName, safeName } from "../harness.ts";
 

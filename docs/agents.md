@@ -80,7 +80,9 @@ lists tools with Desktop closed. Open a file on the agent’s Mac to read or edi
 
 Edit the selected layer in [layers.json](../agents/layers.json). Keep all
 layers, even empty ones (`{}`). Each can list `skills`, `plugins` and `mcps`.
-Sync validates every layer before using the selected ones:
+Each reader validates all three categories in every tracked layer. An invalid
+entry stops sync even when the profile skips that layer. Then sync applies
+the selected layers in order and reads the matching local category last:
 
 ```zsh
 mise run agents:sync
@@ -92,7 +94,8 @@ mise run agents:update   # also refreshes every global skill, manual extras incl
   them.
 - Put machine-specific skills, MCPs, and plugins in a gitignored
   `agents/local.json` ([local.ts](../agents/local.ts)). Keep credentials out
-  of it.
+  of it. Omit a category to preserve its local ownership. Set it to `[]`
+  to retire this checkout's entries for that category.
 - An MCP with `oauth.callbackPort` needs its callback registered with the
   provider: `http://localhost:PORT/callback` for Claude Code, and the
   `mcp_servers.NAME.oauth.callback_url` that sync writes to

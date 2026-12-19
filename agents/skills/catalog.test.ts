@@ -1,9 +1,9 @@
-import { writeLayer } from "../layer-fixture.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "vite-plus/test";
+import { writeLayer } from "../layer-fixture.ts";
 import { readLayeredSkills, readSkillLock } from "./catalog.ts";
 
 const roots: Array<string> = [];

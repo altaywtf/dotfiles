@@ -1,4 +1,3 @@
-import { writeLayer } from "./layer-fixture.ts";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +7,7 @@ import { afterEach, test } from "vite-plus/test";
 
 import { syncOpenCode } from "./opencode.ts";
 import { main } from "./doctor.ts";
+import { writeLayer } from "./layer-fixture.ts";
 import type { Runtime } from "./runtime.ts";
 
 const parseReport = Schema.decodeSync(
