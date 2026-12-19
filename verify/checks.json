@@ -242,18 +242,6 @@
       "output": "Agent identity lifecycle and signed commits"
     },
     {
-      "id": "sops-age",
-      "domain": "identity",
-      "command": ["verify/sops-age-identity.ts"],
-      "output": "SOPS age identity boundary"
-    },
-    {
-      "id": "sops-sudo",
-      "domain": "identity",
-      "command": ["verify/sops-devbox-sudo.ts"],
-      "output": "SOPS-backed sudo boundary"
-    },
-    {
       "id": "devbox-config",
       "domain": "identity",
       "command": ["pnpm", "exec", "vp", "test", "lib/devbox-config.test.ts"],

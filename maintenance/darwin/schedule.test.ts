@@ -111,7 +111,7 @@ test("a missing job cannot silently run an uncoordinated updater", async () => {
   const calls: Array<Array<string>> = [];
 
   const result = await runSystemUpdate(systemRunner(calls, 0, false), {
-    devbox: "SOPS_SUDO_SECRET_FILE=/fixture/sudo.sops.json\n",
+    devbox: "SUDO_AGE_CIPHERTEXT_FILE=/fixture/sudo.age\n",
     interactive: false,
   });
 
@@ -129,8 +129,8 @@ const kickstart = ["/bin/launchctl", "kickstart", systemService];
 test.each([
   {
     caller: "enrolled devboxes use the sudo helper",
-    options: { devbox: "SOPS_SUDO_SECRET_FILE=/fixture/sudo.sops.json\n", interactive: false },
-    argv: [process.execPath, join(repoRoot, "identity/sops-devbox-sudo.ts"), "--", ...kickstart],
+    options: { devbox: "SUDO_AGE_CIPHERTEXT_FILE=/fixture/sudo.age\n", interactive: false },
+    argv: [process.execPath, join(repoRoot, "identity/devbox-sudo.ts"), "--", ...kickstart],
   },
   {
     caller: "unattended callers without the helper never wait on a sudo prompt",

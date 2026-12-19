@@ -178,6 +178,12 @@ const program = Effect.scoped(
     }
 
     for (const profile of profiles) {
+      if (profile === "agent") {
+        assert.deepEqual(model.profiles.agent.installSteps, ["agent-runtime"]);
+        assert.deepEqual(model.profiles.agent.agentLayers, []);
+        continue;
+      }
+
       const mise = yield* renderedMise("darwin", profile);
       assert.equal(mise.status, 0, mise.stderr);
       assert.equal(

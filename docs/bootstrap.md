@@ -13,27 +13,19 @@ provisioning; elsewhere:
 
 ```sh
 sudo apt-get install -y git curl zsh tmux lynis age
-# sops has no Ubuntu package; install the release binary on a fixed path the
-# sudo wrapper resolves. Both downloads stop on a checksum mismatch.
-sops_version=3.13.3
 arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)
-    sops_sha256=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
     mise_version=v2026.12.11
     mise_arch=x64
     mise_sha256=5096d3136955bbb50a224aae8eb98672f2063600883ecde30a6e707215745b11
     ;;
   arm64)
-    sops_sha256=53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77
     mise_version=v2026.12.11
     mise_arch=arm64
     mise_sha256=c24e812a8f39eddf46f8587f4713e9cff0cbde0803227f68d7928bf0f6267235
     ;;
 esac
-curl -fsSLo /tmp/sops "https://github.com/getsops/sops/releases/download/v${sops_version}/sops-v${sops_version}.linux.${arch}"
-echo "${sops_sha256}  /tmp/sops" | sha256sum --check --status &&
-  sudo install -m 0755 /tmp/sops /usr/local/bin/sops
 curl -fsSLo /tmp/mise "https://github.com/jdx/mise/releases/download/${mise_version}/mise-${mise_version}-linux-${mise_arch}"
 echo "${mise_sha256}  /tmp/mise" | sha256sum --check --status &&
   install -D -m 0755 /tmp/mise ~/.local/bin/mise   # installs ~/.local/bin/mise
@@ -47,8 +39,7 @@ export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 ```
 
 - `workstation` profiles are macOS-only; use `developer` or `devbox`.
-- `age` and `sops` come from the host or Homebrew, never mise: the
-  [sudo wrapper](../identity/sops-devbox-sudo.ts) calls them by fixed path.
+- The [sudo wrapper](../identity/devbox-sudo.ts) calls `age` by fixed path.
 - `devbox` profiles also need Tailscale installed and joined, and systemd
   lingering: `sudo loginctl enable-linger <user>`. Without lingering the
   [maintenance timer](software-updates.md) stops at logout.
@@ -100,8 +91,7 @@ gh auth login
 - On macOS, install [the pinned Xcode](mobile-and-tv-development.md) with
   `mise run xcode:install`.
 - Use [noninteractive identity setup](identities.md#agent-setup) for managed
-  Git, SSH and fnox keys. Check [SOPS](identities.md#age-identity) separately
-  when a workload uses it.
+  Git, SSH and fnox keys.
 - Extra Homebrew packages go in a
   [local Brewfile](profiles.md#local-homebrew-additions) or
   [external capabilities](profiles.md#externally-managed-homebrew-capabilities).

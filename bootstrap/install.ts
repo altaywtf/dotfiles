@@ -13,7 +13,7 @@ const sourceRoot = resolve(import.meta.dirname, "..");
 const repoRoot = process.env.DOTFILES_INSTALL_REPO_ROOT || sourceRoot;
 
 const usage = `Usage:
-  bootstrap/install.ts --profile developer|devbox|workstation|personal-devbox|personal-workstation [--switch-profile]
+  bootstrap/install.ts --profile agent|developer|devbox|workstation|personal-devbox|personal-workstation [--switch-profile]
   bootstrap/install.ts --print-steps --profile PROFILE
   bootstrap/install.ts --maintenance [--profile PROFILE]
 
@@ -170,6 +170,12 @@ const program = Effect.gen(function* () {
     yield* guardProfileSwitch(profile).pipe(
       Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
     );
+  }
+
+  if (steps[0] === "agent-runtime") {
+    const { agentRuntime } = yield* Effect.promise(() => import("./agent.ts"));
+
+    return yield* agentRuntime("apply");
   }
 
   if (selected.capabilities.workstation && process.platform !== "darwin") {

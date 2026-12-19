@@ -138,7 +138,7 @@ export function receiptWarning(receipt: string | undefined, now: number): string
 }
 
 const sudoHelper = resolve(
-  fileURLToPath(new URL("../../identity/sops-devbox-sudo.ts", import.meta.url)),
+  fileURLToPath(new URL("../../identity/devbox-sudo.ts", import.meta.url)),
 );
 
 const systemUpdater = Effect.fn("systemSoftwareUpdater")(function* (home: string, uid: number) {
@@ -168,7 +168,7 @@ const kickstartSystemUpdater = Effect.fn("kickstartSystemSoftwareUpdater")(funct
     .readFileString(devboxConfigPath({ ...process.env, HOME: home }))
     .pipe(Effect.orElseSucceed(() => ""));
 
-  const result = parseDevboxConfig(config, home).get("SOPS_SUDO_SECRET_FILE")
+  const result = parseDevboxConfig(config, home).get("SUDO_AGE_CIPHERTEXT_FILE")
     ? yield* runner.run(process.execPath, [sudoHelper, "--", ...kickstart], {
         stdin: interactive ? "inherit" : "ignore",
         output: "inherit",

@@ -62,6 +62,12 @@ const program = Effect.gen(function* () {
   const model = yield* readProfileModelEffect(join(repoRoot, "chezmoi/.chezmoidata/profiles.json"));
   const config = requireProfile(model, profile);
 
+  if (profile === "agent" && !desktop) {
+    const { agentRuntime } = yield* Effect.promise(() => import("../bootstrap/agent.ts"));
+
+    return yield* agentRuntime("check");
+  }
+
   if (desktop && !config.capabilities.devbox) {
     return yield* fail("--desktop requires a devbox profile", 2);
   }
@@ -108,7 +114,6 @@ const program = Effect.gen(function* () {
     "gh --version",
     "git --version",
     "mise --version",
-    "sops --version",
     "jq --version",
     "rg --version",
   ]);

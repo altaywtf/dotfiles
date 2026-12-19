@@ -137,7 +137,7 @@ export const resolveProfile = Effect.fn("resolveProfile")(function* (
 
   if (!candidate?.trim()) {
     return yield* resolutionFailure(
-      "a supported profile is required: developer, devbox, workstation, personal-devbox, or personal-workstation",
+      "a supported profile is required: agent, developer, devbox, workstation, personal-devbox, or personal-workstation",
       1,
     );
   }

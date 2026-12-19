@@ -8,7 +8,7 @@ test("parses KEY=VALUE lines, strips matching quotes, and expands HOME", () => {
     [
       "# comment",
       "DEVBOX_USER=example",
-      'SOPS_SUDO_SECRET_FILE="$HOME/vault/sudo.sops.json"',
+      'SUDO_AGE_CIPHERTEXT_FILE="$HOME/vault/sudo.age"',
       "SUDO_AGE_IDENTITY_FILE='${HOME}/id.txt'",
       "lowercase=ignored",
       "",
@@ -18,7 +18,7 @@ test("parses KEY=VALUE lines, strips matching quotes, and expands HOME", () => {
 
   assert.deepEqual(Object.fromEntries(config), {
     DEVBOX_USER: "example",
-    SOPS_SUDO_SECRET_FILE: "/home/example/vault/sudo.sops.json",
+    SUDO_AGE_CIPHERTEXT_FILE: "/home/example/vault/sudo.age",
     SUDO_AGE_IDENTITY_FILE: "/home/example/id.txt",
   });
 });

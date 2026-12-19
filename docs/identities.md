@@ -32,8 +32,8 @@ unencrypted Ed25519 keys named `identity_auth` and `identity_signing`.
 
 `init` stores the declaration in `~/.config/dotfiles/identity.toml`. Review
 `planned` before applying. `apply` manages the default [Git and SSH](#developer-git-and-ssh)
-files and `~/.config/fnox/age.txt`. It keeps an existing fnox key, links
-an existing SOPS age identity when fnox has none, or generates a new key.
+files and `~/.config/fnox/age.txt`. Move any existing legacy age key there
+before setup. Check its public recipient before and after the move.
 Keep the [sudo key](devbox.md#sudo-without-a-plaintext-password-file) separate.
 
 `doctor` exits 1 for local drift or failure. `needs_authorization` means
@@ -42,6 +42,39 @@ public key with the correct account and [verify recovery](#verify-recovery)
 only with authorization. Remove confirmed tasks from `pending` in the local
 `~/.config/dotfiles/identity.json` record. Preserve its key paths and fingerprints.
 Restore missing keys before retrying. No command rotates keys or changes remote access.
+
+## GitHub Apps
+
+Use a dedicated Unix account. Install [gh-app-auth](https://github.com/AmadeusITGroup/gh-app-auth)
+in `~/.local/share/gh/extensions/gh-app-auth/` and deliver the PEM to
+`~/.config/gh/extensions/gh-app-auth/keys/<name>.pem` with mode `0600`.
+Use the [same commands](#agent-setup) with this declaration:
+
+```toml
+[principal]
+kind = "application"
+name = "example-app"
+email = "123+example-app[bot]@users.noreply.github.com"
+
+[github]
+provider = "gh-app-auth"
+app_id = 456
+
+[[github.installations]]
+account = "example"
+id = 789
+patterns = ["github.com/example/project"]
+
+[git]
+transport = "https"
+signing = "github-api"
+```
+
+Repeat the installation table per account. GitHub controls actual grants.
+`doctor` checks local files and key loading. Verify each installation with
+`gh app-auth exec --repo github.com/example/project -- gh api repos/example/project --jq .full_name`.
+Use the GitHub API for signed commits. Local commits are unsigned.
+The host supplies workload age keys independently.
 
 ## Developer Git and SSH
 
@@ -114,12 +147,10 @@ key.
 ## Age Identity
 
 The age **identity** is the private key; its **recipient** is the public
-address. Once the host supplies `age` and `sops`:
+address. To read the public recipient:
 
 ```zsh
-./identity/configure-sops-age-identity.ts                    # create and prove a round trip
-./identity/configure-sops-age-identity.ts --check            # verify only
-./identity/configure-sops-age-identity.ts --print-recipient  # public recipient only
+age-keygen -y ~/.config/fnox/age.txt
 ```
 
 Keep the [sudo identity](devbox.md#sudo-without-a-plaintext-password-file)
@@ -131,8 +162,7 @@ separate from this one. Before protecting live ciphertext:
    `0600` or set `FNOX_AGE_KEY_FILE`. Update the age provider recipients.
    Run `fnox -c <file> reencrypt` and `fnox -c <file> check --all --strict`.
    Repeat with `-P <profile>` for each named profile.
-4. For SOPS, update `.sops.yaml` and run `sops updatekeys` on each affected file.
-5. Prove the deployment can decrypt its authorized payloads.
+4. Prove the deployment can decrypt its authorized payloads.
 
 ## Back Up and Verify Recovery
 
@@ -151,7 +181,7 @@ deployments reach neither it nor the recovery system.
 | `Identity.age-recipient`                                        | Public recipient as a text field; label extra recipients by key purpose     |
 | `Deployment.host`, `Deployment.unix-user`, `Deployment.profile` | Current deployment metadata, where applicable                               |
 | `Lifecycle.status`                                              | `active`, `transitional`, or `retained-recovery`                            |
-| Tags                                                            | `identity`, `sops`, and exactly one of `deployment` or `recovery`           |
+| Tags                                                            | `identity`, `age`, and exactly one of `deployment` or `recovery`            |
 
 - Label attachments by purpose: `age-identity`, `sudo-age-identity`,
   `ssh-key`, or the App key. Record filenames, creation dates, public
@@ -171,11 +201,10 @@ retiring its predecessor:
 1. Attach its private identity file to the correct item.
 2. Restore the attachment to an owner-only temporary path.
 3. Compare `age-keygen -y /path/to/restored-keys.txt` with the intended
-   recipient; on the deployment host, `--print-recipient` gives it.
+   recipient from the deployment host.
 4. In an isolated environment where the attachment is the only key source,
    decrypt an authorized payload without printing it. Repeat without the
-   attachment and require failure. `SOPS_AGE_KEY_FILE` alone does not isolate
-   the test: [SOPS loads several key sources](https://github.com/getsops/sops/blob/main/age/keysource.go).
+   attachment and require failure.
 5. Verify other attachments against their live source, record the date, and
    remove the restored copies.
 

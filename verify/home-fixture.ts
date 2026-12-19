@@ -97,6 +97,15 @@ export function runApply(
         return;
       }
 
+      if (profile === "agent") {
+        assert.equal(existsSync(join(paths.home, ".gitconfig")), false);
+        assert.equal(existsSync(join(paths.home, ".agents")), false);
+        assert.equal(existsSync(join(paths.home, ".zshrc")), false);
+        finish();
+
+        return;
+      }
+
       const storedProfile = readFileSync(
         join(paths.home, ".config/dotfiles/profile"),
         "utf8",

@@ -1,4 +1,7 @@
 {{ $profile := includeTemplate "profile" . | fromJson }}
+{{ if eq .dotfilesProfile "agent" }}
+**
+{{ end }}
 .config/dotfiles/zshenv.local
 {{ if ne .chezmoi.os "darwin" }}
 Library

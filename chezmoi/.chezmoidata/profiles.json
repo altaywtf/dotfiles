@@ -2,6 +2,12 @@
   "profileModel": {
     "version": 3,
     "profiles": {
+      "agent": {
+        "capabilities": { "devbox": false, "workstation": false, "personal": false },
+        "brewfiles": [],
+        "agentLayers": [],
+        "installSteps": ["agent-runtime"]
+      },
       "developer": {
         "capabilities": {
           "devbox": false,

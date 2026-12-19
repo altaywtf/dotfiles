@@ -158,11 +158,21 @@ const program = Effect.gen(function* () {
     return yield* fail("HOME is required");
   }
 
-  yield* ensureBootstrapTools();
-
   const profile = yield* resolveProfile(args.profile).pipe(
     Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
   );
+
+  if (profile === "agent") {
+    if (!args.dryRun) {
+      return yield* fail("Use ./dotfiles apply agent");
+    }
+
+    const { agentRuntime } = yield* Effect.promise(() => import("./agent.ts"));
+
+    return yield* agentRuntime("diff");
+  }
+
+  yield* ensureBootstrapTools();
 
   const configLink = yield* fs.readLink(configDir).pipe(Effect.option);
 

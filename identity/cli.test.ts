@@ -8,7 +8,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -101,10 +100,12 @@ test("agent identity lifecycle preserves keys and reports drift without leaking 
   mkdirSync(join(home, ".config/sops/age"), { recursive: true });
   renameSync(age, legacy);
   rmSync(join(home, ".config/dotfiles/identity.json"));
+  run(["apply"], 1);
+  assert.ok(!existsSync(age));
+  renameSync(legacy, age);
   rmSync(join(home, ".gitconfig.local"));
   writeFileSync(join(home, ".ssh/config.local"), "Host github.com\n  User git\n");
   run(["apply"], 1);
-  assert.equal(realpathSync(age), realpathSync(legacy));
   rmSync(join(home, ".ssh/config.local"));
   assert.deepEqual(run(["apply"]).completed, ["git.configure"]);
   assert.deepEqual(readFileSync(key), signature);
@@ -116,4 +117,77 @@ test("agent identity lifecycle preserves keys and reports drift without leaking 
   rmSync(age);
   run(["apply"], 1);
   assert.ok(!existsSync(age));
+}, 60_000);
+
+test("application identity isolates multiple installations and rejects human configuration", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "app-test-"));
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const file = join(home, "app.toml");
+  const env = { HOME: home, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" };
+
+  const call = (action: string, status = 0) => {
+    const result = spawnSync(
+      resolve("dotfiles"),
+      ["identity", action, ...(action === "init" ? ["--from", file] : []), "--json"],
+      { env, cwd: home, encoding: "utf8" },
+    );
+
+    assert.equal(result.status, status, result.stderr + result.stdout);
+    assert.doesNotMatch(result.stdout, /fixture-secret/);
+
+    return result.stdout;
+  };
+
+  writeFileSync(
+    file,
+    `[principal]
+kind="application"
+name="test-app"
+email="123+test-app[bot]@users.noreply.github.com"
+[github]
+provider="gh-app-auth"
+app_id=1
+[[github.installations]]
+account="example"
+id=2
+patterns=["github.com/example/project"]
+[[github.installations]]
+account="other"
+id=3
+patterns=["github.com/other/*"]
+[git]
+transport="https"
+signing="github-api"
+`,
+  );
+  call("init");
+  call("apply", 1);
+  const config = join(home, ".config/gh/extensions/gh-app-auth");
+  const helper = join(home, ".local/share/gh/extensions/gh-app-auth");
+  mkdirSync(join(config, "keys"), { recursive: true });
+  mkdirSync(helper, { recursive: true });
+  writeFileSync(join(config, "keys/test-app.pem"), "fixture-secret", { mode: 0o600 });
+  writeFileSync(join(helper, "gh-app-auth"), '#!/bin/sh\n[ "$*" = "list --verify-keys" ]\n', {
+    mode: 0o700,
+  });
+  const git = join(home, ".gitconfig");
+  writeFileSync(git, "[user]\n name = Existing\n", { mode: 0o600 });
+  call("apply", 1);
+  assert.ok(!existsSync(join(config, "config.yml")));
+  rmSync(git);
+  call("plan");
+  assert.ok(!existsSync(git));
+  call("apply");
+  assert.match(call("apply"), /"completed":\[\]/);
+  call("doctor");
+  assert.match(readFileSync(join(config, "config.yml"), "utf8"), /installation_id: 3/);
+  assert.equal(
+    spawnSync(
+      "git",
+      ["config", "--global", "--includes", "--get-all", "credential.https://github.com.helper"],
+      { cwd: home, env, encoding: "utf8" },
+    ).stdout,
+    `\n!${helper}/gh-app-auth git-credential\n`,
+  );
+  assert.ok(!existsSync(join(home, ".ssh")) && !existsSync(join(home, ".config/fnox")));
 }, 60_000);

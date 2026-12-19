@@ -26,8 +26,7 @@ repository-scoped GitHub App tokens over HTTPS and a separate commit identity.
 ## Sudo Without a Plaintext Password File
 
 Store the age-armored sudo password encrypted to a dedicated sudo age identity
-in a mode `0600` file (or in a `SUDO_PASSWORD_AGE` SOPS payload via
-`SOPS_SUDO_SECRET_FILE`), and point `devbox.env` at it:
+in a mode `0600` file and point `devbox.env` at it:
 
 ```sh
 SUDO_AGE_CIPHERTEXT_FILE="$HOME/.config/dotfiles/sudo-password.age"
@@ -38,8 +37,8 @@ Run a fixed command, or leave the child unprivileged while allowing its own sudo
 calls:
 
 ```zsh
-./identity/sops-devbox-sudo.ts -- /bin/launchctl kickstart -k system/example.service
-./identity/sops-devbox-sudo.ts --nested -- /path/to/service-restart.sh
+./identity/devbox-sudo.ts -- /bin/launchctl kickstart -k system/example.service
+./identity/devbox-sudo.ts --nested -- /path/to/service-restart.sh
 ```
 
 A narrow sudoers allowlist stays the authorization boundary.

@@ -168,7 +168,7 @@ const privileged = Effect.fn("runPrivilegedXcodeCommand")(function* (
   const fs = yield* FileSystem.FileSystem;
   const runner = yield* CommandRunner;
   const configPath = devboxConfigPath();
-  const wrapper = join(repoRoot, "identity/sops-devbox-sudo.ts");
+  const wrapper = join(repoRoot, "identity/devbox-sudo.ts");
   const config = yield* fs.stat(configPath).pipe(Effect.option);
 
   const useWrapper =
@@ -192,7 +192,7 @@ const privileged = Effect.fn("runPrivilegedXcodeCommand")(function* (
 
   if (result.status !== 0) {
     return yield* fail(
-      `privileged ${command} exited ${result.status}; run \`sudo ${[resolved, ...args].join(" ")}\` in a terminal, then rerun mise run xcode:install; on a headless host, configure sops-devbox-sudo (docs/devbox.md)`,
+      `privileged ${command} exited ${result.status}; run \`sudo ${[resolved, ...args].join(" ")}\` in a terminal, then rerun mise run xcode:install; on a headless host, configure devbox-sudo (docs/devbox.md)`,
       result.status,
     );
   }

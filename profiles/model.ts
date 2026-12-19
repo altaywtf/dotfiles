@@ -22,7 +22,7 @@ const InstallStep = Schema.Literals([
   "configure-default-apps",
 ]);
 
-const ProfileConfig = Schema.Struct({
+const HumanProfile = Schema.Struct({
   capabilities: Capabilities,
   brewfiles: Schema.NonEmptyArray(Schema.NonEmptyString),
   externalHomebrew: Schema.optionalKey(
@@ -50,6 +50,21 @@ const ProfileConfig = Schema.Struct({
     [InstallStep],
   ),
 });
+
+const ProfileConfig = Schema.Union([
+  HumanProfile,
+  Schema.Struct({
+    capabilities: Schema.Struct({
+      devbox: Schema.Literal(false),
+      workstation: Schema.Literal(false),
+      personal: Schema.Literal(false),
+    }),
+    brewfiles: Schema.Tuple([]),
+    externalHomebrew: HumanProfile.fields.externalHomebrew,
+    agentLayers: Schema.Tuple([]),
+    installSteps: Schema.Tuple([Schema.Literal("agent-runtime")]),
+  }),
+]);
 
 const ProfileModel = Schema.Struct({
   version: Schema.Literal(3),
@@ -97,7 +112,15 @@ const validateProfile = Effect.fn("validateProfile")(function* (
     }
   }
 
-  if (profile.brewfiles[0] !== "homebrew/Brewfile") {
+  if ((name === "agent") !== (profile.installSteps[0] === "agent-runtime")) {
+    return yield* new ProfileModelError({ message: "Only agent uses agent-runtime" });
+  }
+
+  if (name === "agent" && profile.externalHomebrew?.length) {
+    return yield* new ProfileModelError({ message: "agent cannot install Homebrew packages" });
+  }
+
+  if (name !== "agent" && profile.brewfiles[0] !== "homebrew/Brewfile") {
     return yield* new ProfileModelError({
       message: `profile ${name} must start with the shared Brewfile`,
     });

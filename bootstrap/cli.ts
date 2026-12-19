@@ -111,6 +111,10 @@ const program = Effect.gen(function* () {
 
   const profile = requestedProfile;
 
+  if (profile === "agent" && agentSource !== undefined) {
+    return yield* fail("agent does not install personal sources", 2);
+  }
+
   yield* Console.error(
     "Not included: Homebrew packages, identities, secrets, or host-wide settings.",
   );

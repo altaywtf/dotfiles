@@ -92,6 +92,14 @@ jobs:
           home="$(mktemp -d)"
           HOME="$home" ./dotfiles diff developer
 
+      - name: Check the unattended profile in an empty home
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          HOME="$home" ./dotfiles diff agent | grep -F 'node.install'
+          test ! -e "$home/.config/dotfiles/profile"
+          if HOME="$home" ./dotfiles check agent; then exit 1; fi
+
       - name: Resolve the rendered Linux mise config
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

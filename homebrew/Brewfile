@@ -7,7 +7,6 @@ brew "tmux"
 # so they stay under the root-controlled prefix rather than a user shim.
 brew "age"
 brew "fnox"
-brew "sops"
 brew "xcodes"
 
 # Homebrew discovers gh through opt/gh/bin after filtering PATH. Mise retains

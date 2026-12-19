@@ -9,7 +9,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -17,6 +16,7 @@ import { parseArgs, types } from "node:util";
 import { parse, stringify } from "smol-toml";
 import { ageIdentityPath } from "./age.ts";
 import { githubSshConfig } from "./github-ssh.ts";
+import { Application, applicationIdentity } from "./application.ts";
 
 const Key = Schema.String.check(Schema.isPattern(/^~\/\.ssh\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/));
 
@@ -119,9 +119,13 @@ function readManifest(path: string) {
   }
 
   try {
-    const data = Schema.decodeUnknownSync(Manifest, { onExcessProperty: "error" })(
-      parse(readFileSync(path, "utf8")),
-    );
+    const data = Schema.decodeUnknownSync(Schema.Union([Application, Manifest]), {
+      onExcessProperty: "error",
+    })(parse(readFileSync(path, "utf8")));
+
+    if ("github" in data) {
+      return data;
+    }
 
     if (
       !data.principal.name.trim() ||
@@ -133,9 +137,7 @@ function readManifest(path: string) {
 
     return data;
   } catch {
-    throw new Problem(
-      "Invalid identity TOML: supply principal.name, principal.email and optionally ssh.authentication and ssh.signing under ~/.ssh/",
-    );
+    throw new Problem("Invalid identity TOML: check principal and SSH or GitHub App settings");
   }
 }
 
@@ -219,6 +221,16 @@ function inspect(completed: Array<string>, args: Array<string>) {
     throw new Problem("Run identity init --from FILE first");
   }
 
+  const data = configured ? readManifest(manifest) : undefined;
+
+  if (data && "github" in data) {
+    if (safe(receipt, true) || safe(git)) {
+      throw new Problem("Use a separate service account for GitHub Apps");
+    }
+
+    return applicationIdentity(home, data, action, completed);
+  }
+
   if (
     configured &&
     (process.env.FNOX_AGE_KEY || process.env.FNOX_AGE_KEY_FILE || process.env.FNOX_CONFIG_DIR)
@@ -228,7 +240,6 @@ function inspect(completed: Array<string>, args: Array<string>) {
     );
   }
 
-  const data = configured ? readManifest(manifest) : undefined;
   const hasGit = safe(git);
 
   const principal =
@@ -389,16 +400,7 @@ function checkAge(
     }
 
     if (safe(legacy, true)) {
-      const recipient = run("age-keygen", ["-y", legacy]);
-
-      if (!/^age1[a-z0-9]+$/.test(recipient)) {
-        throw new Problem("Expected one legacy age recipient");
-      }
-
-      step("fnox.link", () => {
-        mkdirSync(dirname(age), { recursive: true, mode: 0o700 });
-        symlinkSync(legacy, age);
-      });
+      throw new Problem("Move the existing age identity to ~/.config/fnox/age.txt before applying");
     } else {
       step("age.generate", () =>
         provision(age, (temp) => {

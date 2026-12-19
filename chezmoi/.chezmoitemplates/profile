@@ -44,6 +44,12 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if eq $name "agent" -}}
+{{- if or (not (empty $candidate.agentLayers)) (not (empty $candidate.brewfiles)) (ne (join "," $candidate.installSteps) "agent-runtime") -}}
+{{- fail "agent must only install its runtime" -}}
+{{- end -}}
+{{- continue -}}
+{{- end -}}
 {{- if not (has "developer" $candidate.agentLayers) -}}
 {{- fail (printf "profile %s agent layers must include developer" $name) -}}
 {{- end -}}

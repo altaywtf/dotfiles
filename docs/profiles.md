@@ -9,6 +9,7 @@ capabilities, Homebrew layers, agent selections, and install steps.
 | Profile                | Role                                                  |
 | ---------------------- | ----------------------------------------------------- |
 | `developer`            | Default: runtimes and coding agents for any Unix user |
+| `agent`                | Unattended Linux service account                      |
 | `devbox`               | Human-operated SSH coding host                        |
 | `workstation`          | Human laptop or desktop (macOS only)                  |
 | `personal-devbox`      | Single-owner devbox with personal tools               |
@@ -29,8 +30,10 @@ from the stable channel. OpenCode handles updates after installation.
   Spotlight, LaunchDaemon, and systemd lingering changes.
 - Each Mac has one Homebrew owner. Profiles manage that owner's package layers
   and leave other users' permissions alone.
-- Unattended runtime packages, machine credentials, and Linux host packages
-  belong to the hosting configuration.
+- For a dedicated Linux user with Git and mise, run `./dotfiles diff agent`,
+  `./dotfiles apply agent` and `./dotfiles check agent`. The [runtime](../bootstrap/agent.ts)
+  skips interactive shell setup, plugins and logins. Provision [App access](identities.md#github-apps)
+  separately. The host owns system packages, service units and secrets.
 
 ## Local Homebrew Additions
 

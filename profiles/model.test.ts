@@ -13,6 +13,7 @@ const modelPath = join(repoRoot, "chezmoi/.chezmoidata/profiles.json");
 const sourceDir = join(repoRoot, "chezmoi");
 
 const profileNames = [
+  "agent",
   "devbox",
   "developer",
   "personal-devbox",
