@@ -14,12 +14,16 @@ import {
 import { acquireDirectoryLock } from "../lib/lock.ts";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { test } from "vite-plus/test";
+import { test, type TestContext } from "vite-plus/test";
 
 const source = resolve(import.meta.dirname, "..");
 const read = (path: string) => readFileSync(path, "utf8");
 
-test("a guarded switch resumes only forward across apply, publication and agent sync", (t) => {
+const cli = "bootstrap/cli.ts";
+const installer = "bootstrap/install.ts";
+const guarded = ["apply", "base", "--switch-profile"];
+
+function recoveryFixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "dotfiles-recovery-"));
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -94,11 +98,23 @@ test("a guarded switch resumes only forward across apply, publication and agent 
       encoding: "utf8",
     });
 
-  const cli = "bootstrap/cli.ts";
-  const installer = "bootstrap/install.ts";
-  const guarded = ["apply", "base", "--switch-profile"];
   const save = (value: string) => writeFileSync(marker, `${value}\n`, { mode: 0o600 });
   save("devbox personal");
+  const settings = join(home, ".claude/settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+
+  const gateway = JSON.stringify({
+    baseUrl: "https://example.test/v1",
+    keyCommand: "fixture-only",
+  });
+
+  writeFileSync(join(config, "gatewai.json"), gateway);
+
+  return { run, save, root, home, config, marker, pending, log, settings, gateway };
+}
+
+test("competing writers, source changes and unsafe markers stop before setup", (t) => {
+  const { run, save, root, home, config, marker, pending, log } = recoveryFixture(t);
   const unlock = acquireDirectoryLock(join(home, ".dotfiles-profile.lock"));
 
   try {
@@ -127,15 +143,10 @@ test("a guarded switch resumes only forward across apply, publication and agent 
   assert.match(run(cli, guarded).stderr, /unsafe/);
   rmSync(pending);
   assert.equal(existsSync(log), false);
-  const settings = join(home, ".claude/settings.json");
-  mkdirSync(dirname(settings), { recursive: true });
+});
 
-  const gateway = JSON.stringify({
-    baseUrl: "https://example.test/v1",
-    keyCommand: "fixture-only",
-  });
-
-  writeFileSync(join(config, "gatewai.json"), gateway);
+test("a guarded switch resumes only forward across apply, publication and agent sync", (t) => {
+  const { run, save, config, marker, pending, log, settings, gateway } = recoveryFixture(t);
   writeFileSync(
     settings,
     JSON.stringify({
@@ -182,6 +193,10 @@ test("a guarded switch resumes only forward across apply, publication and agent 
     /fixture-only|ANTHROPIC_BASE_URL|ENABLE_CLAUDEAI_MCP_SERVERS/,
   );
   assert.match(read(settings), /KEEP/);
+});
+
+test("repeat maintenance leaves the saved selection in place", (t) => {
+  const { run, marker } = recoveryFixture(t);
   const installed = statSync(marker).ino;
 
   for (let i = 0; i < 2; i++) {
@@ -189,14 +204,16 @@ test("a guarded switch resumes only forward across apply, publication and agent 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(statSync(marker).ino, installed);
   }
+});
 
+test("migration preserves personal setup and a later switch keeps local overrides", (t) => {
+  const { run, save, root, home, config, marker, log, settings } = recoveryFixture(t);
   save("personal-devbox");
-  const before = read(log);
   assert.match(
     run(installer, ["--maintenance"]).stderr,
     /\.\/dotfiles apply devbox --personal --switch-profile/,
   );
-  assert.equal(read(log), before);
+  assert.equal(existsSync(log), false);
   const migration = run(cli, ["apply", "devbox", "--personal", "--switch-profile"]);
   assert.equal(migration.status, 0, migration.stderr);
   assert.equal(read(marker), "devbox personal\n");
