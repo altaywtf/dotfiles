@@ -7,7 +7,6 @@ import { readProfileModel } from "../profiles/model.ts";
 import { readLayeredPlugins } from "./plugins.ts";
 import { readLayeredMcps } from "./mcps/catalog.ts";
 import { readLayeredSkills } from "./skills/catalog.ts";
-import { readLayers } from "./layers.ts";
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "agent-layers-"));
@@ -25,15 +24,6 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
     join(import.meta.dirname, "../chezmoi/.chezmoidata/profiles.json"),
   );
 
-  const catalog = readLayers(root);
-  const shared = catalog.plugins.get("developer") ?? [];
-  const extras = catalog.plugins.get("personal") ?? [];
-  assert.deepEqual(
-    shared.map((plugin) => plugin.name),
-    ["ffss"],
-  );
-  assert.ok(extras.length > 0);
-
   for (const [name, profile] of Object.entries(model.profiles)) {
     const layers = profile.agentLayers;
 
@@ -48,10 +38,14 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
     }
 
     const personal = profile.capabilities.personal;
-    assert.deepEqual(
-      readLayeredPlugins(root, name, layers).plugins,
-      personal ? [...shared, ...extras] : shared,
-    );
+    const { plugins } = readLayeredPlugins(root, name, layers);
+    assert.equal(plugins[0]?.name, "ffss");
+    assert.equal(plugins.length, personal ? 4 : 1);
+
+    for (const plugin of plugins) {
+      assert.deepEqual(plugin.harnesses, ["claude", "codex", "antigravity", "opencode"]);
+    }
+
     assert.deepEqual(readLayeredSkills(root, name, layers).skills, []);
     assert.deepEqual(
       readLayeredMcps(root, name, layers, root).mcps.map((mcp) => mcp.name),
