@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.png" width="72" alt="" />
+  <img src="assets/icon.png" width="112" alt="" />
 </p>
 
 <h1 align="center">dotfiles</h1>
