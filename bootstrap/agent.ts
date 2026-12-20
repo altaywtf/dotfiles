@@ -78,9 +78,9 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
     );
   }
 
-  if (
-    spawnSync("mise", ["where", `${tool}@${tear}`], { cwd: home, stdio: "ignore" }).status !== 0
-  ) {
+  const tearBin = join(home, ".local/share/mise/installs/github-anomalyco-tear", tear, "tear");
+
+  if (spawnSync(tearBin, ["--version"], { encoding: "utf8" }).stdout?.trim() !== `tear ${tear}`) {
     step("tear.install", () => run("mise", ["install", `${tool}@${tear}`]));
   }
 
