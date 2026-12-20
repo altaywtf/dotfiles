@@ -28,7 +28,6 @@
         "github:altaywtf/coding_agent_session_search",
         "npm:@openai/codex",
         "github:anomalyco/opencode",
-        "aqua:google-antigravity/antigravity-cli",
         "gh",
         "jq",
         "ripgrep",

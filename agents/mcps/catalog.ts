@@ -2,11 +2,11 @@ import { homedir } from "node:os";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentLayer } from "../../profiles/model.ts";
-import { isPersonalProfile } from "../harness.ts";
+import { HARNESSES, isPersonalProfile } from "../harness.ts";
 import { readCategory } from "../layers.ts";
-import { MCP_HARNESSES, parseMcps, type LocalMcp } from "./entries.ts";
+import { parseMcps, type LocalMcp } from "./entries.ts";
 
-export { MCP_HARNESSES, type Mcp, type McpHarness, type McpOAuth } from "./entries.ts";
+export { type Mcp, type McpOAuth } from "./entries.ts";
 
 export function expandHeadersHelper(path: string, home: string | undefined): string {
   if (!path.startsWith("~/")) {
@@ -27,7 +27,7 @@ export function personalMcps(profile: string, home: string): Array<LocalMcp> {
         {
           name: "paper",
           command: [join(home, ".paper/bin/paper"), "mcp"],
-          harnesses: MCP_HARNESSES,
+          harnesses: HARNESSES,
         },
       ]
     : [];

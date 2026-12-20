@@ -11,7 +11,6 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  readlinkSync,
   realpathSync,
   rmSync,
 } from "node:fs";
@@ -106,8 +105,6 @@ export function runApply(
       }
 
       assert.equal(existsSync(join(paths.home, ".config/dotfiles/profile")), false);
-      assert.equal(existsSync(join(paths.home, ".gemini/GEMINI.md")), false);
-      assert.equal(readlinkSync(join(paths.home, ".gemini/config/skills")), "../../.agents/skills");
       assert.ok(realpathSync(paths.home).startsWith(`${realpathSync(fixtureRoot)}/`));
       finish();
     });

@@ -342,10 +342,9 @@
         "agents/rule-links.test.ts",
         "agents/codex-rules.test.ts",
         "agents/opencode.test.ts",
-        "agents/ownership.test.ts",
-        "agents/agent-trust.test.ts"
+        "agents/ownership.test.ts"
       ],
-      "output": "Declarative coding-agent plugin marketplaces, per-harness install planning, and agent project trust"
+      "output": "Declarative coding-agent plugin marketplaces and per-harness install planning"
     },
     {
       "id": "agent-mcps",

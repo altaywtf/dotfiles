@@ -116,9 +116,7 @@ in the named client. Remove the item manually only if you know it is unwanted.
 
 ## Agent Logins
 
-Sign in once per machine with `codex login` and `agy`. Over SSH,
-use `codex login --device-auth`. On macOS, run
-`agy` from a GUI session: plain SSH cannot read its keychain login.
+Sign in once per machine with `codex login`. Over SSH, use `codex login --device-auth`.
 
 ## MCP Authentication
 

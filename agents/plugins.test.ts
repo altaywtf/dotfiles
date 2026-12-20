@@ -46,7 +46,6 @@ class FixtureRuntime implements Runtime {
   readonly stderr = new BufferWriter();
   readonly calls: Array<CommandCall> = [];
   readonly installedCommands = new Set(["claude", "codex"]);
-  agyPlugins: Array<string> = [];
   codexPlugins: Array<string> = [];
   readonly failures: ReadonlyMap<string, FixtureFailure>;
   readonly profile: string;
@@ -118,14 +117,6 @@ class FixtureRuntime implements Runtime {
         stdout: JSON.stringify({
           installed: this.codexPlugins.map((name) => ({ name, marketplaceName: "shared-market" })),
         }),
-        stderr: "",
-      };
-    }
-
-    if (command === "agy" && args.join(" ") === "plugin list --json") {
-      return {
-        status: 0,
-        stdout: JSON.stringify(this.agyPlugins.map((name) => ({ name }))),
         stderr: "",
       };
     }
@@ -841,150 +832,21 @@ test("a stalled inventory has a deadline even if the process ignores termination
   assert.match(result.stderr, /timed out after 300ms/);
 });
 
-test("a marketplace move replaces name-only installs even when the harness returns later", () => {
-  for (const absent of [false, true]) {
-    const { repoDir, home } = createFixture();
-    const name = "shared-plugin";
-    const harnesses = ["antigravity", "claude"];
-    writePluginLock(home, [{ name, marketplace: "fixture/old", harnesses }]);
-    writeManifest(repoDir, "base", [{ name, marketplace: "fixture/shared-market", harnesses }]);
-
-    if (absent) {
-      const without = new FixtureRuntime(repoDir, home);
-      assert.equal(main([], without), 0);
-      assert.deepEqual(harnessCalls(without, "agy"), []);
-    }
-
-    const runtime = new FixtureRuntime(repoDir, home);
-    runtime.installedCommands.add("agy");
-    runtime.agyPlugins = [name];
-    assert.equal(main([], runtime), 0, runtime.stderr.value);
-    assert.deepEqual(harnessCalls(runtime, "agy"), [
-      "plugin list --json",
-      "plugin install https://github.com/fixture/shared-market",
-    ]);
-    assert.equal(
-      harnessCalls(runtime, "claude").includes("plugin uninstall -y shared-plugin@old"),
-      !absent,
-    );
-    assert.doesNotMatch(readFileSync(pluginLockPath(home), "utf8"), /fixture\/old/);
-  }
-});
-
-test("reverting after a partial migration restores the original source on retry", () => {
+test("sync drops retired harnesses from ownership and interrupted installs", () => {
   const { repoDir, home } = createFixture();
-  const name = "shared-plugin";
-  const harnesses = ["antigravity", "claude"];
-  const original = { name, marketplace: "fixture/old", harnesses };
-  writePluginLock(home, [original]);
-  writeManifest(repoDir, "base", [{ ...original, marketplace: "fixture/new" }]);
-
-  const first = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      ["claude plugin uninstall -y shared-plugin@old", { stdout: "", stderr: "offline" }],
-    ]),
-  });
-
-  first.installedCommands.add("agy");
-  first.agyPlugins = [name];
-  assert.equal(main([], first), 1);
-  assert.match(first.stderr.value, /offline/);
-  assert.ok(harnessCalls(first, "agy").includes("plugin install https://github.com/fixture/new"));
-  writeManifest(repoDir, "base", [original]);
-
-  const retry = new FixtureRuntime(repoDir, home);
-  assert.equal(main([], retry), 0);
-  assert.deepEqual(harnessCalls(retry, "agy"), []);
-
-  const later = new FixtureRuntime(repoDir, home);
-  later.installedCommands.add("agy");
-  later.agyPlugins = [name];
-  assert.equal(main([], later), 0);
-  assert.ok(harnessCalls(later, "agy").includes("plugin install https://github.com/fixture/old"));
-
-  const steady = new FixtureRuntime(repoDir, home);
-  steady.installedCommands.add("agy");
-  steady.agyPlugins = [name];
-  assert.equal(main([], steady), 0);
-  assert.deepEqual(harnessCalls(steady, "agy"), ["plugin list --json"]);
-});
-
-test("rejects two sources competing for one name-only installation before writes", () => {
-  const { repoDir, home } = createFixture();
-  writeManifest(
-    repoDir,
-    "base",
-    ["one", "two"].map((marketplaceId) => ({
-      marketplace: `fixture/${marketplaceId}`,
-      name: "shared-plugin",
-      harnesses: ["antigravity"],
-    })),
-  );
   const runtime = new FixtureRuntime(repoDir, home);
-  runtime.installedCommands.add("agy");
-  assert.equal(main([], runtime), 1);
-  assert.match(runtime.stderr.value, /shared-plugin.*antigravity/);
-  assert.deepEqual(harnessCalls(runtime, "agy"), []);
-  assert.ok(!existsSync(pluginLockPath(home)));
-});
-
-test("installs only Antigravity-selected plugins into agy and skips sources it cannot install", () => {
-  const { repoDir, home } = createFixture();
-  const local = join(home, "local-market");
-  mkdirSync(local);
-  writeManifest(repoDir, "base", [
-    { marketplace: "fixture/shared-market", name: "shared-plugin" },
-    { marketplace: "fixture/claude-market", name: "claude-plugin", harnesses: ["claude"] },
-    {
-      marketplace: local,
-      marketplaceId: "local",
-      name: "local-plugin",
-      harnesses: ["antigravity"],
-    },
-    {
-      marketplace: "ssh://git@git.example.test/private/market.git",
-      marketplaceId: "private",
-      name: "private-plugin",
-      harnesses: ["claude", "antigravity"],
-    },
-  ]);
-
-  const runtime = new FixtureRuntime(repoDir, home);
-  runtime.installedCommands.add("agy");
-  assert.equal(main([], runtime), 0, runtime.stderr.value);
-  assert.deepEqual(harnessCalls(runtime, "agy"), [
-    "plugin list --json",
-    "plugin install https://github.com/fixture/shared-market",
-    `plugin install ${local}`,
-  ]);
-  assert.match(
-    runtime.stdout.value,
-    /Skipping Antigravity plugin private-plugin@private: agy installs only GitHub or local directory sources/,
-  );
-});
-
-test("removes a dropped Antigravity plugin with agy", () => {
-  const { repoDir, home } = createFixture();
-  const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
-  const harnesses = ["claude", "antigravity"];
+  const retired = { marketplace: "fixture/old", name: "old", harnesses: ["antigravity"] };
   writePluginLock(home, [
-    ...fixtureSharedPlugins.map((plugin) => ({ ...plugin, harnesses })),
-    { ...retired, harnesses },
+    retired,
+    { ...fixtureSharedPlugins[0], harnesses: ["claude", "antigravity"] },
   ]);
-
-  const runtime = new FixtureRuntime(repoDir, home);
-  runtime.installedCommands.add("agy");
-  runtime.agyPlugins = ["shared-plugin", "second-plugin"];
-  assert.equal(main([], runtime), 0);
-  assert.deepEqual(harnessCalls(runtime, "agy"), [
-    "plugin list --json",
-    "plugin uninstall retired-plugin",
-  ]);
-  const lock = Schema.decodeSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8"));
-  assert.deepEqual(
-    lock.plugins.map((plugin) => plugin.name),
-    ["shared-plugin", "second-plugin"],
+  writeFileSync(
+    pluginLockPath(home) + ".installs",
+    JSON.stringify([{ state: "installed", entry: lockPlugin(retired) }]),
   );
+  assert.equal(main([], runtime), 0, runtime.stderr.value);
+  assert.doesNotMatch(readFileSync(pluginLockPath(home), "utf8"), /antigravity|fixture\/old/);
+  assert.equal(existsSync(pluginLockPath(home) + ".installs"), false);
 });
 
 test("builds Codex rules only from plugins selected for Codex", () => {

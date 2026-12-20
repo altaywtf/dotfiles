@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { Schema } from "effect";
 import { ClosedStruct, decodeOr, decodeOrThrow } from "../decode.ts";
-import { HARNESSES, ManifestHarnesses, SafeName } from "../harness.ts";
+import { type Harness, ManifestHarnesses, SafeName } from "../harness.ts";
 
 const CLIENT_ID_MESSAGE = "oauth clientId must match [A-Za-z0-9._-]+";
 const CALLBACK_PORT_MESSAGE = "oauth callbackPort must be an integer from 1024 to 65535";
@@ -60,21 +60,15 @@ const Mcp = Schema.Struct({
   }),
 );
 
-export const MCP_HARNESSES = [...HARNESSES, "antigravity"] as const;
-
-export type McpHarness = (typeof MCP_HARNESSES)[number];
-
 export type LocalMcp = {
   name: string;
   command: readonly [string, ...Array<string>];
-  harnesses: ReadonlyArray<McpHarness>;
+  harnesses: ReadonlyArray<Harness>;
   oauth?: never;
   headersHelper?: never;
 };
 
-export type Mcp =
-  | (Omit<typeof Mcp.Type, "harnesses"> & { harnesses: ReadonlyArray<McpHarness> })
-  | LocalMcp;
+export type Mcp = typeof Mcp.Type | LocalMcp;
 
 function readMcp(value: Schema.Json, manifestPath: string): Mcp {
   const label = `Invalid MCP manifest at ${manifestPath}`;

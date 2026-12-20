@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { decodeOr, decodeOrThrow } from "../decode.ts";
 import { PluginManifestHarnesses, PluginLockedHarnesses, SafeName, safeName } from "../harness.ts";
 
-export const GITHUB_MARKETPLACE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const GITHUB_MARKETPLACE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SCP_MARKETPLACE = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/;
 
 function isMarketplaceSource(source: string): boolean {

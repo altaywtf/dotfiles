@@ -4,7 +4,7 @@
       {
         "marketplace": "uinaf/ffss",
         "name": "ffss",
-        "harnesses": ["claude", "codex", "antigravity", "opencode"]
+        "harnesses": ["claude", "codex", "opencode"]
       }
     ]
   },
@@ -15,17 +15,17 @@
       {
         "marketplace": "altaywtf/taste",
         "name": "taste",
-        "harnesses": ["claude", "codex", "antigravity", "opencode"]
+        "harnesses": ["claude", "codex", "opencode"]
       },
       {
         "marketplace": "altaywtf/ops",
         "name": "ops",
-        "harnesses": ["claude", "codex", "antigravity", "opencode"]
+        "harnesses": ["claude", "codex", "opencode"]
       },
       {
         "marketplace": "putdotio/putstack",
         "name": "putstack",
-        "harnesses": ["claude", "codex", "antigravity", "opencode"]
+        "harnesses": ["claude", "codex", "opencode"]
       }
     ]
   }

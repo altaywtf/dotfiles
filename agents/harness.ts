@@ -14,7 +14,7 @@ export const Harness = Schema.Literals(HARNESSES);
 
 export type Harness = typeof Harness.Type;
 
-export const PLUGIN_HARNESSES = [...HARNESSES, "antigravity", "opencode"] as const;
+export const PLUGIN_HARNESSES = [...HARNESSES, "opencode"] as const;
 
 export type PluginHarness = (typeof PLUGIN_HARNESSES)[number];
 
@@ -35,48 +35,54 @@ export function safeName(message: string) {
 
 export const SafeName = safeName("must be a safe name");
 
-function harnessSet<const H extends string>(harnesses: readonly [H, ...Array<H>], message: string) {
-  const literal = Schema.Literals(harnesses);
+function harnessSet<const Input extends string, const H extends Input>(
+  accepted: readonly [Input, ...Array<Input>],
+  harnesses: readonly [H, ...Array<H>],
+  message: string,
+) {
+  const literal = Schema.Literals(accepted);
 
   return Schema.Array(literal.annotate({ message }))
     .annotate({ message })
     .check(Schema.isMinLength(1, { message }), Schema.isUnique({ message }))
     .pipe(
       Schema.decodeTo(
-        Schema.Array(literal),
+        Schema.Array(Schema.Literals(harnesses)),
         SchemaTransformation.transform({
-          decode: (selected: ReadonlyArray<H>): ReadonlyArray<H> =>
+          decode: (selected: ReadonlyArray<Input>): ReadonlyArray<H> =>
             harnesses.filter((harness) => selected.includes(harness)),
-          encode: (selected: ReadonlyArray<H>) => selected,
+          encode: (selected: ReadonlyArray<H>): ReadonlyArray<Input> => selected,
         }),
       ),
     )
     .annotateKey({ messageMissingKey: message });
 }
 
-function harnessSchemas<const H extends string>(harnesses: readonly [H, ...Array<H>]) {
-  const list = harnesses.join(", ");
-
-  return {
-    manifest: harnessSet(harnesses, `harnesses must be a unique non-empty subset of ${list}`).pipe(
-      Schema.withDecodingDefaultKey(Effect.succeed(harnesses)),
-    ),
-    locked: harnessSet(
-      harnesses,
-      `harnesses must be an explicit unique non-empty subset of ${list}`,
-    ),
-  };
+function manifestHarnesses<const H extends string>(harnesses: readonly [H, ...Array<H>]) {
+  return harnessSet(
+    harnesses,
+    harnesses,
+    `harnesses must be a unique non-empty subset of ${harnesses.join(", ")}`,
+  ).pipe(Schema.withDecodingDefaultKey(Effect.succeed(harnesses)));
 }
 
-const agentHarnesses = harnessSchemas(HARNESSES);
+export const ManifestHarnesses = manifestHarnesses(HARNESSES);
+export const PluginManifestHarnesses = manifestHarnesses(PLUGIN_HARNESSES);
 
-export const ManifestHarnesses = agentHarnesses.manifest;
+const savedHarnesses = [...PLUGIN_HARNESSES, "antigravity"] as const;
+const membership = "harnesses must be an explicit unique non-empty subset of ";
 
-const pluginHarnesses = harnessSchemas(PLUGIN_HARNESSES);
+export const PluginLockedHarnesses = harnessSet(
+  savedHarnesses,
+  PLUGIN_HARNESSES,
+  membership + PLUGIN_HARNESSES.join(", "),
+);
 
-export const PluginManifestHarnesses = pluginHarnesses.manifest;
-
-export const PluginLockedHarnesses = pluginHarnesses.locked;
+export const McpLockedHarnesses = harnessSet(
+  savedHarnesses,
+  HARNESSES,
+  membership + HARNESSES.join(", "),
+);
 
 export type SyncFailure = {
   diagnostic: string;

@@ -10,17 +10,15 @@ import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { decodeOr, decodeOrThrow } from "./decode.ts";
 import {
   HARNESS_INFO,
-  PluginLockedHarnesses as LockedHarnesses,
+  HARNESSES,
+  type Harness,
+  McpLockedHarnesses,
   parseSyncArgs,
   SafeName,
 } from "./harness.ts";
 import type { SyncFailure } from "./harness.ts";
-import {
-  MCP_HARNESSES as HARNESSES,
-  expandHeadersHelper,
-  readLayeredMcps,
-} from "./mcps/catalog.ts";
-import type { Mcp, McpHarness as Harness } from "./mcps/catalog.ts";
+import { expandHeadersHelper, readLayeredMcps } from "./mcps/catalog.ts";
+import type { Mcp } from "./mcps/catalog.ts";
 import { claudeAuthMatches } from "./mcps/claude-config.ts";
 import { codexCallbackUrl, codexOAuthMatches } from "./mcps/codex-config.ts";
 import { reconcile, mergeLockEntries } from "./ownership.ts";
@@ -38,14 +36,9 @@ import type { Runtime } from "./runtime.ts";
 
 type McpFailure = SyncFailure;
 
-const clients = {
-  ...HARNESS_INFO,
-  antigravity: { binary: "agy", label: "Antigravity" },
-};
-
 const LockedMcpIdentity = Schema.Struct({ name: SafeName });
 
-const LockedMcp = Schema.Struct({ name: SafeName, harnesses: LockedHarnesses });
+const LockedMcp = Schema.Struct({ name: SafeName, harnesses: McpLockedHarnesses });
 
 type LockedMcp = Pick<Mcp, "name" | "harnesses">;
 
@@ -87,11 +80,7 @@ function readMcpLock(lockPath: string): Array<LockedMcp> | undefined {
     throw new Error(`${label}: MCP names must be unique`);
   }
 
-  return mcps.flatMap(({ name, harnesses }) => {
-    const active = harnesses.filter((harness) => harness !== "opencode");
-
-    return active.length ? [{ name, harnesses: active }] : [];
-  });
+  return mcps.filter((mcp) => mcp.harnesses.length > 0);
 }
 
 function writeMcpLock(
@@ -107,7 +96,6 @@ function mcpRemoveArgs(harness: Harness, name: string): Array<string> {
   switch (harness) {
     case "claude":
       return ["mcp", "remove", "-s", "user", name];
-    case "antigravity":
     case "codex":
       return ["mcp", "remove", name];
   }
@@ -354,7 +342,7 @@ function removeStaleMcps(
     const leftoverHarnesses: Array<Harness> = [];
 
     for (const harness of mcp.harnesses) {
-      const { binary, label } = clients[harness];
+      const { binary, label } = HARNESS_INFO[harness];
 
       if (!runtime.commandExists(binary)) {
         leftoverHarnesses.push(harness);
@@ -415,17 +403,10 @@ function apply(runtime: Runtime, options: McpOptions): number {
   const journal = installs<LockedMcp>(
     runtime,
     mcpLockPath,
-    (value) =>
-      decodeOr(
-        Schema.Struct({
-          name: SafeName,
-          harnesses: Schema.NonEmptyArray(Schema.Literals(HARNESSES)),
-        }),
-        value,
-        "Invalid MCP recovery entry",
-      ),
+    (value) => decodeOr(LockedMcp, value, "Invalid MCP recovery entry"),
     (entry) => `${entry.name}:${entry.harnesses.join(",")}`,
     (entry) =>
+      entry.harnesses.length === 0 ||
       Boolean(
         saved?.some(
           (old) =>
@@ -446,7 +427,9 @@ function apply(runtime: Runtime, options: McpOptions): number {
 
   const { overlay } = journal;
 
-  const available = HARNESSES.filter((harness) => runtime.commandExists(clients[harness].binary));
+  const available = HARNESSES.filter((harness) =>
+    runtime.commandExists(HARNESS_INFO[harness].binary),
+  );
 
   return reconcile<Harness, LockedMcp>(runtime, {
     kind: "MCP",
@@ -457,48 +440,8 @@ function apply(runtime: Runtime, options: McpOptions): number {
     kept: overlay.kept,
     keyOf: (mcp) => mcp.name,
     apply(failures) {
-      for (const harness of HARNESSES) {
-        if (harness === "claude") {
-          applyClaude(runtime, mcps, failures, journal);
-        } else if (harness === "codex") {
-          applyCodex(runtime, mcps, failures, journal);
-        } else if (available.includes(harness)) {
-          const { binary, label } = clients[harness];
-
-          for (const mcp of mcps) {
-            if (mcp.harnesses.includes(harness)) {
-              const confirm = journal.begin({ name: mcp.name, harnesses: [harness] }, () => {
-                const list = runtime.run(binary, ["mcp", "list"], {
-                  stdout: "capture",
-                  stderr: "capture",
-                });
-
-                const [header, ...rows] = list.stdout.trim().split("\n");
-
-                if (list.status !== 0 || !header?.match(/^NAME\s+TYPE\s+STATUS\s+/)) {
-                  return "unknown";
-                }
-
-                return rows.some((row) => row.trim().split(/\s+/)[0] === mcp.name)
-                  ? "present"
-                  : "absent";
-              });
-
-              if (
-                runPlanned(
-                  runtime,
-                  label,
-                  binary,
-                  ["mcp", "add", mcp.name, ...("command" in mcp ? mcp.command : [mcp.url])],
-                  failures,
-                )
-              ) {
-                confirm?.();
-              }
-            }
-          }
-        }
-      }
+      applyClaude(runtime, mcps, failures, journal);
+      applyCodex(runtime, mcps, failures, journal);
     },
     remove: (stale, failures) => removeStaleMcps(runtime, stale, failures, journal),
     commit(next) {

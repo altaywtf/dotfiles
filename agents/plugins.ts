@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { Effect, Option, Schema } from "effect";
 import { installs } from "./recovery.ts";
@@ -17,7 +16,6 @@ import { syncCodexRules } from "./codex-rules.ts";
 import type { Harness, PluginHarness, SyncFailure } from "./harness.ts";
 import { readCategory } from "./layers.ts";
 import { reconcile, mergeLockEntries } from "./ownership.ts";
-import { writeAgentTrust } from "./agent-trust.ts";
 import {
   managedLockLocation,
   readLockFile,
@@ -28,13 +26,7 @@ import {
 import type { OverlayOwnership } from "./lock.ts";
 import { createRuntime, resolveProfileName, writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
-import {
-  GITHUB_MARKETPLACE,
-  MarketplaceSource,
-  Plugin,
-  parsePlugins,
-  pluginRef,
-} from "./plugins/entries.ts";
+import { MarketplaceSource, Plugin, parsePlugins, pluginRef } from "./plugins/entries.ts";
 
 export { type Plugin, pluginRef } from "./plugins/entries.ts";
 
@@ -47,13 +39,7 @@ const LockedPluginIdentity = Schema.Struct({
   harnesses: Schema.Json,
 });
 
-const PendingReplacement = Schema.Struct({
-  harness: Schema.Literal("antigravity"),
-  name: SafeName,
-});
-
 const PluginLockDocument = Schema.Struct({
-  pending: Schema.optionalKey(Schema.Array(PendingReplacement)),
   version: Schema.Literal(1),
   plugins: Schema.Array(Schema.Json),
 });
@@ -129,7 +115,6 @@ export function readLayeredPlugins(
 }
 
 type PluginLock = {
-  pending?: ReadonlyArray<typeof PendingReplacement.Type>;
   version: 1;
   plugins: Array<Plugin>;
   overlays?: OverlayOwnership;
@@ -147,7 +132,7 @@ function readLockedPlugin(value: Schema.Json, lockPath: string): Plugin {
   return decodeOrThrow(Plugin, value, (detail) => `${label}: ${name} ${detail}`);
 }
 
-function readPluginLock(lockPath: string): Pick<PluginLock, "plugins" | "pending"> | undefined {
+function readPluginLock(lockPath: string): Pick<PluginLock, "plugins"> | undefined {
   const parsed = readLockFile(lockPath, "plugins");
 
   if (parsed === undefined) {
@@ -167,24 +152,19 @@ function readPluginLock(lockPath: string): Pick<PluginLock, "plugins" | "pending
     throw new Error(`Invalid managed plugins lock at ${lockPath}: plugin refs must be unique`);
   }
 
-  return { plugins, pending: lock.pending ?? [] };
+  return { plugins: plugins.filter((plugin) => plugin.harnesses.length > 0) };
 }
 
 function writePluginLock(
   lockPath: string,
   plugins: ReadonlyArray<Plugin>,
   overlays: OverlayOwnership | undefined,
-  pending: ReadonlyArray<typeof PendingReplacement.Type>,
 ): void {
   const lock: PluginLock = {
     version: 1,
     plugins: [...plugins],
     overlays,
   };
-
-  if (pending.length > 0) {
-    lock.pending = pending;
-  }
 
   writeLockFile(lockPath, lock);
 }
@@ -205,40 +185,9 @@ function alreadyUninstalled(harness: Harness, output: string): boolean {
   );
 }
 
-function agyNameSlots(previous: ReadonlyArray<Plugin>, selected: ReadonlyArray<Plugin>) {
-  const claimed = new Set<string>();
-  const replacements = new Set<string>();
-
-  for (const plugin of selected) {
-    if (!plugin.harnesses.includes("antigravity")) {
-      continue;
-    }
-
-    if (claimed.has(plugin.name)) {
-      throw new Error(`Conflicting sources for ${plugin.name} on antigravity`);
-    }
-
-    claimed.add(plugin.name);
-
-    if (
-      previous.some(
-        (old) =>
-          old.name === plugin.name &&
-          old.harnesses.includes("antigravity") &&
-          (old.marketplace !== plugin.marketplace || old.marketplaceId !== plugin.marketplaceId),
-      )
-    ) {
-      replacements.add(plugin.name);
-    }
-  }
-
-  return { claimed, replacements };
-}
-
 function removeStalePlugins(
   runtime: Runtime,
   stale: ReadonlyArray<Plugin>,
-  agySlots: ReturnType<typeof agyNameSlots>,
   available: ReadonlyArray<PluginHarness>,
   failures: Array<PluginFailure>,
   journal: PluginInstalls,
@@ -250,22 +199,6 @@ function removeStalePlugins(
 
     for (const harness of plugin.harnesses) {
       if (harness === "opencode") {
-        continue;
-      }
-
-      if (harness === "antigravity") {
-        if (!available.includes(harness)) {
-          leftoverHarnesses.push(harness);
-          writeLine(runtime.stdout, "Skipping Antigravity plugin removal: 'agy' is not installed");
-        } else if (
-          !agySlots.claimed.has(plugin.name) &&
-          !removeAgyPlugin(runtime, plugin, failures)
-        ) {
-          leftoverHarnesses.push(harness);
-        } else {
-          journal.removed({ ...plugin, harnesses: [harness] });
-        }
-
         continue;
       }
 
@@ -496,125 +429,6 @@ function applyHarness(
   }
 }
 
-const AgyPluginList = Schema.Array(Schema.Struct({ name: Schema.String }));
-
-function agyPluginSource(plugin: Plugin): string | undefined {
-  if (GITHUB_MARKETPLACE.test(plugin.marketplace)) {
-    return `https://github.com/${plugin.marketplace}`;
-  }
-
-  if (plugin.marketplace.startsWith("https://github.com/")) {
-    return plugin.marketplace;
-  }
-
-  return isAbsolute(plugin.marketplace) &&
-    statSync(plugin.marketplace, { throwIfNoEntry: false })?.isDirectory()
-    ? plugin.marketplace
-    : undefined;
-}
-
-function removeAgyPlugin(
-  runtime: Runtime,
-  plugin: Plugin,
-  failures: Array<PluginFailure>,
-): boolean {
-  const args = ["plugin", "uninstall", plugin.name];
-  writeLine(runtime.stdout, `Removing stale managed plugin: ${pluginRef(plugin)} from Antigravity`);
-  const result = runtime.run("agy", args, { stdout: "capture", stderr: "capture" });
-
-  if (result.status !== 0) {
-    failures.push({
-      diagnostic: sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`),
-      summary: `Antigravity: ${args.join(" ")} (exit ${result.status})`,
-    });
-
-    return false;
-  }
-
-  return true;
-}
-
-function syncAgyPlugins(
-  runtime: Runtime,
-  plugins: ReadonlyArray<Plugin>,
-  failures: Array<PluginFailure>,
-  update: boolean,
-  replacements: ReadonlySet<string>,
-  journal: PluginInstalls,
-): void {
-  if (plugins.length === 0) {
-    return;
-  }
-
-  if (!runtime.commandExists("agy")) {
-    writeLine(runtime.stdout, "Skipping Antigravity plugins: 'agy' is not installed");
-
-    return;
-  }
-
-  const listArgs = ["plugin", "list", "--json"];
-  const listed = runtime.run("agy", listArgs, { stdout: "capture", stderr: "capture" });
-
-  if (listed.status !== 0) {
-    failures.push({
-      diagnostic: sanitizeDiagnostic(`${listed.stdout}\n${listed.stderr}`),
-      summary: `Antigravity: ${listArgs.join(" ")} (exit ${listed.status})`,
-    });
-
-    return;
-  }
-
-  const installed = new Set(
-    decodeOrThrow(
-      Schema.fromJsonString(AgyPluginList),
-      listed.stdout,
-      (detail) => `Antigravity: unexpected plugin list: ${detail}`,
-    ).map((plugin) => plugin.name),
-  );
-
-  const selected = plugins.filter(
-    (plugin) => update || replacements.has(plugin.name) || !installed.has(plugin.name),
-  );
-
-  for (const plugin of selected) {
-    const source = agyPluginSource(plugin);
-
-    if (source === undefined) {
-      if (replacements.has(plugin.name)) {
-        failures.push({
-          summary: "Antigravity: cannot replace " + plugin.name,
-          diagnostic: "unsupported marketplace source",
-        });
-        continue;
-      }
-
-      writeLine(
-        runtime.stdout,
-        `Skipping Antigravity plugin ${pluginRef(plugin)}: agy installs only GitHub or local directory sources`,
-      );
-      continue;
-    }
-
-    const args = ["plugin", "install", source];
-
-    const confirm = journal.begin({ ...plugin, harnesses: ["antigravity"] }, () =>
-      installed.has(plugin.name) ? "present" : "absent",
-    );
-
-    writeLine(runtime.stdout, `Antigravity: agy ${args.join(" ")}`);
-    const result = runtime.run("agy", args, { stdout: "capture", stderr: "capture" });
-
-    if (result.status === 0) {
-      confirm?.();
-    } else {
-      failures.push({
-        diagnostic: sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`),
-        summary: `Antigravity: ${args.join(" ")} (exit ${result.status})`,
-      });
-    }
-  }
-}
-
 type PluginOptions = {
   profile?: string;
   update: boolean;
@@ -641,7 +455,6 @@ function apply(runtime: Runtime, options: PluginOptions): number {
   const available: Array<PluginHarness> = [
     ...HARNESSES.filter((harness) => runtime.commandExists(HARNESS_INFO[harness].binary)),
     ...(openCodeCommand(runtime) ? (["opencode"] as const) : []),
-    ...(runtime.commandExists("agy") ? (["antigravity"] as const) : []),
   ];
 
   const plugins = layered.plugins;
@@ -657,6 +470,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     (value) => readLockedPlugin(value, pluginLockPath),
     (plugin) => `${pluginRef(plugin)}:${plugin.harnesses.join(",")}`,
     (plugin) =>
+      plugin.harnesses.length === 0 ||
       Boolean(
         lock?.plugins.some(
           (old) =>
@@ -678,21 +492,6 @@ function apply(runtime: Runtime, options: PluginOptions): number {
   );
 
   const rulePlugins = mergeLockEntries(PLUGIN_HARNESSES, plugins, keptOverlay, pluginRef);
-
-  const agySlots = agyNameSlots(previouslyManaged ?? [], rulePlugins);
-
-  for (const { name } of lock?.pending ?? []) {
-    agySlots.replacements.add(name);
-  }
-
-  const pending = [...agySlots.replacements].map((name) => ({
-    harness: "antigravity" as const,
-    name,
-  }));
-
-  if (lock && pending.length) {
-    writePluginLock(pluginLockPath, lock.plugins, overlays, pending);
-  }
 
   return reconcile<PluginHarness, Plugin>(runtime, {
     kind: "plugins",
@@ -756,31 +555,13 @@ function apply(runtime: Runtime, options: PluginOptions): number {
         failures,
       );
 
-      syncAgyPlugins(
-        runtime,
-        plugins.filter((plugin) => plugin.harnesses.includes("antigravity")),
-        failures,
-        options.update,
-        agySlots.replacements,
-        journal,
-      );
-      writeAgentTrust(runtime);
-
       if (failures.length === 0 && available.includes("opencode")) {
         syncOpenCode(runtime, profileName, rulePlugins);
       }
     },
-    remove: (stale, failures) =>
-      removeStalePlugins(runtime, stale, agySlots, available, failures, journal),
+    remove: (stale, failures) => removeStalePlugins(runtime, stale, available, failures, journal),
     commit(next) {
-      const deferred = pending.filter(
-        ({ harness, name }) =>
-          !available.includes(harness) ||
-          (agySlots.claimed.has(name) &&
-            !plugins.some((plugin) => plugin.name === name && plugin.harnesses.includes(harness))),
-      );
-
-      writePluginLock(pluginLockPath, next, overlay.next, deferred);
+      writePluginLock(pluginLockPath, next, overlay.next);
       journal.finish();
     },
   });

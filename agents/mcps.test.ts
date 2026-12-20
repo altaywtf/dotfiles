@@ -728,7 +728,6 @@ test("personal profiles own Paper on all installed harnesses and remove it on pr
       failures: new Map([["claude mcp get paper", { stdout: "", stderr: "not found" }]]),
     });
 
-    runtime.installedCommands.add("agy");
     assert.equal(main([], runtime), 0, runtime.stderr.value);
 
     return runtime.calls
@@ -738,20 +737,12 @@ test("personal profiles own Paper on all installed harnesses and remove it on pr
 
   const bin = join(home, ".paper/bin/paper");
 
-  writeMcpLock(home, [{ name: "paper", harnesses: ["opencode"] }]);
+  writeMcpLock(home, [{ name: "paper", harnesses: ["opencode", "antigravity"] }]);
   assert.deepEqual(sync("workstation"), []);
   assert.deepEqual(
     sync("workstation personal").filter((call) => call.includes(" add ")),
-    [
-      `claude mcp add -s user paper -- ${bin} mcp`,
-      `codex mcp add paper -- ${bin} mcp`,
-      `agy mcp add paper ${bin} mcp`,
-    ],
+    [`claude mcp add -s user paper -- ${bin} mcp`, `codex mcp add paper -- ${bin} mcp`],
   );
   assert.ok(sync("devbox personal").some((call) => call.includes("claude mcp add")));
-  assert.deepEqual(sync("devbox"), [
-    "claude mcp remove -s user paper",
-    "codex mcp remove paper",
-    "agy mcp remove paper",
-  ]);
+  assert.deepEqual(sync("devbox"), ["claude mcp remove -s user paper", "codex mcp remove paper"]);
 });

@@ -74,7 +74,7 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
               {
                 name: "paper",
                 command: [join(root, ".paper/bin/paper"), "mcp"],
-                harnesses: ["claude", "codex", "antigravity"],
+                harnesses: ["claude", "codex"],
               },
             ]
           : [],
