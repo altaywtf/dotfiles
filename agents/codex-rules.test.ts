@@ -80,7 +80,7 @@ const kit: Installed = {
   marketplaceName: "kit-market",
   rules: {
     "b-delivery.md": "## Delivery\n\nShip it.\n",
-    "a-comms.md": "---\r\ndescription: Comms\r\n---\r\n\r\n## Comms\r\n",
+    "a-comms.md": "\r\n## Comms\r\n",
   },
 };
 
@@ -177,13 +177,14 @@ test("leaves the rules file alone without the Codex CLI", () => {
   assert.equal(readFileSync(target, "utf8"), "kept\n");
 });
 
-test("reports a rule with unterminated frontmatter", () => {
-  const { runtime } = fixture([{ ...extra, rules: { "broken.md": "---\nkey: value\n## Rule\n" } }]);
+test("preserves a Markdown separator at the start of a rule", () => {
+  const { runtime, target } = fixture([{ ...extra, rules: { "extra.md": "---\n\n## Rule\n" } }]);
   const failures: Array<SyncFailure> = [];
 
   syncCodexRules(runtime, [{ name: "extra", marketplaceId: "extra-market" }], failures);
 
-  assert.match(failures[0]?.diagnostic ?? "", /unterminated frontmatter/);
+  assert.deepEqual(failures, []);
+  assert.equal(readFileSync(target, "utf8"), "---\n\n## Rule\n");
 });
 
 test("keeps the rules file when a selected plugin is missing from Codex", () => {

@@ -50,7 +50,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
     JSON.stringify({ mcpServers: { remote: { type: "http", url: "https://example.org/mcp" } } }),
   );
   writeFileSync(join(root, "rules/z.md"), "Last");
-  writeFileSync(join(root, "rules/a.md"), "---\ntrigger: always_on\n---\nFirst");
+  writeFileSync(join(root, "rules/a.md"), "---\n\nFirst\n\n---\n\nSecond");
   const browse = join(home, ".local/bin/browse");
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(browse, "", { mode: 0o755 });
@@ -62,7 +62,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
 
   assert.deepEqual(
     paths.map((path) => readFileSync(path, "utf8")),
-    ["First\n", "Last\n"],
+    ["---\n\nFirst\n\n---\n\nSecond\n", "Last\n"],
   );
   assert.deepEqual(settings.skills, [join(root, "skills")]);
   assert.deepEqual(settings.mcp.servers.remote, { type: "remote", url: "https://example.org/mcp" });
@@ -81,13 +81,6 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   assert.match(devbox, /"paper"/);
   assert.doesNotMatch(devbox, /"browse"/);
   syncOpenCode(runtime, "workstation personal", [plugin]);
-
-  writeFileSync(join(root, "rules/z.md"), "---\ninvalid");
-  assert.throws(
-    () => syncOpenCode(runtime, "devbox personal", [plugin]),
-    /unterminated frontmatter/,
-  );
-  assert.equal(readFileSync(config, "utf8"), original);
 
   const other: Plugin = { ...plugin, harnesses: ["claude"] };
   assert.throws(() => syncOpenCode(runtime, "devbox", [other], "check"), /drift/);

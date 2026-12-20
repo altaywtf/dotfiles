@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { writeLine, type Runtime } from "./runtime.ts";
 import { join } from "node:path";
-import parseFrontmatter from "front-matter";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -49,20 +48,6 @@ export function ownedRule(runtime: Runtime, path: string) {
   };
 }
 
-function ruleBody(path: string, contents: string): string {
-  const text = contents.replaceAll(/\r\n?/g, "\n").trim();
-
-  if (text !== "---" && !text.startsWith("---\n")) {
-    return text;
-  }
-
-  if (!parseFrontmatter.test(text)) {
-    throw new Error(`${path} has unterminated frontmatter`);
-  }
-
-  return parseFrontmatter(text).body.trim();
-}
-
 export function pluginRules(rulesDir: string) {
   if (!existsSync(rulesDir)) {
     return [];
@@ -74,7 +59,7 @@ export function pluginRules(rulesDir: string) {
     .sort()
     .map((name) => ({
       name,
-      body: ruleBody(join(rulesDir, name), readFileSync(join(rulesDir, name), "utf8")),
+      body: readFileSync(join(rulesDir, name), "utf8").replaceAll(/\r\n?/g, "\n").trim(),
     }))
     .filter(({ body }) => body.length > 0);
 }
