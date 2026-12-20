@@ -667,6 +667,11 @@ test("another checkout without the overlay keeps overlay-owned mcps", () => {
   );
   assert.equal(main([], new FixtureRuntime(repoDir, home)), 0);
 
+  writeFileSync(join(repoDir, "agents/local.json"), '{"skills":[]}');
+  const omitted = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], omitted), 0);
+  assert.ok(!harnessCalls(omitted, "claude").includes("mcp remove -s user machine-mcp"));
+
   const other = new FixtureRuntime(createFixture().repoDir, home);
   assert.equal(main([], other), 0);
   assert.equal(

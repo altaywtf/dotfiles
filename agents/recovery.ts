@@ -1,7 +1,13 @@
 import { realpathSync, rmSync } from "node:fs";
 import { Schema } from "effect";
 import { decodeOr } from "./decode.ts";
-import { guardOverlay, type OverlayOwnership, readLockFile, writeLockFile } from "./lock.ts";
+import {
+  guardOverlay,
+  type OverlayNames,
+  type OverlayOwnership,
+  readLockFile,
+  writeLockFile,
+} from "./lock.ts";
 import { writeLine, type Runtime } from "./runtime.ts";
 
 const Journal = Schema.Array(
@@ -22,7 +28,7 @@ export function installs<T extends Schema.Json>(
   managed: (entry: T) => boolean,
   local: {
     repoDir: string;
-    names: ReadonlyArray<string> | undefined;
+    names: OverlayNames;
     name: (entry: T) => string;
     previous: OverlayOwnership | undefined;
   },
@@ -70,7 +76,7 @@ export function installs<T extends Schema.Json>(
   }
 
   function save(entry: T, state: "attempted" | "installed") {
-    const scoped = local.names?.includes(local.name(entry));
+    const scoped = local.names !== "preserve" && local.names?.includes(local.name(entry));
     records.set(key(entry), scoped ? { entry, state, checkout } : { entry, state });
     writeLockFile(path, [...records.values()]);
   }

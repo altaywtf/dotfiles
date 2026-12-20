@@ -94,7 +94,18 @@ export function readCategory<K extends keyof Entry>(
     entries.push(entry);
   }
 
-  return local && overlay !== undefined
-    ? { entries, layers: selected, localPath: local.path, localNames: overlay.map(policy.keyOf) }
-    : { entries, layers: selected };
+  if (!local) {
+    return { entries, layers: selected };
+  }
+
+  if (overlay === undefined) {
+    return { entries, layers: selected, localNames: "preserve" as const };
+  }
+
+  return {
+    entries,
+    layers: selected,
+    localPath: local.path,
+    localNames: overlay.map(policy.keyOf),
+  };
 }

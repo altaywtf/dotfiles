@@ -692,6 +692,11 @@ test("another checkout without the overlay keeps overlay-owned skills", () => {
   assert.equal(main([], other), 0);
   assert.deepEqual(removedSkillNames(other), []);
 
+  writeFileSync(join(repoDir, "agents/local.json"), '{"plugins":[]}');
+  const omitted = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], omitted), 0);
+  assert.deepEqual(removedSkillNames(omitted), []);
+
   rmSync(join(repoDir, "agents", "local.json"));
   const owner = new FixtureRuntime(repoDir, home);
   assert.equal(main([], owner), 0);

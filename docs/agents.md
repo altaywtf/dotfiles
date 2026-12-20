@@ -105,7 +105,8 @@ in the named client. Remove the item manually only if you know it is unwanted.
 - Put machine-specific skills, MCPs, and plugins in a gitignored
   `agents/local.json` ([local.ts](../agents/local.ts)). Keep credentials out
   of it. Omit a category to preserve its local ownership. Set it to `[]`
-  to retire this checkout's entries for that category.
+  to retire this checkout's entries for that category. Removing the file
+  retires this checkout's entries for all categories.
 - An MCP with `oauth.callbackPort` needs its callback registered with the
   provider: `http://localhost:PORT/callback` for Claude Code, and the
   `mcp_servers.NAME.oauth.callback_url` that sync writes to

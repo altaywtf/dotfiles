@@ -70,6 +70,8 @@ export function readOverlayOwnership(lockPath: string): OverlayOwnership | undef
   );
 }
 
+export type OverlayNames = ReadonlyArray<string> | "preserve" | undefined;
+
 type OverlayGuard = {
   readonly kept: ReadonlySet<string>;
   readonly next: OverlayOwnership | undefined;
@@ -78,19 +80,21 @@ type OverlayGuard = {
 export function guardOverlay(
   previous: OverlayOwnership | undefined,
   repoDir: string,
-  overlayNames: ReadonlyArray<string> | undefined,
+  overlayNames: OverlayNames,
 ): OverlayGuard {
   const checkout = realpathSync(repoDir);
 
-  const others = Object.entries(previous ?? {}).filter(
-    ([path]) => path !== checkout && existsSync(path),
+  const retained = Object.entries(previous ?? {}).filter(
+    ([path]) => (path !== checkout || overlayNames === "preserve") && existsSync(path),
   );
 
   const entries =
-    overlayNames === undefined ? others : others.concat([[checkout, [...overlayNames]]]);
+    overlayNames === undefined || overlayNames === "preserve"
+      ? retained
+      : retained.concat([[checkout, [...overlayNames]]]);
 
   return {
-    kept: new Set(others.flatMap(([, names]) => names)),
+    kept: new Set(retained.flatMap(([, names]) => names)),
     next: entries.length > 0 ? Object.fromEntries(entries) : undefined,
   };
 }

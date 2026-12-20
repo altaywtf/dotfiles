@@ -115,7 +115,7 @@ test("only explicit local categories claim ownership, including empty arrays", (
     const tracked = read(root, "base", ["base"]);
     assert.deepEqual(tracked.layers, ["base"]);
     assert.equal(tracked.localPath, undefined);
-    assert.equal(tracked.localNames, undefined);
+    assert.equal(tracked.localNames, "preserve");
     writeFileSync(localPath, '{"plugins":[],"mcps":[],"skills":[]}');
     assert.deepEqual(read(root, "base", ["base"]), {
       ...tracked,

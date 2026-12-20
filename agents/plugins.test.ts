@@ -332,13 +332,21 @@ test("another checkout without the overlay keeps overlay-owned plugins", () => {
   assert.ok(lock.plugins.some((plugin) => plugin.name === "local"));
 });
 
-test("dropping a plugin from this checkout's overlay uninstalls it", () => {
+test("omitting local plugins preserves ownership until this checkout explicitly retires them", () => {
   const { repoDir, home } = createFixture();
   writeLocalPlugins(repoDir, [
     { marketplace: "/srv/fixture/local-market", marketplaceId: "local-market", name: "local" },
   ]);
   assert.equal(main([], new FixtureRuntime(repoDir, home)), 0);
-  assert.equal(main([], new FixtureRuntime(repoDir, home)), 0);
+
+  writeFileSync(join(repoDir, "agents/local.json"), '{"skills":[]}');
+
+  for (const checkout of [repoDir, createFixture().repoDir]) {
+    const omitted = new FixtureRuntime(checkout, home);
+    assert.equal(main([], omitted), 0, omitted.stderr.value);
+    assert.ok(!harnessCalls(omitted, "claude").includes("plugin uninstall -y local@local-market"));
+    assert.ok(!harnessCalls(omitted, "codex").includes("plugin remove local@local-market"));
+  }
 
   writeLocalPlugins(repoDir, []);
   const runtime = new FixtureRuntime(repoDir, home);
