@@ -5,9 +5,9 @@
 <h1 align="center">dotfiles</h1>
 
 <p align="center">
-  Set up your shell, runtimes, and coding agents on macOS or Ubuntu.
+  Configure your shell, runtimes, and coding agents on macOS or Ubuntu.
   <br />
-  <a href="docs/bootstrap.md"><b>Set up a new machine</b></a> · <a href="docs/bootstrap.md#update-an-existing-machine">Update an existing machine</a>
+  <a href="docs/bootstrap.md"><b>Set up a new machine</b></a> · <a href="docs/bootstrap.md#update-an-existing-machine">Update an existing one</a> · <a href="docs/bootstrap.md#troubleshooting">Troubleshoot</a>
 </p>
 
 ## Guides
