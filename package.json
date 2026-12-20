@@ -13,11 +13,11 @@
   },
   "devDependencies": {
     "@effect/tsgo": "0.74.1",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@uinaf/oxlint-config": "1.0.5",
-    "knip": "6.49.0",
+    "knip": "6.56.2",
     "oxlint": "1.95.0",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   },
