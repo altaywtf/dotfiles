@@ -2,7 +2,8 @@
 
 import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
+import { installs } from "./recovery.ts";
 
 import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { runMain, toCliFailure } from "../lib/program.ts";
@@ -18,7 +19,6 @@ import { readCategory } from "./layers.ts";
 import { reconcile, mergeLockEntries } from "./ownership.ts";
 import { writeAgentTrust } from "./agent-trust.ts";
 import {
-  guardOverlay,
   managedLockLocation,
   readLockFile,
   readOverlayOwnership,
@@ -59,6 +59,7 @@ const PluginLockDocument = Schema.Struct({
 });
 
 type PlannedCommand = {
+  install?: Plugin;
   command: string;
   args: ReadonlyArray<string>;
   marketplace?: string;
@@ -240,6 +241,7 @@ function removeStalePlugins(
   agySlots: ReturnType<typeof agyNameSlots>,
   available: ReadonlyArray<PluginHarness>,
   failures: Array<PluginFailure>,
+  journal: PluginInstalls,
 ): Array<Plugin> {
   const leftover: Array<Plugin> = [];
 
@@ -260,6 +262,8 @@ function removeStalePlugins(
           !removeAgyPlugin(runtime, plugin, failures)
         ) {
           leftoverHarnesses.push(harness);
+        } else {
+          journal.removed({ ...plugin, harnesses: [harness] });
         }
 
         continue;
@@ -300,7 +304,10 @@ function removeStalePlugins(
           diagnostic: sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`),
           summary: `${spec.label}: ${args.join(" ")} (exit ${result.status})`,
         });
+        continue;
       }
+
+      journal.removed({ ...plugin, harnesses: [harness] });
     }
 
     if (leftoverHarnesses.length > 0) {
@@ -358,6 +365,7 @@ function planHarness(
     planned.push({
       command: spec.binary,
       args: installArgs(plugin),
+      install: plugin,
       marketplace: plugin.marketplace,
       plugin: pluginRef(plugin),
     });
@@ -378,6 +386,37 @@ function planHarness(
   return planned;
 }
 
+const ClaudeList = Schema.Array(Schema.Struct({ id: Schema.String }));
+
+const CodexList = Schema.Struct({
+  installed: Schema.Array(Schema.Struct({ name: Schema.String, marketplaceName: Schema.String })),
+});
+
+function installedRefs(runtime: Runtime, harness: Harness) {
+  const listed = runtime.run(harness, ["plugin", "list", "--json"], {
+    stdout: "capture",
+    stderr: "capture",
+  });
+
+  if (listed.status !== 0) {
+    return undefined;
+  }
+
+  if (harness === "claude") {
+    const rows = Schema.decodeOption(Schema.fromJsonString(ClaudeList))(listed.stdout);
+
+    return Option.isSome(rows) ? new Set(rows.value.map((row) => row.id)) : undefined;
+  }
+
+  const rows = Schema.decodeOption(Schema.fromJsonString(CodexList))(listed.stdout);
+
+  return Option.isSome(rows)
+    ? new Set(rows.value.installed.map((row) => `${row.name}@${row.marketplaceName}`))
+    : undefined;
+}
+
+type PluginInstalls = ReturnType<typeof installs<Plugin>>;
+
 function applyHarness(
   runtime: Runtime,
   harness: Harness,
@@ -385,6 +424,7 @@ function applyHarness(
   available: ReadonlyArray<PluginHarness>,
   failures: Array<PluginFailure>,
   update: boolean,
+  journal: PluginInstalls,
 ): void {
   const spec = HARNESS_SPECS[harness];
   const selected = plugins.filter((plugin) => plugin.harnesses.includes(harness));
@@ -407,6 +447,7 @@ function applyHarness(
 
   const blockedMarketplaces = new Set<string>();
   const blockedPlugins = new Set<string>();
+  let inventory: Set<string> | undefined;
 
   for (const planned of planHarness(harness, plugins, { update })) {
     if (
@@ -419,12 +460,28 @@ function applyHarness(
 
     writeLine(runtime.stdout, `${spec.label}: ${planned.command} ${planned.args.join(" ")}`);
 
+    const plugin = planned.install;
+
+    const confirm =
+      plugin &&
+      journal.begin({ ...plugin, harnesses: [harness] }, () => {
+        inventory ??= installedRefs(runtime, harness);
+
+        if (!inventory) {
+          return "unknown";
+        }
+
+        return inventory.has(pluginRef(plugin)) ? "present" : "absent";
+      });
+
     const result = runtime.run(planned.command, planned.args, {
       stdout: "capture",
       stderr: "capture",
     });
 
-    if (result.status !== 0) {
+    if (result.status === 0) {
+      confirm?.();
+    } else {
       failures.push({
         diagnostic: sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`),
         summary: `${spec.label}: ${planned.args.join(" ")} (exit ${result.status})`,
@@ -483,6 +540,7 @@ function syncAgyPlugins(
   failures: Array<PluginFailure>,
   update: boolean,
   replacements: ReadonlySet<string>,
+  journal: PluginInstalls,
 ): void {
   if (plugins.length === 0) {
     return;
@@ -538,10 +596,17 @@ function syncAgyPlugins(
     }
 
     const args = ["plugin", "install", source];
+
+    const confirm = journal.begin({ ...plugin, harnesses: ["antigravity"] }, () =>
+      installed.has(plugin.name) ? "present" : "absent",
+    );
+
     writeLine(runtime.stdout, `Antigravity: agy ${args.join(" ")}`);
     const result = runtime.run("agy", args, { stdout: "capture", stderr: "capture" });
 
-    if (result.status !== 0) {
+    if (result.status === 0) {
+      confirm?.();
+    } else {
       failures.push({
         diagnostic: sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`),
         summary: `Antigravity: ${args.join(" ")} (exit ${result.status})`,
@@ -583,9 +648,30 @@ function apply(runtime: Runtime, options: PluginOptions): number {
 
   const pluginLockPath = managedLockLocation(runtime.env, "plugins");
   const lock = readPluginLock(pluginLockPath);
-  const previouslyManaged = lock?.plugins;
+
   const overlays = readOverlayOwnership(pluginLockPath);
-  const overlay = guardOverlay(overlays, repoDir, layered.localNames);
+
+  const journal = installs<Plugin>(
+    runtime,
+    pluginLockPath,
+    (value) => readLockedPlugin(value, pluginLockPath),
+    (plugin) => `${pluginRef(plugin)}:${plugin.harnesses.join(",")}`,
+    (plugin) =>
+      Boolean(
+        lock?.plugins.some(
+          (old) =>
+            pluginRef(old) === pluginRef(plugin) &&
+            plugin.harnesses.every((h) => old.harnesses.includes(h)),
+        ),
+      ),
+    { repoDir, names: layered.localNames, name: pluginRef, previous: overlays },
+  );
+
+  const previouslyManaged = journal.recovered.length
+    ? mergeLockEntries(PLUGIN_HARNESSES, lock?.plugins ?? [], journal.recovered, pluginRef)
+    : lock?.plugins;
+
+  const { overlay } = journal;
 
   const keptOverlay = (previouslyManaged ?? []).filter((plugin) =>
     overlay.kept.has(pluginRef(plugin)),
@@ -604,8 +690,8 @@ function apply(runtime: Runtime, options: PluginOptions): number {
     name,
   }));
 
-  if (previouslyManaged && pending.length) {
-    writePluginLock(pluginLockPath, previouslyManaged, overlays, pending);
+  if (lock && pending.length) {
+    writePluginLock(pluginLockPath, lock.plugins, overlays, pending);
   }
 
   return reconcile<PluginHarness, Plugin>(runtime, {
@@ -653,7 +739,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
       }
 
       for (const harness of HARNESSES) {
-        applyHarness(runtime, harness, plugins, available, failures, options.update);
+        applyHarness(runtime, harness, plugins, available, failures, options.update, journal);
       }
 
       if (available.includes("claude")) {
@@ -676,6 +762,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
         failures,
         options.update,
         agySlots.replacements,
+        journal,
       );
       writeAgentTrust(runtime);
 
@@ -683,7 +770,8 @@ function apply(runtime: Runtime, options: PluginOptions): number {
         syncOpenCode(runtime, profileName, rulePlugins);
       }
     },
-    remove: (stale, failures) => removeStalePlugins(runtime, stale, agySlots, available, failures),
+    remove: (stale, failures) =>
+      removeStalePlugins(runtime, stale, agySlots, available, failures, journal),
     commit(next) {
       const deferred = pending.filter(
         ({ harness, name }) =>
@@ -693,6 +781,7 @@ function apply(runtime: Runtime, options: PluginOptions): number {
       );
 
       writePluginLock(pluginLockPath, next, overlay.next, deferred);
+      journal.finish();
     },
   });
 }

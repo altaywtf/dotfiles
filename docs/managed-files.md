@@ -60,6 +60,12 @@ mise run verify:devbox-services       # macOS only
 mise run bootstrap:trust-agent-worktrees # re-trust existing agent worktrees
 ```
 
+### Tear
+
+Run `tear doctor` to check the toolchains available to [Tear](https://github.com/anomalyco/tear).
+Run `tear skill` for the installed version's testing guide. TypeScript models
+need Bun and a project dependency on `@anomaly/tear` for `@anomaly/tear/mbt`.
+
 ### Runtime Pins
 
 Edit [the profile template](../chezmoi/.chezmoitemplates/mise.toml) or the

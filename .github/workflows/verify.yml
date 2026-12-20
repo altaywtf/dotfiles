@@ -108,6 +108,8 @@ jobs:
           test ! -e "$home/.config/dotfiles/profile"
           if agent check; then exit 1; fi
           agent apply
+          env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            "$home/.local/share/mise/shims/tear" --version | grep -E '^tear [0-9]+\.'
           agent check | grep -Fx '{"changes":[]}'
           agent apply | grep -Fx '{"changes":[]}'
           rm "$home/.config/dotfiles/profile"

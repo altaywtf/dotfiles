@@ -108,6 +108,20 @@ class FixtureRuntime implements Runtime {
       };
     }
 
+    if (command === "claude" && args.join(" ") === "plugin list --json") {
+      return { status: 0, stdout: "[]", stderr: "" };
+    }
+
+    if (command === "codex" && args.join(" ") === "plugin list --json") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          installed: this.codexPlugins.map((name) => ({ name, marketplaceName: "shared-market" })),
+        }),
+        stderr: "",
+      };
+    }
+
     if (command === "agy" && args.join(" ") === "plugin list --json") {
       return {
         status: 0,
@@ -340,11 +354,13 @@ test("applies the base layer across every installed harness", () => {
   assert.equal(main([], runtime), 0);
   assert.deepEqual(harnessCalls(runtime, "claude"), [
     "plugin marketplace add fixture/shared-market",
+    "plugin list --json",
     "plugin install shared-plugin@shared-market",
     "plugin install second-plugin@shared-market",
   ]);
   assert.deepEqual(harnessCalls(runtime, "codex"), [
     "plugin marketplace add fixture/shared-market",
+    "plugin list --json",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
     "plugin list --marketplace shared-market --json",
@@ -389,6 +405,7 @@ test("refreshes installed plugins and marketplaces on --update", () => {
   assert.equal(main(["--update"], runtime), 0);
   assert.deepEqual(harnessCalls(runtime, "claude"), [
     "plugin marketplace add fixture/shared-market",
+    "plugin list --json",
     "plugin install shared-plugin@shared-market",
     "plugin install second-plugin@shared-market",
     "plugin update shared-plugin@shared-market -y",
@@ -397,6 +414,7 @@ test("refreshes installed plugins and marketplaces on --update", () => {
   assert.deepEqual(harnessCalls(runtime, "codex"), [
     "plugin marketplace add fixture/shared-market",
     "plugin marketplace upgrade shared-market",
+    "plugin list --json",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
     "plugin list --marketplace shared-market --json",
@@ -419,12 +437,14 @@ test("skips refresh commands after their marketplace add or plugin install fails
   assert.equal(main(["--update"], runtime), 1);
   assert.deepEqual(harnessCalls(runtime, "codex"), [
     "plugin marketplace add fixture/shared-market",
+    "plugin list --json",
     "plugin add shared-plugin@shared-market",
     "plugin add second-plugin@shared-market",
     "plugin list --marketplace shared-market --json",
   ]);
   assert.deepEqual(harnessCalls(runtime, "claude"), [
     "plugin marketplace add fixture/shared-market",
+    "plugin list --json",
     "plugin install shared-plugin@shared-market",
     "plugin install second-plugin@shared-market",
     "plugin update second-plugin@shared-market -y",
@@ -439,9 +459,75 @@ test("skips refresh commands after their marketplace add or plugin install fails
   assert.equal(main(["--update"], addFailed), 1);
   assert.deepEqual(harnessCalls(addFailed, "claude"), [
     "plugin marketplace add fixture/shared-market",
+    "plugin list --json",
     "plugin install shared-plugin@shared-market",
     "plugin install second-plugin@shared-market",
   ]);
+});
+
+test("after partial installation only remove plugins known to be new on that harness", () => {
+  const { repoDir, home } = createFixture();
+
+  const first = new FixtureRuntime(repoDir, home, {
+    failures: new Map([
+      ["claude plugin install second-plugin@shared-market", { stdout: "", stderr: "interrupted" }],
+    ]),
+  });
+
+  first.codexPlugins = ["shared-plugin", "second-plugin"];
+  assert.equal(main([], first), 1);
+  writeManifest(repoDir, "base", []);
+  const retry = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], retry), 0, retry.stderr.value);
+  assert.deepEqual(
+    harnessCalls(retry, "claude").filter((c) => c.includes("uninstall")),
+    ["plugin uninstall -y shared-plugin@shared-market"],
+  );
+  assert.deepEqual(
+    harnessCalls(retry, "codex").filter((c) => c.includes("remove")),
+    [],
+  );
+  const again = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], again), 0);
+  assert.deepEqual(harnessCalls(again, "claude"), []);
+});
+
+test("another checkout retains a local plugin recovered after a failed sync", () => {
+  const { repoDir, home } = createFixture();
+  writeLocalPlugins(repoDir, [{ marketplace: "fixture/local-market", name: "local" }]);
+
+  const first = new FixtureRuntime(repoDir, home, {
+    failures: new Map([["codex plugin add local@local-market", { stdout: "", stderr: "failed" }]]),
+  });
+
+  assert.equal(main([], first), 1);
+  const other = new FixtureRuntime(createFixture().repoDir, home);
+  assert.equal(main([], other), 0, other.stderr.value);
+  assert.match(other.stderr.value, /Unconfirmed install: local@local-market:codex/);
+  assert.ok(!harnessCalls(other, "claude").includes("plugin uninstall -y local@local-market"));
+  writeLocalPlugins(repoDir, []);
+  const retry = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], retry), 0);
+  assert.ok(harnessCalls(retry, "claude").includes("plugin uninstall -y local@local-market"));
+  assert.ok(!harnessCalls(retry, "codex").includes("plugin remove local@local-market"));
+});
+
+test("failed inventory never authorizes recovery even when the install succeeds", () => {
+  const { repoDir, home } = createFixture();
+
+  const first = new FixtureRuntime(repoDir, home, {
+    failures: new Map([
+      ["claude plugin list --json", { stdout: "", stderr: "offline" }],
+      ["codex plugin add second-plugin@shared-market", { stdout: "", stderr: "failed" }],
+    ]),
+  });
+
+  assert.equal(main([], first), 1);
+  writeManifest(repoDir, "base", []);
+  const retry = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], retry), 0);
+  assert.match(retry.stderr.value, /Unconfirmed install: shared-plugin@shared-market:claude/);
+  assert.deepEqual(harnessCalls(retry, "claude"), []);
 });
 
 test("does not prune or advance ownership when an install or refresh fails", () => {

@@ -555,6 +555,27 @@ test("prunes dropped mcps on present harnesses and defers absent ones until thei
   });
 });
 
+test("recover an added MCP after a later add fails and selection changes", () => {
+  const { repoDir, home } = createFixture();
+
+  const first = new FixtureRuntime(repoDir, home, {
+    failures: new Map([
+      ["claude mcp get shared-mcp", { stdout: "", stderr: 'No MCP server named "shared-mcp".' }],
+      [
+        "codex mcp add shared-mcp --url https://mcp.fixture.test/mcp",
+        { stdout: "", stderr: "failed" },
+      ],
+    ]),
+  });
+
+  assert.equal(main([], first), 1);
+  writeManifest(repoDir, "base", []);
+  const retry = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], retry), 0, retry.stderr.value);
+  assert.deepEqual(harnessCalls(retry, "claude"), ["mcp remove -s user shared-mcp"]);
+  assert.deepEqual(harnessCalls(retry, "codex"), []);
+});
+
 test("does not prune or advance ownership when an add fails", () => {
   const { repoDir, home } = createFixture();
 

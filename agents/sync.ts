@@ -2,16 +2,17 @@
 
 import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { installs } from "./recovery.ts";
+import { decodeOr } from "./decode.ts";
+import { Skill } from "./skills/entries.ts";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
 
 import { readLayeredSkills, readSkillLock } from "./skills/catalog.ts";
-import type { Skill } from "./skills/catalog.ts";
 import { runMain, toCliFailure } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import {
-  guardOverlay,
   managedLockLocation,
   withManagedLock,
   readOverlayOwnership,
@@ -99,6 +100,7 @@ function installSkills(
   agents: ReadonlyArray<Agent>,
   cliVersion: string,
   home: string,
+  journal: ReturnType<typeof installs<Skill>>,
 ): number {
   const failures: Array<SkillFailure> = [];
 
@@ -107,6 +109,19 @@ function installSkills(
   for (const [source, sourceSkills] of skillsBySource) {
     const names = sourceSkills.map((skill) => skill.name);
     writeLine(runtime.stdout, `Installing skills: ${names.join(" ")} from ${source}`);
+
+    const confirmations = new Map(
+      sourceSkills.map((skill) => [
+        skill.name,
+        journal.begin(skill, () =>
+          [".agents", ".claude", ".codex"].some((dir) =>
+            lstatSync(join(home, dir, "skills", skill.name), { throwIfNoEntry: false }),
+          )
+            ? "present"
+            : "absent",
+        ),
+      ]),
+    );
 
     const result = runtime.run(
       "pnpm",
@@ -127,7 +142,9 @@ function installSkills(
     for (const skill of sourceSkills) {
       const artifactError = installedSkillError(home, skill);
 
-      if (artifactError !== undefined) {
+      if (artifactError === undefined) {
+        confirmations.get(skill.name)?.();
+      } else {
         failures.push({
           diagnostic: artifactError,
           summary: `${skill.name} (${source}, invalid installed artifact)`,
@@ -183,6 +200,7 @@ function removeSkills(
   skills: ReadonlyArray<Skill>,
   cliVersion: string,
   home: string,
+  journal: ReturnType<typeof installs<Skill>>,
 ): number {
   const failures: Array<SkillFailure> = [];
 
@@ -210,6 +228,8 @@ function removeSkills(
         diagnostic: `remover reported success but ${skillDirectory} still exists`,
         summary: `${skill.name} (invalid removal result)`,
       });
+    } else {
+      journal.removed(skill);
     }
   }
 
@@ -322,8 +342,28 @@ function sync(runtime: Runtime, options: SyncOptions): number {
   );
 
   const skillLockPath = managedLockLocation(runtime.env, "skills");
-  const previouslyManagedSkills = readSkillLock(skillLockPath);
-  const overlay = guardOverlay(readOverlayOwnership(skillLockPath), repoDir, localNames);
+  const saved = readSkillLock(skillLockPath);
+
+  const journal = installs<Skill>(
+    runtime,
+    skillLockPath,
+    (value) => decodeOr(Skill, value, "Invalid skill recovery entry"),
+    (skill) => skill.name,
+    (skill) => Boolean(saved?.some((old) => old.name === skill.name)),
+    {
+      repoDir,
+      names: localNames,
+      name: (entry) => entry.name,
+      previous: readOverlayOwnership(skillLockPath),
+    },
+  );
+
+  const previouslyManagedSkills = journal.recovered.length
+    ? [...(saved ?? []), ...journal.recovered]
+    : saved;
+
+  const { overlay } = journal;
+
   const agents = findInstalledAgents(runtime);
 
   writeLine(runtime.stdout, `Profile: ${profileName}`);
@@ -340,7 +380,7 @@ function sync(runtime: Runtime, options: SyncOptions): number {
     );
   } else {
     writeLine(runtime.stdout, `Installing skills for agents: ${agents.join(" ")}`);
-    const status = installSkills(runtime, skills, agents, cliVersion, home);
+    const status = installSkills(runtime, skills, agents, cliVersion, home, journal);
 
     if (status !== 0) {
       return status;
@@ -362,7 +402,7 @@ function sync(runtime: Runtime, options: SyncOptions): number {
       (skill) => !currentNames.has(skill.name) && !overlay.kept.has(skill.name),
     );
 
-    const removalStatus = removeSkills(runtime, staleSkills, cliVersion, home);
+    const removalStatus = removeSkills(runtime, staleSkills, cliVersion, home, journal);
 
     if (removalStatus !== 0) {
       return removalStatus;
@@ -379,6 +419,7 @@ function sync(runtime: Runtime, options: SyncOptions): number {
   ];
 
   writeSkillLock(skillLockPath, managedSkills, overlay.next);
+  journal.finish();
 
   return finishSync(runtime, options, cliVersion);
 }

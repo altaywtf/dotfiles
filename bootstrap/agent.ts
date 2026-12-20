@@ -7,7 +7,10 @@ import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { CliFailure, fail } from "../lib/program.ts";
 
 const configSchema = Schema.Struct({
-  tools: Schema.Struct({ node: Schema.String }),
+  tools: Schema.Struct({
+    node: Schema.String,
+    "github:anomalyco/tear": Schema.optionalKey(Schema.String),
+  }),
   settings: Schema.optionalKey(
     Schema.Struct({ trusted_config_paths: Schema.Array(Schema.String) }),
   ),
@@ -17,6 +20,17 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
   const changes: Array<string> = [];
   const operations: Array<() => void> = [];
   const node = readFileSync(join(import.meta.dirname, "../.node-version"), "utf8").trim();
+  const tool = "github:anomalyco/tear";
+
+  const { tools } = Schema.decodeUnknownSync(
+    Schema.Struct({ tools: Schema.Struct({ [tool]: Schema.String }) }),
+  )(
+    parse(
+      readFileSync(join(import.meta.dirname, "../chezmoi/.chezmoitemplates/mise.toml"), "utf8"),
+    ),
+  );
+
+  const tear = tools[tool];
   const config = join(home, ".config/mise/config.toml");
   const bin = join(home, ".local/share/mise/installs/node", node, "bin");
 
@@ -58,8 +72,16 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
     operations.push(operation);
   };
 
-  if (existing?.tools.node !== node) {
-    step("mise.config", () => writeFileAtomic(config, stringify({ ...existing, tools: { node } })));
+  if (existing?.tools.node !== node || existing.tools[tool] !== tear) {
+    step("mise.config", () =>
+      writeFileAtomic(config, stringify({ ...existing, tools: { node, [tool]: tear } })),
+    );
+  }
+
+  if (
+    spawnSync("mise", ["where", `${tool}@${tear}`], { cwd: home, stdio: "ignore" }).status !== 0
+  ) {
+    step("tear.install", () => run("mise", ["install", `${tool}@${tear}`]));
   }
 
   if (spawnSync(join(bin, "node"), ["-v"], { encoding: "utf8" }).stdout?.trim() !== `v${node}`) {
@@ -87,7 +109,7 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
 
   if (
     changes.length ||
-    ["node", "pnpm", "summarize"].some(
+    ["node", "pnpm", "summarize", "tear"].some(
       (name) => !lstatSync(join(home, ".local/share/mise/shims", name), { throwIfNoEntry: false }),
     )
   ) {

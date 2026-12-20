@@ -94,6 +94,11 @@ mise run agents:sync
 mise run agents:update   # also refreshes every global skill, manual extras included
 ```
 
+After a failed sync, fix the error and rerun `mise run agents:sync` with the
+desired selection. [Recovery](../agents/recovery.ts) can remove new installs
+that you dropped from the selection. Check each `Unconfirmed install` warning
+in the named client. Remove the item manually only if you know it is unwanted.
+
 - Keep stack-specific skills in the consuming repository. The `slopskills`
   skill from the [workflow plugin](../agents/layers.json) installs
   them.

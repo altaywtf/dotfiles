@@ -23,9 +23,9 @@ import {
 import type { Mcp, McpHarness as Harness } from "./mcps/catalog.ts";
 import { claudeAuthMatches } from "./mcps/claude-config.ts";
 import { codexCallbackUrl, codexOAuthMatches } from "./mcps/codex-config.ts";
-import { reconcile } from "./ownership.ts";
+import { reconcile, mergeLockEntries } from "./ownership.ts";
+import { installs, type Presence } from "./recovery.ts";
 import {
-  guardOverlay,
   managedLockLocation,
   withManagedLock,
   readLockFile,
@@ -149,7 +149,28 @@ function matchesTransport(output: string, mcp: Mcp, harness: "codex" | "claude")
   );
 }
 
-function applyCodex(runtime: Runtime, mcps: ReadonlyArray<Mcp>, failures: Array<McpFailure>): void {
+type McpInstalls = ReturnType<typeof installs<LockedMcp>>;
+
+function presence(result: { status: number; stderr: string }, name: string): Presence {
+  if (result.status === 0) {
+    return "present";
+  }
+
+  const message = result.stderr.trim();
+
+  return result.status === 1 &&
+    (message.startsWith(`No MCP server named "${name}".`) ||
+      message === `Error: No MCP server named '${name}' found.`)
+    ? "absent"
+    : "unknown";
+}
+
+function applyCodex(
+  runtime: Runtime,
+  mcps: ReadonlyArray<Mcp>,
+  failures: Array<McpFailure>,
+  journal: McpInstalls,
+): void {
   const label = "Codex";
   const selected = mcps.filter((mcp) => mcp.harnesses.includes("codex"));
 
@@ -182,10 +203,16 @@ function applyCodex(runtime: Runtime, mcps: ReadonlyArray<Mcp>, failures: Array<
     }
 
     const addArgs = codexAddArgs(mcp);
+
+    const confirm = journal.begin({ name: mcp.name, harnesses: ["codex"] }, () =>
+      presence(existing, mcp.name),
+    );
+
     writeLine(runtime.stdout, `${label}: codex ${addArgs.join(" ")}`);
     const added = runtime.run("codex", addArgs, { stdout: "capture", stderr: "capture" });
 
     if (added.status === 0) {
+      confirm?.();
       continue;
     }
 
@@ -195,6 +222,7 @@ function applyCodex(runtime: Runtime, mcps: ReadonlyArray<Mcp>, failures: Array<
     });
 
     if (matches(converged)) {
+      confirm?.();
       writeLine(
         runtime.stdout,
         `${label}: ${mcp.name} is configured, but its login did not finish; run 'codex mcp login ${mcp.name}' if the mcp needs one`,
@@ -254,6 +282,7 @@ function applyClaude(
   runtime: Runtime,
   mcps: ReadonlyArray<Mcp>,
   failures: Array<McpFailure>,
+  journal: McpInstalls,
 ): void {
   const label = "Claude Code";
   const selected = mcps.filter((mcp) => mcp.harnesses.includes("claude"));
@@ -303,7 +332,13 @@ function applyClaude(
       }
     }
 
-    runPlanned(runtime, label, "claude", claudeAddArgs(mcp, headersHelper), failures);
+    const confirm = journal.begin({ name: mcp.name, harnesses: ["claude"] }, () =>
+      presence(existing, mcp.name),
+    );
+
+    if (runPlanned(runtime, label, "claude", claudeAddArgs(mcp, headersHelper), failures)) {
+      confirm?.();
+    }
   }
 }
 
@@ -311,6 +346,7 @@ function removeStaleMcps(
   runtime: Runtime,
   stale: ReadonlyArray<LockedMcp>,
   failures: Array<McpFailure>,
+  journal: McpInstalls,
 ): Array<LockedMcp> {
   const leftover: Array<LockedMcp> = [];
 
@@ -332,6 +368,8 @@ function removeStaleMcps(
 
       if (!removed) {
         leftoverHarnesses.push(harness);
+      } else {
+        journal.removed({ name: mcp.name, harnesses: [harness] });
       }
     }
 
@@ -372,8 +410,41 @@ function apply(runtime: Runtime, options: McpOptions): number {
   }
 
   const mcpLockPath = managedLockLocation(runtime.env, "mcps");
-  const previouslyManaged = readMcpLock(mcpLockPath);
-  const overlay = guardOverlay(readOverlayOwnership(mcpLockPath), repoDir, localNames);
+  const saved = readMcpLock(mcpLockPath);
+
+  const journal = installs<LockedMcp>(
+    runtime,
+    mcpLockPath,
+    (value) =>
+      decodeOr(
+        Schema.Struct({
+          name: SafeName,
+          harnesses: Schema.NonEmptyArray(Schema.Literals(HARNESSES)),
+        }),
+        value,
+        "Invalid MCP recovery entry",
+      ),
+    (entry) => `${entry.name}:${entry.harnesses.join(",")}`,
+    (entry) =>
+      Boolean(
+        saved?.some(
+          (old) =>
+            old.name === entry.name && entry.harnesses.every((h) => old.harnesses.includes(h)),
+        ),
+      ),
+    {
+      repoDir,
+      names: localNames,
+      name: (entry) => entry.name,
+      previous: readOverlayOwnership(mcpLockPath),
+    },
+  );
+
+  const previouslyManaged = journal.recovered.length
+    ? mergeLockEntries(HARNESSES, saved ?? [], journal.recovered, (entry) => entry.name)
+    : saved;
+
+  const { overlay } = journal;
 
   const available = HARNESSES.filter((harness) => runtime.commandExists(clients[harness].binary));
 
@@ -388,28 +459,52 @@ function apply(runtime: Runtime, options: McpOptions): number {
     apply(failures) {
       for (const harness of HARNESSES) {
         if (harness === "claude") {
-          applyClaude(runtime, mcps, failures);
+          applyClaude(runtime, mcps, failures, journal);
         } else if (harness === "codex") {
-          applyCodex(runtime, mcps, failures);
+          applyCodex(runtime, mcps, failures, journal);
         } else if (available.includes(harness)) {
           const { binary, label } = clients[harness];
 
           for (const mcp of mcps) {
             if (mcp.harnesses.includes(harness)) {
-              runPlanned(
-                runtime,
-                label,
-                binary,
-                ["mcp", "add", mcp.name, ...("command" in mcp ? mcp.command : [mcp.url])],
-                failures,
-              );
+              const confirm = journal.begin({ name: mcp.name, harnesses: [harness] }, () => {
+                const list = runtime.run(binary, ["mcp", "list"], {
+                  stdout: "capture",
+                  stderr: "capture",
+                });
+
+                const [header, ...rows] = list.stdout.trim().split("\n");
+
+                if (list.status !== 0 || !header?.match(/^NAME\s+TYPE\s+STATUS\s+/)) {
+                  return "unknown";
+                }
+
+                return rows.some((row) => row.trim().split(/\s+/)[0] === mcp.name)
+                  ? "present"
+                  : "absent";
+              });
+
+              if (
+                runPlanned(
+                  runtime,
+                  label,
+                  binary,
+                  ["mcp", "add", mcp.name, ...("command" in mcp ? mcp.command : [mcp.url])],
+                  failures,
+                )
+              ) {
+                confirm?.();
+              }
             }
           }
         }
       }
     },
-    remove: (stale, failures) => removeStaleMcps(runtime, stale, failures),
-    commit: (next) => writeMcpLock(mcpLockPath, next, overlay.next),
+    remove: (stale, failures) => removeStaleMcps(runtime, stale, failures, journal),
+    commit(next) {
+      writeMcpLock(mcpLockPath, next, overlay.next);
+      journal.finish();
+    },
   });
 }
 

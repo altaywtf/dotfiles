@@ -498,6 +498,40 @@ test("removes stale managed skills when no supported agent is installed", () => 
   assert.match(runtime.stdout.value, /skipping skill installation/);
 });
 
+test("after a failed batch recover new skills and preserve pre-existing ones", () => {
+  const { repoDir, home } = createFixture();
+  writeFileSync(skillLockPath(home), JSON.stringify({ version: 1, skills: [] }));
+  mkdirSync(join(home, ".agents/skills/ok-middle"), { recursive: true });
+
+  const first = new FixtureRuntime(repoDir, home, {
+    failures: new Map([["fails-first", { stdout: "", stderr: "failed" }]]),
+  });
+
+  assert.equal(main([], first), 1);
+  writeLayer(repoDir, "base", { skills: [] });
+  const retry = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], retry), 0, retry.stderr.value);
+  assert.deepEqual(removedSkillNames(retry).sort(), ["fails-second", "ok-after", "ok-before"]);
+  assert.ok(existsSync(join(home, ".agents/skills/ok-middle/SKILL.md")));
+});
+
+test("retry only outstanding removals after interrupted recovery", () => {
+  const { repoDir, home } = createFixture();
+  writeFileSync(skillLockPath(home), JSON.stringify({ version: 1, skills: [] }));
+  const failure = new Map([["fails-first", { stdout: "", stderr: "failed" }]]);
+  assert.equal(main([], new FixtureRuntime(repoDir, home, { failures: failure })), 1);
+  writeLayer(repoDir, "base", { skills: [] });
+
+  const partial = new FixtureRuntime(repoDir, home, {
+    removalFailures: new Map([["ok-middle", { stdout: "", stderr: "busy" }]]),
+  });
+
+  assert.equal(main([], partial), 1);
+  const retry = new FixtureRuntime(repoDir, home);
+  assert.equal(main([], retry), 0);
+  assert.deepEqual(removedSkillNames(retry), ["ok-middle"]);
+});
+
 test("does not prune or advance ownership when installation fails", () => {
   const { repoDir, home } = createFixture();
   const retiredSkill = { name: "retired-managed", source: "fixture/retired" };

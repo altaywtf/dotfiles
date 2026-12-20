@@ -153,6 +153,7 @@ const program = Effect.scoped(
     );
 
     for (const rendered of [darwinMise.stdout, linuxMise.stdout]) {
+      assert.match(rendered, /^"github:anomalyco\/tear" = "\d+\.\d+\.\d+"$/m);
       assert.match(rendered, /^"github:altaywtf\/coding_agent_session_search" = /m);
       assert.match(rendered, /^CASS_CODEX_SQLITE = "1"$/m);
       assert.equal(
@@ -187,6 +188,7 @@ const program = Effect.scoped(
 
       const mise = yield* renderedMise("darwin", profile);
       assert.equal(mise.status, 0, mise.stderr);
+      assert.match(mise.stdout, /^"github:anomalyco\/tear" = /m);
       assert.equal(
         /^"github:anomalyco\/opencode" =/m.test(mise.stdout),
         profile === "devbox" || profile === "devbox personal",
