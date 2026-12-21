@@ -12,37 +12,25 @@ import {
 import { fail, runMain } from "../../lib/program.ts";
 import { ensureBrowse } from "./browse-cli.ts";
 
-export const clearlyAppPath = "/Applications/Clearly.app";
-export const clearlyBundleId = "com.sabotage.clearly";
-export const clearlyTeamId = "W33JZPPPFN";
+export const openCodeAppPath = "/Applications/OpenCode.app";
+export const openCodeBundleId = "ai.opencode.desktop";
+export const openCodeTeamId = "5NZ4Q7NXJ4";
 
-export const clearlyDmgUrl =
-  "https://github.com/Shpigford/clearly/releases/latest/download/Clearly.dmg";
+export const openCodeDmgUrl = `https://github.com/anomalyco/opencode/releases/latest/download/opencode-desktop-mac-${process.arch === "arm64" ? "arm64" : "x64"}.dmg`;
 
 const usage = `Usage:
   bootstrap/darwin/install-workstation-apps.ts [--check]
 
 Install missing workstation apps and the Browse CLI from their releases or check existing installs.`;
 
-const clearly = {
-  url: clearlyDmgUrl,
-  target: clearlyAppPath,
-  tempPrefix: "clearly-install",
-  dmgName: "Clearly.dmg",
-  label: "Clearly",
-  bundleId: clearlyBundleId,
-  teamId: clearlyTeamId,
-  signer: "Clearly",
-};
-
 const openCode = {
-  url: `https://github.com/anomalyco/opencode/releases/latest/download/opencode-desktop-mac-${process.arch === "arm64" ? "arm64" : "x64"}.dmg`,
-  target: "/Applications/OpenCode.app",
+  url: openCodeDmgUrl,
+  target: openCodeAppPath,
   tempPrefix: "opencode-install",
   dmgName: "OpenCode.dmg",
   label: "OpenCode",
-  bundleId: "ai.opencode.desktop",
-  teamId: "5NZ4Q7NXJ4",
+  bundleId: openCodeBundleId,
+  teamId: openCodeTeamId,
   signer: "Anomaly",
 };
 
@@ -68,7 +56,7 @@ const ensureApp = Effect.fn("ensureApp")(function* (
   yield* Console.log(`${app.label} ok (${version})`);
 });
 
-export const ensureClearly = (checkOnly: boolean) => ensureApp(clearly, checkOnly);
+export const ensureOpenCode = (checkOnly: boolean) => ensureApp(openCode, checkOnly);
 
 const main = Effect.gen(function* () {
   let checkOnly = false;
@@ -91,8 +79,7 @@ const main = Effect.gen(function* () {
     return yield* fail("Workstation apps require macOS");
   }
 
-  yield* ensureClearly(checkOnly);
-  yield* ensureApp(openCode, checkOnly);
+  yield* ensureOpenCode(checkOnly);
   yield* ensureBrowse(process.env.HOME || "", checkOnly);
 }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 

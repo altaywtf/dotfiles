@@ -99,8 +99,6 @@ const runStep = Effect.fn("runInstallStep")(function* (
       return;
     case "install-workstation-apps":
       return yield* execute(step, bootstrap("darwin/install-workstation-apps.ts"), []);
-    case "configure-default-apps":
-      return yield* execute(step, bootstrap("darwin/configure-default-apps.ts"), []);
     default: {
       const unsupported: never = step;
 

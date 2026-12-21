@@ -5,11 +5,11 @@ import { CommandRunner } from "../../lib/command.ts";
 import type { CommandResult } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
 import {
-  clearlyAppPath,
-  clearlyBundleId,
-  clearlyDmgUrl,
-  clearlyTeamId,
-  ensureClearly,
+  openCodeAppPath,
+  openCodeBundleId,
+  openCodeDmgUrl,
+  openCodeTeamId,
+  ensureOpenCode,
 } from "./install-workstation-apps.ts";
 
 function ok(stdout = "", stderr = ""): CommandResult {
@@ -18,7 +18,7 @@ function ok(stdout = "", stderr = ""): CommandResult {
 
 const missing: CommandResult = { status: 1, stdout: "", stderr: "missing" };
 
-function appInfo(id = clearlyBundleId, version = "3.3.0") {
+function appInfo(id = openCodeBundleId, version = "3.3.0") {
   return JSON.stringify({
     CFBundleIdentifier: id,
     CFBundleShortVersionString: version,
@@ -45,21 +45,23 @@ function fakeMac(
       if (command === "plutil") {
         const plist = args.at(-1) ?? "";
 
-        if (plist === `${clearlyAppPath}/Contents/Info.plist`) {
+        if (plist === `${openCodeAppPath}/Contents/Info.plist`) {
           return Effect.succeed(
-            options.installed ? ok(appInfo(options.installedBundleId ?? clearlyBundleId)) : missing,
+            options.installed
+              ? ok(appInfo(options.installedBundleId ?? openCodeBundleId))
+              : missing,
           );
         }
 
-        if (plist === "/tmp/clearly-install.x/mount/Clearly.app/Contents/Info.plist") {
-          return Effect.succeed(ok(appInfo(options.imageBundleId ?? clearlyBundleId)));
+        if (plist === "/tmp/opencode-install.x/mount/OpenCode.app/Contents/Info.plist") {
+          return Effect.succeed(ok(appInfo(options.imageBundleId ?? openCodeBundleId)));
         }
 
         return Effect.succeed(missing);
       }
 
       if (command === "mktemp") {
-        return Effect.succeed(ok("/tmp/clearly-install.x\n"));
+        return Effect.succeed(ok("/tmp/opencode-install.x\n"));
       }
 
       if (command === "curl") {
@@ -71,11 +73,11 @@ function fakeMac(
       }
 
       if (command === "ls") {
-        return Effect.succeed(ok("Clearly.app\n"));
+        return Effect.succeed(ok("OpenCode.app\n"));
       }
 
       if (command === "codesign" && args[0] === "-dv") {
-        return Effect.succeed(ok("", `TeamIdentifier=${options.team ?? clearlyTeamId}\n`));
+        return Effect.succeed(ok("", `TeamIdentifier=${options.team ?? openCodeTeamId}\n`));
       }
 
       return Effect.succeed(ok());
@@ -88,60 +90,63 @@ function fakeMac(
 const run = <A, E>(effect: Effect.Effect<A, E, CommandRunner>, runner: CommandRunner["Service"]) =>
   Effect.runPromise(effect.pipe(Effect.provideService(CommandRunner, runner)));
 
-test("skips download when Clearly is already installed", async () => {
+test("skips download when OpenCode is already installed", async () => {
   const { calls, runner } = fakeMac({ installed: true });
-  await run(ensureClearly(false), runner);
-  await run(ensureClearly(true), runner);
+  await run(ensureOpenCode(false), runner);
+  await run(ensureOpenCode(true), runner);
 
   assert.ok(!calls.some((call) => call[0] === "curl"));
   assert.ok(!calls.some((call) => call[0] === "hdiutil"));
 });
 
-test("fails in check mode when Clearly is absent", async () => {
+test("fails in check mode when OpenCode is absent", async () => {
   const { calls, runner } = fakeMac({ installed: false });
-  const failure = await run(ensureClearly(true).pipe(Effect.flip), runner);
+  const failure = await run(ensureOpenCode(true).pipe(Effect.flip), runner);
 
   assert.ok(isCliFailure(failure));
   assert.match(failure.message, /not installed/);
   assert.ok(!calls.some((call) => call[0] === "curl"));
 });
 
-test("rejects an unrelated app at /Applications/Clearly.app", async () => {
+test("rejects an unrelated app at /Applications/OpenCode.app", async () => {
   const { calls, runner } = fakeMac({ installed: true, installedBundleId: "com.example.other" });
-  const failure = await run(ensureClearly(false).pipe(Effect.flip), runner);
+  const failure = await run(ensureOpenCode(false).pipe(Effect.flip), runner);
 
   assert.ok(isCliFailure(failure));
   assert.match(failure.message, /unexpected bundle/);
   assert.ok(!calls.some((call) => call[0] === "curl"));
 });
 
-test("downloads, verifies, and installs Clearly when absent", async () => {
+test("downloads, verifies, and installs OpenCode when absent", async () => {
   const { calls, runner } = fakeMac({ installed: false });
-  await run(ensureClearly(false), runner);
+  await run(ensureOpenCode(false), runner);
 
   assert.ok(
     calls.some(
       (call) =>
         call.join(" ") ===
-        `curl -fsSL --continue-at - --max-time 540 -o /tmp/clearly-install.x/Clearly.dmg ${clearlyDmgUrl}`,
+        `curl -fsSL --continue-at - --max-time 540 -o /tmp/opencode-install.x/OpenCode.dmg ${openCodeDmgUrl}`,
     ),
   );
   assert.ok(
     calls.some(
       (call) =>
-        call.join(" ") === `ditto /tmp/clearly-install.x/mount/Clearly.app ${clearlyAppPath}.new`,
+        call.join(" ") ===
+        `ditto /tmp/opencode-install.x/mount/OpenCode.app ${openCodeAppPath}.new`,
     ),
   );
-  assert.ok(calls.some((call) => call.join(" ") === `mv ${clearlyAppPath}.new ${clearlyAppPath}`));
+  assert.ok(
+    calls.some((call) => call.join(" ") === `mv ${openCodeAppPath}.new ${openCodeAppPath}`),
+  );
   assert.ok(calls.some((call) => call[0] === "hdiutil" && call[1] === "detach"));
 });
 
 test("rejects an unsigned or wrong-team disk image without installing", async () => {
   const { calls, runner } = fakeMac({ installed: false, team: "XXXXXXXXXX" });
-  const failure = await run(ensureClearly(false).pipe(Effect.flip), runner);
+  const failure = await run(ensureOpenCode(false).pipe(Effect.flip), runner);
 
   assert.ok(isCliFailure(failure));
-  assert.match(failure.message, /not signed by Clearly/);
+  assert.match(failure.message, /not signed by Anomaly/);
   assert.ok(!calls.some((call) => call[0] === "ditto"));
   assert.ok(!calls.some((call) => call[0] === "mv"));
   assert.ok(calls.some((call) => call[0] === "hdiutil" && call[1] === "detach"));

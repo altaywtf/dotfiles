@@ -292,10 +292,6 @@ const program = Effect.gen(function* () {
         join(repoRoot, "bootstrap/darwin/install-workstation-apps.ts"),
         "--check",
       ]);
-      yield* command(process.execPath, [
-        join(repoRoot, "bootstrap/darwin/configure-default-apps.ts"),
-        "--check",
-      ]);
     }
 
     if (config.capabilities.personal && config.capabilities.workstation) {

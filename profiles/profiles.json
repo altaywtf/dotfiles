@@ -19,7 +19,7 @@
   "workstation": {
     "brewfiles": ["homebrew/Brewfile.workstation"],
     "personalBrewfiles": ["homebrew/Brewfile.personal", "homebrew/Brewfile.personal-workstation"],
-    "installSteps": ["install-workstation-apps", "configure-default-apps"]
+    "installSteps": ["install-workstation-apps"]
   },
   "agent": { "installSteps": ["agent-runtime"] }
 }
