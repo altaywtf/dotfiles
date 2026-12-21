@@ -7,7 +7,7 @@ import parseFrontmatter from "front-matter";
 import { isInside } from "../lib/paths.ts";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { decodeOr, decodeOrThrow, readJsonFile } from "./decode.ts";
-import { isPersonalProfile, SafeName } from "./harness.ts";
+import { isPersonalProfile, isWorkstationProfile, SafeName } from "./harness.ts";
 import { checkLocalFile } from "./local.ts";
 import { personalMcps } from "./mcps/catalog.ts";
 import { ownedRule, pluginRules } from "./plugin-rules.ts";
@@ -280,7 +280,7 @@ export function syncOpenCode(
   const browse = join(home, ".local/bin/browse");
   const configured = Object.fromEntries(servers);
 
-  if (profile === "workstation personal" && existsSync(browse)) {
+  if (isWorkstationProfile(profile) && existsSync(browse)) {
     if (servers.has("browse")) {
       throw new Error("Duplicate OpenCode MCP: browse");
     }

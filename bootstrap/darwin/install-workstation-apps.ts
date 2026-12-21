@@ -10,6 +10,7 @@ import {
   readAppBundleInfo,
 } from "../../lib/darwin/dmg-app.ts";
 import { fail, runMain } from "../../lib/program.ts";
+import { ensureBrowse } from "./browse-cli.ts";
 
 export const clearlyAppPath = "/Applications/Clearly.app";
 export const clearlyBundleId = "com.sabotage.clearly";
@@ -21,7 +22,7 @@ export const clearlyDmgUrl =
 const usage = `Usage:
   bootstrap/darwin/install-workstation-apps.ts [--check]
 
-Install missing workstation apps from signed releases or check existing bundles.`;
+Install missing workstation apps and the Browse CLI from their releases or check existing installs.`;
 
 const clearly = {
   url: clearlyDmgUrl,
@@ -92,6 +93,7 @@ const main = Effect.gen(function* () {
 
   yield* ensureClearly(checkOnly);
   yield* ensureApp(openCode, checkOnly);
+  yield* ensureBrowse(process.env.HOME || "", checkOnly);
 }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

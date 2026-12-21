@@ -316,7 +316,7 @@ test("an installed on-demand browser can be idle without hiding a disconnected e
   function check(stdout: string) {
     replies.set(`${browse} status --json`, { stdout });
     const runtime = new FixtureRuntime(repoDir, home, replies);
-    runtime.profile = "workstation personal";
+    runtime.profile = "workstation";
     syncOpenCode(runtime, runtime.profile, []);
     runtime.stdout.value = "";
     main(["--json"], runtime);

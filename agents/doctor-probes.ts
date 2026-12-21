@@ -516,7 +516,7 @@ function openCodeFindings(
     );
   }
 
-  if (home && profile === "workstation personal" && managed.includes("browse")) {
+  if (home && layers.includes("workstation") && managed.includes("browse")) {
     const result = probe(resolve(home, ".local/bin/browse"), ["status", "--json"]);
     const parsed = Schema.decodeOption(BrowserResponse)(result.stdout);
 

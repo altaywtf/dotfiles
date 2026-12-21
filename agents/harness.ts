@@ -10,6 +10,10 @@ export function isPersonalProfile(profile: string) {
   return facts(Schema.decodeUnknownSync(Selection)(profile)).personal;
 }
 
+export function isWorkstationProfile(profile: string) {
+  return facts(Schema.decodeUnknownSync(Selection)(profile)).workstation;
+}
+
 export const Harness = Schema.Literals(HARNESSES);
 
 export type Harness = typeof Harness.Type;

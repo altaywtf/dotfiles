@@ -30,8 +30,10 @@ or run `opencode service start` on a devbox.
 Use `.agents/skills` or a plugin for shared skills. OpenCode skips `.claude/skills`.
 If sync reports a change to skill discovery, restart the service when idle.
 
-On a personal workstation, install [Browse](https://opencode.ai/browse) at
-`~/.local/bin/browse` before the first sync. Pair Chrome with `browse pair`.
+Workstation setup installs [Browse](https://opencode.ai/browse) at
+`~/.local/bin/browse` and registers it in OpenCode; Browse updates itself.
+[Configure Helium](bootstrap.md#workstation-options) to add its extension, then
+pair Helium with `browse pair`.
 
 The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`
 and `dotfiles-rules/`. Move hand edits out of the generated config before

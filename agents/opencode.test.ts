@@ -80,6 +80,12 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   const devbox = readFileSync(config, "utf8");
   assert.match(devbox, /"paper"/);
   assert.doesNotMatch(devbox, /"browse"/);
+  syncOpenCode(runtime, "workstation", [plugin]);
+  const workstation = readFileSync(config, "utf8");
+  assert.deepEqual(
+    JSON.parse(workstation.slice(workstation.indexOf("\n") + 1)).mcp.servers.browse.command,
+    [browse, "mcp"],
+  );
   syncOpenCode(runtime, "workstation personal", [plugin]);
 
   const other: Plugin = { ...plugin, harnesses: ["claude"] };
