@@ -16,14 +16,14 @@ sudo apt-get install -y git curl zsh tmux lynis age
 arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)
-    mise_version=v2026.12.12
+    mise_version=v2026.12.14
     mise_arch=x64
-    mise_sha256=cc98a038f7c1cc65842e94f2f6640c030f992482163f50cdb86f38232b6a7a7b
+    mise_sha256=84f22ab67d913ff12e98d6275c0a5aa4d11bcfa6cd2e55deda364982575c336a
     ;;
   arm64)
-    mise_version=v2026.12.12
+    mise_version=v2026.12.14
     mise_arch=arm64
-    mise_sha256=5e5eaeefa5d7fcb82194ebda95259fc10829c945f734cf96b15b452f7f409266
+    mise_sha256=ccb47c46a9e728ab2fb7943219d8ea42ab290084febd5fe090253d1a6484aba7
     ;;
 esac
 curl -fsSLo /tmp/mise "https://github.com/jdx/mise/releases/download/${mise_version}/mise-${mise_version}-linux-${mise_arch}"
