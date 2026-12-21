@@ -93,10 +93,11 @@ const fixtures: Array<Fixture> = [
   },
   {
     contents:
-      '{"modelSettings":{"claude-opus-5-5":{"effortLevel":"high","maxEffortLevel":"xhigh"},"claude-sonnet-5":{"effortLevel":"low"}}}',
+      '{"modelSettings":{"claude-opus-5-6":{"effortLevel":"high","maxEffortLevel":"xhigh"},"claude-opus-5-5":{"effortLevel":"low"},"claude-sonnet-5":{"effortLevel":"low"}}}',
     expected: {
       modelSettings: {
-        "claude-opus-5-5": { maxEffortLevel: "xhigh" },
+        "claude-opus-5-6": { maxEffortLevel: "xhigh" },
+        "claude-opus-5-5": { effortLevel: "low" },
         "claude-sonnet-5": { effortLevel: "low" },
       },
     },
@@ -236,8 +237,8 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
             model: undefined,
             modelSettings: {
               ...actual.modelSettings,
-              "claude-opus-5-5": {
-                ...actual.modelSettings?.["claude-opus-5-5"],
+              "claude-opus-5-6": {
+                ...actual.modelSettings?.["claude-opus-5-6"],
                 effortLevel: undefined,
               },
             },
@@ -258,8 +259,8 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
             model: undefined,
             modelSettings: {
               ...expected.modelSettings,
-              "claude-opus-5-5": {
-                ...expected.modelSettings?.["claude-opus-5-5"],
+              "claude-opus-5-6": {
+                ...expected.modelSettings?.["claude-opus-5-6"],
                 effortLevel: undefined,
               },
             },
@@ -277,8 +278,8 @@ function renderFixture(fixture: Fixture, root: string): Promise<void> {
             permissions: { ...expected.permissions, [managedMode]: undefined },
           },
         );
-        assert.equal(actual.model, "claude-opus-5-5[1m]");
-        assert.equal(actual.modelSettings?.["claude-opus-5-5"]?.effortLevel, "medium");
+        assert.equal(actual.model, "claude-opus-5-6[1m]");
+        assert.equal(actual.modelSettings?.["claude-opus-5-6"]?.effortLevel, "medium");
         assert.equal(actual.effortLevel, "medium");
         assert.equal(actual.outputStyle, "Concise");
         assert.equal(actual.tui, "fullscreen");
@@ -333,9 +334,9 @@ async function verifyModeAndIdempotence(root: string): Promise<void> {
   const firstMtime = statSync(path, { bigint: true }).mtimeNs;
   assert.equal(decodeSettings(firstContents).autoMemoryEnabled, false);
   assert.equal(decodeSettings(firstContents).autoMemoryDirectory, memoryDirectory);
-  assert.equal(decodeSettings(firstContents).model, "claude-opus-5-5[1m]");
+  assert.equal(decodeSettings(firstContents).model, "claude-opus-5-6[1m]");
   assert.equal(
-    decodeSettings(firstContents).modelSettings?.["claude-opus-5-5"]?.effortLevel,
+    decodeSettings(firstContents).modelSettings?.["claude-opus-5-6"]?.effortLevel,
     "medium",
   );
   assert.equal(decodeSettings(firstContents).effortLevel, "medium");
