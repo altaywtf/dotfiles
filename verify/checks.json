@@ -224,9 +224,17 @@
         "vp",
         "test",
         "bootstrap/darwin/install-workstation-apps.test.ts",
+        "bootstrap/darwin/browse-cli.test.ts",
         "bootstrap/darwin/configure-default-apps.test.ts"
       ],
-      "output": "Signed Clearly DMG installation and duti markdown default-app convergence",
+      "output": "Signed Clearly DMG installation, checksum-verified Browse CLI installation, and duti markdown default-app convergence",
+      "platform": "darwin"
+    },
+    {
+      "id": "helium-preferences",
+      "domain": "bootstrap",
+      "command": ["pnpm", "exec", "vp", "test", "bootstrap/darwin/configure-helium.test.ts"],
+      "output": "Helium default browser, all-profile vertical tabs, disabled noise flags, proxied 1Password and Browse extensions, preservation, fresh profile, running-browser deferral, and malformed data",
       "platform": "darwin"
     },
     {

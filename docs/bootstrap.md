@@ -121,6 +121,17 @@ Profile checks fail while Spotlight indexes. To keep indexing, skip
 - Install licensed Berkeley Mono Variable manually; Ghostty falls back to Menlo.
 - On `workstation --personal`, `./bootstrap/darwin/app-store/personal.ts`
   removes unused bundled App Store apps; it may prompt for a password.
+- Helium is the primary browser. Quit it, then run
+  `./bootstrap/darwin/configure-helium.ts`; confirm the macOS default-browser
+  prompt. Rerun it after adding a Helium profile.
+  - It sets [Helium's vertical layout](https://github.com/imputnet/helium/blob/main/patches/helium/ui/layout/core.patch)
+    in every profile.
+  - It disables the `helium-noise-canvas` and `helium-noise-audio` flags.
+    Together they make Stytch block magic-link sign-ins.
+  - It adds 1Password and OpenCode Browse through `External Extensions`. Helium
+    fetches them through its extension proxy after onboarding consent. Accept
+    each "extension added" prompt. Deleting a file there removes that extension
+    from every profile.
 - Quit Chrome, then run `./bootstrap/darwin/configure-chrome.ts`. Rerun it
   after adding a Chrome profile.
 
