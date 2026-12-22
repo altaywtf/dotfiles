@@ -10,6 +10,10 @@ export function isPersonalProfile(profile: string) {
   return facts(Schema.decodeUnknownSync(Selection)(profile)).personal;
 }
 
+export function isDevboxProfile(profile: string) {
+  return facts(Schema.decodeUnknownSync(Selection)(profile)).devbox;
+}
+
 export function isWorkstationProfile(profile: string) {
   return facts(Schema.decodeUnknownSync(Selection)(profile)).workstation;
 }

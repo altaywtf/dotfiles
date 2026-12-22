@@ -28,7 +28,15 @@ before connecting remotely. For a manual start, open OpenCode on a workstation
 or run `opencode service start` on a devbox.
 
 Use `.agents/skills` or a plugin for shared skills. OpenCode skips `.claude/skills`.
-If sync reports a change to skill discovery, restart the service when idle.
+If sync reports a change to service settings, restart the service when idle.
+
+On a macOS devbox, restart it through launchd. A service started over SSH may
+not reach Claude logins in the login keychain:
+
+```zsh
+opencode service stop
+launchctl kickstart "gui/$(id -u)/local.dotfiles.opencode"
+```
 
 Workstation setup installs [Browse](https://opencode.ai/browse) at
 `~/.local/bin/browse` and registers it in OpenCode; Browse updates itself.

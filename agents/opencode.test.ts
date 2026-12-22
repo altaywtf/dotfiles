@@ -151,7 +151,8 @@ test("OpenCode sync isolates Claude skills while preserving private service sett
 
   sync();
   const flag = "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS";
-  assert.deepEqual(JSON.parse(readFileSync(service, "utf8")), { env: { [flag]: "1" } });
+  const claude = { OPENCODE_CLAUDE_PATH: join(home, ".local/share/mise/shims/claude") };
+  assert.deepEqual(JSON.parse(readFileSync(service, "utf8")), { env: { [flag]: "1", ...claude } });
   const existing = { port: 43_210, remote: false, env: { OTHER: "keep", [flag]: "0" } };
   const before = JSON.stringify(existing);
   writeFileSync(service, before);
@@ -160,9 +161,23 @@ test("OpenCode sync isolates Claude skills while preserving private service sett
   sync();
   assert.deepEqual(JSON.parse(readFileSync(service, "utf8")), {
     ...existing,
-    env: { OTHER: "keep", [flag]: "1" },
+    env: { OTHER: "keep", [flag]: "1", ...claude },
   });
   sync(true);
+
+  const stale = {
+    env: { [flag]: "1", OPENCODE_CLAUDE_PATH: "/installs/claude-code/2.1.353/claude" },
+  };
+
+  writeFileSync(service, JSON.stringify(stale));
+  assert.throws(() => sync(true), /drift/);
+  sync();
+  assert.deepEqual(JSON.parse(readFileSync(service, "utf8")), { env: { [flag]: "1", ...claude } });
+  const workstation = { env: { [flag]: "1", OTHER: "keep" } };
+  writeFileSync(service, JSON.stringify(workstation));
+  syncOpenCode(runtime, "workstation personal", [], "check");
+  syncOpenCode(runtime, "workstation personal", []);
+  assert.deepEqual(JSON.parse(readFileSync(service, "utf8")), workstation);
   const invalid = '{"env":"private-value"}';
   writeFileSync(service, invalid);
   assert.throws(() => sync(), /Invalid OpenCode service/);

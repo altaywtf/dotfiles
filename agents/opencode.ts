@@ -7,7 +7,7 @@ import parseFrontmatter from "front-matter";
 import { isInside } from "../lib/paths.ts";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { decodeOr, decodeOrThrow, readJsonFile } from "./decode.ts";
-import { isPersonalProfile, isWorkstationProfile, SafeName } from "./harness.ts";
+import { isDevboxProfile, isPersonalProfile, isWorkstationProfile, SafeName } from "./harness.ts";
 import { checkLocalFile } from "./local.ts";
 import { personalMcps } from "./mcps/catalog.ts";
 import { ownedRule, pluginRules } from "./plugin-rules.ts";
@@ -150,7 +150,12 @@ const ServiceSettings = Schema.fromJsonString(
   ),
 );
 
-function syncServiceSkills(runtime: Runtime, path: string, checkOnly: boolean): void {
+function syncServiceEnv(
+  runtime: Runtime,
+  path: string,
+  managed: Readonly<Record<string, string>>,
+  checkOnly: boolean,
+): void {
   const before = current(path);
 
   const settings = decodeOr(
@@ -159,9 +164,7 @@ function syncServiceSkills(runtime: Runtime, path: string, checkOnly: boolean): 
     `Invalid OpenCode service configuration at ${path}`,
   );
 
-  const flag = "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS";
-
-  if (settings.env?.[flag] === "1") {
+  if (Object.entries(managed).every(([key, value]) => settings.env?.[key] === value)) {
     return;
   }
 
@@ -169,17 +172,14 @@ function syncServiceSkills(runtime: Runtime, path: string, checkOnly: boolean): 
     throw new Error(`OpenCode service configuration drift: ${path}; run mise run agents:sync`);
   }
 
-  const env = { ...settings.env, [flag]: "1" };
+  const env = { ...settings.env, ...managed };
 
   if (current(path) !== before) {
     throw new Error(`OpenCode service settings changed during sync: ${path}`);
   }
 
   writeFileAtomic(path, `${JSON.stringify({ ...settings, env }, null, 2)}\n`);
-  writeLine(
-    runtime.stdout,
-    "OpenCode: restart the service when idle to apply skill discovery changes",
-  );
+  writeLine(runtime.stdout, "OpenCode: restart the service when idle to apply its settings");
 }
 
 function ownedRules(target: string, existing: string) {
@@ -316,7 +316,15 @@ export function syncOpenCode(
   }
 
   const checkOnly = mode === "check";
-  syncServiceSkills(runtime, join(config, "service.json"), checkOnly);
+
+  const serviceEnv = {
+    OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
+    ...(isDevboxProfile(profile) && {
+      OPENCODE_CLAUDE_PATH: join(home, ".local/share/mise/shims/claude"),
+    }),
+  };
+
+  syncServiceEnv(runtime, join(config, "service.json"), serviceEnv, checkOnly);
 
   const desired = generated(`${JSON.stringify(settings, null, 2)}\n`);
 
