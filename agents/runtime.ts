@@ -16,6 +16,7 @@ type RunOptions = {
   timeout?: number;
   input?: string;
   cwd?: string;
+  env?: NodeJS.ProcessEnv;
   stdout?: StreamMode;
   stderr?: StreamMode;
 };
@@ -66,7 +67,7 @@ export function createRuntime(env: NodeJS.ProcessEnv = process.env): Runtime {
         timeout,
         killSignal: "SIGKILL",
         cwd: options.cwd,
-        env,
+        env: options.env ?? env,
         input: options.input,
         stdio: [
           options.input === undefined ? "ignore" : "pipe",

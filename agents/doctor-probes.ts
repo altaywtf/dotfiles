@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { Option, Result, Schema } from "effect";
 import type { AgentLayer } from "../profiles/model.ts";
+import { claudeAccountFindings, serviceVersionFindings } from "./doctor-service.ts";
 import { openCodeCommand, staleSkills, syncOpenCode } from "./opencode.ts";
 import { readLayeredPlugins } from "./plugins.ts";
 import { HARNESS_INFO, HARNESSES, type Harness } from "./harness.ts";
@@ -500,12 +501,14 @@ function openCodeFindings(
 
   let managed: Array<string> = [];
   let skillDirs: Array<string> = [];
+  let accounts: ReadonlyArray<string> = [];
 
   try {
     const { plugins } = readLayeredPlugins(repoDir, profile, layers);
     const settings = syncOpenCode(runtime, profile, plugins, "check");
     managed = Object.keys(settings.mcp.servers);
     skillDirs = settings.skills;
+    accounts = settings.providers?.["claude-agent"].settings.configDir ?? [];
     add("configuration", "ok", `synchronized; compaction buffer ${settings.compaction.buffer}`);
   } catch {
     add(
@@ -531,6 +534,7 @@ function openCodeFindings(
     }
   }
 
+  rows.push(...claudeAccountFindings(runtime, accounts));
   const service = probe(cli, ["service", "status"]);
 
   if (service.status !== 0 || !URL.canParse(service.stdout.trim())) {
@@ -543,6 +547,12 @@ function openCodeFindings(
 
     return rows;
   }
+
+  const restart = layers.includes("devbox")
+    ? "Restart the OpenCode service when idle (docs/agents.md#opencode)"
+    : "Quit and reopen OpenCode when idle";
+
+  rows.push(...serviceVersionFindings(runtime, cli, restart));
 
   if (skillDirs.length > 0) {
     const catalog = probe(cli, ["api", "get", "/api/skill"]);

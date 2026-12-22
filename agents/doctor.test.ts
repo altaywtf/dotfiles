@@ -64,7 +64,11 @@ class FixtureRuntime implements Runtime {
   }
 
   claudeCwd?: string;
-  run(command: string, args: ReadonlyArray<string>, options?: { cwd?: string }) {
+  run(
+    command: string,
+    args: ReadonlyArray<string>,
+    options?: { cwd?: string; env?: NodeJS.ProcessEnv },
+  ) {
     if (command === "claude" && args[0] === "mcp" && options?.cwd) {
       this.claudeCwd = options.cwd;
     }
@@ -75,7 +79,9 @@ class FixtureRuntime implements Runtime {
       return { status: 0, stdout: this.profile, stderr: "" };
     }
 
-    const reply = this.replies.get(`${command} ${args.join(" ")}`) ?? {};
+    const directory = options?.env?.CLAUDE_CONFIG_DIR;
+    const prefix = directory === undefined ? "" : `${directory} `;
+    const reply = this.replies.get(`${prefix}${command} ${args.join(" ")}`) ?? {};
 
     return { status: reply.status ?? 0, stdout: reply.stdout ?? "", stderr: reply.stderr ?? "" };
   }
@@ -112,7 +118,20 @@ function createFixture(): Fixture {
   return { repoDir, home };
 }
 
+const servicePs = "ps eww -o command= -p 4242";
+
 const healthy = new Map<string, Reply>([
+  ["opencode --version", { stdout: "opencode v2.6.6" }],
+  ["opencode api get /api/info", { stdout: '{"version":"2.6.6","pid":4242}' }],
+  ["claude --version", { stdout: "2.1.355 (Claude Code)" }],
+  [
+    servicePs,
+    {
+      stdout:
+        "opencode serve --service TOKEN=private-value OPENCODE_CLAUDE_PATH=/fixture/App Support/claude PATH=/usr/bin\n",
+    },
+  ],
+  ["/fixture/App Support/claude --version", { stdout: "2.1.355 (Claude Code)" }],
   ["claude auth status --json", { stdout: '{"loggedIn":true}' }],
   ["codex login status", { stderr: "Logged in using ChatGPT" }],
   ["opencode auth list --format json", { stdout: '[{"id":"example","connections":[{}]}]' }],
@@ -448,4 +467,79 @@ test("compares live skills with the checkout without printing skill text", () =>
 
   assert.ok(unknown.some((row) => row.check === "skills"));
   assert.doesNotMatch(malformed.stdout.value, /private malformed response/);
+});
+
+function openCodeRow(runtime: FixtureRuntime, check: string) {
+  return parseReport(runtime.stdout.value).findings.find(
+    (row) => row.harness === "opencode" && row.check === check,
+  );
+}
+
+test("reports a service that still launches an older Claude Code from its own PATH", () => {
+  const { repoDir, home } = createFixture();
+  const pinned = join(home, "installs/claude-code/2.1.353");
+  mkdirSync(pinned, { recursive: true });
+  writeFileSync(join(pinned, "claude"), "");
+  chmodSync(join(pinned, "claude"), 0o755);
+  const replies = new Map(healthy);
+  replies.set(servicePs, {
+    stdout: `opencode serve --service TOKEN=private-value PATH=${join(home, "absent")}:${pinned}:/usr/bin HOME=${home}\n`,
+  });
+  replies.set(`${pinned}/claude --version`, { stdout: "2.1.353 (Claude Code)" });
+  const stale = new FixtureRuntime(repoDir, home, replies);
+  assert.equal(main(["--json"], stale), 1);
+  assert.deepEqual(openCodeRow(stale, "claude version"), {
+    harness: "opencode",
+    check: "claude version",
+    status: "failed",
+    detail: "service uses 2.1.353; 2.1.355 is installed",
+  });
+  assert.equal(openCodeRow(stale, "version")?.status, "ok");
+  assert.doesNotMatch(stale.stdout.value, /private-value/);
+
+  replies.set(servicePs, { stdout: "opencode serve --service\n" });
+  const hidden = new FixtureRuntime(repoDir, home, replies);
+  assert.equal(main(["--json"], hidden), 0);
+  assert.equal(openCodeRow(hidden, "claude version")?.status, "unknown");
+});
+
+test("reports a running OpenCode service that is older than the installed one", () => {
+  const { repoDir, home } = createFixture();
+  const replies = new Map(healthy);
+  replies.set("opencode --version", { stdout: "opencode v2.6.7" });
+  const runtime = new FixtureRuntime(repoDir, home, replies);
+  assert.equal(main(["--json"], runtime), 1);
+  assert.equal(openCodeRow(runtime, "version")?.detail, "service uses 2.6.6; 2.6.7 is installed");
+});
+
+test("checks each extra Claude account and does not trust a signed-out result over SSH", () => {
+  const { repoDir, home } = createFixture();
+  mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
+  writeFileSync(
+    join(home, ".config/dotfiles/opencode.json"),
+    '{"claudeConfigDirs":["~/.claude","~/.claude-other"]}',
+    { mode: 0o600 },
+  );
+  const check = "claude account ~/.claude-other";
+  const status = `${join(home, ".claude-other")} claude auth status --json`;
+
+  const probe = (loggedIn: boolean, ssh?: string) => {
+    const replies = new Map(healthy);
+    replies.set(status, { status: loggedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn }) });
+    const runtime = new FixtureRuntime(repoDir, home, replies);
+    runtime.profile = "workstation personal";
+    runtime.env.SSH_CONNECTION = ssh;
+    syncOpenCode(runtime, runtime.profile, []);
+    runtime.stdout.value = "";
+    main(["--json"], runtime);
+
+    return openCodeRow(runtime, check)?.status;
+  };
+
+  assert.equal(probe(true), "ok");
+  assert.equal(probe(false), "needs_login");
+  assert.equal(
+    probe(false, "client server"),
+    process.platform === "darwin" ? "unknown" : "needs_login",
+  );
 });
