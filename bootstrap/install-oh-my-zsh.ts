@@ -7,7 +7,7 @@ import { CommandRunner } from "../lib/command.ts";
 import { fail, runMain } from "../lib/program.ts";
 
 // renovate: datasource=git-refs depName=https://github.com/ohmyzsh/ohmyzsh branch=master
-const OH_MY_ZSH_REVISION = "3655f0065ddc5d5c53211581de215a3d7f95ed5b";
+const OH_MY_ZSH_REVISION = "0893db3e715cd36b26095739aa6ea546d6cf77fc";
 
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
