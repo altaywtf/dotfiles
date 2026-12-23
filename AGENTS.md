@@ -32,8 +32,3 @@ Public macOS and Ubuntu bootstrap framework.
 - Run live checks only on the matching host and user.
 - A push to `main` rolls out: machines with the [scheduled updater](docs/software-updates.md#dotfiles-convergence) fast-forward a clean checkout and apply their profile, without rollback.
 - Use proper-case headings and sentence-case prose.
-
-## Releases
-
-- Git tags own release versions; keep `package.json` private and unversioned. [.releaserc.json](.releaserc.json) maps commit types to releases.
-- PR CI does not run the release job. Prove release-tool compatibility before updating its pins; holds live in [renovate.json](renovate.json).
