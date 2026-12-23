@@ -139,28 +139,26 @@ const program = Effect.scoped(
         join(temporary, ".config/mise/config.toml"),
       ]);
 
-    const darwinMise = yield* renderedMise("darwin");
-    const linuxMise = yield* renderedMise("linux");
+    for (const [os, arch, supportsBlood] of [
+      ["darwin", "amd64", false],
+      ["darwin", "arm64", true],
+      ["linux", "amd64", true],
+      ["linux", "arm64", true],
+    ] as const) {
+      const { status, stderr, stdout: rendered } = yield* renderedMise(os, "base", arch);
+      assert.equal(status, 0, stderr);
 
-    for (const os of ["darwin", "linux"]) {
-      const intel = yield* renderedMise(os, "base", "amd64");
-      assert.equal(intel.status, 0, intel.stderr);
-      assert.equal(/^"github:anomalyco\/blood" =/m.test(intel.stdout), os === "linux", os);
-    }
+      if (supportsBlood) {
+        assert.match(rendered, /^"github:anomalyco\/blood" = "\d+\.\d+\.\d+"$/m);
+      } else {
+        assert.doesNotMatch(rendered, /^"github:anomalyco\/blood"\s*=/m);
+      }
 
-    assert.equal(darwinMise.status, 0, darwinMise.stderr);
-    assert.equal(linuxMise.status, 0, linuxMise.stderr);
-    assert.match(
-      darwinMise.stdout,
-      /^"github:anthropics\/claude-code" = \{ version = "[^"]+", matching_regex = "\^claude-darwin-/m,
-    );
-    assert.match(
-      linuxMise.stdout,
-      /^"github:anthropics\/claude-code" = \{ version = "[^"]+", matching_regex = "\^claude-linux-/m,
-    );
+      const claude = rendered.match(
+        /^"github:anthropics\/claude-code" = \{ version = "[^"]+", matching_regex = "\^claude-(\w+)-/m,
+      );
 
-    for (const rendered of [darwinMise.stdout, linuxMise.stdout]) {
-      assert.match(rendered, /^"github:anomalyco\/blood" = "\d+\.\d+\.\d+"$/m);
+      assert.equal(claude?.[1], os);
       assert.match(rendered, /^"github:anomalyco\/tear" = "\d+\.\d+\.\d+"$/m);
       assert.match(rendered, /^"github:altaywtf\/coding_agent_session_search" = /m);
       assert.match(rendered, /^CASS_CODEX_SQLITE = "1"$/m);

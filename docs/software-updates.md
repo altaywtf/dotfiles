@@ -238,10 +238,8 @@ mise run maintenance:verify       # adds bootstrap verification
 
 Template pins not yet applied stay pending even when `mise outdated` is empty.
 
-Mise waits one day by default. Its [tool exemptions](../chezmoi/private_dot_config/mise/config.toml.tmpl)
-let Node and Python patch and minor updates install as soon as Renovate opens them.
-Mise exemptions apply to whole tools. Renovate still gates major updates.
-[Blood patch and minor updates](../renovate.json) join the immediate CLI group.
+If mise hides a release, check [`minimum_release_age` and its exemptions](../chezmoi/private_dot_config/mise/config.toml.tmpl).
+Mise exempts whole tools. [Renovate](../renovate.json) can exempt individual update types.
 
 ## Development Workload Diagnostics
 

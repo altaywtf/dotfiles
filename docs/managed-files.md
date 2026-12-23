@@ -62,11 +62,10 @@ mise run bootstrap:trust-agent-worktrees # re-trust existing agent worktrees
 
 ### Blood
 
-Human profiles install [Blood](https://github.com/anomalyco/blood#get-started)
-through mise on Apple Silicon, Linux x64 and Linux arm64. Use the managed
-pin instead of `blood update`. Check a new
-toolchain in a disposable directory with `blood new smoke`, then run
-`blood test` and `blood run` inside `smoke`.
+Use the [mise pin](../chezmoi/.chezmoitemplates/mise.toml) for Blood.
+`blood update` can install a second compiler outside mise.
+Check [platform requirements](https://github.com/anomalyco/blood#get-started)
+if the compiler is missing.
 
 ### Tear
 
