@@ -258,6 +258,12 @@ const program = Effect.gen(function* () {
 
   const deterministic = selected.filter((check) => check.gate !== "history");
   const history = selected.filter((check) => check.gate === "history");
+  const fs = yield* FileSystem.FileSystem;
+
+  process.env.NODE_COMPILE_CACHE ||= yield* fs.makeTempDirectoryScoped({
+    prefix: "dotfiles-compile-cache-",
+  });
+
   const started = yield* Clock.currentTimeMillis;
 
   if (!(yield* runChecks(deterministic))) {
@@ -270,7 +276,7 @@ const program = Effect.gen(function* () {
 
   const finished = yield* Clock.currentTimeMillis;
   yield* Console.log(`verification ok (${((finished - started) / 1000).toFixed(2)}s)`);
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
+}).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 if (import.meta.main) {
   runMain(program);
