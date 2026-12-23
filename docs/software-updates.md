@@ -52,7 +52,7 @@ touch "$dir/enabled"
 Remove the `enabled` marker to stop scheduled collection. Manual runs always
 refresh the archive.
 
-To look something up, follow the skill that `recall skill` prints.
+Agent sync installs the lookup skill that Recall ships.
 
 The archive holds private messages, tool output and metadata in plaintext. Keep
 it outside Git. For device loss, include the directory in an encrypted backup.

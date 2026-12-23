@@ -305,6 +305,37 @@ function parseArgs(args: ReadonlyArray<string>): ParsedArgs {
   return { kind: "run", options: { profile, update } };
 }
 
+function installToolSkills(runtime: Runtime): number {
+  if (!runtime.commandExists("recall")) {
+    return 0;
+  }
+
+  const targets = [
+    { target: "claude", readers: ["claude"] },
+    { target: "codex", readers: ["codex", "opencode"] },
+  ];
+
+  for (const { target, readers } of targets) {
+    if (!readers.some((reader) => runtime.commandExists(reader))) {
+      continue;
+    }
+
+    const result = runtime.run("recall", ["skill", target, "--install"], {
+      stdout: "capture",
+      stderr: "capture",
+    });
+
+    if (result.status !== 0) {
+      writeLine(runtime.stderr, `recall skill ${target} --install failed (exit ${result.status}):`);
+      writeLine(runtime.stderr, sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`));
+
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
 function finishSync(runtime: Runtime, options: SyncOptions, cliVersion: string): number {
   if (options.update) {
     const status = updateGlobalSkills(runtime, cliVersion);
@@ -312,6 +343,12 @@ function finishSync(runtime: Runtime, options: SyncOptions, cliVersion: string):
     if (status !== 0) {
       return status;
     }
+  }
+
+  const status = installToolSkills(runtime);
+
+  if (status !== 0) {
+    return status;
   }
 
   writeLine(runtime.stdout, "Done.");

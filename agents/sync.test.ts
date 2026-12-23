@@ -47,6 +47,7 @@ class FixtureRuntime implements Runtime {
   readonly stderr = new BufferWriter();
   readonly calls: Array<CommandCall> = [];
   readonly installedCommands = new Set(["claude", "codex"]);
+  recallStatus = 0;
   readonly falseSuccesses: ReadonlySet<string>;
   readonly failures: ReadonlyMap<string, FixtureFailure>;
   readonly home: string;
@@ -143,6 +144,10 @@ class FixtureRuntime implements Runtime {
       }
 
       return { status: 0, stdout: "", stderr: "" };
+    }
+
+    if (command === "recall") {
+      return { status: this.recallStatus, stdout: "conflict", stderr: "" };
     }
 
     return { status: 99, stdout: "", stderr: `Unexpected command: ${command}` };
@@ -619,6 +624,28 @@ test("runs skills update -g after a successful sync when --update is passed", ()
   assert.match(runtime.stdout.value, /Updating globally installed skills\.\.\./);
   assert.match(runtime.stdout.value, /Done\./);
   assert.equal(installedSkillNames(runtime).length, fixtureSkills.length);
+});
+
+function recallCalls(commands: ReadonlyArray<string>, status = 0) {
+  const { repoDir, home } = createFixture();
+  const runtime = new FixtureRuntime(repoDir, home);
+  runtime.installedCommands.clear();
+
+  for (const command of commands) {
+    runtime.installedCommands.add(command);
+  }
+
+  runtime.recallStatus = status;
+  assert.equal(main([], runtime), status === 0 ? 0 : 1);
+
+  return runtime.calls.filter((call) => call.command === "recall").map((call) => call.args[1]);
+}
+
+test("installs the skill that recall ships once per shared skills folder", () => {
+  assert.deepEqual(recallCalls(["claude", "codex", "opencode"]), []);
+  assert.deepEqual(recallCalls(["claude", "codex", "opencode", "recall"]), ["claude", "codex"]);
+  assert.deepEqual(recallCalls(["opencode", "recall"]), ["codex"]);
+  assert.deepEqual(recallCalls(["claude", "codex", "recall"], 6), ["claude"]);
 });
 
 test("reports updater failure after the managed sync already completed", () => {
