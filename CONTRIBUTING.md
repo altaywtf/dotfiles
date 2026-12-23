@@ -39,5 +39,3 @@ live line `trufflehog:ignore`.
 - PRs need the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
 - Run `mise run verify` locally before a direct push; push CI does not run it.
 - A new workflow blocks merges only after you add it to the ruleset.
-- Git tags own release versions; keep `package.json` private and unversioned. [.releaserc.json](.releaserc.json) maps commit types to releases.
-- PR CI does not run the release job. Prove release-tool compatibility before updating its pins; holds live in [renovate.json](renovate.json).
