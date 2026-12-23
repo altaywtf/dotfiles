@@ -24,7 +24,7 @@ function allowed(file: string, content: string): boolean {
     case "renovate.json":
       return containsAny(content, [
         "uinaf/recall",
-        "github>uinaf/.github:renovate-vite-plus-versions",
+        '"github>uinaf/.github:renovate-vite-plus-versions"',
       ]);
     case "verify/profiles.ts":
       return content.includes(String.raw`uinaf\/recall`);
