@@ -4,13 +4,6 @@
   "platformAutomerge": true,
   "packageRules": [
     {
-      "description": "Track stable cass releases with a fourth component for fork fixes",
-      "matchManagers": ["mise"],
-      "matchDepNames": ["github:altaywtf/coding_agent_session_search"],
-      "extractVersion": "^v?(?<version>[0-9]+(?:[.][0-9]+){3})$",
-      "versioning": "regex:^(?<major>[0-9]+)[.](?<minor>[0-9]+)[.](?<patch>[0-9]+)[.](?<build>[0-9]+)$"
-    },
-    {
       "description": "Hold the changelog preset for release-notes-generator 14; newer presets require writer 9 and must be upgraded together",
       "matchPackageNames": ["conventional-changelog-conventionalcommits"],
       "allowedVersions": "10.2.1"
@@ -26,7 +19,7 @@
       "matchManagers": ["mise"],
       "matchDepNames": [
         "github:anomalyco/blood",
-        "github:altaywtf/coding_agent_session_search",
+        "github:uinaf/recall",
         "npm:@openai/codex",
         "github:anomalyco/opencode",
         "gh",

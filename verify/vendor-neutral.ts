@@ -17,6 +17,13 @@ function allowed(file: string, content: string): boolean {
     case "homebrew/Brewfile.personal":
     case "homebrew/Brewfile.personal-workstation":
       return content.includes("uinaf/tap");
+    case "chezmoi/.chezmoitemplates/mise.toml":
+    case "chezmoi/private_dot_config/mise/config.toml.tmpl":
+    case "docs/software-updates.md":
+    case "renovate.json":
+      return content.includes("uinaf/recall");
+    case "verify/profiles.ts":
+      return content.includes(String.raw`uinaf\/recall`);
     case "LICENSE":
       return content.includes("Copyright (c) 2026 uinaf");
     case ".github/workflows/verify.yml":

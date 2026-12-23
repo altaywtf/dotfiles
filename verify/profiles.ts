@@ -150,8 +150,9 @@ const program = Effect.scoped(
 
       if (supportsBlood) {
         assert.match(rendered, /^"github:anomalyco\/blood" = "\d+\.\d+\.\d+"$/m);
+        assert.match(rendered, /^"github:uinaf\/recall" = "\d+\.\d+\.\d+"$/m);
       } else {
-        assert.doesNotMatch(rendered, /^"github:anomalyco\/blood"\s*=/m);
+        assert.doesNotMatch(rendered, /^"github:(?:anomalyco\/blood|uinaf\/recall)"\s*=/m);
       }
 
       const claude = rendered.match(
@@ -160,8 +161,6 @@ const program = Effect.scoped(
 
       assert.equal(claude?.[1], os);
       assert.match(rendered, /^"github:anomalyco\/tear" = "\d+\.\d+\.\d+"$/m);
-      assert.match(rendered, /^"github:altaywtf\/coding_agent_session_search" = /m);
-      assert.match(rendered, /^CASS_CODEX_SQLITE = "1"$/m);
       assert.equal(
         rendered.match(/^\[tools\]$/gm)?.length,
         1,

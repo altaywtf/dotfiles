@@ -7,64 +7,71 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
 
-test("export follows the indexed store and releases the lock after a failed verification", (t) => {
+const recall = `#!${process.execPath}
+const fs = require("node:fs");
+const [command, target] = process.argv.slice(2);
+fs.appendFileSync(process.env.HOME + "/calls", command + "\\n");
+if (command === "index" && process.env.INDEX === "bad") process.exit(1);
+if (command === "export") {
+  fs.mkdirSync(target, { recursive: true });
+  const next = fs.readdirSync(target).length + 1;
+  fs.writeFileSync(target + "/recall-" + String(next).padStart(6, "0") + ".jsonl", "archive");
+}
+if (command === "verify") {
+  if (process.env.VERIFY === "bad") process.exit(5);
+  const message = process.env.VERIFY === "empty" ? 0 : 10;
+  console.log(JSON.stringify({ v: 1, counts: { source: 1, session: 4, message } }));
+}
+`;
+
+test("a snapshot indexes, exports and verifies, and a failure releases the lock", (t) => {
   const home = mkdtempSync(join(tmpdir(), "transcript-test."));
   t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const directory = join(home, ".local/state/dotfiles/transcripts");
-  writeFileSync(
-    join(home, "cass"),
-    `#!${process.execPath}
-const fs = require("node:fs");
-const [command, action, ...args] = process.argv.slice(2);
-const store = "/custom/data store";
-const expected = command === "index" && process.env.SCHEDULED === "1" ? "1" : undefined;
-if (process.env.CASS_INCREMENTAL_AUTHORITATIVE_LEXICAL_REPAIR !== expected) process.exit(9);
-if (command === "index") {
-  console.log(JSON.stringify({success:true, data_dir:store, quarantined_conversations:0,
-    indexing_stats:{scan_had_errors:false,incomplete_remote_sources:false}}));
-} else if (action === "export") {
-  if (args[args.indexOf("--data-dir")+1] !== store) process.exit(2);
-  fs.writeFileSync(args[args.indexOf("--output")+1], process.env.RESULT);
-} else if (action === "verify") {
-  if (process.env.RESULT !== "good") process.exit(5);
-  console.log(JSON.stringify({integrity_verified:true,tables:{messages:1,conversations:1}}));
-}
-`,
-    { mode: 0o700 },
-  );
+  const calls = join(home, "calls");
+  writeFileSync(join(home, "recall"), recall, { mode: 0o700 });
 
-  const run = (result: string, scheduled = false) =>
-    spawnSync(
-      process.execPath,
-      [join(import.meta.dirname, "transcripts.ts"), ...(scheduled ? ["--scheduled"] : [])],
-      {
-        env: { HOME: home, PATH: home, RESULT: result, SCHEDULED: scheduled ? "1" : "0" },
-        encoding: "utf8",
-      },
-    );
+  const run = (env: Record<string, string> = {}, ...args: Array<string>) => {
+    rmSync(calls, { force: true });
+
+    return spawnSync(process.execPath, [join(import.meta.dirname, "transcripts.ts"), ...args], {
+      env: { HOME: home, PATH: home, ...env },
+      encoding: "utf8",
+    });
+  };
 
   mkdirSync(directory, { recursive: true });
+  assert.equal(run({}, "--scheduled").status, 0);
+  assert.equal(existsSync(calls), false);
+
   writeFileSync(join(directory, "enabled"), "");
-  const first = run("good", true);
+  const first = run({}, "--scheduled");
   assert.equal(first.status, 0, first.stderr);
-  const manual = run("good");
-  assert.equal(manual.status, 0, manual.stderr);
-  assert.notEqual(run("bad").status, 0);
+  assert.match(first.stdout, /4 conversations and 10 messages/);
+  assert.equal(readFileSync(calls, "utf8"), "index\nexport\nverify\n");
+  assert.equal(existsSync(join(directory, "recall/recall-000001.jsonl")), true);
+
+  assert.equal(run({}, "--scheduled").status, 0);
+  assert.equal(existsSync(calls), false);
+
+  assert.notEqual(run({ INDEX: "bad" }).status, 0);
+  assert.equal(readFileSync(calls, "utf8"), "index\n");
+  assert.notEqual(run({ VERIFY: "bad" }).status, 0);
+  assert.notEqual(run({ VERIFY: "empty" }).status, 0);
   assert.equal(existsSync(join(directory, "lock")), false);
-  assert.equal(readFileSync(join(directory, "latest.jsonl"), "utf8"), "good");
 });
 
-test("scheduled retries back up today's snapshot without scanning or uploading twice", (t) => {
+test("scheduled retries back up today's archive without indexing or uploading twice", (t) => {
   const home = mkdtempSync(join(tmpdir(), "transcript-upload."));
   t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const directory = join(home, ".local/state/dotfiles/transcripts");
   const config = join(home, ".config/fnox");
-  const latest = join(directory, "latest.jsonl");
+  const archives = join(directory, "recall");
   const attempts = join(home, "attempts");
-  mkdirSync(directory, { recursive: true });
+  mkdirSync(archives, { recursive: true });
   mkdirSync(config, { recursive: true });
   writeFileSync(join(directory, "enabled"), "");
-  writeFileSync(latest, "snapshot");
+  writeFileSync(join(archives, "recall-000001.jsonl"), "archive");
   writeFileSync(
     join(home, "fnox"),
     `#!${process.execPath}
@@ -90,7 +97,7 @@ process.exit(Number(process.env.STATUS));
   assert.equal(run(0).status, 0);
   assert.equal(run(0).status, 0);
 
-  const args = ["-c", path, "exec", "--", "restic", "backup", "--tag", "transcripts", latest];
+  const args = ["-c", path, "exec", "--", "restic", "backup", "--tag", "transcripts", archives];
   assert.equal(readFileSync(attempts, "utf8"), (JSON.stringify(args) + "\n").repeat(2));
 });
 
@@ -126,26 +133,26 @@ test("history snapshot includes committed WAL rows and rejects an empty database
   }
 });
 
-test("health flags another host's fresh snapshot, stale history and count drops", (t) => {
+test("health flags another host's fresh snapshot, stale history and an uncovered archive", (t) => {
   const home = mkdtempSync(join(tmpdir(), "transcript-health."));
   t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const directory = join(home, ".local/state/dotfiles/transcripts");
-  const latest = join(directory, "latest.jsonl");
-  mkdirSync(directory, { recursive: true });
+  const archives = join(directory, "recall");
+  mkdirSync(archives, { recursive: true });
   mkdirSync(join(home, ".config/fnox"), { recursive: true });
   writeFileSync(join(home, ".config/fnox/transcripts.toml"), "");
 
-  for (const file of ["enabled", "codex-history", "latest.jsonl", "previous.jsonl"]) {
+  for (const file of [
+    "enabled",
+    "codex-history",
+    "recall/recall-000001.jsonl",
+    "recall/recall-000002.jsonl",
+    "recall/recall-000003.jsonl",
+  ]) {
     writeFileSync(join(directory, file), "");
   }
 
-  writeFileSync(
-    join(home, "cass"),
-    `#!${process.execPath}
-console.log(JSON.stringify({integrity_verified:true,tables:{messages:10,conversations:process.argv.at(-1).endsWith("previous.jsonl") ? 5 : 4}}));
-`,
-    { mode: 0o700 },
-  );
+  writeFileSync(join(home, "recall"), recall, { mode: 0o700 });
   writeFileSync(
     join(home, "fnox"),
     `#!${process.execPath}
@@ -153,7 +160,7 @@ console.log(process.env.SNAPSHOTS);
 `,
     { mode: 0o700 },
   );
-  const base = { short_id: "abc", hostname: hostname(), paths: [latest], time: new Date() };
+  const base = { short_id: "abc", hostname: hostname(), paths: [archives], time: new Date() };
 
   const snapshots = [
     { ...base, hostname: "other", tags: ["transcripts"] },
@@ -172,7 +179,7 @@ console.log(process.env.SNAPSHOTS);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /transcripts missing or stale/);
   assert.match(result.stderr, /codex-history missing or stale/);
-  assert.match(result.stderr, /archive counts dropped/);
+  assert.match(result.stderr, /older archive has more/);
 });
 
 test("a clean history restore identifies projects and subagents without the original state", (t) => {

@@ -44,35 +44,29 @@ collection with the [scheduled updater](#enable-and-use):
 mise run maintenance:transcripts
 dir="$HOME/.local/state/dotfiles/transcripts"
 touch "$dir/enabled"
-cass search "search terms"
 ```
 
-[The job](../maintenance/transcripts.ts) indexes all local sources enabled in
-[cass](https://github.com/Dicklesworthstone/coding_agent_session_search).
-Use separate OS accounts for separate archives. Remove the `enabled` marker
-to stop scheduled collection. Manual runs always refresh the archive.
+[The job](../maintenance/transcripts.ts) indexes the local agents with
+[Recall](https://github.com/uinaf/recall) and exports one verified archive to
+`recall/` in that directory. Use separate OS accounts for separate archives.
+Remove the `enabled` marker to stop scheduled collection. Manual runs always
+refresh the archive.
 
-All profiles use the [cass fork](https://github.com/altaywtf/coding_agent_session_search).
-Its index includes Codex SQLite history when a rollout is missing, including
-recovered threads. Run `cass index` to refresh the archive before a lookup.
-Use `printf '%s\n' 'search terms' | cass recall --workspace "$PWD"` for original
-prompts. Add `--all` to include delegated and synthetic prompts.
+To look something up, follow the skill that `recall skill` prints.
 
-The two most recent verified snapshots (`latest.jsonl` and `previous.jsonl`)
-contain private messages, tool output and metadata in plaintext. Keep them
-outside Git. For device loss, include the directory in an encrypted backup.
-These snapshots recover searchable conversations, not native agent state.
+The archive holds private messages, tool output and metadata in plaintext. Keep
+it outside Git. For device loss, include the directory in an encrypted backup.
+It recovers searchable conversations, not native agent state.
 
-Restore to a new directory without scanning live sources:
+Restore only fills a new index. On a new machine, restore before the first
+`recall index`:
 
 ```sh
-dir="$HOME/.local/state/dotfiles/transcripts"
-restore=$(mktemp -d)
-cass archive verify "$dir/latest.jsonl"
-cass archive import "$dir/latest.jsonl" --archive-id local --include-private \
-  --output "$restore/agent_search.db" --rebuild-index
-cass search "search terms" --data-dir "$restore"
+recall restore "$archive" --to "$HOME/.local/share/recall"
 ```
+
+`recall restore` also reads the older cass snapshots (`latest.jsonl`) in the
+remote repository.
 
 ### Encrypted Off-Device Backups
 
@@ -86,7 +80,7 @@ config="$HOME/.config/fnox/transcripts.toml"
 fnox -c "$config" exec -- restic init
 ```
 
-The job uploads `latest.jsonl` after verification. The next scheduled run retries
+The job uploads `recall/` after verification. The next scheduled run retries
 a failed upload. Remove the config to stop uploads.
 
 Remote snapshots have no expiry. The job never removes a remote snapshot.

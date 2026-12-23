@@ -1,7 +1,7 @@
 {{- $tools := includeTemplate "mise.toml" . -}}
 {{- $blood := or (eq .chezmoi.arch "arm64") (and (eq .chezmoi.os "linux") (eq .chezmoi.arch "amd64")) -}}
 {{- if not $blood -}}
-{{- $tools = regexReplaceAll `(?m)^"github:anomalyco/blood"\s*=.*\n` $tools "" -}}
+{{- $tools = regexReplaceAll `(?m)^"github:(?:anomalyco/blood|uinaf/recall)"\s*=.*\n` $tools "" -}}
 {{- end -}}
 {{ $tools }}
 {{- /* The sibling files repeat the [tools] header so Renovate can parse them alone; drop it here. */}}
@@ -10,9 +10,6 @@
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate "devbox/mise.toml" .) "" }}
 {{- end }}
 {{ includeTemplate "mise-tasks.toml" . }}
-[env]
-CASS_CODEX_SQLITE = "1"
-CASS_CODEX_RECOVERY_DIR = {{ joinPath .chezmoi.homeDir ".local/state/dotfiles/transcripts" | quote }}
 [settings]
 node.npm_shim = false
 idiomatic_version_file_enable_tools = ["java", "node", "rust"]
@@ -22,7 +19,7 @@ minimum_release_age_excludes = [
   "node",
   "python",
   "github:anomalyco/blood",
-  "github:altaywtf/coding_agent_session_search",
+  "github:uinaf/recall",
   "npm:@openai/codex",
   "github:anomalyco/opencode",
   "gh",

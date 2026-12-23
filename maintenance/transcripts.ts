@@ -2,15 +2,7 @@
 
 import { NodeServices } from "@effect/platform-node";
 import { Console, Effect, Layer, Schema } from "effect";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { snapshotHistory, snapshotProjects } from "./transcript-history.ts";
@@ -18,31 +10,35 @@ import { CommandRunner, runChecked } from "../lib/command.ts";
 import { acquireDirectoryLock } from "../lib/lock.ts";
 import { fail, runMain, toCliFailure } from "../lib/program.ts";
 
-const Scan = Schema.fromJsonString(
-  Schema.Struct({
-    success: Schema.Literal(true),
-    data_dir: Schema.NonEmptyString,
-    quarantined_conversations: Schema.Literal(0),
-    indexing_stats: Schema.Struct({
-      scan_had_errors: Schema.Literal(false),
-      incomplete_remote_sources: Schema.Literal(false),
-    }),
-  }),
-);
-
 const Receipt = Schema.fromJsonString(
-  Schema.Struct({
-    integrity_verified: Schema.Literal(true),
-    tables: Schema.Struct({ conversations: Schema.Int, messages: Schema.Int }),
-  }),
+  Schema.Struct({ counts: Schema.Struct({ session: Schema.Int, message: Schema.Int }) }),
 );
 
 const directory = join(homedir(), ".local/state/dotfiles/transcripts");
 const config = join(homedir(), ".config/fnox/transcripts.toml");
-const latest = join(directory, "latest.jsonl");
+const archives = join(directory, "recall");
 const enabled = join(directory, "enabled");
 const historyEnabled = join(directory, "codex-history");
 const scheduled = process.argv.includes("--scheduled");
+
+const exported = () =>
+  existsSync(archives)
+    ? readdirSync(archives)
+        .filter((name) => /^recall-\d+\.jsonl$/.test(name))
+        .sort()
+        .map((name) => join(archives, name))
+    : [];
+
+const verify = Effect.fn("verify")(function* (file: string) {
+  const { stdout } = yield* runChecked("recall", ["verify", file]);
+  const { counts } = yield* Schema.decodeEffect(Receipt)(stdout);
+
+  if (!counts.session || !counts.message) {
+    return yield* fail("The transcript archive is empty.");
+  }
+
+  return counts;
+});
 
 const restic = Effect.fn("restic")(function* (...args: Array<string>) {
   const { stdout } = yield* runChecked("fnox", ["-c", config, "exec", "--", "restic", ...args]);
@@ -140,7 +136,9 @@ const health = Effect.gen(function* () {
   const problems: Array<string> = [];
   const now = Date.now();
   const stale = (time: number) => now - time > 48 * 60 * 60 * 1000;
-  const local = statSync(latest, { throwIfNoEntry: false });
+  const files = exported();
+  const latest = files.at(-1);
+  const local = latest ? statSync(latest) : undefined;
 
   if (!existsSync(enabled)) {
     problems.push("schedule disabled");
@@ -185,7 +183,7 @@ const health = Effect.gen(function* () {
         problems.push(`${tag} missing or stale`);
       } else if (
         tag === "transcripts" &&
-        (!last.paths.includes(latest) || (local && last.time.getTime() < local.mtimeMs))
+        (!last.paths.includes(archives) || (local && last.time.getTime() < local.mtimeMs))
       ) {
         problems.push("latest archive not backed up");
       }
@@ -196,29 +194,14 @@ const health = Effect.gen(function* () {
     problems.push("local archive missing or stale");
   }
 
-  if (local) {
-    const verify = Effect.fn("verify")(function* (file: string) {
-      const result = yield* runChecked("cass", ["archive", "verify", file]);
-
-      return (yield* Schema.decodeEffect(Receipt)(result.stdout)).tables;
-    });
-
-    const tables = yield* verify(latest);
+  if (latest && local) {
+    const counts = yield* verify(latest);
     yield* Console.log(
-      `Local ${local.mtime.toISOString()}: ${tables.conversations} conversations, ${tables.messages} messages.`,
+      `Local ${local.mtime.toISOString()}: ${counts.session} conversations, ${counts.message} messages.`,
     );
-    const previous = join(directory, "previous.jsonl");
 
-    if (!tables.messages || !tables.conversations) {
-      problems.push("empty archive");
-    }
-
-    if (existsSync(previous)) {
-      const before = yield* verify(previous);
-
-      if (tables.conversations < before.conversations || tables.messages < before.messages) {
-        problems.push("archive counts dropped");
-      }
+    if (files.length > 2) {
+      problems.push("an older archive has more than the latest one");
     }
   }
 
@@ -238,12 +221,11 @@ const archive = Effect.gen(function* () {
     Effect.sync(() => acquireDirectoryLock(join(directory, "lock"))),
     (release) => Effect.sync(release),
   );
-  const pending = join(directory, "pending.jsonl");
-
-  const runner = yield* CommandRunner;
 
   const upload = Effect.gen(function* () {
-    if (!existsSync(config)) {
+    const latest = exported().at(-1);
+
+    if (!existsSync(config) || !latest) {
       return;
     }
 
@@ -258,67 +240,31 @@ const archive = Effect.gen(function* () {
       return;
     }
 
-    yield* restic("backup", "--tag", "transcripts", latest);
+    yield* restic("backup", "--tag", "transcripts", archives);
     writeFileSync(receipt, "", { mode: 0o600 });
     yield* Console.log("Uploaded the verified transcript archive.");
   });
 
+  const current = exported().at(-1);
+
   if (
     scheduled &&
-    statSync(latest, { throwIfNoEntry: false })?.mtime.toDateString() === new Date().toDateString()
+    current &&
+    statSync(current).mtime.toDateString() === new Date().toDateString()
   ) {
     return yield* upload;
   }
 
-  const cass = Effect.fn("cass")(function* (...args: Array<string>) {
-    const result = yield* runner.run("cass", args, {
-      env:
-        scheduled && args[0] === "index"
-          ? { CASS_INCREMENTAL_AUTHORITATIVE_LEXICAL_REPAIR: "1" }
-          : undefined,
-    });
+  yield* runChecked("recall", ["index"]);
+  yield* runChecked("recall", ["export", archives]);
+  const created = exported().at(-1);
 
-    if (result.status !== 0) {
-      return yield* fail(
-        `cass ${args.slice(0, 2).join(" ")} exited ${result.status}; run manually to inspect.`,
-      );
-    }
-
-    return result.stdout;
-  });
-
-  rmSync(pending, { force: true });
-
-  const scan = yield* Schema.decodeEffect(Scan)(yield* cass("index", "--json")).pipe(
-    Effect.catch(() => fail("Incomplete cass scan; inspect cass index --json locally.")),
-  );
-
-  yield* cass(
-    "archive",
-    "export",
-    "--data-dir",
-    scan.data_dir,
-    "--archive-id",
-    "local",
-    "--include-private",
-    "--output",
-    pending,
-  );
-
-  const { tables } = yield* Schema.decodeEffect(Receipt)(yield* cass("archive", "verify", pending));
-
-  if (tables.messages < 1) {
-    return yield* fail("Refusing to publish an empty transcript archive.");
+  if (!created) {
+    return yield* fail("recall export wrote no archive.");
   }
 
-  if (existsSync(latest)) {
-    renameSync(latest, join(directory, "previous.jsonl"));
-  }
-
-  renameSync(pending, latest);
-  yield* Console.log(
-    `Verified ${tables.conversations} conversations and ${tables.messages} messages.`,
-  );
+  const counts = yield* verify(created);
+  yield* Console.log(`Verified ${counts.session} conversations and ${counts.message} messages.`);
   yield* upload;
 });
 
