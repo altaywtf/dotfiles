@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, Layer, Schema } from "effect";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -275,8 +275,5 @@ const action = process.argv.includes("--health")
     : archive;
 
 runMain(
-  action.pipe(
-    Effect.scoped,
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
-  ),
+  action.pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
 );

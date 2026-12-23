@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, Layer, Option } from "effect";
 import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
@@ -81,7 +81,7 @@ const main = Effect.gen(function* () {
 
   yield* ensureOpenCode(checkOnly);
   yield* ensureBrowse(process.env.HOME || "", checkOnly);
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   runMain(main);

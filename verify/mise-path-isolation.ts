@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Cause, Console, Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -92,7 +92,7 @@ esac
     yield* Console.log("ok mise PATH probes are isolated from an activated caller shell");
   }).pipe(
     Effect.catchCause((cause) => fail(Cause.pretty(cause))),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
   ),
 );
 

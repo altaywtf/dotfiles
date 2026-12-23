@@ -1,4 +1,4 @@
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -64,7 +64,7 @@ for (const profile of Object.keys(model.profiles)) {
           } finally {
             yield* removeComposedBrewfile(root, composed);
           }
-        }).pipe(Effect.provide(NodeServices.layer)),
+        }).pipe(Effect.provide(nodeServices)),
       );
     } finally {
       await rm(root, { recursive: true, force: true });

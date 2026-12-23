@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Layer } from "effect";
 import { CommandError, CommandRunner } from "../lib/command.ts";
 import { cacheCleanup, cacheCleanupTimeoutMs } from "./cache-cleanup.ts";
@@ -99,7 +99,7 @@ async function fixture(t: TestContext) {
         });
 
         return yield* cacheCleanup(home, apply).pipe(Effect.provideService(CommandRunner, runner));
-      }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer))),
+      }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
     );
 
   return { home, bin, file, calls, run };
@@ -227,7 +227,7 @@ test("one total budget cancels the active command and prevents subsequent cleanu
   const result = await Effect.runPromise(
     cacheCleanup(f.home, true, 40).pipe(
       Effect.provideService(CommandRunner, runner),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(nodeServices),
     ),
   );
 

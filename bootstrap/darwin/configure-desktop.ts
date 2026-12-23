@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer } from "effect";
 import { dirname, join, resolve } from "node:path";
 import { CommandRunner } from "../../lib/command.ts";
@@ -243,6 +243,6 @@ const program = Effect.gen(function* () {
   }
 
   yield* Console.log("desktop baseline applied");
-}).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 runMain(program);

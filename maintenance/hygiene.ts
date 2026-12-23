@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Layer, Predicate, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
 import { cacheCleanup } from "./cache-cleanup.ts";
@@ -115,7 +115,7 @@ export async function hygiene(
     const cache = cacheDue
       ? await Effect.runPromise(
           cacheCleanup(home, apply).pipe(
-            Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+            Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
           ),
           { signal },
         )

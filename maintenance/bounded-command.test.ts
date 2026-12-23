@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawn } from "node:child_process";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Exit, Layer, Schema } from "effect";
 import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
@@ -31,7 +31,7 @@ const bounded = (
       Effect.provide(BoundedCommand.layer),
       Effect.provideService(CommandRunner, CommandRunner.of(wrap(real))),
     );
-  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 const execute = (script: string, options: BoundedCommandOptions, wrap?: (real: Runner) => Runner) =>
   bounded(process.execPath, ["-e", script], options, wrap);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync } from "node:fs";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -224,7 +224,7 @@ const program = Effect.gen(function* () {
   const profile = yield* readPersistedProfile(
     join(process.env.HOME || "", ".config/dotfiles/profile"),
     process.getuid?.(),
-  ).pipe(Effect.provide(NodeServices.layer), Effect.mapError(toCliFailure));
+  ).pipe(Effect.provide(nodeServices), Effect.mapError(toCliFailure));
 
   return yield* Effect.try({
     try: () => runDevbox(options.format, profile, options.config),

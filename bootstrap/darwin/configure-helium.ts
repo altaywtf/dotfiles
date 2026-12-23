@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer, Option, Predicate, Schema } from "effect";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -229,6 +229,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(import.met
         join(process.env.HOME || "", "Library/Application Support", heliumBundleId),
         args[0] === "--skip-running",
       );
-    }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer))),
+    }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
   );
 }

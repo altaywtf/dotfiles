@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { realpathSync } from "node:fs";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, FileSystem, Option, Predicate, Schema } from "effect";
 import { dirname, join } from "node:path";
 import { CliFailure, runMain } from "../../lib/program.ts";
@@ -216,7 +216,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(import.met
     );
 
     yield* updateChromeStateEffect(path, mode, flagName, flagValue);
-  }).pipe(Effect.provide(NodeServices.layer));
+  }).pipe(Effect.provide(nodeServices));
 
   runMain(program);
 }

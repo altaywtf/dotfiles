@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join } from "node:path";
 import { CommandRunner, runChecked, runCommand } from "../../lib/command.ts";
@@ -276,6 +276,6 @@ const program = Effect.gen(function* () {
 
   yield* persistNamespace({ target, namespace });
   yield* Console.log("devbox service daemon installation ok");
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 runMain(program);

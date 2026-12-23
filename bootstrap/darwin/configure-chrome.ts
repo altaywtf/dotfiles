@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, Layer } from "effect";
 import { dirname, resolve } from "node:path";
 import {
@@ -148,6 +148,6 @@ const program = Effect.gen(function* () {
       ? `configured Chrome flags: ${summary} in ${statePath}`
       : `removed Chrome flag overrides: ${summary} in ${statePath}`,
   );
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 runMain(program);

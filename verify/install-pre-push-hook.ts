@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, DateTime, Effect, FileSystem, Layer, Option } from "effect";
 import { isAbsolute, join, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
@@ -65,7 +65,7 @@ const program = Effect.gen(function* () {
   yield* fs.chmod(prePush, 0o755);
   yield* Console.log(`installed ${prePush}`);
 }).pipe(
-  Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+  Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
   Effect.mapError((error) =>
     isCliFailure(error) ? error : new CliFailure({ exitCode: 1, message: String(error) }),
   ),

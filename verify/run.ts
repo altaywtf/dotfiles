@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Clock, Console, Effect, FileSystem, Layer, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { availableParallelism } from "node:os";
@@ -270,7 +270,7 @@ const program = Effect.gen(function* () {
 
   const finished = yield* Clock.currentTimeMillis;
   yield* Console.log(`verification ok (${((finished - started) / 1000).toFixed(2)}s)`);
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 if (import.meta.main) {
   runMain(program);

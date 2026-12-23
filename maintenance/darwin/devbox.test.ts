@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, vi } from "vite-plus/test";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, FileSystem, Option } from "effect";
 import { CommandRunner } from "../../lib/command.ts";
 import { installUpdateJobs, updateJobs } from "./devbox.ts";
@@ -137,7 +137,7 @@ for (const [profile, scenario] of enrollments) {
           }),
           Effect.result,
         );
-      }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(CommandRunner, runner)),
+      }).pipe(Effect.provide(nodeServices), Effect.provideService(CommandRunner, runner)),
     );
 
     assert.equal(
