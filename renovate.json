@@ -1,6 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>altaywtf/.github:renovate-config"],
+  "extends": [
+    "github>altaywtf/.github:renovate-config",
+    "github>uinaf/.github:renovate-vite-plus-versions"
+  ],
   "platformAutomerge": true,
   "packageRules": [
     {
