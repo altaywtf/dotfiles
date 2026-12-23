@@ -187,19 +187,10 @@ test("mise accepts immediate CLI, Blood and shared Node and Python updates", () 
   );
 
   assert.ok(cliRule);
-  const blood = "github:anomalyco/blood";
-  const bloodRule = renovate.packageRules.find((rule) => rule.matchDepNames?.includes(blood));
-  assert.ok(bloodRule);
-  assert.equal(bloodRule.automerge, false);
-  assert.equal(bloodRule.minimumReleaseAge, null);
-  assert.deepEqual(bloodRule.schedule, ["at any time"]);
-  assert.deepEqual(bloodRule.matchUpdateTypes, ["patch", "minor", "pin"]);
-  assert.deepEqual(mise.minimum_release_age_excludes, [
-    "node",
-    "python",
-    blood,
-    ...(cliRule.matchDepNames ?? []),
-  ]);
+  assert.ok(cliRule.matchDepNames);
+  assert.ok(cliRule.matchDepNames.includes("github:anomalyco/blood"));
+  assert.notEqual(cliRule.automerge, false);
+  assert.deepEqual(mise.minimum_release_age_excludes, ["node", "python", ...cliRule.matchDepNames]);
   assert.equal(mise.minimum_release_age, "1d");
   assert.equal(cliRule.minimumReleaseAge, null);
   assert.deepEqual(cliRule.matchUpdateTypes, ["patch", "minor", "pin"]);

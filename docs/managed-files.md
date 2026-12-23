@@ -63,7 +63,8 @@ mise run bootstrap:trust-agent-worktrees # re-trust existing agent worktrees
 ### Blood
 
 Human profiles install [Blood](https://github.com/anomalyco/blood#get-started)
-through mise. Use the managed pin instead of `blood update`. Check a new
+through mise on Apple Silicon, Linux x64 and Linux arm64. Use the managed
+pin instead of `blood update`. Check a new
 toolchain in a disposable directory with `blood new smoke`, then run
 `blood test` and `blood run` inside `smoke`.
 

@@ -22,19 +22,10 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "Review pre-alpha Blood updates separately as soon as they are available",
-      "matchManagers": ["mise"],
-      "matchDepNames": ["github:anomalyco/blood"],
-      "matchUpdateTypes": ["patch", "minor", "pin"],
-      "minimumReleaseAge": null,
-      "schedule": ["at any time"],
-      "groupName": "Blood toolchain",
-      "automerge": false
-    },
-    {
-      "description": "Open harness and stable CLI patch and minor updates immediately",
+      "description": "Open developer tool patch and minor updates immediately",
       "matchManagers": ["mise"],
       "matchDepNames": [
+        "github:anomalyco/blood",
         "github:altaywtf/coding_agent_session_search",
         "npm:@openai/codex",
         "github:anomalyco/opencode",

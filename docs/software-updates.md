@@ -241,7 +241,7 @@ Template pins not yet applied stay pending even when `mise outdated` is empty.
 Mise waits one day by default. Its [tool exemptions](../chezmoi/private_dot_config/mise/config.toml.tmpl)
 let Node and Python patch and minor updates install as soon as Renovate opens them.
 Mise exemptions apply to whole tools. Renovate still gates major updates.
-Review [Blood updates](../renovate.json) manually while the compiler is in pre-alpha.
+[Blood patch and minor updates](../renovate.json) join the immediate CLI group.
 
 ## Development Workload Diagnostics
 

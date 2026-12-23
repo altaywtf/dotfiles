@@ -1,4 +1,9 @@
-{{ includeTemplate "mise.toml" . }}
+{{- $tools := includeTemplate "mise.toml" . -}}
+{{- $blood := or (eq .chezmoi.arch "arm64") (and (eq .chezmoi.os "linux") (eq .chezmoi.arch "amd64")) -}}
+{{- if not $blood -}}
+{{- $tools = regexReplaceAll `(?m)^"github:anomalyco/blood"\s*=.*\n` $tools "" -}}
+{{- end -}}
+{{ $tools }}
 {{- /* The sibling files repeat the [tools] header so Renovate can parse them alone; drop it here. */}}
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate (printf "%s/mise.toml" .chezmoi.os) .) "" }}
 {{- if .profile.devbox }}
