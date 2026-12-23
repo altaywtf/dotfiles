@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Exit } from "effect";
 import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
@@ -37,7 +37,7 @@ function fixture(t: TestContext, checkoutExists: boolean) {
 }
 
 const check = (home: string) =>
-  Effect.runPromiseExit(checkTemporarySource(home).pipe(Effect.provide(NodeServices.layer)));
+  Effect.runPromiseExit(checkTemporarySource(home).pipe(Effect.provide(nodeServices)));
 
 test("a temporary apply refuses a home maintained from an existing checkout path with spaces", async (t) => {
   const { home, service } = fixture(t, true);

@@ -3,7 +3,7 @@
 import { configureExternalCapabilities } from "../homebrew/external-capabilities.ts";
 
 import { checkDevboxPhotoAnalysis } from "../bootstrap/darwin/photo-analysis.ts";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer } from "effect";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -447,6 +447,6 @@ const program = Effect.gen(function* () {
   yield* Console.log(
     `bootstrap verification ok (${profile}, ${Math.floor((Date.now() - started) / 1000)}s)`,
   );
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 runMain(program);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
@@ -105,7 +105,7 @@ const program = Effect.scoped(
           message: errorMessage(error),
         }),
     ),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
   ),
 );
 

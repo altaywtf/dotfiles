@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -385,7 +385,7 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
     }
 
     yield* manageSchedule(process.argv[2], process.env.HOME || "", process.getuid?.() ?? -1);
-  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
   runMain(program);
 }

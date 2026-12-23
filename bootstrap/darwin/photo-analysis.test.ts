@@ -3,7 +3,7 @@ import { test } from "vite-plus/test";
 import { Effect } from "effect";
 import { CommandError, CommandRunner } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices, type NodeServices } from "@effect/platform-node/NodeServices";
 import { checkDevboxPhotoAnalysis, disableDevboxPhotoAnalysis } from "./photo-analysis.ts";
 
 const profiles = [
@@ -16,11 +16,11 @@ const profiles = [
 ];
 
 function run<A, E>(
-  effect: Effect.Effect<A, E, CommandRunner | NodeServices.NodeServices>,
+  effect: Effect.Effect<A, E, CommandRunner | NodeServices>,
   runner: CommandRunner["Service"],
 ) {
   return Effect.runPromise(
-    effect.pipe(Effect.provideService(CommandRunner, runner), Effect.provide(NodeServices.layer)),
+    effect.pipe(Effect.provideService(CommandRunner, runner), Effect.provide(nodeServices)),
   );
 }
 

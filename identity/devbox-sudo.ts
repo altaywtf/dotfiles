@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -246,6 +246,6 @@ const program = Effect.gen(function* () {
   const ciphertext = (yield* fs.readFileString(config.SUDO_AGE_CIPHERTEXT_FILE)).trim();
 
   return yield* consumeSecret(args, { ciphertext, identityFile: sudoIdentity });
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 runMain(program);

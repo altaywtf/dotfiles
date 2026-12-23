@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect } from "effect";
 import { normalizeProfile, syncProfile } from "../profiles/current.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
@@ -55,6 +55,6 @@ const program = Effect.gen(function* () {
   }
 
   yield* Console.log(profile);
-}).pipe(Effect.provide(NodeServices.layer));
+}).pipe(Effect.provide(nodeServices));
 
 runMain(program);

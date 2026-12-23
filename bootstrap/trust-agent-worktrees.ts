@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer } from "effect";
 import { dirname, join, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
@@ -124,7 +124,7 @@ const program = Effect.gen(function* () {
   if (failed) {
     return yield* fail("run bootstrap/trust-agent-worktrees.ts");
   }
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 if (import.meta.main) {
   runMain(program);

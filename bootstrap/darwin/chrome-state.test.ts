@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -31,9 +31,7 @@ function updateChromeState(
   flagValue: string,
 ): Promise<void> {
   return Effect.runPromise(
-    updateChromeStateEffect(path, mode, flagName, flagValue).pipe(
-      Effect.provide(NodeServices.layer),
-    ),
+    updateChromeStateEffect(path, mode, flagName, flagValue).pipe(Effect.provide(nodeServices)),
   );
 }
 
@@ -136,7 +134,7 @@ test("Chrome state preserves existing data when reads fail", async () => {
                 ),
             }),
           );
-        }).pipe(Effect.provide(NodeServices.layer)),
+        }).pipe(Effect.provide(nodeServices)),
       ),
       /PermissionDenied/,
     );
@@ -148,7 +146,7 @@ test("Chrome state preserves existing data when reads fail", async () => {
 
 function updateChromeProfiles(root: string, mode: "enable" | "disable") {
   return Effect.runPromise(
-    updateChromeProfilesEffect(root, mode).pipe(Effect.provide(NodeServices.layer)),
+    updateChromeProfilesEffect(root, mode).pipe(Effect.provide(nodeServices)),
   );
 }
 
@@ -206,7 +204,7 @@ test("Chrome profiles seed Default and reject malformed preferences", async () =
 
 const run = (path: string, mode: "enable" | "disable") =>
   Effect.runPromise(
-    updateChromeLocalStatePreferencesEffect(path, mode).pipe(Effect.provide(NodeServices.layer)),
+    updateChromeLocalStatePreferencesEffect(path, mode).pipe(Effect.provide(nodeServices)),
   );
 
 test("Chrome Local State turns off the quit prompt and restores it", async () => {

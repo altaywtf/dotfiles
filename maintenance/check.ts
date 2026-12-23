@@ -2,7 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { parse as parseToml } from "smol-toml";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -762,7 +762,7 @@ const main = Effect.fn("maintenanceCheck")(function* () {
   const profile = yield* readPersistedProfile(
     join(home, ".config/dotfiles/profile"),
     process.getuid?.(),
-  ).pipe(Effect.provide(NodeServices.layer));
+  ).pipe(Effect.provide(nodeServices));
 
   const model = yield* Effect.try(() => readProfileModel(join(repoRoot, "profiles/profiles.json")));
 

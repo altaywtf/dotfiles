@@ -1,4 +1,4 @@
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -22,7 +22,7 @@ function run(root: string, status = 1, skipRunning = false) {
         CommandRunner,
         CommandRunner.of({ run: () => Effect.succeed({ status, stdout: "", stderr: "" }) }),
       ),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(nodeServices),
     ),
   );
 }

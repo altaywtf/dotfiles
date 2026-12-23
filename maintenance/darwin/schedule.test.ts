@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "vite-plus/test";
 import { Effect, FileSystem, Match, Result, Schema } from "effect";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { CommandRunner } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
 import {
@@ -46,7 +46,7 @@ test("on-demand updates reuse the loaded service without killing its current wor
   await Effect.runPromise(
     manageSchedule("run", "/fixture/home", 501).pipe(
       Effect.provideService(CommandRunner, runner),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(nodeServices),
     ),
   );
   const kickstarts = calls.filter(([, subcommand]) => subcommand === "kickstart");
@@ -99,7 +99,7 @@ async function runSystemUpdate(
     return await Effect.runPromise(
       manageSchedule("run", home, 501, options.interactive).pipe(
         Effect.provideService(CommandRunner, runner),
-        Effect.provide(NodeServices.layer),
+        Effect.provide(nodeServices),
         Effect.result,
       ),
     );
@@ -170,7 +170,7 @@ test("on-demand launch failures reach the caller", async () => {
   const failure = await Effect.runPromise(
     manageSchedule("run", "/fixture/home", 501).pipe(
       Effect.provideService(CommandRunner, runner),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(nodeServices),
       Effect.flip,
     ),
   );
@@ -202,7 +202,7 @@ for (const loaded of [false, true]) {
     await Effect.runPromise(
       manageSchedule("disable", "/fixture/home", 501).pipe(
         Effect.provideService(CommandRunner, runner),
-        Effect.provide(NodeServices.layer),
+        Effect.provide(nodeServices),
       ),
     );
     const service = `gui/501/${updateLabel}`;
@@ -222,7 +222,7 @@ test("disabling fails while the system updater stays enrolled", async () => {
   const failure = await Effect.runPromise(
     manageSchedule("disable", "/fixture/home", 501).pipe(
       Effect.provideService(CommandRunner, systemRunner(calls)),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(nodeServices),
       Effect.flip,
     ),
   );
@@ -288,7 +288,7 @@ for (const kind of ["regular", "writable", "symlink", "system"] as const) {
               : fs.exists(path),
         }),
       );
-    }).pipe(Effect.provideService(CommandRunner, runner), Effect.provide(NodeServices.layer));
+    }).pipe(Effect.provideService(CommandRunner, runner), Effect.provide(nodeServices));
 
     const service = `gui/${uid}/${updateLabel}`;
 
@@ -502,7 +502,7 @@ test("status compares the loaded job with the rendered on-disk plist", async (t)
   await Effect.runPromise(
     manageSchedule("status", home, uid).pipe(
       Effect.provideService(CommandRunner, runner),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(nodeServices),
     ),
   );
   assert.deepEqual(calls, [
@@ -643,7 +643,7 @@ for (const loaded of [true, false]) {
           exists: (path) => (path === plist ? Effect.succeed(true) : fs.exists(path)),
         }),
       );
-    }).pipe(Effect.provideService(CommandRunner, runner), Effect.provide(NodeServices.layer));
+    }).pipe(Effect.provideService(CommandRunner, runner), Effect.provide(nodeServices));
 
     if (loaded) {
       await Effect.runPromise(operation);

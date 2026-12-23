@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Cause, Console, Effect, FileSystem, Layer, Predicate, Schema } from "effect";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
@@ -278,7 +278,7 @@ const program = Effect.scoped(
     yield* Console.log("ok external Homebrew XML plist is typed, unambiguous, and fail closed");
   }).pipe(
     Effect.catchCause((cause) => fail(Cause.pretty(cause))),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
   ),
 );
 

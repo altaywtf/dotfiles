@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { templateData } from "../profiles/selection.ts";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Cause, Console, Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -303,7 +303,7 @@ const program = Effect.scoped(
     yield* Console.log("ok Git bootstrap preserves developer signing");
   }).pipe(
     Effect.catchCause((cause) => fail(Cause.pretty(cause))),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)),
+    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
   ),
 );
 

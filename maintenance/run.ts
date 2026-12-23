@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -397,7 +397,7 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
     Effect.provide(
       BoundedCommand.layer.pipe(
         Layer.provideMerge(CommandRunner.layer),
-        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(nodeServices),
       ),
     ),
   );

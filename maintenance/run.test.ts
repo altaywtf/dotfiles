@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
 import { appendFileSync, closeSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Exit, FileSystem, Layer, Predicate, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
 import { BoundedCommand, BoundedCommandError } from "./bounded-command.ts";
@@ -100,7 +100,7 @@ const update = (
 ) =>
   runUpdate("software-update", home, "fixture", [], send, readBootId).pipe(
     Effect.provideService(BoundedCommand, command),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(nodeServices),
   );
 
 for (const scenario of [
@@ -395,7 +395,7 @@ test("alerts follow transitions: one failure email, silence while failing, one r
         Effect.provide(
           BoundedCommand.layer.pipe(
             Layer.provideMerge(CommandRunner.layer),
-            Layer.provideMerge(NodeServices.layer),
+            Layer.provideMerge(nodeServices),
           ),
         ),
       ),
@@ -477,7 +477,7 @@ test("a pre-spawn failure remains retryable without removing the receipt", async
         Effect.provide(
           BoundedCommand.layer.pipe(
             Layer.provideMerge(CommandRunner.layer),
-            Layer.provideMerge(NodeServices.layer),
+            Layer.provideMerge(nodeServices),
           ),
         ),
       ),
@@ -516,10 +516,7 @@ test("a transient initial receipt failure does not leave a cleanup block for an 
             },
           }),
         );
-      }).pipe(
-        Effect.provideService(BoundedCommand, command.service),
-        Effect.provide(NodeServices.layer),
-      ),
+      }).pipe(Effect.provideService(BoundedCommand, command.service), Effect.provide(nodeServices)),
     );
 
   assert.equal(await execute(), 125);

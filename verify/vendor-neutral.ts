@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, Layer } from "effect";
 import { resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
@@ -112,6 +112,6 @@ const program = Effect.gen(function* () {
   }
 
   yield* Console.log("ok owner names are limited to external coordinates");
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 runMain(program);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { NodeServices } from "@effect/platform-node";
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, Layer, Option, Schema } from "effect";
 import { resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
@@ -193,7 +193,7 @@ const program = Effect.gen(function* () {
   if (!report.complete) {
     return yield* fail("workload inspection incomplete");
   }
-}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, NodeServices.layer)));
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   runMain(program);

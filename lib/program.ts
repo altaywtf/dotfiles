@@ -1,4 +1,4 @@
-import { NodeRuntime } from "@effect/platform-node";
+import { runMain as runNodeMain } from "@effect/platform-node/NodeRuntime";
 import { Cause, Effect, Schema } from "effect";
 import { errorMessage } from "./diagnostics.ts";
 
@@ -41,6 +41,6 @@ export function runMain<E>(program: Effect.Effect<void, E>): void {
           process.exitCode = failure.exitCode;
         }),
     ),
-    NodeRuntime.runMain({ disableErrorReporting: true }),
+    runNodeMain({ disableErrorReporting: true }),
   );
 }
