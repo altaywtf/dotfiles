@@ -42,7 +42,7 @@ jobs:
 
       - name: Scan
         if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@0645b17d0dc45e1cb9f40802d67d72277a828579 # v4.1.0
+        uses: uinaf/.github/.github/actions/scan@8ee24a516ae30211cc59db779f3e001d50b0da6d # v4.3.0
 
   verify-linux:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
@@ -171,7 +171,7 @@ jobs:
 
       - name: Create release bot token
         id: release-bot
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.UINAF_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.UINAF_CI_APP_PRIVATE_KEY }}
