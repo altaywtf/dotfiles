@@ -12,9 +12,11 @@ CASS_CODEX_RECOVERY_DIR = {{ joinPath .chezmoi.homeDir ".local/state/dotfiles/tr
 node.npm_shim = false
 idiomatic_version_file_enable_tools = ["java", "node", "rust"]
 trusted_config_paths = ["~/.codex/worktrees", "~/.claude/worktrees"]
-# Match the shared three-day Renovate gate for runtimes, package managers, and held tools.
-minimum_release_age = "3d"
+minimum_release_age = "1d"
 minimum_release_age_excludes = [
+  "node",
+  "python",
+  "github:anomalyco/blood",
   "github:altaywtf/coding_agent_session_search",
   "npm:@openai/codex",
   "github:anomalyco/opencode",

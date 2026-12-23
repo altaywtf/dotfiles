@@ -178,7 +178,7 @@ test("mise package convergence repeats without runtime installs and stops on fai
   assert.equal(readFileSync(log, "utf8"), "npm\n");
 });
 
-test("mise and Renovate agree on CLI age exemptions without exempting runtimes or holds", () => {
+test("mise accepts immediate CLI, Blood and shared Node and Python updates", () => {
   const mise = miseSettings();
   const renovate = Schema.decodeSync(Renovate)(read("renovate.json"));
 
@@ -187,22 +187,24 @@ test("mise and Renovate agree on CLI age exemptions without exempting runtimes o
   );
 
   assert.ok(cliRule);
-  assert.deepEqual(mise.minimum_release_age_excludes, cliRule.matchDepNames);
-  assert.equal(mise.minimum_release_age, "3d");
+  const blood = "github:anomalyco/blood";
+  const bloodRule = renovate.packageRules.find((rule) => rule.matchDepNames?.includes(blood));
+  assert.ok(bloodRule);
+  assert.equal(bloodRule.automerge, false);
+  assert.equal(bloodRule.minimumReleaseAge, null);
+  assert.deepEqual(bloodRule.schedule, ["at any time"]);
+  assert.deepEqual(bloodRule.matchUpdateTypes, ["patch", "minor", "pin"]);
+  assert.deepEqual(mise.minimum_release_age_excludes, [
+    "node",
+    "python",
+    blood,
+    ...(cliRule.matchDepNames ?? []),
+  ]);
+  assert.equal(mise.minimum_release_age, "1d");
   assert.equal(cliRule.minimumReleaseAge, null);
   assert.deepEqual(cliRule.matchUpdateTypes, ["patch", "minor", "pin"]);
 
-  for (const tool of [
-    "node",
-    "bun",
-    "python",
-    "java",
-    "ruby",
-    "go",
-    "uv",
-    "pnpm",
-    "npm:@playwright/cli",
-  ]) {
+  for (const tool of ["bun", "java", "ruby", "go", "uv", "pnpm", "npm:@playwright/cli"]) {
     assert.ok(!mise.minimum_release_age_excludes.includes(tool), `${tool} retains its age gate`);
   }
 });

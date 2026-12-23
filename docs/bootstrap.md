@@ -12,7 +12,7 @@ the system PATH, and `zsh` as login shell. A managed devbox gets them from its
 provisioning; elsewhere:
 
 ```sh
-sudo apt-get install -y git curl zsh tmux lynis age
+sudo apt-get install -y git curl zsh tmux lynis age clang
 arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)
@@ -39,6 +39,8 @@ export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 ```
 
 - `workstation` profiles are macOS-only; use `base` or `devbox`.
+- [Blood](https://github.com/anomalyco/blood#get-started) needs Clang 16 or newer.
+  Check `clang --version` on older Ubuntu releases. The x86-64 compiler needs AVX2 and BMI2.
 - The [sudo wrapper](../identity/devbox-sudo.ts) calls `age` by fixed path.
 - `devbox` profiles also need Tailscale installed and joined, and systemd
   lingering: `sudo loginctl enable-linger <user>`. Without lingering the
