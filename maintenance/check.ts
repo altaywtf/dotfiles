@@ -35,6 +35,7 @@ export type MaintenanceContext = {
   home: string;
   hostname: string;
   ownsHomebrew: boolean;
+  arch: NodeJS.Architecture;
   platform: NodeJS.Platform;
   profile: string;
   profileConfig: ProfileConfig;
@@ -129,6 +130,10 @@ function miseConvergence(context: MaintenanceContext, result: RawCommandResult) 
     ...misePins(join(templates, "mise.toml")),
     ...misePins(join(templates, context.platform, "mise.toml")),
   };
+
+  if (context.arch !== "arm64" && !(context.platform === "linux" && context.arch === "x64")) {
+    delete declared["github:anomalyco/blood"];
+  }
 
   const configured = misePins(
     context.env.MISE_GLOBAL_CONFIG_FILE ||
@@ -769,6 +774,7 @@ const main = Effect.fn("maintenanceCheck")(function* () {
     home,
     hostname: hostname(),
     ownsHomebrew: ownsHomebrew(process.env),
+    arch: process.arch,
     platform: process.platform,
     profile,
     profileConfig,

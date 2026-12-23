@@ -1,4 +1,9 @@
-{{ includeTemplate "mise.toml" . }}
+{{- $tools := includeTemplate "mise.toml" . -}}
+{{- $blood := or (eq .chezmoi.arch "arm64") (and (eq .chezmoi.os "linux") (eq .chezmoi.arch "amd64")) -}}
+{{- if not $blood -}}
+{{- $tools = regexReplaceAll `(?m)^"github:anomalyco/blood"\s*=.*\n` $tools "" -}}
+{{- end -}}
+{{ $tools }}
 {{- /* The sibling files repeat the [tools] header so Renovate can parse them alone; drop it here. */}}
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate (printf "%s/mise.toml" .chezmoi.os) .) "" }}
 {{- if .profile.devbox }}
@@ -12,9 +17,11 @@ CASS_CODEX_RECOVERY_DIR = {{ joinPath .chezmoi.homeDir ".local/state/dotfiles/tr
 node.npm_shim = false
 idiomatic_version_file_enable_tools = ["java", "node", "rust"]
 trusted_config_paths = ["~/.codex/worktrees", "~/.claude/worktrees"]
-# Match the shared three-day Renovate gate for runtimes, package managers, and held tools.
-minimum_release_age = "3d"
+minimum_release_age = "1d"
 minimum_release_age_excludes = [
+  "node",
+  "python",
+  "github:anomalyco/blood",
   "github:altaywtf/coding_agent_session_search",
   "npm:@openai/codex",
   "github:anomalyco/opencode",

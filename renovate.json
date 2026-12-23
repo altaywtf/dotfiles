@@ -22,9 +22,10 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "Harness and stable CLI patch and minor pins have no release age; every other pin keeps the shared three-day gate",
+      "description": "Open developer tool patch and minor updates immediately",
       "matchManagers": ["mise"],
       "matchDepNames": [
+        "github:anomalyco/blood",
         "github:altaywtf/coding_agent_session_search",
         "npm:@openai/codex",
         "github:anomalyco/opencode",

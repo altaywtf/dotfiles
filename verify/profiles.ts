@@ -127,20 +127,27 @@ const program = Effect.scoped(
     );
     assert.deepEqual(yield* fs.readDirectory(canonicalTarget), []);
 
-    const renderedMise = (os: string, profile = "base") =>
+    const renderedMise = (os: string, profile = "base", arch = "arm64") =>
       run("chezmoi", [
         "--source",
         join(repoRoot, "chezmoi"),
         "--destination",
         temporary,
         "--override-data",
-        JSON.stringify({ ...templateData(profile), chezmoi: { os, arch: "arm64" } }),
+        JSON.stringify({ ...templateData(profile), chezmoi: { os, arch } }),
         "cat",
         join(temporary, ".config/mise/config.toml"),
       ]);
 
     const darwinMise = yield* renderedMise("darwin");
     const linuxMise = yield* renderedMise("linux");
+
+    for (const os of ["darwin", "linux"]) {
+      const intel = yield* renderedMise(os, "base", "amd64");
+      assert.equal(intel.status, 0, intel.stderr);
+      assert.equal(/^"github:anomalyco\/blood" =/m.test(intel.stdout), os === "linux", os);
+    }
+
     assert.equal(darwinMise.status, 0, darwinMise.stderr);
     assert.equal(linuxMise.status, 0, linuxMise.stderr);
     assert.match(
@@ -153,6 +160,7 @@ const program = Effect.scoped(
     );
 
     for (const rendered of [darwinMise.stdout, linuxMise.stdout]) {
+      assert.match(rendered, /^"github:anomalyco\/blood" = "\d+\.\d+\.\d+"$/m);
       assert.match(rendered, /^"github:anomalyco\/tear" = "\d+\.\d+\.\d+"$/m);
       assert.match(rendered, /^"github:altaywtf\/coding_agent_session_search" = /m);
       assert.match(rendered, /^CASS_CODEX_SQLITE = "1"$/m);

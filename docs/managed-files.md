@@ -60,6 +60,14 @@ mise run verify:devbox-services       # macOS only
 mise run bootstrap:trust-agent-worktrees # re-trust existing agent worktrees
 ```
 
+### Blood
+
+Human profiles install [Blood](https://github.com/anomalyco/blood#get-started)
+through mise on Apple Silicon, Linux x64 and Linux arm64. Use the managed
+pin instead of `blood update`. Check a new
+toolchain in a disposable directory with `blood new smoke`, then run
+`blood test` and `blood run` inside `smoke`.
+
 ### Tear
 
 Run `tear doctor` to check the toolchains available to [Tear](https://github.com/anomalyco/tear).

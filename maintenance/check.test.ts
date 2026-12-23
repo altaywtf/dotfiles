@@ -57,6 +57,7 @@ function context(): MaintenanceContext {
     home: emptyMiseRoot,
     hostname: "fixture-host",
     ownsHomebrew: false,
+    arch: "arm64",
     platform: "linux",
     profile: "workstation",
     profileConfig,
@@ -719,6 +720,33 @@ const pinnedInstall = {
 };
 
 const claude = "github:anthropics/claude-code";
+
+test("Blood counts as pending on Apple Silicon but not Intel Macs", async (t) => {
+  const fixture = await pinContext();
+  t.onTestFinished(() => rm(fixture.home, { recursive: true, force: true }));
+  const darwin = join(fixture.repoRoot, "chezmoi/.chezmoitemplates/darwin");
+  await mkdir(darwin);
+  await writeFile(join(darwin, "mise.toml"), "[tools]\n");
+  const blood = "github:anomalyco/blood";
+  await writeFile(join(darwin, "../mise.toml"), `[tools]\n"${blood}" = "0.0.19"\n`);
+
+  for (const arch of ["x64", "arm64"] as const) {
+    const snapshot = await collectMaintenanceSnapshot(
+      { ...fixture, platform: "darwin", arch },
+      async (command, args) =>
+        result(command === "mise" && args[0] === "ls" ? JSON.stringify(pinnedInstall) : "{}"),
+    );
+
+    assert.deepEqual(
+      snapshot.probes.mise_convergence.value,
+      arch === "arm64"
+        ? {
+            [blood]: { declared: "0.0.19", configured: null, current: null, installed: false },
+          }
+        : {},
+    );
+  }
+});
 
 for (const scenario of [
   {
