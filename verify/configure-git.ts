@@ -105,7 +105,7 @@ const program = Effect.scoped(
         GIT_SIGNING_KEY: signingKey,
         GIT_SSH_IDENTITY_FILE: identity,
         GIT_SIGN_COMMITS: "true",
-        ...(process.platform === "linux" ? { TMPDIR: "/dev/shm" } : {}),
+        ...(process.platform === "linux" ? { TMPDIR: "/dev/shm" } : null),
         ...extra,
       });
 
