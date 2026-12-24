@@ -1,0 +1,33 @@
+import type { ProfileConfig } from "../profiles/model.ts";
+
+type HostProbes = {
+  readonly commands: ReadonlyArray<string>;
+  readonly scripts: ReadonlyArray<string>;
+  readonly ghosttyConfig: boolean;
+  readonly remotePrompt: boolean;
+};
+
+export function hostProbes(
+  { devbox, personal, workstation }: ProfileConfig["capabilities"],
+  darwin: boolean,
+): HostProbes {
+  const personalHost = personal && (devbox || workstation);
+
+  return {
+    commands: [
+      ...(darwin && personalHost
+        ? ["asc --version", "crabbox --version", "gitcrawl --version"]
+        : []),
+      ...(devbox ? ["opencode --version"] : []),
+      ...(workstation ? ["op --version"] : []),
+      ...(devbox || personalHost ? ["tailscale status --peers=false"] : []),
+      ...(darwin && devbox ? ["xcodes version"] : []),
+    ],
+    scripts: [
+      ...(workstation ? ["bootstrap/darwin/install-workstation-apps.ts"] : []),
+      ...(darwin ? ["bootstrap/darwin/xcode.ts"] : []),
+    ],
+    ghosttyConfig: workstation && darwin,
+    remotePrompt: devbox,
+  };
+}

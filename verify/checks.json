@@ -185,8 +185,15 @@
     {
       "id": "profile-model",
       "domain": "profiles",
-      "command": ["pnpm", "exec", "vp", "test", "profiles/model.test.ts"],
-      "output": "Strict profile model parsing and chezmoi consumption"
+      "command": [
+        "pnpm",
+        "exec",
+        "vp",
+        "test",
+        "profiles/model.test.ts",
+        "verify/host-probes.test.ts"
+      ],
+      "output": "Strict profile model parsing, chezmoi consumption, and the live checks each profile requires"
     },
     {
       "id": "brew-bundle",

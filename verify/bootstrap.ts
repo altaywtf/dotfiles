@@ -17,6 +17,7 @@ import {
 } from "../homebrew/homebrew.ts";
 import { fail, runMain } from "../lib/program.ts";
 import { checkMiseDoctor, resolveZsh, runCleanZsh } from "./shell-probe.ts";
+import { hostProbes } from "./host-probes.ts";
 import { readPersistedProfile } from "../profiles/current.ts";
 import { validatePlatform } from "../profiles/selection.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
@@ -81,6 +82,7 @@ const program = Effect.gen(function* () {
   const runner = yield* CommandRunner;
   const home = process.env.HOME || "";
   const darwin = process.platform === "darwin";
+  const probes = hostProbes(config.capabilities, darwin);
   const zsh = yield* resolveZsh();
 
   const shell = Effect.fn("bootstrapShellCheck")(function* (
@@ -151,7 +153,7 @@ const program = Effect.gen(function* () {
       );
     }
 
-    if (config.capabilities.workstation && darwin) {
+    if (probes.ghosttyConfig) {
       const ghostty = yield* fs.readFileString(
         join(home, "Library/Application Support/com.mitchellh.ghostty/config"),
       );
@@ -161,7 +163,7 @@ const program = Effect.gen(function* () {
       }
     }
 
-    if (config.capabilities.devbox) {
+    if (probes.remotePrompt) {
       const prompt = yield* runner.run("/usr/bin/env", [
         zsh,
         "-ic",
@@ -274,36 +276,10 @@ const program = Effect.gen(function* () {
   });
 
   const profileTools = Effect.gen(function* () {
-    if (
-      darwin &&
-      config.capabilities.personal &&
-      (config.capabilities.devbox || config.capabilities.workstation)
-    ) {
-      yield* shellChecks(["asc --version", "crabbox --version", "gitcrawl --version"]);
-    }
+    yield* shellChecks(probes.commands);
 
-    if (config.capabilities.devbox) {
-      yield* shell("opencode --version");
-    }
-
-    if (config.capabilities.workstation) {
-      yield* shell("op --version");
-      yield* command(process.execPath, [
-        join(repoRoot, "bootstrap/darwin/install-workstation-apps.ts"),
-        "--check",
-      ]);
-    }
-
-    if (config.capabilities.personal && config.capabilities.workstation) {
-      yield* shell("tailscale status --peers=false");
-    }
-
-    if (darwin) {
-      yield* command(process.execPath, [join(repoRoot, "bootstrap/darwin/xcode.ts"), "--check"]);
-    }
-
-    if (config.capabilities.devbox) {
-      yield* shellChecks(["tailscale status --peers=false", ...(darwin ? ["xcodes version"] : [])]);
+    for (const script of probes.scripts) {
+      yield* command(process.execPath, [join(repoRoot, script), "--check"]);
     }
   });
 
@@ -317,7 +293,7 @@ const program = Effect.gen(function* () {
     for (const file of yield* withLocalBrewfile(repoRoot, profileBrewfiles(model, profile))) {
       const result = yield* runHomebrewRaw(
         "brew",
-        ["bundle", "check", "--file", brewfilePath(repoRoot, file)],
+        ["bundle", "check", "--no-upgrade", "--file", brewfilePath(repoRoot, file)],
         {
           env: {
             ...external,
