@@ -2,7 +2,7 @@
 
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { CommandRunner, runCommand } from "../../lib/command.ts";
 import { launchdLabel, resolveLaunchdNamespaceContract } from "../../lib/darwin/launchd.ts";
 import { CliFailure, fail, runMain } from "../../lib/program.ts";
@@ -43,6 +43,50 @@ const readConfig = Effect.fn("readDevboxVerificationConfig")(function* () {
   return config;
 });
 
+export const checkUpdater = Effect.fn("checkUpdater")(function* (
+  home: string,
+  uid: number,
+  user: string,
+  namespace: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const label = launchdLabel("software-update", user, namespace);
+  const plist = `/Library/LaunchDaemons/${label}.plist`;
+
+  if (yield* fs.exists(plist)) {
+    const stat = yield* run("/usr/bin/stat", ["-f", "%Su:%Sg:%Lp", plist]);
+
+    if (stat.status !== 0 || stat.stdout.trim() !== "root:wheel:644") {
+      return yield* fail(`${label} plist must be root:wheel mode 0644`);
+    }
+
+    if ((yield* run("/bin/launchctl", ["print", `system/${label}`])).status !== 0) {
+      return yield* fail(`${label} is not loaded`);
+    }
+
+    return `ok ${label} loaded`;
+  }
+
+  const service = `gui/${uid}/local.dotfiles.software-update`;
+
+  if ((yield* run("/bin/launchctl", ["print", service])).status === 0) {
+    return `ok ${service} loaded`;
+  }
+
+  const updates = join(home, ".local/state/dotfiles/updates");
+
+  if (
+    (yield* fs.exists(join(updates, "software-update.json"))) &&
+    !(yield* fs.exists(join(updates, "software-update.disabled")))
+  ) {
+    return yield* fail(
+      "software updates ran here before, but no updater is loaded; re-enroll it or run mise run maintenance:disable",
+    );
+  }
+
+  return "ok software updates are not enrolled";
+});
+
 const program = Effect.gen(function* () {
   const args = process.argv.slice(2);
 
@@ -71,36 +115,10 @@ const program = Effect.gen(function* () {
     process.getuid?.(),
   );
 
-  const fs = yield* FileSystem.FileSystem;
-  let found = false;
-
-  for (const service of ["software-update"]) {
-    const label = launchdLabel(service, user, namespace);
-    const plist = `/Library/LaunchDaemons/${label}.plist`;
-
-    if (!(yield* fs.exists(plist))) {
-      continue;
-    }
-
-    found = true;
-    const stat = yield* run("/usr/bin/stat", ["-f", "%Su:%Sg:%Lp", plist]);
-
-    if (stat.status !== 0 || stat.stdout.trim() !== "root:wheel:644") {
-      return yield* fail(`${label} plist must be root:wheel mode 0644`);
-    }
-
-    if ((yield* run("/bin/launchctl", ["print", `system/${label}`])).status !== 0) {
-      return yield* fail(`${label} is not loaded`);
-    }
-
-    yield* Console.log(`ok ${label} loaded`);
-  }
-
-  if (!found) {
-    yield* Console.log("ok no managed developer system daemons on this machine");
-  }
-
+  yield* Console.log(yield* checkUpdater(home, process.getuid?.() ?? -1, user, namespace));
   yield* Console.log("\ndevbox verification ok");
 }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
-runMain(program);
+if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
+  runMain(program);
+}
