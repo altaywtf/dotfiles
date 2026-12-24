@@ -128,15 +128,16 @@ test("rejects a conflicting layered definition and collapses an identical one", 
 
   writeManifest(repoDir, "personal", fixtureSharedMcps);
 
-  const { mcps } = readLayeredMcps(repoDir, "workstation personal", [
-    "base",
-    "workstation",
-    "personal",
-  ]);
+  const { mcps } = readLayeredMcps(
+    repoDir,
+    "workstation personal",
+    ["base", "workstation", "personal"],
+    repoDir,
+  );
 
   assert.deepEqual(
     mcps.map((mcp) => mcp.name),
-    ["shared-mcp", "paper"],
+    ["shared-mcp"],
   );
 });
 
