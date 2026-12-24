@@ -601,17 +601,13 @@ test("rendered profiles keep updater scope, scheduling, and paths valid", async 
 });
 
 for (const loaded of [true, false]) {
-  test(`status inspects a namespaced system updater and ${loaded ? "compares its plist" : "fails when neither domain is loaded"}`, async (t) => {
+  test(`status inspects a system updater and ${loaded ? "compares its plist" : "fails when neither domain is loaded"}`, async (t) => {
     const uid = process.getuid?.();
     assert.ok(uid);
     const home = await mkdtemp(join(tmpdir(), "dotfiles-system-status-"));
     t.onTestFinished(() => rm(home, { recursive: true, force: true }));
-    await mkdir(join(home, ".config/dotfiles"), { recursive: true });
-    await writeFile(join(home, ".config/dotfiles/launchd-namespace"), "example.host\n", {
-      mode: 0o600,
-    });
-    const service = "system/example.host.software-update.fixture";
-    const plist = "/Library/LaunchDaemons/example.host.software-update.fixture.plist";
+    const service = "system/local.dotfiles.software-update.fixture";
+    const plist = "/Library/LaunchDaemons/local.dotfiles.software-update.fixture.plist";
     const calls: Array<Array<string>> = [];
 
     const runner = CommandRunner.of({

@@ -55,7 +55,6 @@
         "vp",
         "test",
         "maintenance/darwin/schedule.test.ts",
-        "maintenance/darwin/devbox.test.ts",
         "maintenance/darwin/wake.test.ts",
         "verify/darwin/devbox-services.test.ts"
       ],
@@ -271,13 +270,6 @@
       "domain": "identity",
       "command": ["verify/configure-git.ts"],
       "output": "Git identity and signing behavior"
-    },
-    {
-      "id": "service-labels",
-      "domain": "bootstrap",
-      "command": ["verify/darwin/service-labels.ts"],
-      "output": "Launchd service labels",
-      "platform": "darwin"
     },
     {
       "id": "maintenance-check",

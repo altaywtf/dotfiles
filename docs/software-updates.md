@@ -191,36 +191,22 @@ mise run maintenance:disable
 
 ## Headless Devbox Updates
 
-On Linux, `maintenance:enable` plus lingering is the whole enrollment. On a
-Mac, apply the owner's devbox profile in a persistent checkout, disable the
-user's GUI updater, then as admin:
+On Linux, `maintenance:enable` plus lingering is the whole enrollment.
 
-```sh
-sudo node bootstrap/darwin/install-devbox-service-daemons.ts \
-  --user example --software-updates \
-  --updates-repository /Users/example/projects/dotfiles   # add --check to validate
-```
+On a Mac nobody logs in to, the host's own provisioning installs a root-owned
+LaunchDaemon:
 
-- The user must own the Homebrew prefix and the checkout.
-- `maintenance:disable` fails while the system updater is loaded; only an
-  administrator can stop it.
-- `maintenance:update` needs the
-  [devbox sudo](devbox.md#sudo-without-a-plaintext-password-file) helper or a
-  sudo prompt. `kickstart` without `-k` preserves active runs:
+- Label: `local.dotfiles.software-update.<user>`. `maintenance:status` and
+  `./dotfiles check` find it by that name.
+- User: the owner of the Homebrew prefix and of the dotfiles checkout.
+- Command, schedule and environment: start from the
+  [login agent](../chezmoi/private_Library/LaunchAgents/local.dotfiles.software-update.plist.tmpl).
+- Disable the user's login agent, so only one updater runs.
 
-```sh
-launchctl print system/local.dotfiles.software-update.example
-sudo launchctl kickstart system/local.dotfiles.software-update.example
-```
-
-To reload, wait for idle, then disable and boot out each affected label and
-re-enroll. To return to GUI updates, also remove the system plist before
-`maintenance:enable`.
-
-```sh
-sudo launchctl disable system/local.dotfiles.software-update.example
-sudo launchctl bootout system/local.dotfiles.software-update.example
-```
+`maintenance:disable` fails while the daemon is loaded; only an administrator
+can stop it. `maintenance:update` needs the
+[devbox sudo](devbox.md#sudo-without-a-plaintext-password-file) helper or a
+sudo prompt.
 
 ## Check Available Updates
 

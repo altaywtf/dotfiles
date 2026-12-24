@@ -81,8 +81,8 @@ A narrow sudoers allowlist stays the authorization boundary.
 
 ## Updates and Cleanup
 
-- macOS: enroll [headless updates](software-updates.md#headless-devbox-updates)
-  as the Homebrew owner.
+- macOS: enable the login agent, or have the host's provisioning install the
+  [headless updater](software-updates.md#headless-devbox-updates).
 - Linux: each user enables the [maintenance timer](software-updates.md#enable-and-use).
   A [managed devbox](#managed-linux-devbox) has none.
 - Cleanup: [Host hygiene](software-updates.md#host-hygiene).
@@ -113,7 +113,7 @@ Keep the old devbox working until the new one passes every check below.
    ignored work. Clone repositories in full, not blobless: tests that swap
    `HOME` cannot fetch missing blobs over SSH. Sign in to coding agents and
    browsers afresh.
-5. Enroll [headless updates](software-updates.md#headless-devbox-updates).
+5. Install the [headless updater](software-updates.md#headless-devbox-updates).
 6. Run [verification](#verification), then each moved repository's own gate.
 
 Then retire the old host's services, updater, and age recipient, each with its
