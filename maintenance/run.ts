@@ -2,8 +2,6 @@
 
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
@@ -26,24 +24,6 @@ const AlertState = Schema.Struct({ failing: Schema.Boolean });
 
 const SendResult = Schema.Struct({ ok: Schema.Literal(true) });
 
-const PreviousReceipt = Schema.Struct({
-  bootId: Schema.optionalKey(Schema.String),
-  cleanupComplete: Schema.optionalKey(Schema.Boolean),
-});
-
-function currentBootId(): string | undefined {
-  try {
-    const id =
-      process.platform === "darwin"
-        ? execFileSync("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], { encoding: "utf8" })
-        : readFileSync("/proc/sys/kernel/random/boot_id", "utf8");
-
-    return id.trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 class AlertDeliveryError extends Schema.TaggedError<
   AlertDeliveryError,
   { readonly brand: unique symbol }
@@ -65,7 +45,7 @@ type Alert = "not-configured" | "not-needed" | "sent" | "failed";
 type ReceiptFields = {
   state: "running" | "finished";
   exitCode?: number;
-  cleanupComplete?: boolean;
+  survivors?: number;
   timedOut?: boolean;
   finishedAt?: string;
   alert?: Alert;
@@ -77,12 +57,10 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
   command: string,
   args: ReadonlyArray<string>,
   send: typeof fetch = fetch,
-  readBootId: () => string | undefined = currentBootId,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const runner = yield* BoundedCommand;
   const startedAt = new Date().toISOString();
-  const bootId = readBootId();
   const directory = join(home, ".local/state/dotfiles/updates");
   const path = join(directory, `${job}.json`);
   const configPath = join(home, ".config/dotfiles/update-alerts.json");
@@ -96,7 +74,7 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
 
   const receipt = Effect.fn("writeUpdateReceipt")(
     function* (fields: ReceiptFields) {
-      const record = `${JSON.stringify({ version: 1, job, startedAt, bootId: bootId || undefined, ...fields })}\n`;
+      const record = `${JSON.stringify({ version: 1, job, startedAt, ...fields })}\n`;
       yield* Console.log(`Update receipt: ${record.trim()}`);
       yield* Effect.gen(function* () {
         const history = yield* Effect.try(() => dailyLog(home, `${job}-history`));
@@ -108,13 +86,9 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
       );
       yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
       yield* writeFileAtomicEffect(path, record);
-
-      return true;
     },
     Effect.catch((error) =>
-      Console.error(`Could not write update receipt ${path}: ${describe(error)}`).pipe(
-        Effect.as(false),
-      ),
+      Console.error(`Could not write update receipt ${path}: ${describe(error)}`),
     ),
   );
 
@@ -155,62 +129,22 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
     ),
   );
 
-  const blocked = yield* Effect.gen(function* () {
-    if (!(yield* fs.exists(path))) {
-      return false;
-    }
+  yield* receipt({ state: "running" });
 
-    const previous = yield* Schema.decodeEffect(Schema.fromJsonString(PreviousReceipt))(
-      yield* fs.readFileString(path),
+  const execution = yield* runner
+    .run(command, args, { diagnosticDirectory: join(directory, "diagnostics") })
+    .pipe(
+      Effect.catch((error) =>
+        Console.error(`Update command ${command} failed to execute: ${describe(error)}`).pipe(
+          Effect.as({ status: 127, timedOut: false, survivors: 0 }),
+        ),
+      ),
     );
 
-    if (previous.cleanupComplete !== false) {
-      return false;
-    }
+  const { timedOut, survivors } = execution;
+  const status = survivors ? execution.status || 1 : execution.status;
 
-    if (!previous.bootId || !bootId || previous.bootId === bootId) {
-      return true;
-    }
-
-    yield* Console.log("The previous update ended with a reboot; none of its processes remain.");
-
-    return false;
-  }).pipe(Effect.orElseSucceed(() => true));
-
-  if (blocked) {
-    yield* Console.error(
-      "Previous update cleanup is unverified; refusing to start another update.",
-    );
-  }
-
-  const gateSaved = yield* receipt({ state: "running", cleanupComplete: false });
-
-  if (!gateSaved) {
-    yield* Console.error("Cannot persist the cleanup gate; refusing to start another update.");
-  }
-
-  const execution =
-    blocked || !gateSaved
-      ? { status: 125, timedOut: false, cleanupComplete: !blocked }
-      : yield* runner
-          .run(command, args, {
-            diagnosticDirectory: join(directory, "diagnostics"),
-          })
-          .pipe(
-            Effect.catch((error) =>
-              Effect.gen(function* () {
-                yield* Console.error(
-                  `Update command ${command} failed to execute: ${describe(error)}`,
-                );
-
-                return { status: 127, timedOut: false, cleanupComplete: error.cleanupComplete };
-              }),
-            ),
-          );
-
-  const status = execution.cleanupComplete ? execution.status : execution.status || 1;
-
-  if (execution.timedOut) {
+  if (timedOut) {
     yield* Console.error("Update exceeded its execution deadline; reporting failure.");
     yield* Console.error(
       "diagnosticPath" in execution && execution.diagnosticPath
@@ -219,16 +153,11 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
     );
   }
 
-  if (!execution.cleanupComplete) {
-    yield* Console.error("Update process cleanup is incomplete; inspect before retrying.");
+  if (survivors === undefined) {
+    yield* Console.error("Could not list processes; the update may have left some running.");
+  } else if (survivors > 0) {
+    yield* Console.error(`${survivors} update processes could not be stopped.`);
   }
-
-  yield* receipt({
-    state: "running",
-    exitCode: status,
-    cleanupComplete: execution.cleanupComplete,
-    timedOut: execution.timedOut || undefined,
-  });
 
   if (destination) {
     const failing = status !== 0;
@@ -262,10 +191,10 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
 
       const details = failing
         ? [
-            `user ${userInfo().username} · exit code ${status}${execution.timedOut ? " · timed out" : ""}`,
+            `user ${userInfo().username} · exit code ${status}${timedOut ? " · timed out" : ""}`,
             ...(failures.steps.length > 0 ? [`failed steps: ${failures.steps.join(", ")}`] : []),
             ...failures.checks.map((check) => `- ${check}`),
-            ...(execution.cleanupComplete ? [] : ["process cleanup: incomplete"]),
+            ...(survivors ? [`processes still running: ${survivors}`] : []),
             ...("diagnosticPath" in execution && execution.diagnosticPath
               ? [`diagnostics: ${execution.diagnosticPath}`]
               : []),
@@ -334,9 +263,8 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
     finishedAt: new Date().toISOString(),
     exitCode: status,
     alert,
-    timedOut: execution.timedOut || undefined,
-    cleanupComplete:
-      execution.timedOut || !execution.cleanupComplete ? execution.cleanupComplete : undefined,
+    timedOut: timedOut || undefined,
+    survivors: survivors || undefined,
   });
 
   return status;

@@ -43,7 +43,7 @@ async function diagnostics(t: TestContext, prefix = "dotfiles-bounded-") {
   return join(directory, "diagnostics");
 }
 
-const clean = { timedOut: false, diagnosticPath: undefined, cleanupComplete: true };
+const clean = { timedOut: false, diagnosticPath: undefined, survivors: 0 };
 
 const Diagnostic = Schema.fromJsonString(
   Schema.Struct({ processes: Schema.Array(Schema.Struct({ pid: Schema.Finite })) }),
@@ -71,48 +71,26 @@ for (const status of [0, 23]) {
   });
 }
 
-test("a command that exits before the first inventory still proves cleanup", async (t) => {
-  const diagnosticDirectory = await diagnostics(t);
+test("a command that exits normally leaves no process of its group behind", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "dotfiles-bounded-"));
+  const pidFile = join(directory, "child.pid");
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
 
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const result = await Effect.runPromise(
-      bounded("/bin/sh", ["-c", "exit 0"], { diagnosticDirectory, timeoutMs: 2000 }),
-    );
+  const script = `
+require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(childScript(pidFile))}],{stdio:'ignore'}).unref();
+setInterval(()=>{if(require('node:fs').existsSync(${JSON.stringify(pidFile)}))process.exit(0)},20);
+`;
 
-    assert.deepEqual(result, { status: 0, ...clean });
-  }
-});
-
-test("a command that dies before release still returns", { timeout: 10_000 }, async (t) => {
-  const diagnosticDirectory = await diagnostics(t);
-  let armed = true;
-
-  const exit = await Effect.runPromiseExit(
-    bounded(
-      "/bin/sh",
-      ["-c", "exit 0"],
-      { diagnosticDirectory, timeoutMs: 2000, termGraceMs: 50 },
-      (real) => ({
-        run: (command, args, options) =>
-          armed && command === "/bin/ps"
-            ? Effect.gen(function* () {
-                armed = false;
-                const gates = yield* real.run("pgrep", ["-x", "-P", String(process.pid), "sh"]);
-
-                for (const pid of gates.stdout.split("\n").filter(Boolean)) {
-                  process.kill(Number(pid), "SIGKILL");
-                }
-
-                yield* Effect.sleep(200);
-
-                return yield* real.run(command, args, options);
-              })
-            : real.run(command, args, options),
-      }),
-    ),
+  const result = await Effect.runPromise(
+    execute(script, {
+      diagnosticDirectory: join(directory, "diagnostics"),
+      timeoutMs: 10_000,
+      termGraceMs: 200,
+    }),
   );
 
-  assert.ok(Exit.isFailure(exit) || exit.value.status !== 0);
+  assert.deepEqual(result, { status: 0, ...clean });
+  assert.equal(processAlive(await waitForPid(pidFile)), false);
 });
 
 for (const diagnosticFailure of [false, true]) {
@@ -142,7 +120,6 @@ for (const diagnosticFailure of [false, true]) {
         diagnosticDirectory,
         timeoutMs: 700,
         termGraceMs: 50,
-        pollIntervalMs: 30,
       }),
     );
 
@@ -150,7 +127,7 @@ for (const diagnosticFailure of [false, true]) {
     const result = await completion;
     assert.equal(result.status, 124);
     assert.equal(result.timedOut, true);
-    assert.equal(result.cleanupComplete, true);
+    assert.equal(result.survivors, 0);
     assert.equal(processAlive(child), false);
     assert.equal(unrelated.exitCode, null);
     assert.ok(unrelated.pid && processAlive(unrelated.pid));
@@ -191,7 +168,6 @@ test("cancellation cleans a detached child before returning", async (t) => {
       diagnosticDirectory: join(directory, "diagnostics"),
       timeoutMs: 10_000,
       termGraceMs: 50,
-      pollIntervalMs: 30,
     }),
     { signal: controller.signal },
   );
@@ -213,26 +189,46 @@ test("cancellation cleans a detached child before returning", async (t) => {
 
 const invalidRow = () => Effect.succeed({ status: 0, stdout: "invalid process row", stderr: "" });
 
-test("unavailable process inventory reports incomplete cleanup", async (t) => {
+test("an unavailable process list still stops the process group", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "dotfiles-bounded-"));
+  const pidFile = join(directory, "child.pid");
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
+
   const result = await Effect.runPromise(
     execute(
-      "setInterval(()=>{},1000)",
-      {
-        diagnosticDirectory: await diagnostics(t),
-        timeoutMs: 100,
-        termGraceMs: 10,
-        pollIntervalMs: 10,
-      },
+      childScript(pidFile),
+      { diagnosticDirectory: join(directory, "diagnostics"), timeoutMs: 1000, termGraceMs: 10 },
       () => ({ run: invalidRow }),
     ),
   );
 
-  assert.equal(result.status, 124);
-  assert.equal(result.cleanupComplete, false);
-  assert.equal(result.diagnosticPath, undefined);
+  assert.deepEqual(result, {
+    status: 124,
+    timedOut: true,
+    diagnosticPath: undefined,
+    survivors: undefined,
+  });
+  assert.equal(processAlive(await waitForPid(pidFile)), false);
 });
 
-test("a transient inventory failure does not void cleanup proof", async (t) => {
+test("a process list cut off by its deadline is not trusted", async (t) => {
+  const result = await Effect.runPromise(
+    execute(
+      "process.exit(0)",
+      { diagnosticDirectory: await diagnostics(t), timeoutMs: 2000 },
+      (real) => ({
+        run: (command, args, options) =>
+          real
+            .run(command, args, options)
+            .pipe(Effect.map((result) => ({ ...result, status: 124 }))),
+      }),
+    ),
+  );
+
+  assert.deepEqual(result, { status: 0, ...clean, survivors: undefined });
+});
+
+test("a transient process list failure is retried", async (t) => {
   let first = true;
 
   const result = await Effect.runPromise(
@@ -257,45 +253,6 @@ test("a transient inventory failure does not void cleanup proof", async (t) => {
   assert.deepEqual(result, { status: 0, ...clean });
 });
 
-test("a failed watcher inventory does not void cleanup proof once the final inventory is clean", async (t) => {
-  let calls = 0;
-
-  const result = await Effect.runPromise(
-    execute(
-      "setTimeout(()=>{},300)",
-      { diagnosticDirectory: await diagnostics(t), timeoutMs: 2000, pollIntervalMs: 10 },
-      (real) => ({
-        run: (command, args, options) =>
-          Effect.suspend(() => {
-            if (command !== "/bin/ps") {
-              return real.run(command, args, options);
-            }
-
-            calls += 1;
-
-            return calls >= 2 && calls <= 4 ? invalidRow() : real.run(command, args, options);
-          }),
-      }),
-    ),
-  );
-
-  assert.deepEqual(result, { status: 0, ...clean });
-});
-
-test("a missed root identity cannot certify cleanup even when the command exits normally", async (t) => {
-  const result = await Effect.runPromise(
-    execute(
-      "process.exit(0)",
-      { diagnosticDirectory: await diagnostics(t), timeoutMs: 2000 },
-      () => ({ run: () => Effect.succeed({ status: 0, stdout: "", stderr: "" }) }),
-    ),
-  );
-
-  assert.equal(result.status, 0);
-  assert.equal(result.timedOut, false);
-  assert.equal(result.cleanupComplete, false);
-});
-
 test("a system account reported with a negative UID does not invalidate the update inventory", async (t) => {
   const result = await Effect.runPromise(
     execute(
@@ -308,7 +265,7 @@ test("a system account reported with a negative UID does not invalidate the upda
               command === "/bin/ps"
                 ? {
                     ...result,
-                    stdout: `${result.stdout}\n999999 1 -2 Sun Sep 20 10:53:05 2026 S 0.0\n`,
+                    stdout: `${result.stdout.trimEnd()}\n999999 1 999999 -2 Sun Sep 20 10:53:05 2026 S 0.0\n`,
                   }
                 : result,
             ),
@@ -318,5 +275,5 @@ test("a system account reported with a negative UID does not invalidate the upda
   );
 
   assert.equal(result.status, 0);
-  assert.equal(result.cleanupComplete, true);
+  assert.equal(result.survivors, 0);
 });
