@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Option, Predicate, Schema } from "effect";
 
-import type { McpOAuth } from "./catalog.ts";
+import type { McpOAuth } from "../mcps/entries.ts";
 
 const ClaudeConfig = Schema.fromJsonString(
   Schema.Struct({ mcpServers: Schema.Record(Schema.String, Schema.Unknown) }),

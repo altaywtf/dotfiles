@@ -346,9 +346,7 @@ function runInstall(t: TestContext, args: Array<string>, failure = false) {
     stub(join(root, "bootstrap", name), name);
   }
 
-  for (const name of ["sync.ts", "plugins.ts", "mcps.ts"]) {
-    stub(join(root, "agents", name), name);
-  }
+  stub(join(root, "agents/sync.ts"), "sync.ts");
 
   stub(join(bin, "mise"), "mise");
 
@@ -389,9 +387,7 @@ for (const failure of [false, true]) {
     } else {
       assert.match(steps, /^mise install$/m);
       assert.match(steps, /^mise run dotfiles:runtime-packages$/m);
-      assert.match(steps, /^plugins.ts --profile devbox personal --update$/m);
       assert.match(steps, /^sync.ts --profile devbox personal --update$/m);
-      assert.match(steps, /^mcps.ts --profile devbox personal$/m);
     }
   });
 }

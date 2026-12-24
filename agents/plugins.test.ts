@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -7,10 +6,12 @@ import { Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
 import { readProfileModel } from "../profiles/model.ts";
-import { HARNESSES } from "./harness.ts";
+import { HARNESSES, PLUGIN_HARNESSES } from "./harness.ts";
 import { writeLayer } from "./layer-fixture.ts";
-import { PLUGIN_HARNESSES, main, pluginRef, readLayeredPlugins } from "./plugins.ts";
+import { readLayeredPlugins } from "./plugins/catalog.ts";
+import { pluginRef } from "./plugins/entries.ts";
 import { createRuntime, type Runtime } from "./runtime.ts";
+import { main } from "./sync.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const profileModel = readProfileModel(join(repoRoot, "profiles/profiles.json"));
@@ -181,7 +182,9 @@ function writeManifest(repoDir: string, layer: string, plugins: Schema.Json): vo
 }
 
 function harnessCalls(runtime: FixtureRuntime, binary: string): Array<string> {
-  return runtime.calls.filter((call) => call.command === binary).map((call) => call.args.join(" "));
+  return runtime.calls
+    .filter((call) => call.command === binary && call.args[0] === "plugin")
+    .map((call) => call.args.join(" "));
 }
 
 function pluginLockPath(home: string): string {
@@ -585,7 +588,7 @@ test("reports every failing command with a redacted diagnostic", () => {
   });
 
   assert.equal(main([], runtime), 1);
-  assert.match(runtime.stderr.value, /Plugin sync failed for 1 failure:/);
+  assert.match(runtime.stderr.value, /Plugin sync failed with 1 failure:/);
   assert.match(
     runtime.stderr.value,
     /Claude Code: plugin marketplace add fixture\/shared-market \(exit 1\)/,
@@ -639,26 +642,6 @@ test("collapses an identical plugin selected by more than one layer", () => {
   ]);
 });
 
-test("refuses an unknown profile before touching a harness", () => {
-  const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "unsupported" });
-
-  assert.equal(main([], runtime), 3);
-  assert.match(runtime.stderr.value, /Plugin sync failed: Profile resolution failed/);
-  assert.equal(runtime.calls.length, 1);
-});
-
-test("prints help without applying", () => {
-  const { repoDir, home } = createFixture();
-  const helped = new FixtureRuntime(repoDir, home);
-  assert.equal(main(["--help"], helped), 0);
-  assert.match(
-    helped.stdout.value,
-    /Usage: \.\/agents\/plugins\.ts \[--profile PROFILE\] \[--update\]/,
-  );
-  assert.equal(helped.calls.length, 0);
-});
-
 test("initializes a missing ownership lock without removing unowned plugins", () => {
   const { repoDir, home } = createFixture();
   const runtime = new FixtureRuntime(repoDir, home);
@@ -676,7 +659,7 @@ test("initializes a missing ownership lock without removing unowned plugins", ()
   });
   assert.match(
     runtime.stdout.value,
-    /Initializing managed plugins lock without removing existing plugins/,
+    /Initializing managed plugin lock without removing existing plugins/,
   );
 });
 
@@ -745,7 +728,7 @@ test("does not advance ownership when a managed removal fails", () => {
     harnessCalls(runtime, "claude").includes("plugin uninstall -y retired-plugin@retired-market"),
   );
   assert.deepEqual(JSON.parse(readFileSync(pluginLockPath(home), "utf8")), previous);
-  assert.match(runtime.stderr.value, /Plugin sync failed for 1 failure:/);
+  assert.match(runtime.stderr.value, /Plugin sync failed with 1 failure:/);
 });
 
 test.each([
@@ -807,18 +790,9 @@ test.each([
   assert.equal(main([], runtime), 1);
   assert.match(
     runtime.stderr.value,
-    /Invalid managed plugins lock.*expected explicit marketplace, marketplaceId, name, and harnesses/,
+    /Invalid managed plugin lock.*expected explicit marketplace, marketplaceId, name, and harnesses/,
   );
   assert.equal(harnessCalls(runtime, "claude").length, 0);
-});
-
-test("the executable TypeScript entrypoint runs the CLI", () => {
-  const scriptPath = join(import.meta.dirname, "plugins.ts");
-  const result = spawnSync(scriptPath, ["unexpected"], { encoding: "utf8" });
-
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /Usage: \.\/agents\/plugins\.ts \[--profile PROFILE\] \[--update\]/);
-  assert.match(result.stderr, /Unknown argument: unexpected/);
 });
 
 test("a stalled inventory has a deadline even if the process ignores termination", () => {
@@ -920,6 +894,6 @@ test("an OpenCode failure is reported and does not advance ownership", () => {
   runtime.installedCommands.add("opencode");
 
   assert.equal(main([], runtime), 1);
-  assert.match(runtime.stderr.value, /OpenCode sync\n.*missing marketplace checkout/);
+  assert.match(runtime.stderr.value, /OpenCode configuration\n.*missing marketplace checkout/);
   assert.equal(existsSync(pluginLockPath(home)), false);
 });

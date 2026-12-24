@@ -1,5 +1,24 @@
-import { reportSyncFailures, type SyncFailure } from "./harness.ts";
-import { writeLine, type Runtime } from "./runtime.ts";
+import { Schema } from "effect";
+import type { Adapter } from "./adapters/adapter.ts";
+import { ADAPTERS } from "./adapters/registry.ts";
+import { decodeOr } from "./decode.ts";
+import {
+  type PluginHarness,
+  reportSyncFailures,
+  runHarness,
+  type Session,
+  type SyncFailure,
+} from "./harness.ts";
+import {
+  type LockKind,
+  managedLockLocation,
+  type OverlayNames,
+  readLockFile,
+  readOverlayOwnership,
+  writeLockFile,
+} from "./lock.ts";
+import { installs } from "./recovery.ts";
+import { writeLine } from "./runtime.ts";
 
 type HarnessOwned<H extends string = string> = { harnesses: ReadonlyArray<H> };
 
@@ -113,67 +132,188 @@ export function planOwnership<H extends string, T extends HarnessOwned<H>>(optio
   };
 }
 
-export function reconcile<H extends string, T extends HarnessOwned<H>>(
-  runtime: Runtime,
-  options: {
-    kind: "plugins" | "MCP";
-    order: ReadonlyArray<H>;
-    previous: ReadonlyArray<T> | undefined;
-    selected: ReadonlyArray<T>;
-    available: ReadonlyArray<H>;
-    kept: ReadonlySet<string>;
-    keyOf: (entry: T) => string;
-    apply: (failures: Array<SyncFailure>) => void;
-    remove: (stale: ReadonlyArray<T>, failures: Array<SyncFailure>) => Array<T>;
-    commit: (entries: Array<T>) => void;
-  },
-): number {
-  const { kind, order, previous, selected, available, keyOf } = options;
-  const retained = (previous ?? []).filter((entry) => options.kept.has(keyOf(entry)));
+const LockDocument = Schema.StructWithRest(Schema.Struct({ version: Schema.Literal(1) }), [
+  Schema.Record(Schema.String, Schema.Json),
+]);
 
-  const plan = planOwnership({
-    order,
-    selected,
-    available,
-    keyOf,
-    previous: (previous ?? []).filter((entry) => !options.kept.has(keyOf(entry))),
+type Cli = NonNullable<Adapter["cli"]>;
+
+export type Category<H extends PluginHarness, T extends HarnessOwned<H>> = {
+  kind: LockKind;
+  noun: "plugin" | "MCP";
+  order: ReadonlyArray<H>;
+  keyOf: (entry: T) => string;
+  decode: (value: Schema.Json, label: string) => T;
+  uninstall: (cli: Cli, entry: T) => Array<string>;
+  alreadyUninstalled?: (cli: Cli, output: string) => boolean;
+};
+
+export type Ledger<T extends Schema.Json> = {
+  previous: ReadonlyArray<T>;
+  retained: ReadonlyArray<T>;
+  failures: Array<SyncFailure>;
+  begin: ReturnType<typeof installs<T>>["begin"];
+};
+
+function readEntries<H extends PluginHarness, T extends HarnessOwned<H>>(
+  lockPath: string,
+  { kind, noun, keyOf, decode }: Category<H, T>,
+): Array<T> | undefined {
+  const parsed = readLockFile(lockPath, noun);
+
+  if (parsed === undefined) {
+    return undefined;
+  }
+
+  const label = `Invalid managed ${noun} lock at ${lockPath}`;
+  const message = `${label}: expected version 1 and ${kind} as an array`;
+  const document = decodeOr(LockDocument, parsed, message);
+
+  const entries = decodeOr(Schema.Array(Schema.Json), document[kind] ?? null, message).map(
+    (entry) => decode(entry, label),
+  );
+
+  if (new Set(entries.map(keyOf)).size !== entries.length) {
+    throw new Error(`${label}: every ${noun} must be unique`);
+  }
+
+  return entries.filter((entry) => entry.harnesses.length > 0);
+}
+
+function removeStale<H extends PluginHarness, T extends HarnessOwned<H>>(
+  { runtime, available }: Session,
+  { noun, keyOf, uninstall, alreadyUninstalled }: Category<H, T>,
+  stale: ReadonlyArray<T>,
+  failures: Array<SyncFailure>,
+  removed: (entry: T) => void,
+): Array<T> {
+  return stale.flatMap((entry) => {
+    const deferred = entry.harnesses.filter((harness) => {
+      const { label, cli } = ADAPTERS[harness];
+
+      if (!cli) {
+        return false;
+      }
+
+      if (!available.includes(harness)) {
+        writeLine(
+          runtime.stdout,
+          `Skipping ${label} ${noun} removal: '${cli.binary}' is not installed`,
+        );
+
+        return true;
+      }
+
+      writeLine(runtime.stdout, `Removing stale managed ${noun}: ${keyOf(entry)} from ${label}`);
+      const problems: Array<SyncFailure> = [];
+
+      if (!runHarness(runtime, label, cli.binary, uninstall(cli, entry), problems)) {
+        if (!problems.some(({ diagnostic }) => alreadyUninstalled?.(cli, diagnostic))) {
+          failures.push(...problems);
+
+          return true;
+        }
+
+        writeLine(runtime.stdout, `${label}: ${keyOf(entry)} is already uninstalled`);
+      }
+
+      removed({ ...entry, harnesses: [harness] });
+
+      return false;
+    });
+
+    return deferred.length > 0 ? [{ ...entry, harnesses: deferred }] : [];
   });
+}
 
+export function syncOwned<H extends PluginHarness, T extends HarnessOwned<H> & Schema.Json>(
+  session: Session,
+  category: Category<H, T>,
+  selection: { entries: ReadonlyArray<T>; localNames?: OverlayNames },
+  apply: (ledger: Ledger<T>) => void,
+): number {
+  const { runtime, repoDir } = session;
+  const { kind, noun, order, keyOf } = category;
+  const lockPath = managedLockLocation(runtime.env, kind);
+  const saved = readEntries(lockPath, category);
+
+  const journal = installs<T>(
+    runtime,
+    lockPath,
+    (value) => category.decode(value, `Invalid ${noun} install recovery entry`),
+    (entry) => `${keyOf(entry)}:${entry.harnesses.join(",")}`,
+    (entry) =>
+      entry.harnesses.length === 0 ||
+      Boolean(
+        saved?.some(
+          (old) =>
+            keyOf(old) === keyOf(entry) &&
+            entry.harnesses.every((harness) => old.harnesses.includes(harness)),
+        ),
+      ),
+    {
+      repoDir,
+      names: selection.localNames,
+      name: keyOf,
+      previous: readOverlayOwnership(lockPath),
+    },
+  );
+
+  const previous = mergeLockEntries(order, saved ?? [], journal.recovered, keyOf);
+  const initial = saved === undefined && journal.recovered.length === 0;
+  const { kept, next } = journal.overlay;
+  const retained = previous.filter((entry) => kept.has(keyOf(entry)));
+  const available = order.filter((harness) => session.available.includes(harness));
   const failures: Array<SyncFailure> = [];
 
-  const report = () =>
-    kind === "plugins"
-      ? reportSyncFailures(runtime, failures, "Plugin sync", ["failure", "failures"], "plugin")
-      : reportSyncFailures(runtime, failures, "MCP sync", ["command", "commands"], "MCP");
+  const plan = planOwnership<H, T>({
+    order,
+    selected: selection.entries,
+    available,
+    keyOf,
+    previous: previous.filter((entry) => !kept.has(keyOf(entry))),
+  });
 
-  options.apply(failures);
+  const report = () => reportSyncFailures(runtime, failures, noun === "MCP" ? "MCP" : "Plugin");
+
+  apply({
+    previous,
+    retained,
+    failures,
+    begin: (entry, presence) => journal.begin(entry, presence),
+  });
 
   if (failures.length > 0) {
     return report();
   }
 
-  if (previous === undefined && available.length === 0) {
-    writeLine(runtime.stdout, `No managed ${kind} lock found; skipping ownership initialization`);
+  if (initial) {
+    if (available.length === 0) {
+      writeLine(runtime.stdout, `No managed ${noun} lock found; skipping ownership initialization`);
 
-    return 0;
-  }
+      return 0;
+    }
 
-  if (previous === undefined) {
-    const items = kind === "plugins" ? "plugins" : "MCPs";
     writeLine(
       runtime.stdout,
-      `Initializing managed ${kind} lock without removing existing ${items}`,
+      `Initializing managed ${noun} lock without removing existing ${noun}s`,
     );
   }
 
-  const deferred = plan.removals.length ? options.remove(plan.removals, failures) : [];
+  const deferred = removeStale(session, category, plan.removals, failures, (entry) =>
+    journal.removed(entry),
+  );
 
   if (failures.length > 0) {
     return report();
   }
 
-  options.commit(mergeLockEntries(order, plan.nextLock(deferred), retained, keyOf));
-  writeLine(runtime.stdout, "Done.");
+  writeLockFile(lockPath, {
+    version: 1,
+    [kind]: mergeLockEntries(order, plan.nextLock(deferred), retained, keyOf),
+    ...(next && { overlays: next }),
+  });
+  journal.finish();
 
   return 0;
 }

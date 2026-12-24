@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { Schema } from "effect";
 import parseFrontmatter from "front-matter";
@@ -11,7 +11,7 @@ import { isDevboxProfile, isPersonalProfile, isWorkstationProfile, SafeName } fr
 import { checkLocalFile } from "./local.ts";
 import { personalMcps } from "./mcps/catalog.ts";
 import { ownedRule, pluginRules } from "./plugin-rules.ts";
-import type { Plugin } from "./plugins.ts";
+import type { Plugin } from "./plugins/entries.ts";
 import { marketplacePluginRoot, readMarketplaces } from "./rule-links.ts";
 import { writeLine, type Runtime } from "./runtime.ts";
 
@@ -97,7 +97,7 @@ const LocalSettings = Schema.Struct({
 export function openCodeCommand(runtime: Runtime): string | undefined {
   const desktopCli = "/Applications/OpenCode.app/Contents/Resources/opencode-cli";
 
-  if (runtime.env.HOME === homedir() && existsSync(desktopCli)) {
+  if (runtime.env.HOME === userInfo().homedir && existsSync(desktopCli)) {
     return desktopCli;
   }
 

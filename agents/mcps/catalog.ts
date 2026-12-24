@@ -6,7 +6,7 @@ import { HARNESSES, isPersonalProfile } from "../harness.ts";
 import { readCategory } from "../layers.ts";
 import { parseMcps, type LocalMcp } from "./entries.ts";
 
-export { type Mcp, type McpOAuth } from "./entries.ts";
+export { type Mcp } from "./entries.ts";
 
 export function expandHeadersHelper(path: string, home: string | undefined): string {
   if (!path.startsWith("~/")) {

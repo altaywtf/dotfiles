@@ -5,10 +5,11 @@ import { Option, Result, Schema } from "effect";
 import type { AgentLayer } from "../profiles/model.ts";
 import { claudeAccountFindings, serviceVersionFindings } from "./doctor-service.ts";
 import { openCodeCommand, staleSkills, syncOpenCode } from "./opencode.ts";
-import { readLayeredPlugins } from "./plugins.ts";
-import { HARNESS_INFO, HARNESSES, type Harness } from "./harness.ts";
+import { readLayeredPlugins } from "./plugins/catalog.ts";
+import { ADAPTERS } from "./adapters/registry.ts";
+import { HARNESSES, type Harness } from "./harness.ts";
 import { expandHeadersHelper, type Mcp } from "./mcps/catalog.ts";
-import { claudeAuthMatches } from "./mcps/claude-config.ts";
+import { claudeAuthMatches } from "./adapters/claude-config.ts";
 import type { Runtime } from "./runtime.ts";
 
 const CodexMcpEntry = Schema.Struct({
@@ -407,7 +408,10 @@ function collect(runtime: Runtime, mcps: ReadonlyArray<Mcp>): Array<Finding> {
   const selected = (harness: Harness) => mcps.filter((mcp) => mcp.harnesses.includes(harness));
 
   for (const harness of HARNESSES) {
-    const { binary, label } = HARNESS_INFO[harness];
+    const {
+      label,
+      cli: { binary },
+    } = ADAPTERS[harness];
 
     if (!runtime.commandExists(binary)) {
       findings.push({

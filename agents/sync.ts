@@ -2,25 +2,36 @@
 
 import { resolve } from "node:path";
 import { Effect, Schema } from "effect";
-import { errorMessage, sanitizeDiagnostic } from "../lib/diagnostics.ts";
+import { errorMessage } from "../lib/diagnostics.ts";
 import { runMain, toCliFailure } from "../lib/program.ts";
-import { parseSyncArgs } from "./harness.ts";
+import { readProfileModel, requireProfile } from "../profiles/model.ts";
+import { ADAPTERS } from "./adapters/registry.ts";
+import { parseSyncArgs, PLUGIN_HARNESSES, type Session } from "./harness.ts";
 import { readLocalOverlay } from "./local.ts";
-import { withManagedLock } from "./lock.ts";
+import { withSyncLock } from "./lock.ts";
+import { syncMcps } from "./mcps.ts";
+import { readLayeredMcps } from "./mcps/catalog.ts";
+import { syncPlugins } from "./plugins.ts";
+import { readLayeredPlugins } from "./plugins/catalog.ts";
 import { createRuntime, resolveProfileName, writeLine, type Runtime } from "./runtime.ts";
+import { syncToolSkills } from "./tool-skills.ts";
 
 const USAGE = "Usage: ./agents/sync.ts [--profile PROFILE] [--update]";
 
 const isEmpty = Schema.is(Schema.Tuple([]));
 
-const targets = [
-  { target: "claude", readers: ["claude"] },
-  { target: "codex", readers: ["codex", "opencode"] },
-];
+function sync(runtime: Runtime, expected: string | undefined, update: boolean): number {
+  const repoDir = runtime.repoDir ?? resolve(import.meta.dirname, "..");
+  const profile = resolveProfileName(runtime, import.meta.dirname, expected);
+  const model = readProfileModel(resolve(repoDir, "profiles/profiles.json"));
+  const { agentLayers } = requireProfile(model, profile);
+  const plugins = readLayeredPlugins(repoDir, profile, agentLayers);
+  const mcps = readLayeredMcps(repoDir, profile, agentLayers, runtime.env.HOME);
+  const local = readLocalOverlay(repoDir);
 
-function sync(runtime: Runtime, profile: string | undefined): number {
-  resolveProfileName(runtime, import.meta.dirname, profile);
-  const local = readLocalOverlay(runtime.repoDir ?? resolve(import.meta.dirname, ".."));
+  writeLine(runtime.stdout, `Profile: ${profile}`);
+  writeLine(runtime.stdout, `Plugin layers: ${plugins.layers.join(", ")}`);
+  writeLine(runtime.stdout, `MCP layers: ${mcps.layers.join(", ")}`);
 
   if (local?.document.skills !== undefined && !isEmpty(local.document.skills)) {
     writeLine(
@@ -29,32 +40,35 @@ function sync(runtime: Runtime, profile: string | undefined): number {
     );
   }
 
-  if (runtime.commandExists("recall")) {
-    for (const { target, readers } of targets) {
-      if (!readers.some((reader) => runtime.commandExists(reader))) {
-        continue;
-      }
+  const session: Session = {
+    runtime,
+    repoDir,
+    profile,
+    update,
+    available: PLUGIN_HARNESSES.filter((harness) => ADAPTERS[harness].available(runtime)),
+  };
 
-      const result = runtime.run("recall", ["skill", target, "--install"], {
-        stdout: "capture",
-        stderr: "capture",
-      });
+  let failed = false;
 
-      if (result.status !== 0) {
-        writeLine(
-          runtime.stderr,
-          `recall skill ${target} --install failed (exit ${result.status}):`,
-        );
-        writeLine(runtime.stderr, sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`));
-
-        return 1;
-      }
+  for (const [name, stage] of [
+    ["Skill", () => syncToolSkills(session)],
+    ["Plugin", () => syncPlugins(session, plugins)],
+    ["MCP", () => syncMcps(session, mcps)],
+  ] as const) {
+    try {
+      failed = stage() !== 0 || failed;
+    } catch (error) {
+      failed = true;
+      writeLine(runtime.stderr, `${name} sync failed: ${errorMessage(error)}`);
     }
   }
 
-  writeLine(runtime.stdout, "Tool skills: done.");
+  writeLine(
+    failed ? runtime.stderr : runtime.stdout,
+    failed ? "Fix the reported failures, then rerun sync." : "Done.",
+  );
 
-  return 0;
+  return failed ? 1 : 0;
 }
 
 export function main(args: ReadonlyArray<string>, runtime: Runtime = createRuntime()): number {
@@ -73,8 +87,8 @@ export function main(args: ReadonlyArray<string>, runtime: Runtime = createRunti
   }
 
   try {
-    return withManagedLock(runtime.env, "skills", parsed.profile, () =>
-      sync(runtime, parsed.profile),
+    return withSyncLock(runtime.env, parsed.profile, () =>
+      sync(runtime, parsed.profile, parsed.update),
     );
   } catch (error) {
     writeLine(runtime.stderr, `Sync failed: ${errorMessage(error)}`);

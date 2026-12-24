@@ -1,4 +1,5 @@
 import { Effect, Schema, SchemaTransformation } from "effect";
+import { sanitizeDiagnostic } from "../lib/diagnostics.ts";
 import { facts, Selection } from "../profiles/selection.ts";
 
 import { writeLine } from "./runtime.ts";
@@ -25,11 +26,6 @@ export type Harness = typeof Harness.Type;
 export const PLUGIN_HARNESSES = [...HARNESSES, "opencode"] as const;
 
 export type PluginHarness = (typeof PLUGIN_HARNESSES)[number];
-
-export const HARNESS_INFO: Record<Harness, { binary: string; label: string }> = {
-  claude: { binary: "claude", label: "Claude Code" },
-  codex: { binary: "codex", label: "Codex" },
-};
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const RESERVED_NAMES = new Set(["__proto__", "constructor", "prototype"]);
@@ -97,15 +93,41 @@ export type SyncFailure = {
   summary: string;
 };
 
+export type Session = {
+  runtime: Runtime;
+  repoDir: string;
+  profile: string;
+  available: ReadonlyArray<PluginHarness>;
+  update: boolean;
+};
+
+export function runHarness(
+  runtime: Runtime,
+  label: string,
+  binary: string,
+  args: ReadonlyArray<string>,
+  failures: Array<SyncFailure>,
+): boolean {
+  writeLine(runtime.stdout, `${label}: ${binary} ${args.join(" ")}`);
+  const result = runtime.run(binary, args, { stdout: "capture", stderr: "capture" });
+
+  if (result.status !== 0) {
+    failures.push({
+      diagnostic: sanitizeDiagnostic(`${result.stdout}\n${result.stderr}`),
+      summary: `${label}: ${args.join(" ")} (exit ${result.status})`,
+    });
+  }
+
+  return result.status === 0;
+}
+
 export function reportSyncFailures(
   runtime: Runtime,
   failures: ReadonlyArray<SyncFailure>,
   subject: string,
-  nouns: readonly [string, string],
-  kind: string,
 ): 1 {
-  const noun = failures.length === 1 ? nouns[0] : nouns[1];
-  writeLine(runtime.stderr, `${subject} failed for ${failures.length} ${noun}:`);
+  const noun = failures.length === 1 ? "failure" : "failures";
+  writeLine(runtime.stderr, `${subject} sync failed with ${failures.length} ${noun}:`);
 
   for (const failure of failures) {
     writeLine(runtime.stderr, `  - ${failure.summary}`);
@@ -116,8 +138,6 @@ export function reportSyncFailures(
       }
     }
   }
-
-  writeLine(runtime.stderr, `Fix the reported ${kind} failures, then rerun sync.`);
 
   return 1;
 }

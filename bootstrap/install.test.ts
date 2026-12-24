@@ -71,12 +71,10 @@ function recoveryFixture(t: TestContext) {
     stub(`bootstrap/${name}.ts`);
   }
 
-  for (const name of ["sync", "plugins", "mcps"]) {
-    stub(
-      `agents/${name}.ts`,
-      `"$SOURCE/agents/resolve-profile.ts" --expected "$2"\nif [ "$STOP" = ${name} ]; then exit 23; fi`,
-    );
-  }
+  stub(
+    "agents/sync.ts",
+    `"$SOURCE/agents/resolve-profile.ts" --expected "$2"\nif [ "$STOP" = sync ]; then exit 23; fi`,
+  );
 
   const run = (file: string, args: Array<string>, stop = "") =>
     spawnSync(process.execPath, [join(source, file), ...args], {
@@ -187,11 +185,9 @@ test("competing writers, source changes and unsafe markers stop before setup", (
   try {
     assert.match(run(cli, guarded).stderr, /profile lock/);
 
-    for (const command of ["sync", "plugins", "mcps"]) {
-      const result = run(`agents/${command}.ts`, ["--profile", "devbox personal"]);
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /profile lock/);
-    }
+    const result = run("agents/sync.ts", ["--profile", "devbox personal"]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /profile lock/);
   } finally {
     unlock();
   }
@@ -227,7 +223,7 @@ test("competing writers, source changes and unsafe markers stop before setup", (
   assert.equal(existsSync(log), false);
 });
 
-test("the installer delegates the held lock to a real skill sync during a switch", (t) => {
+test("the installer delegates the held lock to a real agent sync during a switch", (t) => {
   const { root, run, pending } = recoveryFixture(t);
   symlinkSync(process.execPath, join(root, "bin/node"));
   writeFileSync(
@@ -236,7 +232,7 @@ test("the installer delegates the held lock to a real skill sync during a switch
   );
   const result = run(cli, guarded);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Tool skills: done/);
+  assert.match(result.stdout, /^Done\.$/m);
   assert.equal(existsSync(pending), false);
 
   if (process.platform === "darwin") {
@@ -258,7 +254,7 @@ test("a guarded switch resumes only forward across apply, publication and agent 
     }),
   );
 
-  for (const stop of ["apply", "publish", "mcps"]) {
+  for (const stop of ["apply", "publish", "sync"]) {
     const result = run(cli, guarded, stop);
     assert.equal(result.status, 23, result.stderr);
     assert.deepEqual(JSON.parse(read(pending)), { from: "devbox personal", to: "base" });

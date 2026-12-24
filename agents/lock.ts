@@ -27,19 +27,18 @@ export function managedLockLocation(env: NodeJS.ProcessEnv, kind: LockKind): str
   return join(env.HOME, ".local/state/dotfiles/agents", `${kind}.lock.json`);
 }
 
-type LockKind = "skills" | "plugins" | "mcps";
+export type LockKind = "plugins" | "mcps";
 
-export function withManagedLock<T>(
+export function withSyncLock<T>(
   env: NodeJS.ProcessEnv,
-  kind: LockKind,
   expected: string | undefined,
   sync: () => T,
 ): T {
   return withProfileSync(env, expected, () => {
-    const directory = dirname(managedLockLocation(env, kind));
+    const directory = dirname(managedLockLocation(env, "plugins"));
     mkdirSync(directory, { recursive: true, mode: 0o700 });
 
-    const release = acquireDirectoryLock(join(directory, `${kind}.sync.lock`), {
+    const release = acquireDirectoryLock(join(directory, "sync.lock"), {
       waitMs: 15 * 60_000,
     });
 

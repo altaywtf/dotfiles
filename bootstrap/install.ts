@@ -87,16 +87,12 @@ const runStep = Effect.fn("runInstallStep")(function* (
     case "configure-codex":
       return yield* execute(step, bootstrap("configure-codex.ts"), []);
     case "sync-agents":
-      for (const name of ["sync.ts", "plugins.ts", "mcps.ts"]) {
-        yield* execute(
-          `${step} ${name}`,
-          resolve(repoRoot, "agents", name),
-          ["--profile", profile, ...(maintenance && name !== "mcps.ts" ? ["--update"] : [])],
-          yield* transaction.delegate("sync"),
-        );
-      }
-
-      return;
+      return yield* execute(
+        step,
+        resolve(repoRoot, "agents/sync.ts"),
+        ["--profile", profile, ...(maintenance ? ["--update"] : [])],
+        yield* transaction.delegate("sync"),
+      );
     case "install-workstation-apps":
       return yield* execute(step, bootstrap("darwin/install-workstation-apps.ts"), []);
     default: {

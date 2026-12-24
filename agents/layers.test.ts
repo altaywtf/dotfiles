@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Schema } from "effect";
 import { test, type TestContext } from "vite-plus/test";
 import { readProfileModel } from "../profiles/model.ts";
-import { readLayeredPlugins } from "./plugins.ts";
+import { readLayeredPlugins } from "./plugins/catalog.ts";
 import { readLayeredMcps } from "./mcps/catalog.ts";
 
 const readers = [readLayeredPlugins, readLayeredMcps] as const;

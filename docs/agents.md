@@ -96,8 +96,8 @@ lists tools with Desktop closed. Open a file on the agent’s Mac to read or edi
 
 Edit the selected layer in [layers.json](../agents/layers.json). Keep all
 layers, even empty ones (`{}`). Each can list `plugins` and `mcps`.
-Each reader validates both categories in every tracked layer. An invalid
-entry stops sync even when the profile skips that layer. Then sync applies
+Sync validates both categories in every tracked layer first. An invalid
+entry stops it even when the profile skips that layer. Then sync applies
 the selected layers in order and reads the matching local category last:
 
 ```zsh
@@ -105,6 +105,8 @@ mise run agents:sync
 mise run agents:update   # also updates plugins
 ```
 
+Both run [sync.ts](../agents/sync.ts). One [adapter](../agents/adapters/registry.ts)
+per harness holds its commands. A failed harness does not stop the others.
 After a failed sync, fix the error and rerun `mise run agents:sync` with the
 desired selection. [Recovery](../agents/recovery.ts) can remove new installs
 that you dropped from the selection. Check each `Unconfirmed install` warning

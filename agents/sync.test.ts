@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "vite-plus/test";
+import { writeLayer } from "./layer-fixture.ts";
 import type { Runtime } from "./runtime.ts";
 import { main } from "./sync.ts";
 
@@ -23,6 +24,8 @@ function fixture(t: TestContext, commands: ReadonlyArray<string>, local?: string
   mkdirSync(home);
   mkdirSync(join(repoDir, "profiles"));
   copyFileSync(join(repoRoot, "profiles/profiles.json"), join(repoDir, "profiles/profiles.json"));
+
+  writeLayer(repoDir, "base", { mcps: [{ name: "shared", url: "https://mcp.fixture.test/mcp" }] });
 
   if (local !== undefined) {
     writeFileSync(join(repoDir, "agents/local.json"), local, { mode: 0o600 });
@@ -51,41 +54,58 @@ function fixture(t: TestContext, commands: ReadonlyArray<string>, local?: string
   return { calls, home, output, repoDir, runtime };
 }
 
+const recallCalls = (calls: ReadonlyArray<string>) =>
+  calls.filter((call) => call.startsWith("recall "));
+
 test("installs the skill that recall ships once per shared skills folder", (t) => {
   for (const [commands, targets] of [
-    [["claude", "codex", "opencode"], []],
+    [["claude", "codex"], []],
     [
       ["claude", "codex", "opencode", "recall"],
       ["claude", "codex"],
     ],
     [["opencode", "recall"], ["codex"]],
   ] as const) {
-    const { calls, runtime } = fixture(t, commands);
-    assert.equal(main(["--update"], runtime), 0);
+    const { calls, output, runtime } = fixture(t, commands);
+    assert.equal(main(["--update"], runtime), 0, output.stderr);
     assert.deepEqual(
-      calls,
+      recallCalls(calls),
       targets.map((target) => `recall skill ${target} --install`),
     );
   }
 });
 
-test("stops at a failed recall install and redacts its output", (t) => {
-  const { output, runtime, calls } = fixture(t, ["claude", "codex", "recall"]);
+test("a failed stage is redacted and reported without stopping the others", (t) => {
+  const { home, output, runtime, calls } = fixture(t, ["claude", "opencode", "recall"]);
+  const run = runtime.run;
+  const state = join(home, ".local/state/dotfiles/agents");
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, "plugins.lock.json"), "broken");
 
   runtime.run = (command, args) => {
-    if (command.endsWith("/resolve-profile.ts")) {
-      return resolveFixtureProfile(args);
-    }
+    const result = run(command, args);
 
-    calls.push([command, ...args].join(" "));
-
-    return { status: 6, stdout: "conflict", stderr: "token=secret-value" };
+    return command === "recall"
+      ? { status: 6, stdout: "conflict", stderr: "token=secret-value" }
+      : result;
   };
 
   assert.equal(main([], runtime), 1);
-  assert.deepEqual(calls, ["recall skill claude --install"]);
   assert.match(output.stderr, /exit 6.*conflict.*token=\[REDACTED\]/s);
   assert.doesNotMatch(output.stderr, /secret-value/);
+  assert.match(output.stderr, /Plugin sync failed: Invalid managed plugin lock/);
+  assert.ok(calls.includes("claude mcp get shared"));
+  assert.ok(existsSync(join(state, "mcps.lock.json")));
+  assert.doesNotMatch(output.stdout, /Done\./);
+});
+
+test("an invalid MCP entry stops the sync before any harness command", (t) => {
+  const { calls, output, repoDir, runtime } = fixture(t, ["claude", "codex", "recall"]);
+  writeLayer(repoDir, "base", { mcps: [{ name: "shared", url: "http://mcp.fixture.test" }] });
+
+  assert.equal(main([], runtime), 1);
+  assert.match(output.stderr, /url must use https/);
+  assert.deepEqual(calls, []);
 });
 
 test("refuses an unknown profile before installing anything", (t) => {
@@ -105,7 +125,7 @@ test("ignores local skills with a warning and keeps their installed files", (t) 
   assert.equal(main([], runtime), 0);
   assert.match(output.stderr, /Ignoring skills in .*local\.json: ship them in a plugin/);
   assert.doesNotMatch(output.stderr, /private-name/);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(recallCalls(calls), []);
   assert.ok(existsSync(manifest));
 
   for (const local of ["{}", '{"skills":[]}', '{"plugins":[]}']) {
@@ -125,6 +145,10 @@ test("a switch cannot publish while a standalone skill install is writing", (t) 
   runtime.run = (command, args) => {
     if (command.endsWith("/resolve-profile.ts")) {
       return resolveFixtureProfile(args);
+    }
+
+    if (command !== "recall") {
+      return { status: 0, stdout: "", stderr: "" };
     }
 
     attempts += 1;
@@ -148,6 +172,13 @@ test("a switch cannot publish while a standalone skill install is writing", (t) 
   assert.equal(attempts, 1);
   assert.equal(existsSync(`${marker}.pending`), false);
   assert.equal(existsSync(join(home, ".dotfiles-profile.lock")), false);
+});
+
+test("prints help without applying", (t) => {
+  const { calls, output, runtime } = fixture(t, ["claude"]);
+  assert.equal(main(["--help"], runtime), 0);
+  assert.match(output.stdout, /Usage: \.\/agents\/sync\.ts \[--profile PROFILE\] \[--update\]/);
+  assert.deepEqual(calls, []);
 });
 
 test("the executable TypeScript entrypoint runs the CLI", () => {
