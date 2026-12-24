@@ -81,18 +81,18 @@ const ensureBootstrapTools = Effect.fn("ensureBootstrapTools")(function* () {
   const template = yield* fs.readFileString(join(sourceDir, ".chezmoitemplates/mise.toml"));
   const tool = "chezmoi";
 
-  const onPath = yield* runner
-    .run("sh", ["-c", `command -v ${tool}`], { output: "capture" })
+  const installed = yield* runner
+    .run(tool, ["--version"], { output: "capture" })
     .pipe(Effect.option);
 
-  if (Option.isSome(onPath) && onPath.value.status === 0) {
+  if (Option.isSome(installed) && installed.value.status === 0) {
     return;
   }
 
   const pin = new RegExp(`^${tool} = "([^"]+)"$`, "m").exec(template)?.[1];
 
   if (!pin) {
-    return yield* fail(`${tool} is not on PATH and the mise template has no ${tool} pin`);
+    return yield* fail(`${tool} does not run and the mise template has no ${tool} pin`);
   }
 
   const located = yield* runner

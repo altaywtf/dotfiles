@@ -101,6 +101,21 @@ test("devbox policy passes a private, correctly scoped fixture", () => {
   }
 });
 
+test("only devboxes that own their network audit Tailscale", () => {
+  for (const [profile, expected] of [
+    ["devbox", true],
+    ["devbox personal", true],
+    ["devbox managed", false],
+  ] as const) {
+    const { sections } = devboxPolicy("fixture", "fixture", "/devbox.env", "/", profile);
+    assert.equal(
+      sections.some((section) => section.title === "Tailscale"),
+      expected,
+      profile,
+    );
+  }
+});
+
 test("devbox policy rejects another user's Codex trust", () => {
   const root = mkdtempSync(join(tmpdir(), "dotfiles-devbox-trust-"));
   const home = join(root, "users/fixture");

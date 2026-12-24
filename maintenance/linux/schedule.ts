@@ -29,7 +29,9 @@ export const manageSchedule = Effect.fn("manageSchedule")(function* (
       const unitFile = join(home, ".config/systemd/user", `${updateUnit}.${suffix}`);
 
       if (!(yield* fs.exists(unitFile))) {
-        return yield* fail(`missing ${unitFile}; run ./dotfiles apply first`);
+        return yield* fail(
+          `missing ${unitFile}; run ./dotfiles apply first (devbox --managed has no updater)`,
+        );
       }
     }
   }

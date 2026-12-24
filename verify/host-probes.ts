@@ -8,7 +8,7 @@ type HostProbes = {
 };
 
 export function hostProbes(
-  { devbox, personal, workstation }: ProfileConfig["capabilities"],
+  { devbox, personal, tailscale, workstation }: ProfileConfig["capabilities"],
   darwin: boolean,
 ): HostProbes {
   const personalHost = personal && (devbox || workstation);
@@ -20,7 +20,7 @@ export function hostProbes(
         : []),
       ...(devbox ? ["opencode --version"] : []),
       ...(workstation ? ["op --version"] : []),
-      ...(devbox || personalHost ? ["tailscale status --peers=false"] : []),
+      ...(tailscale ? ["tailscale status --peers=false"] : []),
       ...(darwin && devbox ? ["xcodes version"] : []),
     ],
     scripts: [

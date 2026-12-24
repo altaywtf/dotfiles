@@ -12,16 +12,17 @@ import { roleArguments, selectRole, validatePlatform } from "../profiles/selecti
 const sourceRoot = resolve(import.meta.dirname, "..");
 const repoRoot = process.env.DOTFILES_OPERATOR_REPO_ROOT || sourceRoot;
 
-const usage = `Usage: ./dotfiles diff|check [ROLE [--personal]]
-       ./dotfiles apply [ROLE [--personal] [--switch-profile]] [--agent-source DIR]
+const usage = `Usage: ./dotfiles diff|check [ROLE [--personal|--managed]]
+       ./dotfiles apply [ROLE [--personal|--managed] [--switch-profile]] [--agent-source DIR]
 
   diff   Preview per-user convergence
   apply  Converge the selected per-user profile
   check  Check the live per-user profile
 
 Choose base, devbox, workstation (macOS), or agent (Linux, no --personal).
+Add --managed to a Linux devbox whose platform owns networking and updates.
 Omit ROLE to use ~/.config/dotfiles/profile, then base.
-Use --switch-profile to change the role or personal option.
+Use --switch-profile to change the role or its options.
 --agent-source stores DIR as this machine's private agent source.
 Homebrew packages, identities, secrets, and host-wide settings remain separate.`;
 
@@ -65,6 +66,7 @@ const program = Effect.gen(function* () {
 
   const switchProfile = argv.includes("--switch-profile");
   const personal = argv.includes("--personal");
+  const managed = argv.includes("--managed");
   const agentSourceIndex = argv.indexOf("--agent-source");
   const agentSource = agentSourceIndex === -1 ? undefined : argv[agentSourceIndex + 1];
 
@@ -72,10 +74,12 @@ const program = Effect.gen(function* () {
     (argument, index) =>
       argument !== "--switch-profile" &&
       argument !== "--personal" &&
+      argument !== "--managed" &&
       (agentSourceIndex === -1 || (index !== agentSourceIndex && index !== agentSourceIndex + 1)),
   );
 
-  const optionCount = Number(personal) + Number(switchProfile) + (agentSourceIndex === -1 ? 0 : 2);
+  const optionCount =
+    Number(personal) + Number(managed) + Number(switchProfile) + (agentSourceIndex === -1 ? 0 : 2);
 
   if (
     args.length < 1 ||
@@ -91,7 +95,7 @@ const program = Effect.gen(function* () {
 
   const commandName = args[0];
 
-  const requested = yield* selectRole(args[1], personal, switchProfile);
+  const requested = yield* selectRole(args[1], { personal, managed }, switchProfile);
 
   const profile =
     commandName === "apply"
@@ -112,7 +116,7 @@ const program = Effect.gen(function* () {
     case "diff":
       if (profile !== "agent") {
         yield* Console.error(
-          "Preview excludes switch cleanup. Review docs/profiles.md before changing roles or personal settings.",
+          "Preview excludes switch cleanup. Review docs/profiles.md before changing roles or options.",
         );
       }
 

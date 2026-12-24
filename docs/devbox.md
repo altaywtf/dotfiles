@@ -4,6 +4,42 @@ Start with [Bootstrap](bootstrap.md) and [Identity provisioning](identities.md).
 Isolate each identity in its own Unix user, home, credentials, and service
 state.
 
+## Managed Linux Devbox
+
+Use `--managed` when a platform owns the machine's networking, lifecycle and
+OS updates. The shell, runtimes and coding agents match a standard devbox.
+Nothing requires Tailscale, systemd lingering or a scheduled updater.
+
+The image supplies the [Linux prerequisites](bootstrap.md#linux-ubuntu). Your
+home directory must persist, and the checkout must live inside it.
+
+```sh
+mise trust
+./dotfiles diff devbox --managed
+./dotfiles apply devbox --managed
+./identity/configure-git.ts
+gh auth login
+./dotfiles check
+```
+
+To update, or to recover after the platform replaces the machine, run this from
+the checkout. It reuses the saved selection and keeps your data:
+
+```sh
+git pull --ff-only
+./dotfiles prepare
+./dotfiles apply
+./dotfiles check
+```
+
+If the home directory is lost, start again from [Bootstrap](bootstrap.md) and
+[Identity provisioning](identities.md). Keep provider-specific settings in
+[local overrides](managed-files.md#local-overrides).
+
+To convert a standard devbox, run
+`mise run maintenance:disable` first, then
+`./dotfiles apply devbox --managed --switch-profile`.
+
 ## Photos Analysis on macOS
 
 After leaving a devbox profile, re-enable photo analysis:
@@ -48,6 +84,7 @@ A narrow sudoers allowlist stays the authorization boundary.
 - macOS: enroll [headless updates](software-updates.md#headless-devbox-updates)
   as the Homebrew owner.
 - Linux: each user enables the [maintenance timer](software-updates.md#enable-and-use).
+  A [managed devbox](#managed-linux-devbox) has none.
 - Cleanup: [Host hygiene](software-updates.md#host-hygiene).
 
 ## Verification
@@ -61,8 +98,7 @@ mise run audit devbox --format json
 ```
 
 Audit prose can contain secrets. Report detector, path, and line from the JSON
-without copying matched values. For leftover development services, use the
-read-only [workload diagnostic](software-updates.md#development-workload-diagnostics).
+without copying matched values.
 
 ## Replace a Mac Devbox
 

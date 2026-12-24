@@ -23,6 +23,7 @@ test("selection round-trips through role arguments, markers, layers and template
     "base",
     "base personal",
     "devbox",
+    "devbox managed",
     "devbox personal",
     "workstation",
     "workstation personal",
@@ -30,23 +31,34 @@ test("selection round-trips through role arguments, markers, layers and template
 
   for (const selection of selections) {
     const [role, option] = roleArguments(selection);
-    const decoded = Effect.runSync(selectRole(role, option === "--personal", false));
+
+    const decoded = Effect.runSync(
+      selectRole(
+        role,
+        { personal: option === "--personal", managed: option === "--managed" },
+        false,
+      ),
+    );
+
     assert.equal(decoded, selection);
     assert.equal(Schema.encodeSync(Selection)(selection), selection);
     const profile = requireProfile(model, selection);
-    const { personal, devbox, workstation } = profile.capabilities;
+    const { personal, devbox, workstation, tailscale } = profile.capabilities;
+    const managed = option === "--managed";
     assert.deepEqual(templateData(selection).profile, {
       personal,
       devbox,
       workstation,
       agent: role === "agent",
-      managedHost: personal && (workstation || devbox),
+      managed,
+      personalHost: personal && (workstation || devbox),
+      tailscale,
     });
 
     const layers =
       role === "agent"
         ? []
-        : ["base", ...(role === "base" ? [] : [role]), ...(option ? ["personal"] : [])];
+        : ["base", ...(role === "base" ? [] : [role]), ...(personal ? ["personal"] : [])];
 
     assert.deepEqual(profile.agentLayers, layers);
 
@@ -54,7 +66,10 @@ test("selection round-trips through role arguments, markers, layers and template
       const resolve = () =>
         Effect.runSync(decide({ recorded: selection, pending: undefined }, {}, platform));
 
-      if ((role === "agent" && platform === "darwin") || (workstation && platform === "linux")) {
+      if (
+        ((role === "agent" || managed) && platform === "darwin") ||
+        (workstation && platform === "linux")
+      ) {
         assert.throws(resolve, /requires/);
       } else {
         assert.equal(resolve().target, selection);
@@ -62,7 +77,11 @@ test("selection round-trips through role arguments, markers, layers and template
     }
   }
 
-  assert.equal(facts("base personal").managedHost, false);
+  assert.equal(facts("base personal").personalHost, false);
+  assert.deepEqual(
+    { ...model.profiles["devbox managed"], capabilities: undefined },
+    { ...model.profiles.devbox, capabilities: undefined },
+  );
   assert.deepEqual(model.profiles["base personal"].brewfiles, ["homebrew/Brewfile"]);
   assert.deepEqual(model.profiles["base personal"].installSteps, model.profiles.base.installSteps);
   assert.deepEqual(model.profiles.agent.installSteps, ["agent-runtime"]);
@@ -89,6 +108,8 @@ test("reject malformed and unsupported declarations in any role", () => {
     "constructor",
     "__proto__",
     "agent personal",
+    "base managed",
+    "devbox managed personal",
     "base  personal",
     " base",
     "devbox\n",
@@ -133,7 +154,7 @@ test("only the exact guarded command can start or resume a migration", () => {
           decide(
             { recorded, pending: undefined },
             { requested, guarded: true },
-            requested === "agent" ? "linux" : "darwin",
+            requested === "agent" || requested === "devbox managed" ? "linux" : "darwin",
           ),
         );
 

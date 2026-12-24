@@ -10,6 +10,7 @@ import { afterAll, test } from "vite-plus/test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 
 import type { ProfileConfig } from "../profiles/model.ts";
+import { facts } from "../profiles/selection.ts";
 import {
   collectMaintenanceSnapshot,
   collectMaintenanceSnapshotEffect,
@@ -22,6 +23,7 @@ const profileConfig = {
     devbox: false,
     workstation: true,
     personal: false,
+    tailscale: false,
   },
   brewfiles: ["homebrew/Brewfile"],
   agentLayers: ["base"],
@@ -142,11 +144,12 @@ test("single-owner Darwin devboxes retain the service probe without shared Homeb
   );
 });
 
-for (const [name, capabilities, expected] of [
-  ["base personal", { workstation: false, personal: true }, false],
-  ["workstation", { workstation: true }, false],
-  ["workstation personal", { workstation: true, personal: true }, true],
-  ["devbox", { workstation: false, devbox: true }, true],
+for (const [name, expected] of [
+  ["base personal", false],
+  ["workstation", false],
+  ["workstation personal", true],
+  ["devbox", true],
+  ["devbox managed", false],
 ] as const) {
   test(`${name} host checks ${expected ? "require" : "skip"} the Tailscale probes`, async () => {
     const snapshot = await collectMaintenanceSnapshot(
@@ -157,7 +160,7 @@ for (const [name, capabilities, expected] of [
         profileConfig: {
           ...profileConfig,
           agentLayers: [],
-          capabilities: { ...profileConfig.capabilities, ...capabilities },
+          capabilities: facts(name),
         },
       },
       hostRunner((command) =>

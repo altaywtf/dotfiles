@@ -35,7 +35,7 @@ export function devboxPolicy(
   systemRoot = "/",
   profileName = "devbox",
 ): AuditPolicy {
-  requireProfile(readProfileModel(profileModelPath), profileName);
+  const { capabilities } = requireProfile(readProfileModel(profileModelPath), profileName);
 
   const codexPrivateSources = codexPrivateDirectories.map(
     (name) => ({ kind: "path", path: join(".codex", name) }) as const,
@@ -167,7 +167,9 @@ export function devboxPolicy(
         title: "SSH key file permissions",
         checks: [{ kind: "ssh-private-key-modes", path: ".ssh" }],
       },
-      { title: "Tailscale", checks: [{ kind: "tailscale-magicdns" }] },
+      ...(capabilities.tailscale
+        ? [{ title: "Tailscale", checks: [{ kind: "tailscale-magicdns" } as const] }]
+        : []),
     ],
   };
 }

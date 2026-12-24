@@ -7,6 +7,7 @@ const Role = Schema.Literals([...humanRoles, "agent"]);
 export const Selection = Schema.Literals([
   "agent",
   ...humanRoles.flatMap((role) => [role, `${role} personal`] as const),
+  "devbox managed",
 ]);
 
 export type Selection = typeof Selection.Type;
@@ -15,14 +16,18 @@ export const selections = Selection.literals;
 
 export function facts(selection: Selection) {
   const personal = selection.endsWith(" personal");
-  const devbox = selection === "devbox" || selection === "devbox personal";
+  const managed = selection === "devbox managed";
+  const devbox = managed || selection === "devbox" || selection === "devbox personal";
   const workstation = selection === "workstation" || selection === "workstation personal";
+  const personalHost = personal && (devbox || workstation);
 
   return {
     personal,
     devbox,
     workstation,
-    managedHost: personal && (devbox || workstation),
+    managed,
+    personalHost,
+    tailscale: personalHost || (devbox && !managed),
     agent: selection === "agent",
   };
 }
@@ -32,7 +37,7 @@ export function templateData(input: string) {
 }
 
 export function roleArguments(selection: Selection) {
-  return selection.replace(" personal", " --personal").split(" ");
+  return selection.replace(" ", " --").split(" ");
 }
 
 export function refusal(message: string, exitCode = 2, cause?: unknown) {
@@ -46,10 +51,10 @@ export const normalizeProfile = (value: string) =>
 
 export const selectRole = Effect.fn("selectRole")(function* (
   role: string | undefined,
-  personal: boolean,
+  { personal, managed }: { readonly personal: boolean; readonly managed: boolean },
   guarded: boolean,
 ) {
-  if (role === undefined && !personal && !guarded) {
+  if (role === undefined && !personal && !managed && !guarded) {
     return undefined;
   }
 
@@ -57,7 +62,11 @@ export const selectRole = Effect.fn("selectRole")(function* (
     return yield* refusal("expected one role: base, devbox, workstation or agent");
   }
 
-  return yield* normalizeProfile(personal ? `${role} personal` : role);
+  if (managed && (role !== "devbox" || personal)) {
+    return yield* refusal("--managed works only with devbox, without --personal");
+  }
+
+  return yield* normalizeProfile(managed ? "devbox managed" : personal ? `${role} personal` : role);
 });
 
 const Retired = Schema.Literals(["developer", "personal-devbox", "personal-workstation"]);
@@ -136,6 +145,10 @@ export const validatePlatform = Effect.fn("validatePlatform")(function* (
 ) {
   if (selection === "agent" && platform !== "linux") {
     return yield* refusal("agent requires Linux and a dedicated account");
+  }
+
+  if (facts(selection).managed && platform !== "linux") {
+    return yield* refusal("devbox --managed requires Linux");
   }
 
   if (facts(selection).workstation && platform !== "darwin") {
