@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { Predicate } from "effect";
 import { isInside } from "../lib/paths.ts";
 
 const gracePeriod = 3 * 86_400_000;
@@ -17,7 +18,13 @@ export type Worktree = {
   prunable: boolean;
 };
 
-type Candidate = { kind: "worktree" | "branch"; path: string; branch: string; head: string };
+type Candidate = {
+  kind: "worktree" | "branch";
+  path: string;
+  branch: string;
+  head: string;
+  landed: "merged" | "squashed";
+};
 
 type Entry = { target: string; result: string };
 
@@ -32,6 +39,12 @@ const run: Runner = (cwd, command, args) => {
       GIT_TERMINAL_PROMPT: "0",
       GCM_INTERACTIVE: "never",
       GIT_OPTIONAL_LOCKS: "0",
+      GIT_AUTHOR_NAME: "dotfiles",
+      GIT_AUTHOR_EMAIL: "dotfiles@localhost",
+      GIT_AUTHOR_DATE: "2000-01-01T00:00:00Z",
+      GIT_COMMITTER_NAME: "dotfiles",
+      GIT_COMMITTER_EMAIL: "dotfiles@localhost",
+      GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -221,8 +234,61 @@ export function candidates(
   const eligible: Array<Candidate> = [];
   const kept: Array<Entry> = [];
 
-  const merged = (head: string) =>
-    runner(repo, "git", ["merge-base", "--is-ancestor", head, target]).status === 0;
+  const landing = (head: string): Candidate["landed"] | undefined => {
+    if (runner(repo, "git", ["merge-base", "--is-ancestor", head, target]).status === 0) {
+      return "merged";
+    }
+
+    const base = runner(repo, "git", ["merge-base", head, target]);
+
+    if (base.status !== 0) {
+      return undefined;
+    }
+
+    const squashed = git(
+      "commit-tree",
+      `${head}^{tree}`,
+      "-p",
+      base.stdout.trim(),
+      "-m",
+      "squash probe",
+    );
+
+    if (git("cherry", target, squashed) !== `- ${squashed}`) {
+      return undefined;
+    }
+
+    const patches = (...revisions: Array<string>) => {
+      const log = runner(repo, "git", [
+        "log",
+        "-p",
+        "--full-diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--format=%x00",
+        ...revisions,
+      ]);
+
+      return log.status === 0
+        ? log.stdout
+            .split("\0")
+            .slice(1)
+            .map((patch) => patch.replaceAll(/^(index|@@) .*$/gm, "").trim())
+        : [];
+    };
+
+    const files = git("diff", "--name-only", "--no-renames", "-z", base.stdout.trim(), head)
+      .split("\0")
+      .filter(Boolean)
+      .map((file) => `:(top,literal)${file}`);
+
+    const [patch] = patches("-1", squashed);
+
+    return patch && patches(`${base.stdout.trim()}..${target}`, "--", ...files).includes(patch)
+      ? "squashed"
+      : undefined;
+  };
 
   const protectedBranch = (branch: string) => {
     const name = branch.replace(/^refs\/heads\//, "");
@@ -244,16 +310,16 @@ export function candidates(
     return Boolean(upstream);
   };
 
-  const worktreeReason = (tree: Worktree): string | undefined => {
+  const inspectWorktree = (tree: Worktree): Candidate["landed"] | { kept: string } => {
     if (
       tree.path === repo ||
       !roots.some((root) => isInside(root, tree.path) && tree.path !== root)
     ) {
-      return "outside cleanup roots";
+      return { kept: "outside cleanup roots" };
     }
 
     if (tree.locked || tree.prunable) {
-      return "locked or missing worktree";
+      return { kept: "locked or missing worktree" };
     }
 
     if (
@@ -261,29 +327,29 @@ export function candidates(
       lstatSync(tree.path).isSymbolicLink() ||
       realpathSync(tree.path) !== tree.path
     ) {
-      return "non-canonical worktree path";
+      return { kept: "non-canonical worktree path" };
     }
 
     if (tree.branch) {
       if (tree.branch === `refs/heads/${defaultBranch}`) {
-        return "default branch";
+        return { kept: "default branch" };
       }
 
       if (protectedBranch(tree.branch)) {
-        return "long-lived branch or existing upstream";
+        return { kept: "long-lived branch or existing upstream" };
       }
     }
 
     if (busy(tree.path, openPaths)) {
-      return "active process or open file";
+      return { kept: "active process or open file" };
     }
 
     if (unfinished(tree.path, runner)) {
-      return "unfinished Git operation";
+      return { kept: "unfinished Git operation" };
     }
 
     if (checked(runner, tree.path, "git", ["status", "--porcelain", "--untracked-files=all"])) {
-      return "dirty worktree";
+      return { kept: "dirty worktree" };
     }
 
     const ignored = checked(runner, tree.path, "git", [
@@ -301,23 +367,20 @@ export function candidates(
         .filter(Boolean)
         .some((path) => !/(^|\/)node_modules\/$/.test(path))
     ) {
-      return "ignored local files retained";
+      return { kept: "ignored local files retained" };
     }
 
-    if (!merged(tree.head)) {
-      return "HEAD not in remote default (including squash merges)";
-    }
-
-    return undefined;
+    return landing(tree.head) ?? { kept: "HEAD not in remote default" };
   };
 
   for (const tree of worktrees.slice(1)) {
-    const reason = worktreeReason(tree);
+    const landed = inspectWorktree(tree);
 
-    if (reason) {
-      kept.push({ target: tree.path, result: reason });
+    if (Predicate.isString(landed)) {
+      const { path, branch, head } = tree;
+      eligible.push({ kind: "worktree", path, branch, head, landed });
     } else {
-      eligible.push({ kind: "worktree", path: tree.path, branch: tree.branch, head: tree.head });
+      kept.push({ target: tree.path, result: landed.kept });
     }
   }
 
@@ -336,13 +399,15 @@ export function candidates(
 
     if (busy(repo, openPaths) || unfinished(repo, runner)) {
       kept.push({ target: branch, result: "owning checkout active" });
-    } else if (merged(head)) {
-      eligible.push({ kind: "branch", path: repo, branch, head });
+      continue;
+    }
+
+    const landed = landing(head);
+
+    if (landed) {
+      eligible.push({ kind: "branch", path: repo, branch, head, landed });
     } else {
-      kept.push({
-        target: branch,
-        result: "commits not in remote default (including squash merges)",
-      });
+      kept.push({ target: branch, result: "commits not in remote default" });
     }
   }
 
@@ -416,20 +481,28 @@ export function cleanRepository(
     const args =
       candidate.kind === "worktree"
         ? ["worktree", "remove", candidate.path]
-        : ["branch", "-d", "--", candidate.branch.replace(/^refs\/heads\//, "")];
+        : [
+            "branch",
+            fresh.landed === "squashed" ? "-D" : "-d",
+            "--",
+            candidate.branch.replace(/^refs\/heads\//, ""),
+          ];
 
     const result = runner(repo, "git", args);
 
     const behind =
       result.status !== 0 &&
       candidate.kind === "branch" &&
+      fresh.landed === "merged" &&
       runner(repo, "git", ["merge-base", "--is-ancestor", candidate.head, "HEAD"]).status !== 0;
 
     entries.push({
       target: candidate.kind === "branch" ? candidate.branch : candidate.path,
       result:
         result.status === 0
-          ? "removed"
+          ? fresh.landed === "squashed"
+            ? `removed squash-merged ${candidate.head}`
+            : "removed"
           : behind
             ? "local default branch is behind the remote; pull before removal"
             : "Git refused removal; retained",
