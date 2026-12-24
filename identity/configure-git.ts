@@ -561,8 +561,7 @@ const program = Effect.gen(function* () {
         yield* fs.remove(gitconfig, { force: true });
       }
 
-      yield* fs.chmod(temporary, 0o600);
-      yield* fs.rename(temporary, gitconfig);
+      yield* writeFileAtomicEffect(gitconfig, yield* fs.readFileString(temporary));
     }),
   );
   yield* Console.log(`wrote ${gitconfig}`);
