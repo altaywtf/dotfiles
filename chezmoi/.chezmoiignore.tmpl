@@ -8,14 +8,14 @@ Library
 {{ if not .profile.workstation }}
 Library/Application Support/com.mitchellh.ghostty
 {{ end }}
-{{ if not .profile.managedHost }}
+{{ if not .profile.personalHost }}
 Library/LaunchAgents/local.dotfiles.opencode.plist
 {{ end }}
 {{ if ne .chezmoi.os "linux" }}
 .config/systemd
 .config/environment.d
 {{ end }}
-{{ if .temporarySource }}
+{{ if or .temporarySource .profile.managed }}
 .config/systemd/user/dotfiles-software-update.service
 .config/systemd/user/dotfiles-software-update.timer
 Library/LaunchAgents/local.dotfiles.software-update.plist

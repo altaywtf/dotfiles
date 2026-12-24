@@ -42,7 +42,7 @@ export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 - [Blood](https://github.com/anomalyco/blood#get-started) needs Clang 16 or newer.
   Check `clang --version` on older Ubuntu releases. The x86-64 compiler needs AVX2 and BMI2.
 - The [sudo wrapper](../identity/devbox-sudo.ts) calls `age` by fixed path.
-- `devbox` profiles also need Tailscale installed and joined, and systemd
+- `devbox` profiles without [`--managed`](devbox.md#managed-linux-devbox) also need Tailscale installed and joined, and systemd
   lingering: `sudo loginctl enable-linger <user>`. Without lingering the
   [maintenance timer](software-updates.md) stops at logout.
 

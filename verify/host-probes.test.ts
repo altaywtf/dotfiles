@@ -16,6 +16,8 @@ const xcode = "bootstrap/darwin/xcode.ts";
 const workstationApps = "bootstrap/darwin/install-workstation-apps.ts";
 const none = { commands: [], scripts: [], ghosttyConfig: false, remotePrompt: false };
 
+const macSelections = selections.filter((profile) => profile !== "devbox managed");
+
 test("macOS profiles require the tools their role installs", () => {
   const expected = {
     agent: { ...none, scripts: [xcode] },
@@ -48,7 +50,7 @@ test("macOS profiles require the tools their role installs", () => {
   };
 
   assert.deepEqual(
-    Object.fromEntries(selections.map((profile) => [profile, probes(profile, true)])),
+    Object.fromEntries(macSelections.map((profile) => [profile, probes(profile, true)])),
     expected,
   );
 });
@@ -62,6 +64,7 @@ test("Linux profiles skip macOS-only tools", () => {
     ["base personal", none],
     ["devbox", devbox],
     ["devbox personal", devbox],
+    ["devbox managed", { ...devbox, commands: ["opencode --version"] }],
   ] as const) {
     assert.deepEqual(probes(profile, false), expected, profile);
   }

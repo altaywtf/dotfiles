@@ -105,7 +105,7 @@ export const cleanupPersonal = Effect.fn("cleanupPersonal")(function* (
   const before = facts(from);
   const after = facts(change.to);
   const removePersonal = before.personal && !after.personal;
-  const removeGateway = before.managedHost && !after.managedHost;
+  const removeGateway = before.personalHost && !after.personalHost;
 
   if (process.platform === "darwin" && before.devbox && !after.devbox) {
     yield* Console.warn(
@@ -116,6 +116,12 @@ export const cleanupPersonal = Effect.fn("cleanupPersonal")(function* (
   if (process.platform === "darwin" && before.workstation && !after.workstation) {
     yield* Console.warn(
       "Review the retained Ghostty settings at ~/Library/Application Support/com.mitchellh.ghostty/config",
+    );
+  }
+
+  if (process.platform === "linux" && !before.managed && after.managed) {
+    yield* Console.warn(
+      "An enabled maintenance timer keeps running. To stop it, run mise run maintenance:disable",
     );
   }
 

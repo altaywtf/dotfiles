@@ -14,10 +14,12 @@ from [profiles.json](../profiles/profiles.json).
 | `workstation` | Human laptop or desktop (macOS only)             |
 
 `./dotfiles apply` reuses the complete saved selection. Naming a role
-starts with personal preferences off. Add `--personal` for personal plugins
+starts with every option off. Add `--personal` for personal plugins
 and settings, for example `./dotfiles apply base --personal` on either OS.
 Only personal devboxes and workstations use the gateway, personal Homebrew
-packages and macOS OpenCode startup. The Linux `agent` requires its own
+packages and macOS OpenCode startup. Add `--managed` to a Linux devbox whose
+platform owns networking and updates; see
+[Managed Linux devbox](devbox.md#managed-linux-devbox). The Linux `agent` requires its own
 account. It cannot switch to or from a human role or use `--personal`.
 
 To add an install step, declare it in the

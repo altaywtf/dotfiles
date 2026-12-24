@@ -51,10 +51,13 @@ const Document = Schema.fromJsonString(
 
 export type InstallStep = (typeof HumanSteps.Type)[number] | (typeof DesktopSteps.Type)[number];
 
-export type AgentLayer = Exclude<Selection, "agent" | `${string} personal`> | "personal";
+export type AgentLayer = "base" | "devbox" | "workstation" | "personal";
 
 export type ProfileConfig = {
-  readonly capabilities: Pick<ReturnType<typeof facts>, "personal" | "devbox" | "workstation">;
+  readonly capabilities: Pick<
+    ReturnType<typeof facts>,
+    "personal" | "devbox" | "workstation" | "tailscale"
+  >;
   readonly brewfiles: ReadonlyArray<string>;
   readonly agentLayers: ReadonlyArray<AgentLayer>;
   readonly installSteps: ReadonlyArray<InstallStep> | readonly ["agent-runtime"];
@@ -72,8 +75,8 @@ class ProfileModelError extends Schema.TaggedError<
 }) {}
 
 function compose(model: typeof Document.Type, name: Selection): ProfileConfig {
-  const { personal, workstation, devbox, agent } = facts(name);
-  const capabilities = { personal, workstation, devbox };
+  const { personal, workstation, devbox, tailscale, agent } = facts(name);
+  const capabilities = { personal, workstation, devbox, tailscale };
 
   if (agent) {
     return { capabilities, brewfiles: [], agentLayers: [], installSteps: model.agent.installSteps };

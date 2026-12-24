@@ -22,7 +22,7 @@
 {{- $managed = $managed | setValueAtPath "env.ENABLE_CLAUDEAI_MCP_SERVERS" "false" -}}
 {{- end -}}
 {{- $gatewayPath := joinPath .chezmoi.homeDir ".config/dotfiles/gatewai.json" -}}
-{{- if and .profile.managedHost (stat $gatewayPath) -}}
+{{- if and .profile.personalHost (stat $gatewayPath) -}}
 {{- $gateway := includeTemplate "fragment" $gatewayPath | fromJson -}}
 {{- $managed = $managed | setValueAtPath "apiKeyHelper" $gateway.keyCommand | setValueAtPath "env.ANTHROPIC_BASE_URL" (trimSuffix "/v1" $gateway.baseUrl) -}}
 {{- end -}}

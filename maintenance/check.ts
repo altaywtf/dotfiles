@@ -405,11 +405,7 @@ function buildProbes(context: MaintenanceContext): Array<Probe> {
       );
     }
 
-    if (
-      context.profileConfig.capabilities.devbox ||
-      (context.profileConfig.capabilities.workstation &&
-        context.profileConfig.capabilities.personal)
-    ) {
+    if (context.profileConfig.capabilities.tailscale) {
       probes.push(
         probe("tailscale_status", "tailscale", ["status", "--json"], parseTailscale),
         probe("tailscale_version", "tailscale", ["version"], firstLine),

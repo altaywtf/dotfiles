@@ -86,12 +86,12 @@ test("operator command validates and delegates every profile", async () => {
         const log = join(fixture, `commands-${profile}.log`);
 
         writeFileSync(log, "");
-        const args = profile.replace(" personal", " --personal").split(" ");
+        const args = profile.replace(" ", " --").split(" ");
         const quoted = profile.replace(" ", String.raw`\ `);
         const diff = await run(["diff", ...args], log);
 
         if (
-          (profile === "agent" && process.platform !== "linux") ||
+          (["agent", "devbox managed"].includes(profile) && process.platform !== "linux") ||
           (profile.startsWith("workstation") && process.platform !== "darwin")
         ) {
           assert.equal(diff.status, 2, diff.stderr);
@@ -138,6 +138,9 @@ test("operator command validates and delegates every profile", async () => {
       ["--personal"],
       ["--switch-profile"],
       ["agent", "--personal"],
+      ["base", "--managed"],
+      ["devbox", "--managed", "--personal"],
+      ["--managed"],
       ["developer"],
       ["personal-devbox"],
       ["personal-workstation"],

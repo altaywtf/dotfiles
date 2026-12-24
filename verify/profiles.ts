@@ -196,7 +196,7 @@ const program = Effect.scoped(
       assert.match(mise.stdout, /^"github:anomalyco\/tear" = /m);
       assert.equal(
         /^"github:anomalyco\/opencode" =/m.test(mise.stdout),
-        profile === "devbox" || profile === "devbox personal",
+        profile.startsWith("devbox"),
         profile,
       );
 
@@ -228,6 +228,16 @@ const program = Effect.scoped(
           ["devbox personal", "workstation personal"].includes(profile),
         profile,
       );
+
+      for (const unit of ["service", "timer"]) {
+        assert.equal(
+          managed.stdout
+            .split("\n")
+            .includes(`.config/systemd/user/dotfiles-software-update.${unit}`),
+          process.platform === "linux" && profile !== "devbox managed",
+          profile,
+        );
+      }
     }
 
     const appliedHome = join(temporary, "devbox-applied");
