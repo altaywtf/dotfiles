@@ -142,6 +142,10 @@ mise run maintenance:hygiene
 mise run maintenance:clean # apply with the updater idle
 ```
 
+Cleanup removes merged and squash-merged branches and worktrees after three
+days without changes. To recover a removed squash-merged branch, find its commit
+in `git fsck --lost-found`.
+
 Read-only activity may leave no timestamps, so lock active work or exclude an
 owning clone:
 
