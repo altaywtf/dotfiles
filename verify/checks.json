@@ -339,7 +339,7 @@
         "agents/layers.test.ts",
         "agents/local.test.ts"
       ],
-      "output": "Agent layer and local overlay parsing, and the skill recall ships"
+      "output": "Agent sync entry point, layer and local overlay parsing"
     },
     {
       "id": "agent-plugins",

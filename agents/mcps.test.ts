@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -8,9 +7,9 @@ import { afterEach, test } from "vite-plus/test";
 
 import { readProfileModel } from "../profiles/model.ts";
 import { writeLayer } from "./layer-fixture.ts";
-import { main } from "./mcps.ts";
 import { HARNESSES } from "./harness.ts";
 import type { Runtime } from "./runtime.ts";
+import { main } from "./sync.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const profileModel = readProfileModel(join(repoRoot, "profiles/profiles.json"));
@@ -449,7 +448,7 @@ test("reports every failing command with a redacted diagnostic", () => {
   });
 
   assert.equal(main([], runtime), 1);
-  assert.match(runtime.stderr.value, /MCP sync failed for 1 command:/);
+  assert.match(runtime.stderr.value, /MCP sync failed with 1 failure:/);
   assert.match(
     runtime.stderr.value,
     /Codex: mcp add shared-mcp --url https:\/\/mcp\.fixture\.test\/mcp \(exit 1\)/,
@@ -457,28 +456,6 @@ test("reports every failing command with a redacted diagnostic", () => {
   assert.match(runtime.stderr.value, /token=\[REDACTED\]/);
   assert.doesNotMatch(runtime.stderr.value, /stderr-secret/);
   assert.doesNotMatch(runtime.stdout.value, /Done\./);
-});
-
-test("refuses an unknown profile before touching a harness", () => {
-  const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "unsupported" });
-
-  assert.equal(main([], runtime), 3);
-  assert.match(runtime.stderr.value, /MCP sync failed: Profile resolution failed/);
-  assert.equal(runtime.calls.length, 1);
-});
-
-test("rejects unknown arguments and prints help without applying", () => {
-  const { repoDir, home } = createFixture();
-  const rejected = new FixtureRuntime(repoDir, home);
-  assert.equal(main(["--update"], rejected), 2);
-  assert.match(rejected.stderr.value, /Unknown argument: --update/);
-  assert.equal(rejected.calls.length, 0);
-
-  const helped = new FixtureRuntime(repoDir, home);
-  assert.equal(main(["--help"], helped), 0);
-  assert.match(helped.stdout.value, /Usage: \.\/agents\/mcps\.ts \[--profile PROFILE\]/);
-  assert.equal(helped.calls.length, 0);
 });
 
 test("initializes a missing ownership lock without removing unowned MCPs", () => {
@@ -628,7 +605,7 @@ test("does not advance ownership when a managed removal fails", () => {
   assert.equal(main([], runtime), 1);
   assert.ok(harnessCalls(runtime, "claude").includes("mcp remove -s user retired-mcp"));
   assert.deepEqual(JSON.parse(readFileSync(mcpLockPath(home), "utf8")), previous);
-  assert.match(runtime.stderr.value, /MCP sync failed for 1 command:/);
+  assert.match(runtime.stderr.value, /MCP sync failed with 1 failure:/);
 });
 
 test.each([
@@ -647,15 +624,6 @@ test.each([
   assert.match(runtime.stderr.value, /Invalid managed MCP lock/);
   assert.match(runtime.stderr.value, message);
   assert.equal(runtime.calls.length, 1);
-});
-
-test("the executable TypeScript entrypoint runs the CLI", () => {
-  const scriptPath = join(import.meta.dirname, "mcps.ts");
-  const result = spawnSync(scriptPath, ["unexpected"], { encoding: "utf8" });
-
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /Usage: \.\/agents\/mcps\.ts \[--profile PROFILE\]/);
-  assert.match(result.stderr, /Unknown argument: unexpected/);
 });
 
 test("another checkout without the overlay keeps overlay-owned mcps", () => {

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { test } from "vite-plus/test";
 import { createRuntime } from "./runtime.ts";
 import { syncOpenCode } from "./opencode.ts";
-import type { Plugin } from "./plugins.ts";
+import type { Plugin } from "./plugins/entries.ts";
 
 test("OpenCode follows profile changes, protects hand edits and keeps the last complete config on failure", ({
   onTestFinished,

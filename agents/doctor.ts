@@ -4,7 +4,8 @@ import { resolve } from "node:path";
 import { Effect } from "effect";
 import { runMain, toCliFailure } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
-import { HARNESS_INFO, parseSyncArgs } from "./harness.ts";
+import { ADAPTERS } from "./adapters/registry.ts";
+import { parseSyncArgs } from "./harness.ts";
 import { readLayeredMcps } from "./mcps/catalog.ts";
 import { createRuntime, resolveProfileName, writeLine, type Runtime } from "./runtime.ts";
 import { probeAgents, type Finding } from "./doctor-probes.ts";
@@ -19,11 +20,6 @@ const MARK: Record<Finding["status"], string> = {
   needs_login: "LOGIN",
   unknown: "?",
   failed: "FAIL",
-};
-
-const labels = {
-  ...HARNESS_INFO,
-  opencode: { label: "OpenCode" },
 };
 
 function report(
@@ -44,7 +40,7 @@ function report(
     writeLine(runtime.stdout, `Profile: ${profile}`);
 
     for (const finding of findings) {
-      const label = labels[finding.harness].label;
+      const label = ADAPTERS[finding.harness].label;
 
       writeLine(
         runtime.stdout,

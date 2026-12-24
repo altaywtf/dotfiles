@@ -84,11 +84,11 @@ run = './bootstrap/apply-dotfiles.ts --profile "$usage_profile" --dry-run --verb
 
 [tasks."agents:sync"]
 description = "Sync selected coding-agent plugins and MCPs"
-run = ["./agents/sync.ts", "./agents/plugins.ts", "./agents/mcps.ts"]
+run = "./agents/sync.ts"
 
 [tasks."agents:update"]
-description = "Update selected coding-agent plugins, then sync MCPs"
-run = ["./agents/sync.ts --update", "./agents/plugins.ts --update", "./agents/mcps.ts"]
+description = "Update selected coding-agent plugins and sync MCPs"
+run = "./agents/sync.ts --update"
 
 [tasks."agents:doctor"]
 description = "Check local agent configuration, OpenCode health and managed MCP connections"
