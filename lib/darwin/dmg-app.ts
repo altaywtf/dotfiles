@@ -1,19 +1,13 @@
-import { Cause, Console, Effect, Exit, Option, Schedule, Schema } from "effect";
+import { Console, Effect, Option, Schedule, Schema } from "effect";
 import { join } from "node:path";
 import { CommandRunner, type CommandError } from "../command.ts";
-import { errorMessage } from "../diagnostics.ts";
-import { CliFailure, fail, isCliFailure } from "../program.ts";
-
-const HttpsUrl = Schema.String.pipe(Schema.check(Schema.isPattern(/^https:\/\/[^\s"]+$/)));
+import { type CliFailure, fail, isCliFailure } from "../program.ts";
 
 const AppBundleInfoSchema = Schema.Struct({
   CFBundleIdentifier: Schema.String,
   CFBundleVersion: Schema.optional(Schema.String),
   CFBundleShortVersionString: Schema.optional(Schema.String),
-  SUFeedURL: Schema.optional(HttpsUrl),
 });
-
-type AppBundleInfo = typeof AppBundleInfoSchema.Type;
 
 export type DmgInstallOptions = {
   readonly url: string;
@@ -24,8 +18,6 @@ export type DmgInstallOptions = {
   readonly bundleId: string;
   readonly teamId: string;
   readonly signer: string;
-  readonly replaceExisting: boolean;
-  readonly verifyInfo?: (info: AppBundleInfo) => Effect.Effect<void, CliFailure>;
 };
 
 const commandTimeoutMs = 30_000;
@@ -118,27 +110,6 @@ const downloadImage = (url: string, image: string, label: string) =>
     Effect.catchTag("CliFailure", (error) => fail(error.message)),
   );
 
-const replaceApp = Effect.fnUntraced(function* (target: string, staged: string, previous: string) {
-  yield* runChecked("mv", [target, previous]);
-  const install = yield* Effect.exit(runChecked("mv", [staged, target]));
-
-  if (Exit.isSuccess(install)) {
-    return;
-  }
-
-  const restore = yield* Effect.exit(runChecked("mv", [previous, target], 60_000));
-
-  if (Exit.isSuccess(restore)) {
-    return yield* Effect.failCause(install.cause);
-  }
-
-  return yield* new CliFailure({
-    exitCode: 1,
-    message: `${errorMessage(Cause.squash(install.cause))}; rollback failed: ${errorMessage(Cause.squash(restore.cause))}. Check ${previous} before retrying.`,
-    cause: Cause.combine(install.cause, restore.cause),
-  });
-});
-
 export const installAppFromDmg = Effect.fn("installAppFromDmg")(function* (
   options: DmgInstallOptions,
 ) {
@@ -147,7 +118,6 @@ export const installAppFromDmg = Effect.fn("installAppFromDmg")(function* (
   const image = join(work, options.dmgName);
   const mount = join(work, "mount");
   const staged = `${options.target}.new`;
-  const previous = `${options.target}.old`;
 
   return yield* Effect.gen(function* () {
     yield* downloadImage(options.url, image, options.label);
@@ -173,20 +143,10 @@ export const installAppFromDmg = Effect.fn("installAppFromDmg")(function* (
 
     const info = yield* verifyAppBundle(join(mount, name), options);
 
-    if (options.verifyInfo !== undefined) {
-      yield* options.verifyInfo(info);
-    }
-
-    yield* runChecked("rm", ["-rf", staged, ...(options.replaceExisting ? [previous] : [])]);
+    yield* runChecked("rm", ["-rf", staged]);
     yield* runChecked("ditto", [join(mount, name), staged], 300_000);
 
-    if (options.replaceExisting) {
-      yield* replaceApp(options.target, staged, previous).pipe(Effect.uninterruptible);
-
-      yield* runChecked("rm", ["-rf", previous]);
-    } else {
-      yield* runChecked("mv", [staged, options.target]).pipe(Effect.uninterruptible);
-    }
+    yield* runChecked("mv", [staged, options.target]).pipe(Effect.uninterruptible);
 
     return info;
   }).pipe(

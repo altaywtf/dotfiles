@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { defaultBranchFromRemoteHead } from "../lib/git-checkout.ts";
 import { acquireDirectoryLock, sleepSync } from "../lib/lock.ts";
 import type { LockOptions } from "../lib/lock.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
@@ -78,7 +77,7 @@ export function syncCheckout(
   }
 
   const remote = git("symbolic-ref", "refs/remotes/origin/HEAD");
-  const branch = defaultBranchFromRemoteHead(remote);
+  const branch = /^refs\/remotes\/origin\/(.+)$/.exec(remote.trim())?.[1];
 
   if (!branch) {
     throw new UpdateFailure(`${label} has no default branch on origin`);

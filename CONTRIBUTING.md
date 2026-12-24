@@ -24,9 +24,7 @@ mise run verify               # also scans Git history for secrets (needs truffl
 ```
 
 Focused domain runs skip `scope: "complete"` checks in
-[checks.json](verify/checks.json). The optional
-[pre-push hook](verify/install-pre-push-hook.ts) rejects whitespace errors and
-conflict markers; it runs no tests.
+[checks.json](verify/checks.json).
 
 History cannot drop a committed false positive. After review, pin it by commit,
 file, line, and detector in

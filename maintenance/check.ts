@@ -13,8 +13,7 @@ import { runMain, toCliFailure } from "../lib/program.ts";
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
 import { readPersistedProfile } from "../profiles/current.ts";
 import type { ProfileConfig } from "../profiles/model.ts";
-import { collectMacOSUpdateInventory, defaultMacOSUpdateIO } from "./darwin/macos-updates.ts";
-import type { MacOSUpdateIO, MacOSUpdateInventory } from "./darwin/macos-updates.ts";
+import { parseSoftwareUpdate } from "./darwin/software-update.ts";
 
 import { probe, runProbe, runProcess } from "./probes.ts";
 import type { Probe, ProbeResult } from "./probes.ts";
@@ -22,10 +21,6 @@ import { dropInvalid } from "./schema.ts";
 import type { CommandRunner, RawCommandResult } from "./command.ts";
 
 export type { CommandRunner, RawCommandResult } from "./command.ts";
-
-type MaintenanceProbes = Record<string, ProbeResult> & {
-  software_update?: ProbeResult<MacOSUpdateInventory>;
-};
 
 export type MaintenanceContext = {
   cwd: string;
@@ -39,7 +34,6 @@ export type MaintenanceContext = {
   profileConfig: ProfileConfig;
   repoRoot: string;
   user: string;
-  fresh: boolean;
   verify: boolean;
 };
 
@@ -405,6 +399,9 @@ function buildProbes(context: MaintenanceContext): Array<Probe> {
         probe("content_cache", "AssetCacheLocatorUtil", ["-j"], parseContentCaches, {
           required: false,
         }),
+        probe("software_update", "softwareupdate", ["--list"], parseSoftwareUpdate, {
+          timeoutMs: 180_000,
+        }),
       );
     }
 
@@ -574,31 +571,28 @@ function backlogCount(probes: Record<string, ProbeResult>): number {
   return count;
 }
 
+const PendingUpdates = Schema.Struct({ items: PendingList });
+
+function softwareUpdateStatus(result: ProbeResult | undefined) {
+  if (!result) {
+    return "not_applicable";
+  }
+
+  const updates = Schema.decodeUnknownOption(PendingUpdates)(result.value);
+
+  if (Option.isNone(updates)) {
+    return "unknown";
+  }
+
+  return updates.value.items.length > 0 ? "updates_available" : "current";
+}
+
 export async function collectMaintenanceSnapshot(
   context: MaintenanceContext,
   runner: CommandRunner = runProcess,
-  macosUpdateIO: MacOSUpdateIO = defaultMacOSUpdateIO,
-  signal?: AbortSignal,
 ) {
-  const hostOwner = context.ownsHomebrew || context.profileConfig.capabilities.workstation;
-
-  const inventory =
-    hostOwner && context.platform === "darwin"
-      ? collectMacOSUpdateInventory(
-          {
-            cwd: context.cwd,
-            env: context.env,
-            fresh: context.fresh || context.verify,
-            home: context.home,
-          },
-          runner,
-          macosUpdateIO,
-          signal,
-        )
-      : undefined;
-
-  const [entries, macosUpdates] = await Promise.all([
-    Promise.all([
+  const probes: Record<string, ProbeResult> = Object.fromEntries(
+    await Promise.all([
       ...buildProbes(context).map(
         async (spec) => [spec.id, await runProbe(spec, context, runner)] as const,
       ),
@@ -610,29 +604,7 @@ export async function collectMaintenanceSnapshot(
           ]
         : []),
     ]),
-    inventory,
-  ]);
-
-  const probes: MaintenanceProbes = {};
-
-  for (const [id, result] of entries) {
-    probes[id] = result;
-  }
-
-  if (macosUpdates) {
-    const softwareUpdate: ProbeResult<MacOSUpdateInventory> = {
-      status: macosUpdates.applicability.status === "unknown" ? "failed" : "ok",
-      required: true,
-      duration_ms: macosUpdates.duration_ms,
-      value: macosUpdates,
-    };
-
-    if (macosUpdates.applicability.status === "unknown") {
-      softwareUpdate.error = "macOS update applicability could not be established";
-    }
-
-    probes.software_update = softwareUpdate;
-  }
+  );
 
   const backlog_count = backlogCount(probes);
 
@@ -640,11 +612,11 @@ export async function collectMaintenanceSnapshot(
     (result) => result.required && result.status !== "ok",
   ).length;
 
-  const software_update_status = macosUpdates?.applicability.status ?? "not_applicable";
-  const software_update_available = macosUpdates?.applicability.status === "updates_available";
+  const software_update_status = softwareUpdateStatus(probes.software_update);
+  const software_update_available = software_update_status === "updates_available";
 
   return {
-    schema_version: 3,
+    schema_version: 4,
     collected_at: new Date().toISOString(),
     identity: { host: context.hostname, user: context.user, profile: context.profile },
     capabilities: context.profileConfig.capabilities,
@@ -681,7 +653,6 @@ function ownsHomebrew(env: NodeJS.ProcessEnv): boolean {
 
 export const collectMaintenanceSnapshotEffect = Effect.fn("collectMaintenanceSnapshot")(function* (
   context: MaintenanceContext,
-  macosUpdateIO: MacOSUpdateIO = defaultMacOSUpdateIO,
 ) {
   const active = new Set<Promise<RawCommandResult>>();
   let collection: Promise<unknown> | undefined;
@@ -708,7 +679,7 @@ export const collectMaintenanceSnapshotEffect = Effect.fn("collectMaintenanceSna
 
   return yield* Effect.tryPromise({
     try: () => {
-      const pending = collectMaintenanceSnapshot(context, runner, macosUpdateIO, controller.signal);
+      const pending = collectMaintenanceSnapshot(context, runner);
       collection = pending;
 
       return pending;
@@ -720,11 +691,8 @@ export const collectMaintenanceSnapshotEffect = Effect.fn("collectMaintenanceSna
 const main = Effect.fn("maintenanceCheck")(function* () {
   const args = process.argv.slice(2);
 
-  if (
-    args.some((argument) => argument !== "--fresh" && argument !== "--verify") ||
-    new Set(args).size !== args.length
-  ) {
-    process.stderr.write("Usage: maintenance/check.ts [--fresh] [--verify]\n");
+  if (args.length > 1 || args.some((argument) => argument !== "--verify")) {
+    process.stderr.write("Usage: maintenance/check.ts [--verify]\n");
 
     return 2;
   }
@@ -753,7 +721,6 @@ const main = Effect.fn("maintenanceCheck")(function* () {
     profileConfig,
     repoRoot,
     user: process.env.USER || "unknown",
-    fresh: args.includes("--fresh"),
     verify: args.includes("--verify"),
   });
 

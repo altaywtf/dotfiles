@@ -24,20 +24,16 @@ const repoRoot = resolve(import.meta.dirname, "..");
 
 const usage = `Usage:
   homebrew/brew-bundle.ts PROFILE
-  homebrew/brew-bundle.ts --shared-only PROFILE
-  homebrew/brew-bundle.ts --print-files PROFILE
   homebrew/brew-bundle.ts --cleanup PROFILE
   homebrew/brew-bundle.ts --maintenance PROFILE
 
 Installs the shared base first, then the selected profile layers and an optional
-gitignored Brewfile.local. --shared-only skips both.
+gitignored Brewfile.local.
 --cleanup removes packages outside the complete host contract.
 --maintenance installs missing declarations without upgrades.`;
 
 type Arguments = {
   readonly profile: string;
-  readonly sharedOnly: boolean;
-  readonly printFiles: boolean;
   readonly cleanup: boolean;
   readonly maintenance: boolean;
 };
@@ -46,8 +42,6 @@ const parseArguments = Effect.fn("parseBrewBundleArguments")(function* (
   raw: ReadonlyArray<string>,
 ): Effect.fn.Return<Arguments, CliFailure> {
   let profile = "";
-  let sharedOnly = false;
-  let printFiles = false;
   let cleanup = false;
   let maintenance = false;
 
@@ -63,18 +57,6 @@ const parseArguments = Effect.fn("parseBrewBundleArguments")(function* (
 
       profile = value;
       index += 1;
-    } else if (argument === "--shared-only") {
-      if (sharedOnly) {
-        return yield* fail("duplicate --shared-only", 2);
-      }
-
-      sharedOnly = true;
-    } else if (argument === "--print-files") {
-      if (printFiles) {
-        return yield* fail("duplicate --print-files", 2);
-      }
-
-      printFiles = true;
     } else if (argument === "--maintenance") {
       if (maintenance) {
         return yield* fail("duplicate --maintenance", 2);
@@ -96,11 +78,11 @@ const parseArguments = Effect.fn("parseBrewBundleArguments")(function* (
     }
   }
 
-  if (!profile || (cleanup && (sharedOnly || maintenance))) {
+  if (!profile || (cleanup && maintenance)) {
     return yield* fail("invalid brew bundle arguments", 2);
   }
 
-  return { profile, sharedOnly, printFiles, cleanup, maintenance };
+  return { profile, cleanup, maintenance };
 });
 
 const execute = Effect.fn("executeBrewBundleCommand")(function* (
@@ -140,17 +122,7 @@ const program = Effect.gen(function* () {
     return yield* fail("agent has no Homebrew packages", 2);
   }
 
-  const files = args.sharedOnly
-    ? profileBrewfiles(model, profile).slice(0, 1)
-    : yield* withLocalBrewfile(repoRoot, profileBrewfiles(model, profile));
-
-  if (args.printFiles) {
-    for (const file of files) {
-      yield* Console.log(brewfilePath(repoRoot, file));
-    }
-
-    return;
-  }
+  const files = yield* withLocalBrewfile(repoRoot, profileBrewfiles(model, profile));
 
   if (!(yield* commandAvailable("brew"))) {
     return yield* fail("brew is required before running this script");
@@ -194,10 +166,7 @@ const program = Effect.gen(function* () {
     return;
   }
 
-  const composed = yield* composeBrewfile(
-    repoRoot,
-    yield* withLocalBrewfile(repoRoot, profileBrewfiles(model, profile)),
-  );
+  const composed = yield* composeBrewfile(repoRoot, files);
 
   yield* Effect.gen(function* () {
     yield* trustTaps(repoRoot, [composed]);

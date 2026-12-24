@@ -34,10 +34,7 @@ const openCode = {
   signer: "Anomaly",
 };
 
-const ensureApp = Effect.fn("ensureApp")(function* (
-  app: Omit<DmgInstallOptions, "replaceExisting">,
-  checkOnly: boolean,
-) {
+const ensureApp = Effect.fn("ensureApp")(function* (app: DmgInstallOptions, checkOnly: boolean) {
   const existing = yield* readAppBundleInfo(app.target);
 
   if (Option.isSome(existing) && existing.value.CFBundleIdentifier !== app.bundleId) {
@@ -48,9 +45,7 @@ const ensureApp = Effect.fn("ensureApp")(function* (
     return yield* fail(`${app.label} is not installed at ${app.target}`);
   }
 
-  const info = Option.isSome(existing)
-    ? existing.value
-    : yield* installAppFromDmg({ ...app, replaceExisting: false });
+  const info = Option.isSome(existing) ? existing.value : yield* installAppFromDmg(app);
 
   const version = info.CFBundleShortVersionString ?? info.CFBundleVersion ?? "installed";
   yield* Console.log(`${app.label} ok (${version})`);

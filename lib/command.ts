@@ -16,7 +16,6 @@ export type CommandResult = {
   readonly status: number;
   readonly stderr: string;
   readonly stdout: string;
-  readonly stdoutBytes?: Uint8Array;
 };
 
 export type CommandOptions = {
@@ -95,7 +94,6 @@ export class CommandRunner extends Context.Service<
             status,
             stderr: decode(stderr),
             stdout: decode(stdout),
-            stdoutBytes: Buffer.concat(stdout.map((chunk) => Buffer.from(chunk))),
           };
         }).pipe(Effect.scoped);
 
