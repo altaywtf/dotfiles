@@ -25,32 +25,42 @@ function applyFixture(t: TestContext, prefix: string, tool: string, shim: string
   return { root, env };
 }
 
-test("a failed bootstrap tool provision reports the mise error", (t) => {
-  const { env } = applyFixture(
-    t,
-    "dotfiles-apply-provision-",
-    "mise",
-    "#!/bin/sh\nprintf 'mise ERROR fixture download failed\\n' >&2\nexit 1\n",
-  );
+for (const staleShim of [false, true]) {
+  test(`provisions chezmoi through mise when ${staleShim ? "its shim has no version" : "it is missing"}`, (t) => {
+    const { root, env } = applyFixture(
+      t,
+      "dotfiles-apply-provision-",
+      "mise",
+      "#!/bin/sh\nprintf 'mise ERROR fixture download failed\\n' >&2\nexit 1\n",
+    );
 
-  const result = spawnSync(process.execPath, [script, "--profile", "base"], {
-    encoding: "utf8",
-    env,
+    if (staleShim) {
+      writeFileSync(
+        join(root, "bin/chezmoi"),
+        "#!/bin/sh\nprintf 'mise ERROR No version is set for shim: chezmoi\\n' >&2\nexit 1\n",
+        { mode: 0o755 },
+      );
+    }
+
+    const result = spawnSync(process.execPath, [script, "--profile", "base"], {
+      encoding: "utf8",
+      env,
+    });
+
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /FAILED: cannot provision chezmoi@\S+ through mise \(exit 1\): mise ERROR fixture download failed/,
+    );
   });
-
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(
-    result.stderr,
-    /FAILED: cannot provision chezmoi@\S+ through mise \(exit 1\): mise ERROR fixture download failed/,
-  );
-});
+}
 
 test("a failed chezmoi query reports its stderr", (t) => {
   const { env } = applyFixture(
     t,
     "dotfiles-apply-chezmoi-",
     "chezmoi",
-    "#!/bin/sh\nprintf 'chezmoi: fixture template error\\n' >&2\nexit 1\n",
+    "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nprintf 'chezmoi: fixture template error\\n' >&2\nexit 1\n",
   );
 
   const result = spawnSync(process.execPath, [script, "--profile", "base"], {

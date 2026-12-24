@@ -14,8 +14,11 @@ The image supplies the [Linux prerequisites](bootstrap.md#linux-ubuntu). Your
 home directory must persist, and the checkout must live inside it.
 
 ```sh
+mise trust
 ./dotfiles diff devbox --managed
 ./dotfiles apply devbox --managed
+./identity/configure-git.ts
+gh auth login
 ./dotfiles check
 ```
 
