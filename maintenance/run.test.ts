@@ -71,14 +71,14 @@ async function tempHome(t: TestContext, prefix: string) {
   return home;
 }
 
-function fixedCommand(outcome: { status: number; timedOut?: boolean; cleanupComplete?: boolean }) {
+function fixedCommand(outcome: { status: number; timedOut?: boolean; survivors?: number }) {
   const command = {
     executions: 0,
     service: BoundedCommand.of({
       run: () => {
         command.executions++;
 
-        return Effect.succeed({ timedOut: false, cleanupComplete: true, ...outcome });
+        return Effect.succeed({ timedOut: false, survivors: 0, ...outcome });
       },
     }),
   };
@@ -90,9 +90,8 @@ const update = (
   home: string,
   command: Parameters<typeof BoundedCommand.of>[0],
   send?: typeof fetch,
-  readBootId: () => string | undefined = () => "fixture-boot",
 ) =>
-  runUpdate("software-update", home, "fixture", [], send, readBootId).pipe(
+  runUpdate("software-update", home, "fixture", [], send).pipe(
     Effect.provideService(BoundedCommand, command),
     Effect.provide(nodeServices),
   );
@@ -147,16 +146,11 @@ for (const scenario of [
         }
 
         return scenario === "spawn"
-          ? Effect.fail(
-              new BoundedCommandError({
-                cause: new Error("secret diagnostic"),
-                cleanupComplete: true,
-              }),
-            )
+          ? Effect.fail(new BoundedCommandError({ cause: new Error("secret diagnostic") }))
           : Effect.succeed({
               status: expected,
               timedOut: scenario === "timeout",
-              cleanupComplete: true,
+              survivors: 0,
             });
       },
     });
@@ -185,11 +179,10 @@ for (const scenario of [
       .split("\n")
       .map((line) => Schema.decodeSync(JsonRecord)(line));
 
-    assert.equal(records.length, 3);
+    assert.equal(records.length, 2);
     assert.equal(records[0].state, "running");
-    assert.equal(records[0].cleanupComplete, false);
-    assert.equal(records[0].startedAt, records[2].startedAt);
-    assert.deepEqual(records[2], JSON.parse(receipt));
+    assert.equal(records[0].startedAt, records[1].startedAt);
+    assert.deepEqual(records[1], JSON.parse(receipt));
     assert.equal((await stat(historyPath)).mode & 0o777, 0o600);
     assert.equal(
       JSON.parse(receipt).alert,
@@ -307,14 +300,14 @@ for (const outcome of ["network", 401, 500, "malformed", "refused"] as const) {
   });
 }
 
-test("interrupting alert delivery aborts fetch once and keeps the cleanup gate closed", async (t) => {
+test("interrupting alert delivery aborts fetch once and lets the next update run", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "dotfiles-alert-cancel-"));
   await writeAlertConfig(home);
   let sends = 0;
   let aborted = false;
   const started = Promise.withResolvers<void>();
   const controller = new AbortController();
-  const command = fixedCommand({ status: 124, timedOut: true, cleanupComplete: false });
+  const command = fixedCommand({ status: 124, timedOut: true });
 
   const send: typeof fetch = (_input, init) =>
     new Promise((_resolve, reject) => {
@@ -345,10 +338,9 @@ test("interrupting alert delivery aborts fetch once and keeps the cleanup gate c
   assert.equal(Exit.isFailure(await completion), true);
   assert.equal(aborted, true);
   assert.equal(sends, 1);
-  assert.equal((await readReceipt(home)).cleanupComplete, false);
-  assert.equal(await Effect.runPromise(update(home, command.service, async () => accepted())), 125);
-  assert.equal(command.executions, 1);
-  assert.equal(sends, 1);
+  assert.equal((await readReceipt(home)).state, "running");
+  assert.equal(await Effect.runPromise(update(home, command.service, async () => accepted())), 124);
+  assert.equal(command.executions, 2);
 });
 
 test("alerts follow transitions: one failure message, quiet while failing, one silent recovery", async (t) => {
@@ -377,7 +369,6 @@ test("alerts follow transitions: one failure message, quiet while failing, one s
                   ...options,
                   timeoutMs: 1000,
                   termGraceMs: 100,
-                  pollIntervalMs: 50,
                 }),
             }),
           ),
@@ -399,7 +390,7 @@ test("alerts follow transitions: one failure message, quiet while failing, one s
   const failure = await readReceipt(home);
   assert.equal(failure.state, "finished");
   assert.equal(failure.timedOut, true);
-  assert.equal(failure.cleanupComplete, true);
+  assert.equal(failure.survivors, undefined);
   assert.equal(failure.alert, "sent");
   assert.equal(await execute("process.exit(3)"), 3);
   assert.equal(await alertOf(), "not-needed");
@@ -419,50 +410,32 @@ test("alerts follow transitions: one failure message, quiet while failing, one s
   );
 });
 
-for (const previous of ["incomplete", "unreadable"] as const) {
-  test(`a ${previous} cleanup receipt prevents the next update from overlapping`, async (t) => {
-    const home = await tempHome(t, "dotfiles-update-blocked-");
+for (const previous of ['{"cleanupComplete":false}', "invalid"]) {
+  test(`a previous ${previous} receipt does not block the next update`, async (t) => {
+    const home = await tempHome(t, "dotfiles-update-previous-");
     await mkdir(join(home, ".local/state/dotfiles/updates"), { recursive: true });
-    await writeFile(
-      receiptPath(home),
-      previous === "incomplete" ? JSON.stringify({ cleanupComplete: false }) : "invalid",
-    );
+    await writeFile(receiptPath(home), previous);
     const command = fixedCommand({ status: 0 });
-    assert.equal(await Effect.runPromise(update(home, command.service)), 125);
-    assert.equal(await Effect.runPromise(update(home, command.service)), 125);
-    assert.equal(command.executions, 0);
-    assert.equal((await readReceipt(home)).cleanupComplete, false);
-    await rm(receiptPath(home));
     assert.equal(await Effect.runPromise(update(home, command.service)), 0);
     assert.equal(command.executions, 1);
+    assert.equal((await readReceipt(home)).state, "finished");
   });
 }
 
-test("only a different boot reopens an incomplete receipt", async (t) => {
-  const home = await tempHome(t, "dotfiles-update-rebooted-");
-  await mkdir(join(home, ".local/state/dotfiles/updates"), { recursive: true });
-  const command = fixedCommand({ status: 0 });
-
-  const blocked = async (receipt: Record<string, Schema.Json>, current: string | undefined) => {
-    await writeFile(receiptPath(home), JSON.stringify({ cleanupComplete: false, ...receipt }));
-
-    return (
-      (await Effect.runPromise(update(home, command.service, undefined, () => current))) === 125
-    );
-  };
-
-  assert.equal(await blocked({ bootId: "boot-a" }, "boot-a"), true);
-  assert.equal(await blocked({}, "boot-b"), true);
-  assert.equal(await blocked({ bootId: "boot-a" }, undefined), true);
-  assert.equal(command.executions, 0);
-  assert.equal(await blocked({ bootId: "boot-a" }, "boot-b"), false);
-  assert.equal(command.executions, 1);
-  const receipt = await readReceipt(home);
-  assert.equal(receipt.bootId, "boot-b");
-  assert.notEqual(receipt.cleanupComplete, false);
+test("surviving processes fail the update, an unavailable process list does not", async (t) => {
+  const home = await tempHome(t, "dotfiles-update-survivors-");
+  await writeAlertConfig(home);
+  const sent: Array<SentAlert> = [];
+  const send = recordingSender(sent);
+  const survived = fixedCommand({ status: 0, survivors: 2 }).service;
+  assert.equal(await Effect.runPromise(update(home, survived, send)), 1);
+  assert.equal((await readReceipt(home)).survivors, 2);
+  assert.match(sent[0]?.text ?? "", /\nprocesses still running: 2/);
+  const unknown = fixedCommand({ status: 0, survivors: undefined }).service;
+  assert.equal(await Effect.runPromise(update(home, unknown, send)), 0);
 });
 
-test("a pre-spawn failure remains retryable without removing the receipt", async (t) => {
+test("a command that cannot start reports 127 and the next one runs", async (t) => {
   const home = await tempHome(t, "dotfiles-update-spawn-");
 
   const execute = (command: string, args: Array<string>) =>
@@ -478,11 +451,10 @@ test("a pre-spawn failure remains retryable without removing the receipt", async
     );
 
   assert.equal(await execute(join(home, "missing-executable"), []), 127);
-  assert.equal((await readReceipt(home)).cleanupComplete, undefined);
   assert.equal(await execute(process.execPath, ["-e", "process.exit(0)"]), 0);
 });
 
-test("a transient initial receipt failure does not leave a cleanup block for an unstarted command", async (t) => {
+test("a failed initial receipt does not stop the update", async (t) => {
   const home = await tempHome(t, "dotfiles-update-transient-storage-");
   let rejectInitialWrite = true;
   const command = fixedCommand({ status: 0 });
@@ -513,9 +485,7 @@ test("a transient initial receipt failure does not leave a cleanup block for an 
       }).pipe(Effect.provideService(BoundedCommand, command.service), Effect.provide(nodeServices)),
     );
 
-  assert.equal(await execute(), 125);
-  assert.equal(command.executions, 0);
-  assert.notEqual((await readReceipt(home)).cleanupComplete, false);
   assert.equal(await execute(), 0);
   assert.equal(command.executions, 1);
+  assert.equal((await readReceipt(home)).state, "finished");
 });

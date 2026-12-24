@@ -182,11 +182,8 @@ mise run maintenance:disable
   enable. Keep the standard process class so transcript indexing can read
   the list of open files before its deadline. Script-only changes need no reload.
 - Linux: `./dotfiles apply` reloads changed units.
-- An interrupted run leaves its receipt at `cleanupComplete: false`, and later
-  runs exit `125` until the host reboots or the receipt is removed. Inspect
-  logs, package state, and leftover processes; once the previous update and its
-  children have stopped, remove
-  `~/.local/state/dotfiles/updates/software-update.json`.
+- A finished or timed-out run stops the processes it left. If some survive, the
+  run fails and the alert says how many. Later runs still start.
 - Never delete Homebrew locks during another package run.
 
 ## Headless Devbox Updates
