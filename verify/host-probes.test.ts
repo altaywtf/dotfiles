@@ -13,6 +13,7 @@ const probes = (profile: string, darwin: boolean) =>
 const tailscale = "tailscale status --peers=false";
 const personalTools = ["asc --version", "crabbox --version", "gitcrawl --version"];
 const xcode = "bootstrap/darwin/xcode.ts";
+const power = "bootstrap/darwin/configure-power.ts";
 const workstationApps = "bootstrap/darwin/install-workstation-apps.ts";
 const none = { commands: [], scripts: [], ghosttyConfig: false, remotePrompt: false };
 
@@ -26,13 +27,13 @@ test("macOS profiles require the tools their role installs", () => {
     devbox: {
       ...none,
       commands: ["opencode --version", tailscale, "xcodes version"],
-      scripts: [xcode],
+      scripts: [xcode, power],
       remotePrompt: true,
     },
     "devbox personal": {
       ...none,
       commands: [...personalTools, "opencode --version", tailscale, "xcodes version"],
-      scripts: [xcode],
+      scripts: [xcode, power],
       remotePrompt: true,
     },
     workstation: {

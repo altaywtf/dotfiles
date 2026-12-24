@@ -114,13 +114,23 @@ esac
   assert.match(result.stderr, /xcodes install exited 23/);
 });
 
-test("a refused non-interactive select names the exact sudo command", (t) => {
+test.for([
+  ["no devbox config", undefined],
+  ["a devbox config without a sudo password", "DEVBOX_USER=fixture\n"],
+] as const)("with %s, a refused select names the exact sudo command", ([, config], t) => {
   const xcodes =
     "#!/bin/sh\n[ \"$1\" = installed ] && printf '27.0 (27A266a) [Apple Silicon]\\t/Applications/Xcode-27.0.0.app\\n'\nexit 0\n";
 
   const sudo = '#!/bin/sh\n[ "$1" = -n ] && exit 1\nexit 27\n';
   const { bin, home, run } = xcodeFixture(t, "27.0", xcodes, { brew, sudo });
-  const result = run([], { env: { DEVBOX_CONFIG: join(home, "missing-devbox.env") } });
+  const path = join(home, "devbox.env");
+
+  if (config) {
+    writeFileSync(path, config, { mode: 0o600 });
+  }
+
+  const result = run([], { env: { DEVBOX_CONFIG: path } });
+  assert.doesNotMatch(result.stderr, /SUDO_AGE_CIPHERTEXT_FILE/);
   assert.equal(result.status, 1, result.stderr);
   assert.ok(
     result.stderr.includes(

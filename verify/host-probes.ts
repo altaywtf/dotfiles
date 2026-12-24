@@ -26,6 +26,7 @@ export function hostProbes(
     scripts: [
       ...(workstation ? ["bootstrap/darwin/install-workstation-apps.ts"] : []),
       ...(darwin ? ["bootstrap/darwin/xcode.ts"] : []),
+      ...(darwin && devbox ? ["bootstrap/darwin/configure-power.ts"] : []),
     ],
     ghosttyConfig: workstation && darwin,
     remotePrompt: devbox,

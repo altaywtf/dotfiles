@@ -114,7 +114,7 @@ On macOS, run these host-wide steps once from the administrator account:
 ./bootstrap/darwin/configure-spotlight.ts                    # no indexing
 ```
 
-Profile checks fail while Spotlight indexes. To keep indexing, skip
+Mac devbox checks fail until `configure-power.ts` has run. Profile checks fail while Spotlight indexes. To keep indexing, skip
 `configure-spotlight.ts` and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 [`zshenv.local`](managed-files.md#local-overrides).
 

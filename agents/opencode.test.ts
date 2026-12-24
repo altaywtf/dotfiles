@@ -54,6 +54,8 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   const browse = join(home, ".local/bin/browse");
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(browse, "", { mode: 0o755 });
+  mkdirSync(join(home, ".paper/bin"), { recursive: true });
+  writeFileSync(join(home, ".paper/bin/paper"), "");
   syncOpenCode(runtime, "workstation personal", [plugin]);
 
   const original = readFileSync(config, "utf8");

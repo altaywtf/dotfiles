@@ -1,3 +1,4 @@
+import { Effect, FileSystem } from "effect";
 import { join } from "node:path";
 
 export function devboxConfigPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -27,3 +28,15 @@ export function parseDevboxConfig(contents: string, home: string): ReadonlyMap<s
 
   return values;
 }
+
+export const hasSudoPassword = Effect.fn("hasDevboxSudoPassword")(function* (
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const fs = yield* FileSystem.FileSystem;
+
+  const contents = yield* fs
+    .readFileString(devboxConfigPath(env))
+    .pipe(Effect.orElseSucceed(() => ""));
+
+  return Boolean(parseDevboxConfig(contents, env.HOME || "").get("SUDO_AGE_CIPHERTEXT_FILE"));
+});

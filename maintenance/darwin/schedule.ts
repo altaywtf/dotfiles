@@ -10,7 +10,7 @@ import { fail, runMain } from "../../lib/program.ts";
 import { readPersistedProfile } from "../../profiles/current.ts";
 import { updateFailures } from "../logs.ts";
 import { dropInvalid } from "../schema.ts";
-import { devboxConfigPath, parseDevboxConfig } from "../../lib/devbox-config.ts";
+import { hasSudoPassword } from "../../lib/devbox-config.ts";
 
 export const updateLabel = "local.dotfiles.software-update";
 const usage = "Usage: maintenance/darwin/schedule.ts <enable|disable|run|status>";
@@ -150,15 +150,10 @@ const kickstartSystemUpdater = Effect.fn("kickstartSystemSoftwareUpdater")(funct
   service: string,
   interactive: boolean,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const runner = yield* CommandRunner;
   const kickstart = ["/bin/launchctl", "kickstart", service];
 
-  const config = yield* fs
-    .readFileString(devboxConfigPath({ ...process.env, HOME: home }))
-    .pipe(Effect.orElseSucceed(() => ""));
-
-  const result = parseDevboxConfig(config, home).get("SUDO_AGE_CIPHERTEXT_FILE")
+  const result = (yield* hasSudoPassword({ ...process.env, HOME: home }))
     ? yield* runner.run(process.execPath, [sudoHelper, "--", ...kickstart], {
         stdin: interactive ? "inherit" : "ignore",
         output: "inherit",

@@ -121,10 +121,14 @@ function miseConvergence(context: MaintenanceContext, result: RawCommandResult) 
   const declared = {
     ...misePins(join(templates, "mise.toml")),
     ...misePins(join(templates, context.platform, "mise.toml")),
+    ...(context.profileConfig.capabilities.devbox
+      ? misePins(join(templates, "devbox/mise.toml"))
+      : null),
   };
 
   if (context.arch !== "arm64" && !(context.platform === "linux" && context.arch === "x64")) {
     delete declared["github:anomalyco/blood"];
+    delete declared["github:uinaf/recall"];
   }
 
   const configured = misePins(

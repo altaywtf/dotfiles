@@ -128,24 +128,34 @@ test("rejects a conflicting layered definition and collapses an identical one", 
 
   writeManifest(repoDir, "personal", fixtureSharedMcps);
 
-  const { mcps } = readLayeredMcps(repoDir, "workstation personal", [
-    "base",
-    "workstation",
-    "personal",
-  ]);
+  const { mcps } = readLayeredMcps(
+    repoDir,
+    "workstation personal",
+    ["base", "workstation", "personal"],
+    repoDir,
+  );
 
   assert.deepEqual(
     mcps.map((mcp) => mcp.name),
-    ["shared-mcp", "paper"],
+    ["shared-mcp"],
   );
 });
 
-test("personal base discovers Paper only when installed", () => {
+test("personal profiles get Paper only when installed", () => {
   const { repoDir: home } = createFixture();
-  assert.deepEqual(personalMcps("base personal", home), []);
+  const profiles = ["base personal", "workstation personal", "devbox personal"];
+
+  for (const profile of profiles) {
+    assert.deepEqual(personalMcps(profile, home), []);
+  }
+
   mkdirSync(join(home, ".paper/bin"), { recursive: true });
   writeFileSync(join(home, ".paper/bin/paper"), "");
-  assert.equal(personalMcps("base personal", home)[0]?.name, "paper");
+
+  for (const profile of profiles) {
+    assert.equal(personalMcps(profile, home)[0]?.name, "paper");
+  }
+
   assert.deepEqual(personalMcps("base", home), []);
 });
 

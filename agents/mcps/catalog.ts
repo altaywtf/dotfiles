@@ -21,15 +21,10 @@ export function expandHeadersHelper(path: string, home: string | undefined): str
 }
 
 export function personalMcps(profile: string, home: string): Array<LocalMcp> {
-  return isPersonalProfile(profile) &&
-    (profile !== "base personal" || existsSync(join(home, ".paper/bin/paper")))
-    ? [
-        {
-          name: "paper",
-          command: [join(home, ".paper/bin/paper"), "mcp"],
-          harnesses: HARNESSES,
-        },
-      ]
+  const paper = join(home, ".paper/bin/paper");
+
+  return isPersonalProfile(profile) && existsSync(paper)
+    ? [{ name: "paper", command: [paper, "mcp"], harnesses: HARNESSES }]
     : [];
 }
 

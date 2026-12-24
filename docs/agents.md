@@ -90,8 +90,8 @@ Keep private settings outside the generated files:
 
 ## Plugin and MCP Sync
 
-On personal workstations and devboxes, launch Paper Desktop once to
-install `~/.paper/bin/paper`. The [stdio relay](https://paper.design/docs/mcp)
+On personal profiles, launch Paper Desktop once to install
+`~/.paper/bin/paper`, then sync. The [stdio relay](https://paper.design/docs/mcp)
 lists tools with Desktop closed. Open a file on the agent’s Mac to read or edit it.
 
 Edit the selected layer in [layers.json](../agents/layers.json). Keep all

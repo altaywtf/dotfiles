@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
-import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
+import { Console, Effect, FileSystem, Layer, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { CommandRunner } from "../../lib/command.ts";
 import type { CommandResult } from "../../lib/command.ts";
 import { requirePrefixOwner } from "../../homebrew/homebrew.ts";
 import { CliFailure, fail, runMain } from "../../lib/program.ts";
-import { devboxConfigPath } from "../../lib/devbox-config.ts";
+import { hasSudoPassword } from "../../lib/devbox-config.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const defaultPinPath = join(repoRoot, "chezmoi/.chezmoidata/xcode.json");
@@ -165,15 +165,8 @@ const privileged = Effect.fn("runPrivilegedXcodeCommand")(function* (
   command: string,
   args: ReadonlyArray<string>,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const runner = yield* CommandRunner;
-  const configPath = devboxConfigPath();
   const wrapper = join(repoRoot, "identity/devbox-sudo.ts");
-  const config = yield* fs.stat(configPath).pipe(Effect.option);
-
-  const useWrapper =
-    Option.isSome(config) && config.value.type === "File" && (yield* fs.exists(wrapper));
-
   let resolved = command;
 
   if (!command.includes("/")) {
@@ -186,7 +179,7 @@ const privileged = Effect.fn("runPrivilegedXcodeCommand")(function* (
     resolved = located.stdout.trim();
   }
 
-  const result: CommandResult = useWrapper
+  const result: CommandResult = (yield* hasSudoPassword())
     ? yield* runner.run(process.execPath, [wrapper, "--", resolved, ...args], { output: "inherit" })
     : yield* runner.run("sudo", ["-n", resolved, ...args], { output: "inherit" });
 
