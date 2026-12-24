@@ -7,7 +7,7 @@ import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { CliFailure, fail } from "../lib/program.ts";
 
 // renovate: datasource=npm depName=@steipete/summarize
-const SUMMARIZE_VERSION = "0.29.0";
+const SUMMARIZE_VERSION = "0.31.1";
 
 const PackageManager = Schema.fromJsonString(
   Schema.Struct({
