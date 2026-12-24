@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "vite-plus/test";
+import { readProfileModel, requireProfile } from "../profiles/model.ts";
+import { selections } from "../profiles/selection.ts";
+import { hostProbes } from "./host-probes.ts";
+
+const model = readProfileModel(join(import.meta.dirname, "../profiles/profiles.json"));
+
+const probes = (profile: string, darwin: boolean) =>
+  hostProbes(requireProfile(model, profile).capabilities, darwin);
+
+const tailscale = "tailscale status --peers=false";
+const personalTools = ["asc --version", "crabbox --version", "gitcrawl --version"];
+const xcode = "bootstrap/darwin/xcode.ts";
+const workstationApps = "bootstrap/darwin/install-workstation-apps.ts";
+const none = { commands: [], scripts: [], ghosttyConfig: false, remotePrompt: false };
+
+test("macOS profiles require the tools their role installs", () => {
+  const expected = {
+    agent: { ...none, scripts: [xcode] },
+    base: { ...none, scripts: [xcode] },
+    "base personal": { ...none, scripts: [xcode] },
+    devbox: {
+      ...none,
+      commands: ["opencode --version", tailscale, "xcodes version"],
+      scripts: [xcode],
+      remotePrompt: true,
+    },
+    "devbox personal": {
+      ...none,
+      commands: [...personalTools, "opencode --version", tailscale, "xcodes version"],
+      scripts: [xcode],
+      remotePrompt: true,
+    },
+    workstation: {
+      ...none,
+      commands: ["op --version"],
+      scripts: [workstationApps, xcode],
+      ghosttyConfig: true,
+    },
+    "workstation personal": {
+      ...none,
+      commands: [...personalTools, "op --version", tailscale],
+      scripts: [workstationApps, xcode],
+      ghosttyConfig: true,
+    },
+  };
+
+  assert.deepEqual(
+    Object.fromEntries(selections.map((profile) => [profile, probes(profile, true)])),
+    expected,
+  );
+});
+
+test("Linux profiles skip macOS-only tools", () => {
+  const devbox = { ...none, commands: ["opencode --version", tailscale], remotePrompt: true };
+
+  for (const [profile, expected] of [
+    ["agent", none],
+    ["base", none],
+    ["base personal", none],
+    ["devbox", devbox],
+    ["devbox personal", devbox],
+  ] as const) {
+    assert.deepEqual(probes(profile, false), expected, profile);
+  }
+});
