@@ -188,7 +188,18 @@ export const runChecks = Effect.fn("runChecks")(function* (
     { concurrency },
   );
 
-  return results.every((result) => result.status === 0);
+  return results.filter((result) => result.status !== 0).map((result) => result.check.id);
+});
+
+export const requireChecks = Effect.fn("requireChecks")(function* (
+  gate: typeof Gate.Type,
+  checks: ReadonlyArray<Check>,
+) {
+  const failed = yield* runChecks(checks);
+
+  if (failed.length > 0) {
+    return yield* fail(`${gate} verification failed: ${failed.join(", ")}`);
+  }
 });
 
 const listRegistry = Effect.fn("listRegistry")(function* (registry: Registry) {
@@ -266,13 +277,8 @@ const program = Effect.gen(function* () {
 
   const started = yield* Clock.currentTimeMillis;
 
-  if (!(yield* runChecks(deterministic))) {
-    return yield* fail("deterministic verification failed");
-  }
-
-  if (!(yield* runChecks(history))) {
-    return yield* fail("history verification failed");
-  }
+  yield* requireChecks("deterministic", deterministic);
+  yield* requireChecks("history", history);
 
   const finished = yield* Clock.currentTimeMillis;
   yield* Console.log(`verification ok (${((finished - started) / 1000).toFixed(2)}s)`);
