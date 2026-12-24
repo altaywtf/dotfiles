@@ -28,7 +28,7 @@ jobs:
 
       - name: Set up Vite+
         if: ${{ github.event_name != 'push' }}
-        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         with:
           node-version-file: ".node-version"
 
@@ -42,7 +42,7 @@ jobs:
 
       - name: Scan
         if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@1bb8c8ed265917673a95294cd6b4bf0fa3f1bf2c # v4.3.3
+        uses: uinaf/.github/.github/actions/scan@64b057e547be8bcbdd617144bf24bb1b199055b3 # v4.4.0
 
   verify-linux:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
@@ -60,7 +60,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Vite+
-        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         with:
           node-version-file: ".node-version"
 
