@@ -214,10 +214,10 @@
       "platform": "darwin"
     },
     {
-      "id": "spotlight-policy",
+      "id": "macos-defaults",
       "domain": "bootstrap",
-      "command": ["pnpm", "exec", "vp", "test", "bootstrap/darwin/configure-spotlight.test.ts"],
-      "output": "Strict Spotlight policy verification, explicit opt-out, and command isolation",
+      "command": ["pnpm", "exec", "vp", "test", "bootstrap/darwin/macos-defaults.test.ts"],
+      "output": "Installed mise reads both macOS baselines, and drift or an unloaded baseline fails the check",
       "platform": "darwin"
     },
     {

@@ -1,0 +1,4 @@
+min_version = "2026.12.16"
+
+[bootstrap.settings.macos.spotlight]
+indexing = false

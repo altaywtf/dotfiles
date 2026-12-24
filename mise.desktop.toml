@@ -1,0 +1,12 @@
+min_version = "2026.12.16"
+
+[bootstrap.settings.macos.dock]
+autohide = true
+tilesize = 31
+show_recents = false
+apps = ["/Applications/Google Chrome.app"]
+
+[bootstrap.settings.macos.defaults]
+"com.apple.dock" = { persistent-others = [], recent-apps = [] }
+"com.apple.finder" = { CreateDesktop = false }
+"com.apple.WindowManager" = { HideDesktop = true, StandardHideWidgets = true, StageManagerHideWidgets = true }

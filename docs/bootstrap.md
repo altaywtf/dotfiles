@@ -111,11 +111,11 @@ On macOS, run these host-wide steps once from the administrator account:
 
 ```zsh
 ./bootstrap/darwin/configure-power.ts --profile "$profile"   # no sleep on power
-./bootstrap/darwin/configure-spotlight.ts                    # no indexing
+mise -E spotlight bootstrap macos defaults apply             # no indexing
 ```
 
 Mac devbox checks fail until `configure-power.ts` has run. Profile checks fail while Spotlight indexes. To keep indexing, skip
-`configure-spotlight.ts` and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
+the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 [`zshenv.local`](managed-files.md#local-overrides).
 
 ### Workstation Options
@@ -140,7 +140,8 @@ Mac devbox checks fail until `configure-power.ts` has run. Profile checks fail w
 ### Devbox Options
 
 Follow [Devbox setup](devbox.md). On macOS, the logged-in owner may apply the
-optional desktop baseline:
+optional desktop baseline, which sets [mise.desktop.toml](../mise.desktop.toml)
+and a black wallpaper:
 
 ```zsh
 ./bootstrap/darwin/configure-desktop.ts
