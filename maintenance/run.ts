@@ -17,25 +17,14 @@ const Job = Schema.Literal("software-update");
 
 type Job = typeof Job.Type;
 
-const Address = Schema.String.check(Schema.isPattern(/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/));
-
 const AlertConfig = Schema.Struct({
-  endpoint: Schema.String,
-  token: Schema.String.check(Schema.isMinLength(1)),
-  from: Address,
-  to: Address,
+  botToken: Schema.String.check(Schema.isPattern(/^\d+:[\w-]+$/)),
+  chatId: Schema.String.check(Schema.isPattern(/^-?\d+$/)),
 });
 
 const AlertState = Schema.Struct({ failing: Schema.Boolean });
 
-const SendResult = Schema.Struct({
-  success: Schema.Literal(true),
-  result: Schema.Struct({
-    delivered: Schema.Array(Schema.String),
-    queued: Schema.Array(Schema.String),
-    permanent_bounces: Schema.Array(Schema.String),
-  }),
-});
+const SendResult = Schema.Struct({ ok: Schema.Literal(true) });
 
 const PreviousReceipt = Schema.Struct({
   bootId: Schema.optionalKey(Schema.String),
@@ -146,25 +135,13 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
       return yield* fail("alert config must be an owner-only regular file");
     }
 
-    const config = yield* Schema.decodeEffect(Schema.fromJsonString(AlertConfig))(
+    return yield* Schema.decodeEffect(Schema.fromJsonString(AlertConfig))(
       yield* fs.readFileString(configPath),
     ).pipe(
       Effect.catchTag("SchemaError", () =>
-        fail("alert config must be JSON with endpoint, token, from, and to addresses"),
+        fail("alert config must be JSON with a Telegram botToken and chatId"),
       ),
     );
-
-    const url = yield* Effect.try(() => new URL(config.endpoint)).pipe(
-      Effect.catch(() => fail("alert endpoint is not a URL")),
-    );
-
-    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-      return yield* fail(
-        "alert endpoints must be HTTPS URLs without credentials, queries, or fragments",
-      );
-    }
-
-    return config;
   }).pipe(
     Effect.catch((error) =>
       Effect.gen(function* () {
@@ -280,52 +257,46 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
         Option.match(log, { onNone: () => "", onSome: ({ text }) => text.slice(-1_048_576) }),
       );
 
-      const subject = failing
-        ? `${host}: ${job} failed with exit code ${status}`
-        : `${host}: ${job} recovered`;
+      const icon = failing ? "🔴" : "✅";
+      const title = `${host}: ${job} ${failing ? "failed" : "recovered"}`;
 
-      const text = [
-        failing ? `The scheduled ${job} failed.` : `The scheduled ${job} succeeded again.`,
-        "",
-        `Host: ${host}`,
-        `User: ${userInfo().username}`,
-        `Exit code: ${status}`,
-        ...(failures.steps.length > 0 ? [`Failed steps: ${failures.steps.join(", ")}`] : []),
-        ...(failures.checks.length > 0
-          ? ["Failed checks:", ...failures.checks.map((check) => `- ${check}`)]
-          : []),
-        ...(execution.timedOut
-          ? [
-              "Timed out: yes",
-              ...("diagnosticPath" in execution && execution.diagnosticPath
-                ? [`Timeout diagnostics: ${execution.diagnosticPath}`]
-                : []),
-            ]
-          : []),
-        ...(execution.cleanupComplete ? [] : ["Process cleanup: incomplete"]),
-        `Started: ${startedAt}`,
-        `Receipt: ${path}`,
-        ...(Option.isSome(log)
-          ? [`Log: ${log.value.logPath}`]
-          : failing && process.platform === "linux"
-            ? ["Log: journalctl --user -u dotfiles-software-update"]
-            : []),
-        "",
-        "Inspect with `mise run maintenance:status` and the update log.",
-        "",
-      ].join("\n");
+      const details = failing
+        ? [
+            `user ${userInfo().username} · exit code ${status}${execution.timedOut ? " · timed out" : ""}`,
+            ...(failures.steps.length > 0 ? [`failed steps: ${failures.steps.join(", ")}`] : []),
+            ...failures.checks.map((check) => `- ${check}`),
+            ...(execution.cleanupComplete ? [] : ["process cleanup: incomplete"]),
+            ...("diagnosticPath" in execution && execution.diagnosticPath
+              ? [`diagnostics: ${execution.diagnosticPath}`]
+              : []),
+          ]
+        : [];
+
+      const source = Option.isSome(log)
+        ? [`log: ${log.value.logPath}`]
+        : failing && process.platform === "linux"
+          ? ["log: journalctl --user -u dotfiles-software-update"]
+          : [];
+
+      const text = [`${icon} ${title}`, ...source, ...details].join("\n").slice(0, 4000);
 
       alert = yield* Effect.tryPromise(async (signal) => {
-        const response = await send(destination.endpoint, {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            Authorization: `Bearer ${destination.token}`,
-            "Content-Type": "application/json",
+        const response = await send(
+          `https://api.telegram.org/bot${destination.botToken}/sendMessage`,
+          {
+            method: "POST",
+            redirect: "error",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chat_id: destination.chatId,
+              text,
+              entities: [{ type: "bold", offset: icon.length + 1, length: title.length }],
+              disable_notification: !failing,
+              link_preview_options: { is_disabled: true },
+            }),
+            signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
           },
-          body: JSON.stringify({ from: destination.from, to: destination.to, subject, text }),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-        });
+        );
 
         const body = await response.text();
 
@@ -344,15 +315,6 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
                 }),
             ),
           ),
-        ),
-        Effect.filterOrFail(
-          ({ result }) =>
-            result.permanent_bounces.length === 0 &&
-            [...result.delivered, ...result.queued].includes(destination.to),
-          () =>
-            new AlertDeliveryError({
-              message: `alert service did not accept delivery to ${destination.to}`,
-            }),
         ),
         Effect.andThen(
           fs.writeFileString(alertStatePath, `${JSON.stringify({ failing })}\n`, { mode: 0o600 }),

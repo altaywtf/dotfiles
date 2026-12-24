@@ -12,39 +12,33 @@ import { BoundedCommand, BoundedCommandError } from "./bounded-command.ts";
 import { runUpdate } from "./run.ts";
 import { dailyLog, logDirectory, rotateUpdateLog } from "./logs.ts";
 
-const alertConfig = {
-  endpoint: "https://mail.example/v4/accounts/fixture/email/sending/send",
-  token: "secret-token",
-  from: "alerts@example.test",
-  to: "admin@example.test",
-};
+const alertConfig = { botToken: "123456:secret-token", chatId: "42" };
 
 const writeAlertConfig = (home: string, content = JSON.stringify(alertConfig)) =>
   mkdir(join(home, ".config/dotfiles"), { recursive: true }).then(() =>
     writeFile(join(home, ".config/dotfiles/update-alerts.json"), content, { mode: 0o600 }),
   );
 
-const accepted = (overrides: Record<string, Schema.Json> = {}) =>
-  new Response(
-    JSON.stringify({
-      success: true,
-      result: { delivered: [], queued: [alertConfig.to], permanent_bounces: [], ...overrides },
-    }),
-    { status: 200 },
-  );
+const accepted = () => Response.json({ ok: true, result: { message_id: 1 } });
 
 const JsonRecord = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
 
 const AlertBody = Schema.fromJsonString(
   Schema.Struct({
-    from: Schema.Json,
-    to: Schema.Json,
-    subject: Schema.String,
+    chat_id: Schema.String,
     text: Schema.String,
+    entities: Schema.Tuple([
+      Schema.Struct({
+        type: Schema.Literal("bold"),
+        offset: Schema.Finite,
+        length: Schema.Finite,
+      }),
+    ]),
+    disable_notification: Schema.Boolean,
   }),
 );
 
-type SentAlert = { url: string; token: string | undefined; subject: string; text: string };
+type SentAlert = { url: string; title: string; text: string; silent: boolean };
 
 const recordingSender = (sent: Array<SentAlert>, respond: () => Response = () => accepted()) =>
   (async (input, init) => {
@@ -52,13 +46,13 @@ const recordingSender = (sent: Array<SentAlert>, respond: () => Response = () =>
     assert.equal(init?.redirect, "error");
     assert.ok(init?.signal);
     const body = Schema.decodeUnknownSync(AlertBody)(init?.body);
-    assert.equal(body.from, alertConfig.from);
-    assert.equal(body.to, alertConfig.to);
+    assert.equal(body.chat_id, alertConfig.chatId);
+    const [{ offset, length }] = body.entities;
     sent.push({
       url: Predicate.hasProperty(input, "url") ? input.url : String(input),
-      token: new Headers(init?.headers).get("authorization") ?? undefined,
-      subject: body.subject,
+      title: body.text.slice(offset, offset + length),
       text: body.text,
+      silent: body.disable_notification,
     });
 
     return respond();
@@ -211,23 +205,22 @@ for (const scenario of [
     assert.equal(sent.length, alerted ? 1 : 0, "one attempt, never retried");
 
     if (alerted) {
-      assert.equal(sent[0].url, alertConfig.endpoint);
-      assert.equal(sent[0].token, "Bearer secret-token");
-      assert.match(
-        sent[0].subject,
-        new RegExp(`software-update failed with exit code ${expected}$`),
-      );
-      assert.match(sent[0].text, new RegExp(`Exit code: ${expected}\n`));
-      assert.doesNotMatch(sent[0].text, /secret-token|secret diagnostic/);
-      assert.equal(/Timed out: yes/.test(sent[0].text), scenario === "timeout");
+      const { url, title, text, silent } = sent[0];
+      assert.equal(url, `https://api.telegram.org/bot${alertConfig.botToken}/sendMessage`);
+      assert.match(title, /^[^:\n]+: software-update failed$/);
+      assert.ok(text.startsWith(`🔴 ${title}\n`));
+      assert.equal(silent, false);
+      assert.match(text, new RegExp(`exit code ${expected}\\b`));
+      assert.doesNotMatch(text, /secret-token|secret diagnostic/);
+      assert.equal(text.includes("timed out"), scenario === "timeout");
       assert.equal(
-        /\nFailed steps: Host hygiene, Managed dotfiles\nFailed checks:\n- cache cleanup: pnpm store prune exited 1\n- inspect projects\/app: remote default branch unavailable\n/.test(
-          sent[0].text,
+        text.includes(
+          "\nfailed steps: Host hygiene, Managed dotfiles\n- cache cleanup: pnpm store prune exited 1\n- inspect projects/app: remote default branch unavailable",
         ),
         scenario === "failure",
       );
       assert.equal(
-        sent[0].text.includes(`Log: ${join(logDirectory(home), "software-update.log")}\n`),
+        text.includes(`\nlog: ${join(logDirectory(home), "software-update.log")}\n`),
         scenario === "failure",
       );
     }
@@ -281,7 +274,7 @@ test("rotation preserves launchd's append descriptor and expires only owned date
   assert.equal(history, join(directory, "software-update-history-2026-09-08.log"));
 });
 
-for (const outcome of ["network", 401, 500, "malformed", "unacknowledged", "bounced"] as const) {
+for (const outcome of ["network", 401, 500, "malformed", "refused"] as const) {
   test(`an unconfirmed ${outcome} alert is not retried and stays pending for the next run`, async (t) => {
     const home = await tempHome(t, "dotfiles-alert-outcome-");
     await writeAlertConfig(home);
@@ -301,9 +294,7 @@ for (const outcome of ["network", 401, 500, "malformed", "unacknowledged", "boun
         return new Response("<html>", { status: 200 });
       }
 
-      return outcome === "bounced"
-        ? accepted({ permanent_bounces: [alertConfig.to] })
-        : accepted({ queued: [] });
+      return Response.json({ ok: false });
     });
 
     assert.equal(await Effect.runPromise(update(home, command.service, failing)), 23);
@@ -360,7 +351,7 @@ test("interrupting alert delivery aborts fetch once and keeps the cleanup gate c
   assert.equal(sends, 1);
 });
 
-test("alerts follow transitions: one failure email, silence while failing, one recovery email", async (t) => {
+test("alerts follow transitions: one failure message, quiet while failing, one silent recovery", async (t) => {
   const home = await tempHome(t, "dotfiles-update-deadline-");
   await writeAlertConfig(home);
   const sent: Array<SentAlert> = [];
@@ -420,8 +411,11 @@ test("alerts follow transitions: one failure email, silence while failing, one r
   assert.equal(await execute("process.exit(0)"), 0);
   assert.equal(await alertOf(), "not-needed");
   assert.deepEqual(
-    sent.map(({ subject }) => subject.replace(/^[^:]+: /, "")),
-    ["software-update failed with exit code 124", "software-update recovered"],
+    sent.map(({ title, silent }) => [title.replace(/^[^:]+: /, ""), silent]),
+    [
+      ["software-update failed", false],
+      ["software-update recovered", true],
+    ],
   );
 });
 
