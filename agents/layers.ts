@@ -5,7 +5,6 @@ import { ClosedStruct, decodeOrThrow, readJsonFile } from "./decode.ts";
 import { LayerDocument, readLocalOverlay } from "./local.ts";
 import { parseMcps, type Mcp } from "./mcps/entries.ts";
 import { parsePlugins, type Plugin } from "./plugins/entries.ts";
-import { parseTrackedSkills, type Skill } from "./skills/entries.ts";
 
 const sections = {
   base: LayerDocument,
@@ -19,7 +18,7 @@ const Catalog = ClosedStruct(sections, {
   unsupported: (keys) => `unsupported layers ${keys}`,
 });
 
-type Entry = { plugins: Plugin; skills: Skill; mcps: Mcp };
+type Entry = { plugins: Plugin; mcps: Mcp };
 
 type Section = { [K in keyof Entry]: ReadonlyArray<Entry[K]> };
 
@@ -31,12 +30,11 @@ function readLayers(repoDir: string) {
     [label, section, detail].filter(Boolean).join(": "),
   );
 
-  return Records.map(catalog, ({ plugins = [], skills = [], mcps = [] }, layer): Section => {
+  return Records.map(catalog, ({ plugins = [], mcps = [] }, layer): Section => {
     const location = `${path}:${layer}`;
 
     return {
       plugins: parsePlugins(plugins, `Invalid plugins manifest at ${location}.plugins`),
-      skills: parseTrackedSkills(skills, `${location}.skills`),
       mcps: parseMcps(mcps, `${location}.mcps`),
     };
   });

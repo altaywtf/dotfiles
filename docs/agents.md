@@ -88,21 +88,21 @@ Keep private settings outside the generated files:
   ([agent-source.ts](../agents/agent-source.ts)). Ship that checkout's skills
   and MCPs as a plugin in the [personal layer](../agents/layers.json).
 
-## Skill Sync
+## Plugin and MCP Sync
 
 On personal workstations and devboxes, launch Paper Desktop once to
 install `~/.paper/bin/paper`. The [stdio relay](https://paper.design/docs/mcp)
 lists tools with Desktop closed. Open a file on the agent’s Mac to read or edit it.
 
 Edit the selected layer in [layers.json](../agents/layers.json). Keep all
-layers, even empty ones (`{}`). Each can list `skills`, `plugins` and `mcps`.
-Each reader validates all three categories in every tracked layer. An invalid
+layers, even empty ones (`{}`). Each can list `plugins` and `mcps`.
+Each reader validates both categories in every tracked layer. An invalid
 entry stops sync even when the profile skips that layer. Then sync applies
 the selected layers in order and reads the matching local category last:
 
 ```zsh
 mise run agents:sync
-mise run agents:update   # also refreshes every global skill, manual extras included
+mise run agents:update   # also updates plugins
 ```
 
 After a failed sync, fix the error and rerun `mise run agents:sync` with the
@@ -110,10 +110,10 @@ desired selection. [Recovery](../agents/recovery.ts) can remove new installs
 that you dropped from the selection. Check each `Unconfirmed install` warning
 in the named client. Remove the item manually only if you know it is unwanted.
 
-- Keep stack-specific skills in the consuming repository. The `slopskills`
+- Ship global skills in a plugin. Keep stack-specific skills in the consuming repository. The `slopskills`
   skill from the [workflow plugin](../agents/layers.json) installs
   them.
-- Put machine-specific skills, MCPs, and plugins in a gitignored
+- Put machine-specific MCPs and plugins in a gitignored
   `agents/local.json` ([local.ts](../agents/local.ts)). Keep credentials out
   of it. Omit a category to preserve its local ownership. Set it to `[]`
   to retire this checkout's entries for that category. Removing the file

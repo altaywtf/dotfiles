@@ -514,37 +514,6 @@ test("interrupting the collector aborts inventory feeds and drains them before r
   assert.equal(writes, 0, "canceled feed results must not update the cache");
 });
 
-test("maintenance rejects the same conflicting skill declarations as synchronization", async () => {
-  const root = await mkdtemp(join(tmpdir(), "maintenance-skills-"));
-
-  try {
-    await mkdir(join(root, "agents"));
-    await writeFile(
-      join(root, "agents/layers.json"),
-      JSON.stringify({
-        base: { skills: [{ name: "example", source: "example/base" }] },
-        workstation: { skills: [{ name: "example", source: "example/workstation" }] },
-        devbox: {},
-        personal: {},
-      }),
-    );
-
-    await assert.rejects(
-      collectMaintenanceSnapshot(
-        {
-          ...context(),
-          repoRoot: root,
-          profileConfig: { ...profileConfig, agentLayers: ["base", "workstation"] },
-        },
-        async () => result("{}"),
-      ),
-      /Invalid layered skills: example is defined more than once/,
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("npm inventory distinguishes outdated packages from error envelopes and malformed output", async () => {
   for (const [stdout, status, expected, count] of [
     [

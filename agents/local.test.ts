@@ -30,10 +30,7 @@ test("rejects malformed JSON, non-objects, and unsupported keys", () => {
   writeFileSync(path, "[]", { mode: 0o600 });
   assert.throws(() => readLocalOverlay(root), /expected an object/);
   writeFileSync(path, '{"agents":[]}', { mode: 0o600 });
-  assert.throws(
-    () => readLocalOverlay(root),
-    /unsupported keys agents; expected skills, mcps, plugins/,
-  );
+  assert.throws(() => readLocalOverlay(root), /unsupported keys agents; expected mcps, plugins/);
 });
 
 test("rejects a symlink and a group or world writable file", () => {

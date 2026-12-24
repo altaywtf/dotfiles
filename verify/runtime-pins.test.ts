@@ -67,62 +67,6 @@ function miseSettings() {
   return Schema.decodeSync(MiseSettings)(parsed.stdout);
 }
 
-test("Renovate extracts skill digests from the tracked catalog only", () => {
-  const { customManagers, packageRules } = Schema.decodeSync(Renovate)(read("renovate.json"));
-  const path = "agents/layers.json";
-
-  const manager = customManagers.find((m) =>
-    m.matchStrings.some(
-      (pattern) => pattern.includes("github") && pattern.includes("currentDigest"),
-    ),
-  );
-
-  assert.ok(manager);
-  assert.equal(manager.customType, "regex");
-  assert.equal(manager.datasourceTemplate, "git-refs");
-  assert.equal(manager.currentValueTemplate, "main");
-
-  const patterns = manager.managerFilePatterns.map((pattern) => {
-    assert.match(pattern, /^\/.+\/$/);
-
-    return new RegExp(pattern.slice(1, -1));
-  });
-
-  const accepts = (file: string) => patterns.some((pattern) => pattern.test(file));
-
-  assert.ok(accepts(path));
-  assert.ok(!accepts("agents/local.json"));
-  assert.ok(!accepts("agents/skills/base.json"));
-  const depName = "https://github.com/example/skills";
-  const currentDigest = "a".repeat(40);
-
-  const catalog = JSON.stringify(
-    {
-      base: { skills: [{ name: "example", source: `${depName}/tree/${currentDigest}` }] },
-      devbox: {},
-      workstation: {},
-      personal: { skills: [{ name: "unpinned", source: `${depName}/tree/main` }] },
-    },
-    null,
-    2,
-  );
-
-  const matches = manager.matchStrings.flatMap((pattern) => [
-    ...catalog.matchAll(new RegExp(pattern, "g")),
-  ]);
-
-  assert.deepEqual(
-    matches.map((match) => ({ ...match.groups })),
-    [{ depName, currentDigest }],
-  );
-  const rule = packageRules.find((item) => item.groupName === "agent skill digests");
-  assert.ok(rule);
-  assert.deepEqual(rule.matchFileNames, [path]);
-  assert.deepEqual(rule.matchManagers, ["custom.regex"]);
-  assert.deepEqual(rule.matchUpdateTypes, ["digest"]);
-  assert.equal(rule.automerge, true);
-});
-
 test("Xcode pin is a dotted release and its build", () => {
   const xcode = Schema.decodeSync(XcodePin)(read("chezmoi/.chezmoidata/xcode.json"));
   assert.equal(xcode.version, 1);
