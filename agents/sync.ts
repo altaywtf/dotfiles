@@ -7,7 +7,7 @@ import { runMain, toCliFailure } from "../lib/program.ts";
 import { parseSyncArgs } from "./harness.ts";
 import { readLocalOverlay } from "./local.ts";
 import { withManagedLock } from "./lock.ts";
-import { createRuntime, writeLine, type Runtime } from "./runtime.ts";
+import { createRuntime, resolveProfileName, writeLine, type Runtime } from "./runtime.ts";
 
 const USAGE = "Usage: ./agents/sync.ts [--profile PROFILE] [--update]";
 
@@ -18,7 +18,8 @@ const targets = [
   { target: "codex", readers: ["codex", "opencode"] },
 ];
 
-function sync(runtime: Runtime): number {
+function sync(runtime: Runtime, profile: string | undefined): number {
+  resolveProfileName(runtime, import.meta.dirname, profile);
   const local = readLocalOverlay(runtime.repoDir ?? resolve(import.meta.dirname, ".."));
 
   if (local?.document.skills !== undefined && !isEmpty(local.document.skills)) {
@@ -72,7 +73,9 @@ export function main(args: ReadonlyArray<string>, runtime: Runtime = createRunti
   }
 
   try {
-    return withManagedLock(runtime.env, "skills", parsed.profile, () => sync(runtime));
+    return withManagedLock(runtime.env, "skills", parsed.profile, () =>
+      sync(runtime, parsed.profile),
+    );
   } catch (error) {
     writeLine(runtime.stderr, `Sync failed: ${errorMessage(error)}`);
 

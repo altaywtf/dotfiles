@@ -9,6 +9,11 @@ import { main } from "./sync.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 
+const resolveFixtureProfile = (args: ReadonlyArray<string>) =>
+  args.includes("unknown")
+    ? { status: 3, stdout: "", stderr: "unsupported profile" }
+    : { status: 0, stdout: "devbox personal\n", stderr: "" };
+
 function fixture(t: TestContext, commands: ReadonlyArray<string>, local?: string) {
   const root = mkdtempSync(join(tmpdir(), "dotfiles-agents-sync-"));
   t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
@@ -33,6 +38,10 @@ function fixture(t: TestContext, commands: ReadonlyArray<string>, local?: string
     stderr: { write: (message: string) => void (output.stderr += message) },
     commandExists: (command) => commands.includes(command),
     run: (command, args) => {
+      if (command.endsWith("/resolve-profile.ts")) {
+        return resolveFixtureProfile(args);
+      }
+
       calls.push([command, ...args].join(" "));
 
       return { status: 0, stdout: "", stderr: "" };
@@ -64,6 +73,10 @@ test("stops at a failed recall install and redacts its output", (t) => {
   const { output, runtime, calls } = fixture(t, ["claude", "codex", "recall"]);
 
   runtime.run = (command, args) => {
+    if (command.endsWith("/resolve-profile.ts")) {
+      return resolveFixtureProfile(args);
+    }
+
     calls.push([command, ...args].join(" "));
 
     return { status: 6, stdout: "conflict", stderr: "token=secret-value" };
@@ -73,6 +86,13 @@ test("stops at a failed recall install and redacts its output", (t) => {
   assert.deepEqual(calls, ["recall skill claude --install"]);
   assert.match(output.stderr, /exit 6.*conflict.*token=\[REDACTED\]/s);
   assert.doesNotMatch(output.stderr, /secret-value/);
+});
+
+test("refuses an unknown profile before installing anything", (t) => {
+  const { calls, output, runtime } = fixture(t, ["claude", "recall"]);
+  assert.equal(main(["--profile", "unknown"], runtime), 3);
+  assert.match(output.stderr, /unsupported profile/);
+  assert.deepEqual(calls, []);
 });
 
 test("ignores local skills with a warning and keeps their installed files", (t) => {
@@ -102,7 +122,11 @@ test("a switch cannot publish while a standalone skill install is writing", (t) 
   writeFileSync(marker, "devbox personal\n", { mode: 0o600 });
   let attempts = 0;
 
-  runtime.run = () => {
+  runtime.run = (command, args) => {
+    if (command.endsWith("/resolve-profile.ts")) {
+      return resolveFixtureProfile(args);
+    }
+
     attempts += 1;
 
     const result = spawnSync(
