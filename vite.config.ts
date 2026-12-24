@@ -10,9 +10,7 @@ export default defineConfig({
       "**/.git/**",
       ".claude/worktrees/**",
       ".worktrees/**",
-      ...(process.platform === "darwin"
-        ? []
-        : ["maintenance/darwin/schedule.test.ts", "maintenance/darwin/devbox.test.ts"]),
+      ...(process.platform === "darwin" ? [] : ["maintenance/darwin/schedule.test.ts"]),
     ],
     pool: "forks",
     maxWorkers: 2,

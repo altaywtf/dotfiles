@@ -31,7 +31,7 @@ for (const [name, files, loaded, expected] of [
     const fs = FileSystem.makeNoop({ exists: (path) => Effect.succeed(files.includes(path)) });
 
     const outcome = await Effect.runPromise(
-      checkUpdater("/Users/example", 502, "example", "local.dotfiles").pipe(
+      checkUpdater("/Users/example", 502, "example").pipe(
         Effect.match({ onFailure: (error) => error.message, onSuccess: (message) => message }),
         Effect.provideService(CommandRunner, runner),
         Effect.provideService(FileSystem.FileSystem, fs),

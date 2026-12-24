@@ -5,7 +5,7 @@ import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner, runChecked } from "../../lib/command.ts";
-import { launchdLabel, resolveLaunchdNamespaceContract } from "../../lib/darwin/launchd.ts";
+import { systemUpdater } from "../../lib/darwin/launchd.ts";
 import { fail, runMain } from "../../lib/program.ts";
 import { readPersistedProfile } from "../../profiles/current.ts";
 import { updateFailures } from "../logs.ts";
@@ -141,18 +141,8 @@ const sudoHelper = resolve(
   fileURLToPath(new URL("../../identity/devbox-sudo.ts", import.meta.url)),
 );
 
-const systemUpdater = Effect.fn("systemSoftwareUpdater")(function* (home: string, uid: number) {
-  const user = (yield* runChecked("id", ["-un", String(uid)])).stdout.trim();
-
-  const namespace = yield* resolveLaunchdNamespaceContract(
-    "",
-    join(home, ".config/dotfiles/launchd-namespace"),
-    uid,
-  );
-
-  const label = launchdLabel("software-update", user, namespace);
-
-  return { service: `system/${label}`, plist: `/Library/LaunchDaemons/${label}.plist` };
+const systemUpdaterFor = Effect.fn("systemUpdaterForUid")(function* (uid: number) {
+  return yield* systemUpdater((yield* runChecked("id", ["-un", String(uid)])).stdout.trim());
 });
 
 const kickstartSystemUpdater = Effect.fn("kickstartSystemSoftwareUpdater")(function* (
@@ -210,7 +200,7 @@ export const manageSchedule = Effect.fn("manageSoftwareUpdateSchedule")(function
 
   if (action === "status") {
     if (current.status !== 0) {
-      ({ service, plist } = yield* systemUpdater(home, uid));
+      ({ service, plist } = yield* systemUpdaterFor(uid));
       current = yield* runner.run("launchctl", ["print", service]);
     }
 
@@ -273,7 +263,7 @@ export const manageSchedule = Effect.fn("manageSoftwareUpdateSchedule")(function
 
         yield* Console.log(
           service.startsWith("system/")
-            ? "Reload required: wait for the job to be idle, then have an administrator re-enroll the system updater."
+            ? "Reload required: wait for the job to be idle, then have the host's provisioning reload the system updater."
             : "Reload required: wait for the job to be idle, then run mise run maintenance:disable and mise run maintenance:enable.",
         );
       } else {
@@ -294,7 +284,7 @@ export const manageSchedule = Effect.fn("manageSoftwareUpdateSchedule")(function
     if (current.status === 0) {
       yield* runChecked("launchctl", ["kickstart", service]);
     } else {
-      ({ service } = yield* systemUpdater(home, uid));
+      ({ service } = yield* systemUpdaterFor(uid));
 
       if ((yield* runner.run("launchctl", ["print", service])).status !== 0) {
         return yield* fail("enable the scheduler first with mise run maintenance:enable");
@@ -315,7 +305,7 @@ export const manageSchedule = Effect.fn("manageSoftwareUpdateSchedule")(function
       yield* runChecked("launchctl", ["bootout", service]);
     }
 
-    const system = yield* systemUpdater(home, uid);
+    const system = yield* systemUpdaterFor(uid);
 
     if ((yield* runner.run("launchctl", ["print", system.service])).status === 0) {
       return yield* fail(
@@ -330,7 +320,7 @@ export const manageSchedule = Effect.fn("manageSoftwareUpdateSchedule")(function
 
   const fs = yield* FileSystem.FileSystem;
   yield* readPersistedProfile(join(home, ".config/dotfiles/profile"), uid);
-  const system = yield* systemUpdater(home, uid);
+  const system = yield* systemUpdaterFor(uid);
 
   if (yield* fs.exists(system.plist)) {
     return yield* fail(

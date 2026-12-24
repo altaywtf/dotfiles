@@ -4,7 +4,7 @@ import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { CommandRunner, runCommand } from "../../lib/command.ts";
-import { launchdLabel, resolveLaunchdNamespaceContract } from "../../lib/darwin/launchd.ts";
+import { systemUpdater } from "../../lib/darwin/launchd.ts";
 import { CliFailure, fail, runMain } from "../../lib/program.ts";
 import { devboxConfigPath, parseDevboxConfig } from "../../lib/devbox-config.ts";
 
@@ -47,11 +47,9 @@ export const checkUpdater = Effect.fn("checkUpdater")(function* (
   home: string,
   uid: number,
   user: string,
-  namespace: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const label = launchdLabel("software-update", user, namespace);
-  const plist = `/Library/LaunchDaemons/${label}.plist`;
+  const { label, service: system, plist } = yield* systemUpdater(user);
 
   if (yield* fs.exists(plist)) {
     const stat = yield* run("/usr/bin/stat", ["-f", "%Su:%Sg:%Lp", plist]);
@@ -60,7 +58,7 @@ export const checkUpdater = Effect.fn("checkUpdater")(function* (
       return yield* fail(`${label} plist must be root:wheel mode 0644`);
     }
 
-    if ((yield* run("/bin/launchctl", ["print", `system/${label}`])).status !== 0) {
+    if ((yield* run("/bin/launchctl", ["print", system])).status !== 0) {
       return yield* fail(`${label} is not loaded`);
     }
 
@@ -108,14 +106,7 @@ const program = Effect.gen(function* () {
   }
 
   yield* Console.log("\n## managed launchd daemons");
-
-  const namespace = yield* resolveLaunchdNamespaceContract(
-    process.env.DOTFILES_LAUNCHD_NAMESPACE || "",
-    join(home, ".config/dotfiles/launchd-namespace"),
-    process.getuid?.(),
-  );
-
-  yield* Console.log(yield* checkUpdater(home, process.getuid?.() ?? -1, user, namespace));
+  yield* Console.log(yield* checkUpdater(home, process.getuid?.() ?? -1, user));
   yield* Console.log("\ndevbox verification ok");
 }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
