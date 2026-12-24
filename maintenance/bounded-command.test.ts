@@ -49,6 +49,17 @@ const Diagnostic = Schema.fromJsonString(
   Schema.Struct({ processes: Schema.Array(Schema.Struct({ pid: Schema.Finite })) }),
 );
 
+const SampledDiagnostic = Schema.fromJsonString(
+  Schema.Struct({
+    processes: Schema.Array(Schema.Struct({ pid: Schema.Finite })),
+    stacks: Schema.Array(Schema.Struct({ pid: Schema.Finite, callGraph: Schema.String })),
+  }),
+);
+
+const samplePath = "/usr/bin/sample";
+const callGraph = "Call graph:\n    1 Thread_1\n\n";
+const sampleReport = `Analysis of sampling node\n${callGraph}Binary Images:\n    0x1 - 0x2 node\n`;
+
 const untilWorkerExits = `setInterval(()=>{try{process.kill(${process.pid},0)}catch{process.exit(0)}},500)`;
 
 const childScript = (path: string) =>
@@ -116,11 +127,16 @@ for (const diagnosticFailure of [false, true]) {
     });
 
     const completion = Effect.runPromise(
-      execute(treeScript(pidFile), {
-        diagnosticDirectory,
-        timeoutMs: 700,
-        termGraceMs: 50,
-      }),
+      execute(
+        treeScript(pidFile),
+        { diagnosticDirectory, timeoutMs: 700, termGraceMs: 50 },
+        (real) => ({
+          run: (command, args, options) =>
+            command === samplePath
+              ? Effect.succeed({ status: 0, stdout: sampleReport, stderr: "" })
+              : real.run(command, args, options),
+        }),
+      ),
     );
 
     const child = await waitForPid(pidFile);
@@ -141,10 +157,9 @@ for (const diagnosticFailure of [false, true]) {
       assert.doesNotMatch(content, /setInterval|SIGTERM|child.pid|PATH=/);
 
       if (process.platform === "darwin") {
-        const stacks = JSON.parse(content).stacks;
-        assert.ok(stacks.length > 0);
-        assert.match(stacks[0].callGraph, /^Call graph:/);
-        assert.doesNotMatch(stacks[0].callGraph, /Binary Images:/);
+        const { stacks } = Schema.decodeSync(SampledDiagnostic)(content);
+        assert.ok(stacks.some((stack) => stack.pid === child));
+        assert.ok(stacks.every((stack) => stack.callGraph === callGraph));
       }
 
       assert.equal((await stat(result.diagnosticPath)).mode & 0o777, 0o600);
@@ -157,6 +172,57 @@ for (const diagnosticFailure of [false, true]) {
     assert.equal(next.status, 0);
   });
 }
+
+test.runIf(process.platform === "darwin")(
+  "a stack capture cut off by its deadline keeps the process list",
+  async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "dotfiles-bounded-"));
+    const pidFile = join(directory, "child.pid");
+    t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const captures: Array<ReadonlyArray<string>> = [];
+
+    const result = await Effect.runPromise(
+      execute(
+        childScript(pidFile),
+        { diagnosticDirectory: join(directory, "diagnostics"), timeoutMs: 700, termGraceMs: 50 },
+        (real) => ({
+          run: (command, args = [], options) => {
+            if (command !== samplePath) {
+              return real.run(command, args, options);
+            }
+
+            captures.push(args);
+
+            return real.run(command, args, { ...options, timeoutMs: 100 });
+          },
+        }),
+      ),
+    );
+
+    const child = await waitForPid(pidFile);
+    assert.equal(result.survivors, 0);
+    assert.ok(result.diagnosticPath);
+
+    const diagnostic = Schema.decodeSync(SampledDiagnostic)(
+      await readFile(result.diagnosticPath, "utf8"),
+    );
+
+    assert.ok(diagnostic.processes.some((row) => row.pid === child));
+    assert.deepEqual(diagnostic.stacks, []);
+
+    const [pid, ...options] = captures[0] ?? [];
+    assert.equal(pid, String(child));
+
+    const report = await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* (yield* CommandRunner).run(samplePath, [String(process.pid), ...options]);
+      }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
+    );
+
+    assert.equal(report.status, 0, report.stderr);
+    assert.match(report.stdout, /^Call graph:$[^]*^Binary Images:$/m);
+  },
+);
 
 test("cancellation cleans a detached child before returning", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "dotfiles-bounded-"));
