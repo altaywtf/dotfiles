@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Option, Schedule, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -103,7 +103,15 @@ export class BoundedCommand extends Context.Service<
           env: { LC_ALL: "C" },
         })
         .pipe(
-          Effect.flatMap(({ stdout }) => Effect.try(() => parseProcesses(stdout))),
+          Effect.flatMap(({ status, stdout }) =>
+            Effect.try(() => {
+              if (status !== 0) {
+                throw new Error(`ps exited ${status}`);
+              }
+
+              return parseProcesses(stdout);
+            }),
+          ),
           Effect.retry({ times: 2, schedule: Schedule.spaced("50 millis") }),
         );
 
@@ -123,19 +131,31 @@ export class BoundedCommand extends Context.Service<
 
           let rows = yield* remaining;
 
-          for (const [kind, waitMs] of [
-            ["SIGTERM", graceMs],
-            ["SIGKILL", 1000],
-          ] as const) {
-            for (const { pid } of rows) {
-              yield* Effect.try(() => process.kill(pid, kind)).pipe(Effect.ignore);
-            }
+          const signal = (kind: NodeJS.Signals) =>
+            Effect.forEach(
+              rows,
+              ({ pid }) => Effect.try(() => process.kill(pid, kind)).pipe(Effect.ignore),
+              { discard: true },
+            );
 
-            for (let waited = 0; rows.length > 0 && waited < waitMs; waited += 100) {
-              yield* Effect.sleep(Math.min(100, waitMs));
+          const waitFor = Effect.fn("BoundedCommand.waitFor")(function* (
+            durationMs: number,
+            repeat: Effect.Effect<void>,
+          ) {
+            const deadline = (yield* Clock.currentTimeMillis) + durationMs;
+
+            while (rows.length > 0 && (yield* Clock.currentTimeMillis) < deadline) {
+              yield* Effect.sleep(Math.min(100, durationMs));
               rows = yield* remaining;
+              yield* repeat;
             }
-          }
+          });
+
+          yield* signal("SIGTERM");
+          yield* waitFor(graceMs, Effect.void);
+          const kill = Effect.suspend(() => signal("SIGKILL"));
+          yield* kill;
+          yield* waitFor(1000, kill);
 
           return rows.length;
         },

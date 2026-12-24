@@ -211,6 +211,23 @@ test("an unavailable process list still stops the process group", async (t) => {
   assert.equal(processAlive(await waitForPid(pidFile)), false);
 });
 
+test("a process list cut off by its deadline is not trusted", async (t) => {
+  const result = await Effect.runPromise(
+    execute(
+      "process.exit(0)",
+      { diagnosticDirectory: await diagnostics(t), timeoutMs: 2000 },
+      (real) => ({
+        run: (command, args, options) =>
+          real
+            .run(command, args, options)
+            .pipe(Effect.map((result) => ({ ...result, status: 124 }))),
+      }),
+    ),
+  );
+
+  assert.deepEqual(result, { status: 0, ...clean, survivors: undefined });
+});
+
 test("a transient process list failure is retried", async (t) => {
   let first = true;
 
