@@ -225,21 +225,14 @@ sudo launchctl bootout system/local.dotfiles.software-update.example
 ## Check Available Updates
 
 ```sh
-mise run maintenance:check        # pending updates
-node maintenance/check.ts --fresh # force a live macOS scan
-mise run maintenance:verify       # adds bootstrap verification
+mise run maintenance:check  # pending updates; a live macOS scan takes about a minute
+mise run maintenance:verify # adds bootstrap verification
 ```
 
 Template pins not yet applied stay pending even when `mise outdated` is empty.
 
 If mise hides a release, check [`minimum_release_age` and its exemptions](../chezmoi/private_dot_config/mise/config.toml.tmpl).
 Mise exempts whole tools. [Renovate](../renovate.json) can exempt individual update types.
-
-## Development Workload Diagnostics
-
-On macOS, as the development user, `node maintenance/workloads.ts` lists
-candidate test workers, daemons, and VM helpers read-only. Confirm ownership
-and current use before stopping anything.
 
 ## GitHub Authentication
 

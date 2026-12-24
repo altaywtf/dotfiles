@@ -26,7 +26,6 @@
         "test",
         "maintenance/converge.test.ts",
         "lib/lock.test.ts",
-        "lib/git-checkout.test.ts",
         "lib/program.test.ts",
         "lib/command.test.ts"
       ],
@@ -42,11 +41,10 @@
         "test",
         "maintenance/hygiene.test.ts",
         "maintenance/cache-cleanup.test.ts",
-        "maintenance/workloads.test.ts",
         "maintenance/repositories.test.ts",
         "maintenance/logs.test.ts"
       ],
-      "output": "Grace period, merged-history proof, active/dirty/ignored work preservation, and failed inspection; read-only workload evidence and sanitized partial failures"
+      "output": "Grace period, merged-history proof, active/dirty/ignored work preservation, and failed inspection"
     },
     {
       "id": "maintenance-schedule",
@@ -290,10 +288,10 @@
         "vp",
         "test",
         "maintenance/check.test.ts",
-        "maintenance/darwin/macos-updates.test.ts",
+        "maintenance/darwin/software-update.test.ts",
         "maintenance/probes.test.ts"
       ],
-      "output": "Concurrent typed maintenance inventory, freshness, and update applicability"
+      "output": "Concurrent typed maintenance inventory and pending macOS updates"
     },
     {
       "id": "audit-adapters",
@@ -309,7 +307,6 @@
         "exec",
         "vp",
         "test",
-        "audit/data.test.ts",
         "audit/codex-storage.test.ts",
         "audit/secrets/findings.test.ts",
         "audit/secrets/trufflehog.test.ts"
@@ -396,19 +393,6 @@
       "domain": "config",
       "command": ["verify/zshenv.ts"],
       "output": "Managed zshenv sources an optional machine-local overlay; zsh startup files keep external managed blocks"
-    },
-    {
-      "id": "pre-push",
-      "domain": "git",
-      "command": [
-        "pnpm",
-        "exec",
-        "vp",
-        "test",
-        "verify/pre-push.test.ts",
-        "verify/pre-push-installer.test.ts"
-      ],
-      "output": "Outgoing commit hygiene across Git ref update shapes"
     },
     {
       "id": "history-secrets",

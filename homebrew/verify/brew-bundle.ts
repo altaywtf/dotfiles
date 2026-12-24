@@ -99,8 +99,6 @@ exit "\${FAKE_BREW_EXIT:-0}"
       assert.ok(personal.includes(`arg=${join(repoRoot, file)}`));
     }
 
-    const shared = yield* bundle("devbox", ["--shared-only"]);
-    assert.equal((shared.match(/^arg=bundle$/gm) || []).length, 1);
     const maintenance = yield* bundle("devbox personal", ["--maintenance"]);
     assert.equal((maintenance.match(/^arg=--no-upgrade$/gm) || []).length, 3);
     assert.doesNotMatch(maintenance, /^arg=(cleanup|trust)$/m);
@@ -136,13 +134,13 @@ exit "\${FAKE_BREW_EXIT:-0}"
     assert.equal(
       (yield* execute(
         "homebrew/brew-bundle.ts",
-        ["--cleanup", "--shared-only", "devbox"],
+        ["--cleanup", "--maintenance", "devbox"],
         directLog,
       )).status,
       2,
     );
     assert.equal(
-      (yield* execute("homebrew/brew-bundle.ts", ["--shared-only"], directLog)).status,
+      (yield* execute("homebrew/brew-bundle.ts", ["--maintenance"], directLog)).status,
       2,
     );
 
@@ -165,13 +163,6 @@ exit "\${FAKE_BREW_EXIT:-0}"
       return { result, log: yield* fs.readFileString(localLog) };
     });
 
-    const printed = yield* withLocal("devbox", ["--print-files"]);
-    assert.equal(printed.result.status, 0, printed.result.stderr);
-    assert.deepEqual(printed.result.stdout.trim().split("\n"), [
-      join(repoRoot, "homebrew/Brewfile"),
-      join(repoRoot, "homebrew/Brewfile.devbox"),
-      local,
-    ]);
     const localInstall = yield* withLocal("devbox");
     assert.equal(localInstall.result.status, 0, localInstall.result.stderr);
     assert.equal((localInstall.log.match(/^arg=bundle$/gm) || []).length, 3);
@@ -179,10 +170,6 @@ exit "\${FAKE_BREW_EXIT:-0}"
       localInstall.log.indexOf(`arg=${local}\n`) >
         localInstall.log.indexOf(`arg=${join(repoRoot, "homebrew/Brewfile.devbox")}\n`),
     );
-    const localShared = yield* withLocal("devbox", ["--shared-only"]);
-    assert.equal(localShared.result.status, 0, localShared.result.stderr);
-    assert.equal((localShared.log.match(/^arg=bundle$/gm) || []).length, 1);
-    assert.equal(localShared.log.includes(local), false);
     const localMaintenance = yield* withLocal("devbox", ["--maintenance"]);
     assert.equal(localMaintenance.result.status, 0, localMaintenance.result.stderr);
     assert.equal((localMaintenance.log.match(/^arg=check$/gm) || []).length, 3);

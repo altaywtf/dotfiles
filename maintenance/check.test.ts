@@ -16,7 +16,6 @@ import {
   parseBrewBacklog,
 } from "./check.ts";
 import type { CommandRunner, MaintenanceContext, RawCommandResult } from "./check.ts";
-import type { MacOSUpdateIO } from "./darwin/macos-updates.ts";
 
 const profileConfig = {
   capabilities: {
@@ -63,7 +62,6 @@ function context(): MaintenanceContext {
     profileConfig,
     repoRoot: emptyMiseRoot,
     user: "fixture",
-    fresh: false,
     verify: false,
   };
 }
@@ -277,95 +275,30 @@ test("missing required commands make the snapshot incomplete without throwing", 
   assert.equal(snapshot.probes.system?.status, "unavailable");
 });
 
-test("macOS inventory preserves typed partial results in the maintenance probe", async () => {
-  const runner = hostRunner((command, args) => {
-    if (command === "sw_vers" && args[0] === "-productVersion") {
-      return result("26.6.2\n");
-    }
+for (const [name, output, status, summary] of [
+  ["no updates", result("No new software available.\n"), "current", "clean"],
+  ["a pending update", result("* Label: macOS 27.3.1-26C91\n"), "updates_available", "attention"],
+  ["a failed scan", result("", 1), "unknown", "incomplete"],
+] as const) {
+  test(`macOS maintenance reports ${name}`, async () => {
+    const snapshot = await collectMaintenanceSnapshot(
+      { ...context(), platform: "darwin" },
+      hostRunner((command) => {
+        if (command === "softwareupdate") {
+          return output;
+        }
 
-    if (command === "sw_vers" && args[0] === "-buildVersion") {
-      return result("25G83\n");
-    }
+        return command === "AssetCacheLocatorUtil" ? result(contentCacheLocator) : undefined;
+      }),
+    );
 
-    if (command === "defaults") {
-      return result("26.6.2\n");
-    }
-
-    if (command === "ioreg") {
-      return result('+-o Fixture1AP <class IOPlatformExpertDevice>\n{\n"model" = <"Mac99,1">\n}\n');
-    }
-
-    if (command === "softwareupdate") {
-      return result("Software Update Tool\nNo new software available.\n");
-    }
-
-    if (command === "AssetCacheLocatorUtil") {
-      return result(contentCacheLocator);
-    }
-
-    return undefined;
+    assert.equal(snapshot.summary.software_update_status, status);
+    assert.equal(snapshot.summary.status, summary);
+    assert.deepEqual(snapshot.probes.content_cache?.value, [
+      { hostport: "192.0.2.10:59308", healthy: true },
+    ]);
   });
-
-  const updateIO: MacOSUpdateIO = {
-    async fetch(url) {
-      if (url.includes("gdmf.apple.com")) {
-        return {
-          status: 200,
-          body: JSON.stringify({
-            PublicAssetSets: {
-              macOS: [
-                { ProductVersion: "26.6.2", Build: "25G83", SupportedDevices: ["Fixture1AP"] },
-              ],
-            },
-          }),
-        };
-      }
-
-      if (url.includes("macos_data_feed")) {
-        return {
-          status: 200,
-          body: JSON.stringify({
-            Version: "2.0",
-            OSVersions: [
-              {
-                Latest: { ProductVersion: "26.6.2", Build: "25G83" },
-                SupportedModels: [{ Identifiers: { "Mac99,1": "Fixture Mac" } }],
-              },
-            ],
-          }),
-        };
-      }
-
-      return { status: 503, body: "unavailable" };
-    },
-    async readCache() {
-      return undefined;
-    },
-    async writeCache() {},
-  };
-
-  const snapshot = await collectMaintenanceSnapshot(
-    {
-      ...context(),
-      platform: "darwin",
-      profileConfig: { ...profileConfig, agentLayers: [] },
-    },
-    runner,
-    updateIO,
-  );
-
-  assert.equal(snapshot.probes.software_update?.status, "ok");
-  assert.equal(snapshot.summary.software_update_status, "current");
-  assert.equal(snapshot.summary.required_failures, 0);
-  const inventory = snapshot.probes.software_update?.value;
-  assert.equal(inventory?.installed.os.version, "26.6.2");
-  assert.equal(inventory?.installed.os.build, "25G83");
-  assert.equal(inventory?.installed.device.software_update_id, "Fixture1AP");
-  assert.equal(inventory?.upstream.apple_gdmf.status, "ok");
-  assert.deepEqual(snapshot.probes.content_cache?.value, [
-    { hostport: "192.0.2.10:59308", healthy: true },
-  ]);
-});
+}
 
 test("interrupting the collector reaps every owned probe before completing", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "maintenance-cancellation-"));
@@ -428,90 +361,6 @@ setTimeout(() => process.exit(9), 5000);
   for (const pid of started) {
     assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
   }
-});
-
-test("interrupting the collector aborts inventory feeds and drains them before returning", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "maintenance-feed-cancellation-"));
-  const controller = new AbortController();
-  const started = Promise.withResolvers<void>();
-  const aborted = Promise.withResolvers<void>();
-  const drain = Promise.withResolvers<void>();
-  let fetches = 0;
-  let suppliedSignals = 0;
-  let aborts = 0;
-  let writes = 0;
-  let completed = false;
-
-  const updateIO: MacOSUpdateIO = {
-    async readCache() {
-      return undefined;
-    },
-    async fetch(_url, _agent, _timeout, signal) {
-      if (++fetches === 3) {
-        started.resolve();
-      }
-
-      if (signal) {
-        suppliedSignals++;
-      }
-
-      assert.ok(signal);
-      const canceled = Promise.withResolvers<void>();
-      signal.addEventListener(
-        "abort",
-        () => {
-          if (++aborts === 3) {
-            aborted.resolve();
-          }
-
-          canceled.resolve();
-        },
-        { once: true },
-      );
-      await canceled.promise;
-      await drain.promise;
-
-      return { status: 503, body: "" };
-    },
-    async writeCache() {
-      writes++;
-    },
-  };
-
-  const completion = Effect.runPromiseExit(
-    collectMaintenanceSnapshotEffect(
-      {
-        ...context(),
-        cwd: root,
-        home: root,
-        repoRoot: root,
-        platform: "darwin",
-        env: { PATH: root },
-      },
-      updateIO,
-    ),
-    { signal: controller.signal },
-  ).then((exit) => {
-    completed = true;
-
-    return exit;
-  });
-
-  t.onTestFinished(async () => {
-    controller.abort();
-    drain.resolve();
-    await completion;
-    await rm(root, { recursive: true, force: true });
-  });
-  await started.promise;
-  assert.equal(suppliedSignals, 3, "each feed must receive the inventory cancellation signal");
-  controller.abort();
-  await aborted.promise;
-  assert.equal(completed, false, "interruption must wait for active feed IO to settle");
-  drain.resolve();
-  assert.equal(Exit.isFailure(await completion), true);
-  assert.equal(fetches, 3);
-  assert.equal(writes, 0, "canceled feed results must not update the cache");
 });
 
 test("npm inventory distinguishes outdated packages from error envelopes and malformed output", async () => {
