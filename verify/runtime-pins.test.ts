@@ -238,6 +238,30 @@ test("both pnpm pins share one Renovate release gate and schedule", () => {
   assert.equal(settle("mise").groupName, "pnpm");
 });
 
+test("Renovate extracts every annotated TypeScript pin", () => {
+  const { customManagers } = Schema.decodeSync(Renovate)(read("renovate.json"));
+
+  const files = spawnSync("git", ["grep", "-l", "^// renovate: ", "--", "*.ts"], {
+    cwd: new URL("..", import.meta.url),
+    encoding: "utf8",
+  })
+    .stdout.trim()
+    .split("\n");
+
+  assert.ok(files.includes("bootstrap/agent.ts"));
+
+  for (const file of files) {
+    const extracted = customManagers
+      .filter((manager) =>
+        manager.managerFilePatterns.some((pattern) => new RegExp(pattern.slice(1, -1)).test(file)),
+      )
+      .flatMap((manager) => manager.matchStrings)
+      .some((pattern) => new RegExp(pattern).test(read(file)));
+
+    assert.ok(extracted, `renovate.json must track ${file}`);
+  }
+});
+
 const MiseTools = Schema.fromJsonString(
   Schema.Struct({
     tools: Schema.Record(

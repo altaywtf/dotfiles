@@ -6,6 +6,15 @@ import { parse, stringify } from "smol-toml";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { CliFailure, fail } from "../lib/program.ts";
 
+// renovate: datasource=npm depName=@steipete/summarize
+const SUMMARIZE_VERSION = "0.29.0";
+
+const PackageManager = Schema.fromJsonString(
+  Schema.Struct({
+    packageManager: Schema.TemplateLiteralParser(["pnpm@", Schema.NonEmptyString]),
+  }),
+);
+
 const configSchema = Schema.Struct({
   tools: Schema.Struct({
     node: Schema.String,
@@ -21,6 +30,10 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
   const operations: Array<() => void> = [];
   const node = readFileSync(join(import.meta.dirname, "../.node-version"), "utf8").trim();
   const tool = "github:anomalyco/tear";
+
+  const [, pnpm] = Schema.decodeSync(PackageManager)(
+    readFileSync(join(import.meta.dirname, "../package.json"), "utf8"),
+  ).packageManager;
 
   const { tools } = Schema.decodeUnknownSync(
     Schema.Struct({ tools: Schema.Struct({ [tool]: Schema.String }) }),
@@ -89,8 +102,8 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
   }
 
   for (const [name, version, command] of [
-    ["pnpm", "12.29.0", "pnpm"],
-    ["@steipete/summarize", "0.29.0", "summarize"],
+    ["pnpm", pnpm, "pnpm"],
+    ["@steipete/summarize", SUMMARIZE_VERSION, "summarize"],
   ]) {
     const file = join(bin, "../lib/node_modules", name, "package.json");
 

@@ -58,7 +58,8 @@
         "test",
         "maintenance/darwin/schedule.test.ts",
         "maintenance/darwin/devbox.test.ts",
-        "maintenance/darwin/wake.test.ts"
+        "maintenance/darwin/wake.test.ts",
+        "verify/darwin/devbox-services.test.ts"
       ],
       "output": "Opt-in launchd update schedule and owner isolation",
       "platform": "darwin"

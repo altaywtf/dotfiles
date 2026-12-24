@@ -96,7 +96,7 @@
     {
       "customType": "regex",
       "description": "Annotated TypeScript dependency constants",
-      "managerFilePatterns": ["/^(agents/sync|verify/bootstrap)\\.ts$/"],
+      "managerFilePatterns": ["/^(agents/sync|bootstrap/agent|verify/bootstrap)\\.ts$/"],
       "matchStrings": [
         "// renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)\\s+(?:export )?const [A-Z_]+ = \"(?<currentValue>[^\"]+)\";"
       ]

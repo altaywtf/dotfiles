@@ -893,3 +893,33 @@ test("keeps existing Codex rules when a later marketplace cannot be listed", () 
   assert.match(runtime.stderr.value, /other-market --json.*unavailable/s);
   assert.equal(readFileSync(target, "utf8"), "existing rules\n");
 });
+
+test("another harness's failure does not block OpenCode", () => {
+  const { repoDir, home } = createFixture();
+  writeManifest(repoDir, "base", [
+    { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["codex"] },
+  ]);
+
+  const runtime = new FixtureRuntime(repoDir, home, {
+    failures: new Map([
+      ["codex plugin add shared-plugin@shared-market", { stdout: "", stderr: "install failed" }],
+    ]),
+  });
+
+  runtime.installedCommands.add("opencode");
+
+  assert.equal(main([], runtime), 1);
+  assert.match(runtime.stderr.value, /install failed/);
+  assert.ok(existsSync(join(home, ".config/opencode/opencode.jsonc")));
+  assert.equal(existsSync(pluginLockPath(home)), false);
+});
+
+test("an OpenCode failure is reported and does not advance ownership", () => {
+  const { repoDir, home } = createFixture();
+  const runtime = new FixtureRuntime(repoDir, home);
+  runtime.installedCommands.add("opencode");
+
+  assert.equal(main([], runtime), 1);
+  assert.match(runtime.stderr.value, /OpenCode sync\n.*missing marketplace checkout/);
+  assert.equal(existsSync(pluginLockPath(home)), false);
+});

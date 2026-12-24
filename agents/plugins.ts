@@ -555,8 +555,12 @@ function apply(runtime: Runtime, options: PluginOptions): number {
         failures,
       );
 
-      if (failures.length === 0 && available.includes("opencode")) {
-        syncOpenCode(runtime, profileName, rulePlugins);
+      if (available.includes("opencode")) {
+        try {
+          syncOpenCode(runtime, profileName, rulePlugins);
+        } catch (error) {
+          failures.push({ summary: "OpenCode sync", diagnostic: errorMessage(error) });
+        }
       }
     },
     remove: (stale, failures) => removeStalePlugins(runtime, stale, available, failures, journal),
