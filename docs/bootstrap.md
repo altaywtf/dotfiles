@@ -16,14 +16,14 @@ sudo apt-get install -y git curl zsh lynis age clang
 arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)
-    mise_version=v2026.12.15
+    mise_version=v2026.12.16
     mise_arch=x64
-    mise_sha256=4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+    mise_sha256=18b1203efc742337a38bac69d0ad0e083ac1209c1f0f5ba63d69cce79d5cc3c5
     ;;
   arm64)
-    mise_version=v2026.12.15
+    mise_version=v2026.12.16
     mise_arch=arm64
-    mise_sha256=d6a34fd96a6949067bd2aa767bf9c99f9aa4797f6d8b217bdf520c4fe67b5085
+    mise_sha256=2080b1cbac90a3a6304233138ef5387229c03da188a063cc1aa3ff02b532ce2f
     ;;
 esac
 curl -fsSLo /tmp/mise "https://github.com/jdx/mise/releases/download/${mise_version}/mise-${mise_version}-linux-${mise_arch}"
