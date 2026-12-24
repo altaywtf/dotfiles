@@ -9,6 +9,7 @@ import type { LockOptions } from "../lib/lock.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
 
 const lockWaitMs = 15 * 60_000;
+const verifiedBranch = "verified";
 const fetchRetryDelaysMs = [5000, 20_000];
 
 const updateFailure = Symbol("UpdateFailure");
@@ -62,10 +63,15 @@ const isUpdateFailure = (value: unknown): value is UpdateFailure =>
 const isLocalWork = (value: unknown): value is LocalWork =>
   isUpdateFailure(value) && localWork in value;
 
+type SyncOptions = {
+  readonly label?: string;
+  readonly follow?: string;
+  readonly sleep?: (ms: number) => void;
+};
+
 export function syncCheckout(
   repo: string,
-  label = "dotfiles checkout",
-  sleep: (ms: number) => void = sleepSync,
+  { label = "dotfiles checkout", follow, sleep = sleepSync }: SyncOptions = {},
 ): string {
   const git = (...args: Array<string>) => run(repo, "git", args, true);
 
@@ -83,12 +89,19 @@ export function syncCheckout(
     throw new UpdateFailure(`${label} has no default branch on origin`);
   }
 
+  const followed = follow ?? branch;
+  const target = `refs/remotes/origin/${followed}`;
+
+  const refspecs = [...new Set([branch, followed])].map(
+    (name) => `+refs/heads/${name}:refs/remotes/origin/${name}`,
+  );
+
   const head = () => probe("symbolic-ref", "-q", "HEAD").stdout.trim();
   const before = { revision: git("rev-parse", "HEAD"), head: head() };
 
   for (const delay of [...fetchRetryDelaysMs, undefined]) {
     try {
-      git("fetch", "--no-tags", "origin", `+refs/heads/${branch}:${remote}`);
+      git("fetch", "--no-tags", "origin", ...refspecs);
       break;
     } catch (error) {
       if (!isUpdateFailure(error) || delay === undefined) {
@@ -135,21 +148,21 @@ export function syncCheckout(
     throw new UpdateFailure(`${label} updates require the default branch tracking origin`);
   }
 
-  const ancestry = probe("merge-base", "--is-ancestor", "HEAD", remote);
+  const ancestry = probe("merge-base", "--is-ancestor", "HEAD", target);
 
   if (ancestry.error) {
     throw ancestry.error;
   }
 
   if (ancestry.status === 1) {
-    throw new LocalWork(`${label} has commits that are not on origin/${branch}`);
+    throw new LocalWork(`${label} has commits that are not on origin/${followed}`);
   }
 
   if (ancestry.status !== 0) {
     throw new UpdateFailure(`${label} ancestry check failed with git status ${ancestry.status}`);
   }
 
-  git("merge", "--ff-only", "--no-autostash", "--no-edit", remote);
+  git("merge", "--ff-only", "--no-autostash", "--no-edit", target);
   clean();
 
   return git("rev-parse", "HEAD");
@@ -212,7 +225,7 @@ export function converge(repo: string, options: LockOptions = {}, home = homedir
     let revision: string;
 
     try {
-      revision = syncCheckout(repo, undefined, options.sleep);
+      revision = syncCheckout(repo, { follow: verifiedBranch, sleep: options.sleep });
     } catch (error) {
       if (!isLocalWork(error)) {
         throw error;
@@ -228,7 +241,7 @@ export function converge(repo: string, options: LockOptions = {}, home = homedir
     for (const checkout of agentSourceCheckouts(home, repo)) {
       try {
         const advanced = privately(() =>
-          syncCheckout(checkout, "agent source checkout", options.sleep),
+          syncCheckout(checkout, { label: "agent source checkout", sleep: options.sleep }),
         );
 
         process.stdout.write(`Agent source checkout ${checkout} at ${advanced}\n`);

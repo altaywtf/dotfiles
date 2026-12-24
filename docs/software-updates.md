@@ -27,9 +27,15 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 
 ## Dotfiles Convergence
 
-[converge.ts](../maintenance/converge.ts) skips a dirty, ahead, detached, or
-diverged checkout, or [agent source](agents.md#local-settings) checkout, with
-only a warning. Push or discard local work.
+[converge.ts](../maintenance/converge.ts) updates to the `verified` branch, which
+[CI](../.github/workflows/verify.yml) moves to each `main` commit that passes on
+macOS and Linux. Without that branch on `origin` it fails, so a fork must run the
+workflow on `main` first.
+
+It skips a checkout that is dirty, detached, diverged or ahead of `verified`, with
+only a warning. Push or discard local work; a pushed commit applies once CI passes.
+[Agent source](agents.md#local-settings) checkouts get the same checks but follow
+their default branch.
 
 A retired marker or interrupted switch pauses managed profile changes.
 Follow [Switch or Recover](profiles.md#switch-or-recover). Checkout updates,
