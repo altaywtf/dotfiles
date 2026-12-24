@@ -9,7 +9,7 @@ import { test, vi } from "vite-plus/test";
 import { CommandRunner } from "../lib/command.ts";
 import { processAlive } from "../lib/lock.ts";
 import { readPid } from "./pid-fixture.ts";
-import { runChecks } from "./run.ts";
+import { requireChecks, runChecks } from "./run.ts";
 
 test("verification reports completed checks before a stalled child and cleans it up", async () => {
   const root = mkdtempSync(join(tmpdir(), "dotfiles-runner-"));
@@ -73,7 +73,7 @@ test("verification reports completed checks before a stalled child and cleans it
       ).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
     );
 
-    assert.equal(result, false);
+    assert.deepEqual(result, ["quick", "stalled"]);
     assert.equal(failedBeforeTermination, true);
     assert.ok(
       output.join("").indexOf("FAILED: quick") < output.join("").indexOf("FAILED: stalled"),
@@ -120,10 +120,34 @@ test("verification bounds active checks and drains queued checks after failure",
     runChecks(checks, 300_000, 2).pipe(Effect.provideService(CommandRunner, runner)),
   );
 
-  assert.equal(result, false);
+  assert.deepEqual(result, ["first"]);
   assert.equal(peak, 2);
   assert.equal(active, 0);
   assert.deepEqual(completed.sort(), ["first", "fourth", "second", "third"]);
+});
+
+test("a failed gate names every failed check in its final message", async () => {
+  const runner = CommandRunner.of({
+    run: (command) =>
+      Effect.succeed({ status: command === "passing" ? 0 : 1, stdout: "", stderr: "" }),
+  });
+
+  const checks = ["broken", "passing", "stale"].map((id) => ({
+    id,
+    domain: "static",
+    command: [id] satisfies [string],
+    output: id,
+  }));
+
+  const error = await Effect.runPromise(
+    requireChecks("deterministic", checks).pipe(
+      Effect.provideService(CommandRunner, runner),
+      Effect.flip,
+    ),
+  );
+
+  assert.equal(error.message, "deterministic verification failed: broken, stale");
+  assert.equal(error.exitCode, 1);
 });
 
 test("every test file runs in a registered check", () => {
