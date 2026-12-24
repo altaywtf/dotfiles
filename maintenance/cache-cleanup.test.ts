@@ -7,6 +7,7 @@ import { test } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Layer } from "effect";
+import { TestClock } from "effect/testing";
 import { CommandError, CommandRunner } from "../lib/command.ts";
 import { cacheCleanup, cacheCleanupTimeoutMs } from "./cache-cleanup.ts";
 
@@ -211,10 +212,11 @@ test("one total budget cancels the active command and prevents subsequent cleanu
       calls.push(command);
 
       return command === "df"
-        ? Effect.sleep(10).pipe(
+        ? TestClock.adjust(10).pipe(
             Effect.as({ status: 0, stdout: "header\nfixture 2000000 1000000\n", stderr: "" }),
           )
-        : Effect.never.pipe(
+        : TestClock.adjust(30).pipe(
+            Effect.andThen(Effect.never),
             Effect.ensuring(
               Effect.sync(() => {
                 cancelled = true;
@@ -227,7 +229,7 @@ test("one total budget cancels the active command and prevents subsequent cleanu
   const result = await Effect.runPromise(
     cacheCleanup(f.home, true, 40).pipe(
       Effect.provideService(CommandRunner, runner),
-      Effect.provide(nodeServices),
+      Effect.provide(Layer.merge(nodeServices, TestClock.layer())),
     ),
   );
 
