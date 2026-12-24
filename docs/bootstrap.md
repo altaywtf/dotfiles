@@ -7,12 +7,12 @@ Run commands from the repository root as the target Unix user. Choose a
 
 ### Linux (Ubuntu)
 
-The host owns root-level packages: `git`, `curl`, `zsh`, `tmux`, `mise` on
+The host owns root-level packages: `git`, `curl`, `zsh`, `mise` on
 the system PATH, and `zsh` as login shell. A managed devbox gets them from its
 provisioning; elsewhere:
 
 ```sh
-sudo apt-get install -y git curl zsh tmux lynis age clang
+sudo apt-get install -y git curl zsh lynis age clang
 arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)

@@ -303,11 +303,7 @@ const program = Effect.gen(function* () {
     }
 
     if (config.capabilities.devbox) {
-      yield* shellChecks([
-        "tmux -V",
-        "tailscale status --peers=false",
-        ...(darwin ? ["xcodes version"] : []),
-      ]);
+      yield* shellChecks(["tailscale status --peers=false", ...(darwin ? ["xcodes version"] : [])]);
     }
   });
 
