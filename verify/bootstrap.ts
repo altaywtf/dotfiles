@@ -2,6 +2,7 @@
 
 import { configureExternalCapabilities } from "../homebrew/external-capabilities.ts";
 
+import { checkMacosDefaults } from "../bootstrap/darwin/macos-defaults.ts";
 import { checkDevboxPhotoAnalysis } from "../bootstrap/darwin/photo-analysis.ts";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Console, Effect, FileSystem, Layer } from "effect";
@@ -362,10 +363,12 @@ const program = Effect.gen(function* () {
     }
 
     yield* checkDevboxPhotoAnalysis(profile, process.getuid?.() ?? -1);
-    yield* command(process.execPath, [
-      join(repoRoot, "bootstrap/darwin/configure-spotlight.ts"),
-      "--check",
-    ]);
+
+    if (process.env.DOTFILES_SKIP_SPOTLIGHT_CHECK === "1") {
+      yield* Console.log("skipped Spotlight check (DOTFILES_SKIP_SPOTLIGHT_CHECK=1)");
+    } else {
+      yield* checkMacosDefaults("spotlight");
+    }
 
     if (desktop) {
       yield* command(process.execPath, [

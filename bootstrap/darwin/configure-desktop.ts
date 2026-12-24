@@ -5,6 +5,7 @@ import { Console, Effect, FileSystem, Layer } from "effect";
 import { dirname, join, resolve } from "node:path";
 import { CommandRunner } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
+import { applyMacosDefaults, checkMacosDefaults } from "./macos-defaults.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 
@@ -18,20 +19,8 @@ const wallpaperSource = resolve(repoRoot, "bootstrap/darwin/assets/black-wallpap
 const usage = `Usage:
   bootstrap/darwin/configure-desktop.ts [--check]
 
-Applies or verifies the owner desktop baseline for a macOS devbox: black system
-wallpaper, hidden desktop icons and widgets, compact auto-hiding Dock, no recent
-apps, and Google Chrome as the only persistent Dock application.`;
-
-const defaultEquals = Effect.fn("defaultEquals")(function* (
-  domain: string,
-  key: string,
-  expected: string,
-) {
-  const runner = yield* CommandRunner;
-  const result = yield* runner.run("defaults", ["read", domain, key]);
-
-  return result.status === 0 && result.stdout.trim() === expected;
-});
+Applies or verifies the owner desktop baseline for a macOS devbox: the settings
+in mise.desktop.toml and a black system wallpaper.`;
 
 const wallpaperIsBlack = Effect.fn("wallpaperIsBlack")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -83,79 +72,6 @@ const wallpaperIsBlack = Effect.fn("wallpaperIsBlack")(function* () {
   );
 });
 
-const dockHasOnlyChrome = Effect.fn("dockHasOnlyChrome")(function* () {
-  const runner = yield* CommandRunner;
-  const result = yield* runner.run("defaults", ["read", "com.apple.dock", "persistent-apps"]);
-
-  if (result.status !== 0) {
-    return false;
-  }
-
-  const bundleCount = result.stdout.match(/"bundle-identifier"/g)?.length ?? 0;
-
-  const chromeCount =
-    result.stdout.match(/"bundle-identifier" = "com\.google\.Chrome"/g)?.length ?? 0;
-
-  if (bundleCount !== 1 || chromeCount !== 1) {
-    return false;
-  }
-
-  const exported = yield* runner.run("defaults", ["export", "com.apple.dock", "-"]);
-
-  if (exported.status !== 0) {
-    return false;
-  }
-
-  const urlType = yield* runner.run(
-    "plutil",
-    [
-      "-extract",
-      "persistent-apps.0.tile-data.file-data._CFURLStringType",
-      "raw",
-      "-expect",
-      "integer",
-      "-o",
-      "-",
-      "-",
-    ],
-    { stdin: new TextEncoder().encode(exported.stdout) },
-  );
-
-  return urlType.status === 0 && urlType.stdout.trim() === "15";
-});
-
-const dockArrayIsEmpty = Effect.fn("dockArrayIsEmpty")(function* (key: string) {
-  const runner = yield* CommandRunner;
-  const result = yield* runner.run("defaults", ["read", "com.apple.dock", key]);
-
-  return !result.stdout.includes('"tile-data"');
-});
-
-const stateIsCorrect = Effect.fn("desktopStateIsCorrect")(function* () {
-  return (
-    (yield* defaultEquals("com.apple.dock", "autohide", "1")) &&
-    (yield* defaultEquals("com.apple.dock", "tilesize", "31")) &&
-    (yield* defaultEquals("com.apple.dock", "show-recents", "0")) &&
-    (yield* defaultEquals("com.apple.finder", "CreateDesktop", "0")) &&
-    (yield* defaultEquals("com.apple.WindowManager", "HideDesktop", "1")) &&
-    (yield* defaultEquals("com.apple.WindowManager", "StandardHideWidgets", "1")) &&
-    (yield* defaultEquals("com.apple.WindowManager", "StageManagerHideWidgets", "1")) &&
-    (yield* dockHasOnlyChrome()) &&
-    (yield* dockArrayIsEmpty("persistent-others")) &&
-    (yield* dockArrayIsEmpty("recent-apps")) &&
-    (yield* wallpaperIsBlack())
-  );
-});
-
-const writeDefault = Effect.fn("writeDefault")(function* (args: ReadonlyArray<string>) {
-  const runner = yield* CommandRunner;
-  const result = yield* runner.run("defaults", ["write", ...args], { output: "inherit" });
-
-  if (result.status !== 0) {
-    return yield* fail(`defaults write ${args[0]} ${args[1]} exited ${result.status}`);
-  }
-});
-
 const program = Effect.gen(function* () {
   let checkOnly = false;
 
@@ -179,47 +95,19 @@ const program = Effect.gen(function* () {
 
   const fs = yield* FileSystem.FileSystem;
 
-  if (!(yield* fs.exists("/Applications/Google Chrome.app"))) {
-    return yield* fail("Google Chrome is not installed");
-  }
+  if (checkOnly) {
+    yield* checkMacosDefaults("desktop");
 
-  if (yield* stateIsCorrect()) {
+    if (!(yield* wallpaperIsBlack())) {
+      return yield* fail("desktop wallpaper is not black");
+    }
+
     yield* Console.log("desktop baseline ok");
 
     return;
   }
 
-  if (checkOnly) {
-    return yield* fail("desktop baseline drift detected");
-  }
-
-  yield* writeDefault(["com.apple.dock", "autohide", "-bool", "true"]);
-  yield* writeDefault(["com.apple.dock", "tilesize", "-int", "31"]);
-  yield* writeDefault(["com.apple.dock", "show-recents", "-bool", "false"]);
-  yield* writeDefault([
-    "com.apple.dock",
-    "persistent-apps",
-    "-array",
-    `<dict>
-  <key>tile-data</key>
-  <dict>
-    <key>bundle-identifier</key><string>com.google.Chrome</string>
-    <key>file-data</key>
-    <dict>
-      <key>_CFURLString</key><string>file:///Applications/Google%20Chrome.app/</string>
-      <key>_CFURLStringType</key><integer>15</integer>
-    </dict>
-    <key>file-label</key><string>Google Chrome</string>
-  </dict>
-  <key>tile-type</key><string>file-tile</string>
-</dict>`,
-  ]);
-  yield* writeDefault(["com.apple.dock", "persistent-others", "-array"]);
-  yield* writeDefault(["com.apple.dock", "recent-apps", "-array"]);
-  yield* writeDefault(["com.apple.finder", "CreateDesktop", "-bool", "false"]);
-  yield* writeDefault(["com.apple.WindowManager", "HideDesktop", "-bool", "true"]);
-  yield* writeDefault(["com.apple.WindowManager", "StandardHideWidgets", "-bool", "true"]);
-  yield* writeDefault(["com.apple.WindowManager", "StageManagerHideWidgets", "-bool", "true"]);
+  yield* applyMacosDefaults("desktop");
 
   const runner = yield* CommandRunner;
   const lint = yield* runner.run("plutil", ["-lint", wallpaperSource]);
@@ -238,8 +126,10 @@ const program = Effect.gen(function* () {
   );
   yield* Effect.sleep("1 second");
 
-  if (!(yield* stateIsCorrect())) {
-    return yield* fail("desktop baseline did not converge");
+  yield* checkMacosDefaults("desktop");
+
+  if (!(yield* wallpaperIsBlack())) {
+    return yield* fail("desktop wallpaper did not converge");
   }
 
   yield* Console.log("desktop baseline applied");
