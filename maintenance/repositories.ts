@@ -258,23 +258,34 @@ export function candidates(
       return undefined;
     }
 
-    const patches = (...revisions: Array<string>) =>
-      git(
+    const patches = (...revisions: Array<string>) => {
+      const log = runner(repo, "git", [
         "log",
         "-p",
+        "--full-diff",
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
         "--format=%x00",
         ...revisions,
-      )
-        .split("\0")
-        .slice(1)
-        .map((patch) => patch.replaceAll(/^(index|@@) .*$/gm, "").trim());
+      ]);
+
+      return log.status === 0
+        ? log.stdout
+            .split("\0")
+            .slice(1)
+            .map((patch) => patch.replaceAll(/^(index|@@) .*$/gm, "").trim())
+        : [];
+    };
+
+    const files = git("diff", "--name-only", "--no-renames", "-z", base.stdout.trim(), head)
+      .split("\0")
+      .filter(Boolean)
+      .map((file) => `:(top,literal)${file}`);
 
     const [patch] = patches("-1", squashed);
 
-    return patch && patches(`${base.stdout.trim()}..${target}`).includes(patch)
+    return patch && patches(`${base.stdout.trim()}..${target}`, "--", ...files).includes(patch)
       ? "squashed"
       : undefined;
   };

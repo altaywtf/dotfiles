@@ -389,6 +389,26 @@ test("a squash-merged worktree and its branch are removed after the grace period
   }
 });
 
+test("a history too large to compare keeps only the squash-merged branch", () => {
+  const f = squashFixture();
+
+  try {
+    f.land("one\ntwo\n");
+    f.git(f.repo, "branch", "merged", "main");
+
+    const result = candidates(f.repo, f.roots, [], (cwd, command, args) =>
+      args[0] === "log" ? { status: 1, stdout: "" } : runner(cwd, command, args),
+    );
+
+    assert.deepEqual(
+      result.eligible.map(({ branch }) => branch),
+      ["refs/heads/merged"],
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("work beyond the squash merge keeps the worktree and branch", () => {
   const f = squashFixture();
 
