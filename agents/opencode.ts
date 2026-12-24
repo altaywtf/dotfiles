@@ -97,7 +97,7 @@ const LocalSettings = Schema.Struct({
 export function openCodeCommand(runtime: Runtime): string | undefined {
   const desktopCli = "/Applications/OpenCode.app/Contents/Resources/opencode-cli";
 
-  if (runtime.env.HOME === userInfo().homedir && existsSync(desktopCli)) {
+  if (existsSync(desktopCli) && runtime.env.HOME === userInfo().homedir) {
     return desktopCli;
   }
 
