@@ -39,6 +39,12 @@ const run: Runner = (cwd, command, args) => {
       GIT_TERMINAL_PROMPT: "0",
       GCM_INTERACTIVE: "never",
       GIT_OPTIONAL_LOCKS: "0",
+      GIT_AUTHOR_NAME: "dotfiles",
+      GIT_AUTHOR_EMAIL: "dotfiles@localhost",
+      GIT_AUTHOR_DATE: "2000-01-01T00:00:00Z",
+      GIT_COMMITTER_NAME: "dotfiles",
+      GIT_COMMITTER_EMAIL: "dotfiles@localhost",
+      GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -240,10 +246,6 @@ export function candidates(
     }
 
     const squashed = git(
-      "-c",
-      "user.name=dotfiles",
-      "-c",
-      "user.email=dotfiles@localhost",
       "commit-tree",
       `${head}^{tree}`,
       "-p",
@@ -252,7 +254,29 @@ export function candidates(
       "squash probe",
     );
 
-    return git("cherry", target, squashed) === `- ${squashed}` ? "squashed" : undefined;
+    if (git("cherry", target, squashed) !== `- ${squashed}`) {
+      return undefined;
+    }
+
+    const patches = (...revisions: Array<string>) =>
+      git(
+        "log",
+        "-p",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--format=%x00",
+        ...revisions,
+      )
+        .split("\0")
+        .slice(1)
+        .map((patch) => patch.replaceAll(/^(index|@@) .*$/gm, "").trim());
+
+    const [patch] = patches("-1", squashed);
+
+    return patch && patches(`${base.stdout.trim()}..${target}`).includes(patch)
+      ? "squashed"
+      : undefined;
   };
 
   const protectedBranch = (branch: string) => {
@@ -465,7 +489,9 @@ export function cleanRepository(
       target: candidate.kind === "branch" ? candidate.branch : candidate.path,
       result:
         result.status === 0
-          ? "removed"
+          ? fresh.landed === "squashed"
+            ? `removed squash-merged ${candidate.head}`
+            : "removed"
           : behind
             ? "local default branch is behind the remote; pull before removal"
             : "Git refused removal; retained",

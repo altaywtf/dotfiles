@@ -143,8 +143,8 @@ mise run maintenance:clean # apply with the updater idle
 ```
 
 Cleanup removes merged and squash-merged branches and worktrees after three
-days without changes. To recover a removed squash-merged branch, find its commit
-in `git fsck --lost-found`.
+days without changes. The hygiene log names the commit of each removed
+squash-merged branch; restore it with `git branch <name> <commit>`.
 
 Read-only activity may leave no timestamps, so lock active work or exclude an
 owning clone:

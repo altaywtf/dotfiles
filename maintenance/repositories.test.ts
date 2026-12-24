@@ -380,8 +380,10 @@ test("a squash-merged worktree and its branch are removed after the grace period
     assert.equal(existsSync(f.tree), false);
     const branch = clean(f, {}, baseline + 3 * gracePeriod);
     assert.ok(f.git(f.repo, "for-each-ref", "refs/heads/finished"));
-    clean(f, branch.candidates, baseline + 4 * gracePeriod);
+    const head = f.git(f.repo, "rev-parse", "finished");
+    const removed = clean(f, branch.candidates, baseline + 4 * gracePeriod);
     assert.equal(f.git(f.repo, "for-each-ref", "refs/heads/finished"), "");
+    assert.ok(removed.entries.some(({ result }) => result === `removed squash-merged ${head}`));
   } finally {
     f.cleanup();
   }
@@ -403,16 +405,21 @@ test("work beyond the squash merge keeps the worktree and branch", () => {
   }
 });
 
-test("a squash merge that changed the work keeps the branch", () => {
-  const f = squashFixture();
+for (const [change, contents] of [
+  ["the work", "one\nedited in review\n"],
+  ["only its indentation", "one\n  two\n"],
+] as const) {
+  test(`a squash merge that changed ${change} keeps the branch`, () => {
+    const f = squashFixture();
 
-  try {
-    f.land("one\nedited in review\n");
-    assert.equal(inspect(f).eligible.length, 0);
-  } finally {
-    f.cleanup();
-  }
-});
+    try {
+      f.land(contents);
+      assert.equal(inspect(f).eligible.length, 0);
+    } finally {
+      f.cleanup();
+    }
+  });
+}
 
 test("activity arriving at removal time cancels eligibility", () => {
   const f = fixture();
