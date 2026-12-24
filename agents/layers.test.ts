@@ -32,6 +32,8 @@ function fixture(t: TestContext) {
 
 test("the tracked catalog resolves each profile without local settings", (t) => {
   const { root, path } = fixture(t);
+  mkdirSync(join(root, ".paper/bin"), { recursive: true });
+  writeFileSync(join(root, ".paper/bin/paper"), "");
   copyFileSync(join(import.meta.dirname, "layers.json"), path);
   const raw = Schema.decodeSync(RawCatalog)(readFileSync(path, "utf8"));
 
@@ -66,16 +68,15 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
     assert.deepEqual(readLayeredPlugins(root, name, layers), { layers: expected, plugins });
     assert.deepEqual(readLayeredMcps(root, name, layers, root), {
       layers: expected,
-      mcps:
-        personal && (workstation || devbox)
-          ? [
-              {
-                name: "paper",
-                command: [join(root, ".paper/bin/paper"), "mcp"],
-                harnesses: ["claude", "codex"],
-              },
-            ]
-          : [],
+      mcps: personal
+        ? [
+            {
+              name: "paper",
+              command: [join(root, ".paper/bin/paper"), "mcp"],
+              harnesses: ["claude", "codex"],
+            },
+          ]
+        : [],
     });
   }
 });

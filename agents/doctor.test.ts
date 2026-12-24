@@ -191,6 +191,8 @@ test("checks the managed relay from home and rejects disabled, redirected or sil
   const { repoDir, home } = createFixture();
   const command = join(home, ".paper/bin/paper");
   const transport = { type: "stdio", command, args: ["mcp"] };
+  mkdirSync(join(home, ".paper/bin"), { recursive: true });
+  writeFileSync(join(home, ".paper/bin/paper"), "");
 
   const ready = JSON.stringify({
     jsonrpc: "2.0",
@@ -361,6 +363,8 @@ test("reports managed OpenCode auth failures and missing servers without leaking
   runtime.profile = "workstation personal";
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(join(home, ".local/bin/browse"), "");
+  mkdirSync(join(home, ".paper/bin"), { recursive: true });
+  writeFileSync(join(home, ".paper/bin/paper"), "");
   syncOpenCode(runtime, runtime.profile, []);
   runtime.stdout.value = "";
   assert.equal(main(["--json"], runtime), 1);

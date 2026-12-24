@@ -35,6 +35,7 @@ const emptyMiseRoot = mkdtempSync(join(tmpdir(), "maintenance-empty-mise-"));
 for (const directory of [
   "chezmoi/.chezmoitemplates/linux",
   "chezmoi/.chezmoitemplates/darwin",
+  "chezmoi/.chezmoitemplates/devbox",
   ".config/mise",
 ]) {
   mkdirSync(join(emptyMiseRoot, directory), { recursive: true });
@@ -44,6 +45,7 @@ for (const file of [
   "chezmoi/.chezmoitemplates/mise.toml",
   "chezmoi/.chezmoitemplates/linux/mise.toml",
   "chezmoi/.chezmoitemplates/darwin/mise.toml",
+  "chezmoi/.chezmoitemplates/devbox/mise.toml",
   ".config/mise/config.toml",
 ]) {
   writeFileSync(join(emptyMiseRoot, file), "[tools]\n");
@@ -542,15 +544,19 @@ const pinnedInstall = {
 
 const claude = "github:anthropics/claude-code";
 
-test("maintenance expects Blood only on supported Macs", async (t) => {
+test("maintenance expects Blood and Recall only on supported Macs", async (t) => {
   const fixture = await pinContext();
   t.onTestFinished(() => rm(fixture.home, { recursive: true, force: true }));
   const templates = join(fixture.repoRoot, "chezmoi/.chezmoitemplates");
   const blood = "github:anomalyco/blood";
+  const recall = "github:uinaf/recall";
   const missing = { declared: "0.0.19", configured: null, current: null, installed: false };
   await mkdir(join(templates, "darwin"));
   await writeFile(join(templates, "darwin/mise.toml"), "[tools]\n");
-  await writeFile(join(templates, "mise.toml"), `[tools]\n"${blood}" = "${missing.declared}"\n`);
+  await writeFile(
+    join(templates, "mise.toml"),
+    `[tools]\n"${blood}" = "${missing.declared}"\n"${recall}" = "${missing.declared}"\n`,
+  );
 
   for (const arch of ["x64", "arm64"] as const) {
     const snapshot = await collectMaintenanceSnapshot(
@@ -560,8 +566,33 @@ test("maintenance expects Blood only on supported Macs", async (t) => {
 
     assert.deepEqual(
       snapshot.probes.mise_convergence.value,
-      arch === "arm64" ? { [blood]: missing } : {},
+      arch === "arm64" ? { [blood]: missing, [recall]: missing } : {},
     );
+  }
+});
+
+test("maintenance expects the devbox pins only on devboxes", async (t) => {
+  const fixture = await pinContext();
+  t.onTestFinished(() => rm(fixture.home, { recursive: true, force: true }));
+  const templates = join(fixture.repoRoot, "chezmoi/.chezmoitemplates");
+  const opencode = "github:anomalyco/opencode";
+  await mkdir(join(templates, "devbox"));
+  await writeFile(join(templates, "devbox/mise.toml"), `[tools]\n"${opencode}" = "2.6.7"\n`);
+
+  for (const devbox of [true, false]) {
+    const capabilities = { ...fixture.profileConfig.capabilities, devbox };
+
+    const snapshot = await collectMaintenanceSnapshot(
+      { ...fixture, profileConfig: { ...fixture.profileConfig, capabilities } },
+      async (command, args) =>
+        result(command === "mise" && args[0] === "ls" ? JSON.stringify(pinnedInstall) : "{}"),
+    );
+
+    const pending = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+      snapshot.probes.mise_convergence.value,
+    );
+
+    assert.deepEqual(Object.keys(pending), devbox ? [claude, opencode] : [claude]);
   }
 });
 
