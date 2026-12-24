@@ -91,7 +91,7 @@ function publishBootstrap(t: TestContext, f: ReturnType<typeof fixture>, script:
   git(f.repo, "add", "dotfiles");
   git(f.repo, "commit", "-m", "bootstrap");
   git(f.upstream, "config", "receive.denyCurrentBranch", "updateInstead");
-  git(f.repo, "push", "origin", "main");
+  git(f.repo, "push", "origin", "main", "main:verified");
   const previousPath = process.env.PATH;
   process.env.PATH = `${bin}:${previousPath}`;
   t.onTestFinished(() => {
@@ -153,15 +153,57 @@ for (const state of ["dirty", "untracked", "branch", "detached", "ahead", "diver
 }
 
 test("local work in the dotfiles checkout skips convergence with a warning", (t) => {
-  const { repo, advance } = fixture(t);
+  const { repo, upstream, advance } = fixture(t);
   advance();
+  git(upstream, "branch", "verified");
   writeFileSync(join(repo, "policy"), "local\n");
   git(repo, "commit", "-am", "local work");
   const before = git(repo, "rev-parse", "HEAD");
   const warnings = withWarnings(() => converge(repo, {}, join(repo, "no-home")));
-  assert.match(String(warnings[0]?.[0]), /not on origin\/main; convergence skipped/);
+  assert.match(String(warnings[0]?.[0]), /not on origin\/verified; convergence skipped/);
   assert.equal(git(repo, "rev-parse", "HEAD"), before);
   assert.equal(existsSync(join(repo, ".git/dotfiles-converge.lock")), false);
+});
+
+test("convergence stops at the last verified commit until checks pass on a newer one", (t) => {
+  const f = fixture(t);
+  const { repo, upstream, advance } = f;
+  publishBootstrap(t, f, 'cat policy > "$(git rev-parse --git-dir)/applied"');
+  const applied = () => readFileSync(join(repo, ".git/applied"), "utf8");
+  const verified = git(repo, "rev-parse", "HEAD");
+  const next = advance();
+  const home = join(repo, "no-home");
+
+  converge(repo, {}, home);
+  assert.equal(git(repo, "rev-parse", "HEAD"), verified);
+  assert.equal(applied(), "first\n");
+
+  git(upstream, "branch", "-f", "verified", next);
+  converge(repo, {}, home);
+  assert.equal(git(repo, "rev-parse", "HEAD"), next);
+  assert.equal(applied(), "second\n");
+});
+
+test("a checkout already on an unverified commit is not applied", (t) => {
+  const f = fixture(t);
+  const { repo, advance } = f;
+  publishBootstrap(t, f, 'touch "$(git rev-parse --git-dir)/applied"');
+  const next = advance();
+  git(repo, "pull", "--ff-only");
+  const warnings = withWarnings(() => converge(repo, {}, join(repo, "no-home")));
+  assert.match(String(warnings[0]?.[0]), /not on origin\/verified; convergence skipped/);
+  assert.equal(git(repo, "rev-parse", "HEAD"), next);
+  assert.equal(existsSync(join(repo, ".git/applied")), false);
+});
+
+test("a missing verified branch fails instead of following main", (t) => {
+  const { repo, advance } = fixture(t);
+  const before = git(repo, "rev-parse", "HEAD");
+  advance();
+  withWarnings(() =>
+    assert.throws(() => converge(repo, { sleep: () => {} }, join(repo, "no-home")), /verified/),
+  );
+  assert.equal(git(repo, "rev-parse", "HEAD"), before);
 });
 
 test("failed fetch preserves the checkout and a held lock prevents a second updater", (t) => {
@@ -170,7 +212,7 @@ test("failed fetch preserves the checkout and a held lock prevents a second upda
   rmSync(upstream, { recursive: true });
   const slept: Array<number> = [];
   withWarnings(() =>
-    assert.throws(() => syncCheckout(repo, undefined, (ms) => void slept.push(ms))),
+    assert.throws(() => syncCheckout(repo, { sleep: (ms) => void slept.push(ms) })),
   );
   assert.deepEqual(slept, [5000, 20_000]);
   assert.equal(git(repo, "rev-parse", "HEAD"), before);
@@ -188,7 +230,7 @@ test("a fetch that fails transiently is retried and the checkout advances", (t) 
   const next = advance();
   const away = join(root, "away");
   renameSync(upstream, away);
-  withWarnings(() => syncCheckout(repo, undefined, () => renameSync(away, upstream)));
+  withWarnings(() => syncCheckout(repo, { sleep: () => renameSync(away, upstream) }));
   assert.equal(git(repo, "rev-parse", "HEAD"), next);
 });
 

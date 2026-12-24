@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   verify:
-    runs-on: ${{ github.event_name == 'push' && 'ubuntu-26.04' || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 20
     permissions:
       contents: read
@@ -27,17 +27,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up Vite+
-        if: ${{ github.event_name != 'push' }}
         uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         with:
           node-version-file: ".node-version"
 
       - name: Install verification tools
-        if: ${{ github.event_name != 'push' }}
         run: brew install actionlint age chezmoi mise shellcheck
 
       - name: Verify repository
-        if: ${{ github.event_name != 'push' }}
         run: ./verify/run.ts --skip-security
 
       - name: Scan
@@ -45,14 +42,13 @@ jobs:
         uses: uinaf/.github/.github/actions/scan@64b057e547be8bcbdd617144bf24bb1b199055b3 # v4.4.0
 
   verify-linux:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
     concurrency:
-      group: verify-linux-${{ github.workflow }}-${{ github.ref }}
-      cancel-in-progress: true
+      group: verify-linux-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,9 +145,34 @@ jobs:
           done
           systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
 
+  promote:
+    name: Move the verified branch
+    needs: [verify, verify-linux]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Fast-forward verified to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          refs="repos/$GITHUB_REPOSITORY/git/refs"
+          if gh api -X PATCH "$refs/heads/verified" -f sha="$GITHUB_SHA" -F force=false --silent ||
+            gh api "$refs" -f ref=refs/heads/verified -f sha="$GITHUB_SHA" --silent; then
+            exit 0
+          fi
+          main="$(gh api "$refs/heads/main" --jq .object.sha)"
+          if [ "$main" = "$GITHUB_SHA" ]; then
+            exit 1
+          fi
+          echo "::notice::main moved to $main during this run; its own run moves verified"
+
   release:
     name: GitHub Release
-    needs: verify
+    needs: [verify, verify-linux]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 15

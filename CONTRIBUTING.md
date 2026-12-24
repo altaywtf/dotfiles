@@ -35,5 +35,5 @@ live line `trufflehog:ignore`.
 
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
 - PRs need the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
-- Run `mise run verify` locally before a direct push; push CI does not run it.
+- Run `mise run verify` before a direct push. CI runs the same checks on `main` and moves the `verified` branch only when macOS and Linux pass.
 - A new workflow blocks merges only after you add it to the ruleset.
