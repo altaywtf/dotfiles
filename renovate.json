@@ -63,14 +63,6 @@
       "groupName": "mise"
     },
     {
-      "description": "Agent skill digests merge after checks in their own group",
-      "matchManagers": ["custom.regex"],
-      "matchFileNames": ["agents/layers.json"],
-      "matchUpdateTypes": ["digest"],
-      "groupName": "agent skill digests",
-      "automerge": true
-    },
-    {
       "description": "Oh My Zsh digests merge after checks",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["bootstrap/install-oh-my-zsh.ts"],
@@ -96,7 +88,7 @@
     {
       "customType": "regex",
       "description": "Annotated TypeScript dependency constants",
-      "managerFilePatterns": ["/^(agents/sync|bootstrap/agent|verify/bootstrap)\\.ts$/"],
+      "managerFilePatterns": ["/^(bootstrap/agent|verify/bootstrap)\\.ts$/"],
       "matchStrings": [
         "// renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)\\s+(?:export )?const [A-Z_]+ = \"(?<currentValue>[^\"]+)\";"
       ]
@@ -108,16 +100,6 @@
       "matchStrings": [
         "// renovate: datasource=(?<datasource>git-refs) depName=(?<depName>[^\\s]+) branch=(?<currentValue>[^\\s]+)\\s+const OH_MY_ZSH_REVISION = \"(?<currentDigest>[0-9a-f]{40})\";"
       ]
-    },
-    {
-      "customType": "regex",
-      "description": "Agent skills pinned to a commit, followed as a digest of the main branch",
-      "managerFilePatterns": ["/^agents/layers\\.json$/"],
-      "matchStrings": [
-        "\"source\": \"(?<depName>https://github\\.com/[^/\"]+/[^/\"]+)/tree/(?<currentDigest>[0-9a-f]{40})\""
-      ],
-      "datasourceTemplate": "git-refs",
-      "currentValueTemplate": "main"
     },
     {
       "customType": "regex",

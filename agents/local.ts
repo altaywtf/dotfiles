@@ -5,7 +5,6 @@ import { Schema } from "effect";
 import { ClosedStruct, decodeOrThrow, readJsonFile } from "./decode.ts";
 
 const CATEGORY_FIELDS = {
-  skills: Schema.optionalKey(Schema.Json),
   mcps: Schema.optionalKey(Schema.Json),
   plugins: Schema.optionalKey(Schema.Json),
 };
@@ -16,9 +15,18 @@ export const LayerDocument = ClosedStruct(CATEGORY_FIELDS, {
     `unsupported keys ${keys}; expected ${Object.keys(CATEGORY_FIELDS).join(", ")}`,
 });
 
+const LocalDocument = ClosedStruct(
+  { ...CATEGORY_FIELDS, skills: Schema.optionalKey(Schema.Json) },
+  {
+    notObject: "expected an object",
+    unsupported: (keys) =>
+      `unsupported keys ${keys}; expected ${Object.keys(CATEGORY_FIELDS).join(", ")}`,
+  },
+);
+
 export type LocalOverlay = {
   path: string;
-  document: typeof LayerDocument.Type;
+  document: typeof LocalDocument.Type;
 };
 
 export function checkLocalFile(path: string, info: Stats) {
@@ -50,7 +58,7 @@ export function readLocalOverlay(repoDir: string): LocalOverlay | undefined {
   return {
     path,
     document: decodeOrThrow(
-      LayerDocument,
+      LocalDocument,
       readJsonFile(path, label),
       (detail) => `${label}: ${detail}`,
     ),

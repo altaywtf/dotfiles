@@ -7,9 +7,8 @@ import { test, type TestContext } from "vite-plus/test";
 import { readProfileModel } from "../profiles/model.ts";
 import { readLayeredPlugins } from "./plugins.ts";
 import { readLayeredMcps } from "./mcps/catalog.ts";
-import { readLayeredSkills } from "./skills/catalog.ts";
 
-const readers = [readLayeredPlugins, readLayeredSkills, readLayeredMcps] as const;
+const readers = [readLayeredPlugins, readLayeredMcps] as const;
 
 const Plugins = Schema.Struct({
   plugins: Schema.Array(
@@ -65,7 +64,6 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
     );
 
     assert.deepEqual(readLayeredPlugins(root, name, layers), { layers: expected, plugins });
-    assert.deepEqual(readLayeredSkills(root, name, layers), { layers: expected, skills: [] });
     assert.deepEqual(readLayeredMcps(root, name, layers, root), {
       layers: expected,
       mcps:
@@ -91,7 +89,7 @@ test("each reader rejects malformed or unknown sections even outside the selecti
     [{ personal: {}, unknown: {} }, /unsupported layers/],
     [{ personal: { typo: [] } }, /personal: unsupported keys typo/],
     [{ personal: { plugins: null } }, /personal\.plugins: expected a plugins array/],
-    [{ personal: { skills: [{ name: "invalid" }] } }, /personal\.skills: expected non-empty/],
+    [{ personal: { skills: [] } }, /personal: unsupported keys skills/],
     [
       { personal: { mcps: [{ name: "test", url: "http://example.test" }] } },
       /personal\.mcps: test url must use https/,

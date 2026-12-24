@@ -4,12 +4,10 @@ import { spawnSync } from "node:child_process";
 import { parse as parseToml } from "smol-toml";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Option, Predicate, Schema } from "effect";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { managedLockLocation } from "../agents/lock.ts";
-import { readLayeredSkills, readSkillLock } from "../agents/skills/catalog.ts";
 import { runMain, toCliFailure } from "../lib/program.ts";
 
 import { readProfileModel, requireProfile } from "../profiles/model.ts";
@@ -360,30 +358,6 @@ function checkoutPath(context: MaintenanceContext): string | undefined {
     : undefined;
 }
 
-function skillFacts(context: MaintenanceContext) {
-  if (context.profileConfig.agentLayers.length === 0) {
-    return { managed: false, selected: 0, locked: 0, installed: 0 };
-  }
-
-  const { skills: selected } = readLayeredSkills(
-    context.repoRoot,
-    context.profile,
-    context.profileConfig.agentLayers,
-  );
-
-  const lockPath = managedLockLocation({ ...process.env, HOME: context.home }, "skills");
-  const locked = readSkillLock(lockPath)?.length ?? 0;
-  const installedRoot = join(context.home, ".agents/skills");
-
-  const installed = existsSync(installedRoot)
-    ? readdirSync(installedRoot, { withFileTypes: true }).filter(
-        (entry) => entry.isDirectory() && existsSync(join(installedRoot, entry.name, "SKILL.md")),
-      ).length
-    : 0;
-
-  return { managed: true, selected: selected.length, locked, installed };
-}
-
 function buildProbes(context: MaintenanceContext): Array<Probe> {
   const hostOwner = context.ownsHomebrew || context.profileConfig.capabilities.workstation;
 
@@ -670,12 +644,11 @@ export async function collectMaintenanceSnapshot(
   const software_update_available = macosUpdates?.applicability.status === "updates_available";
 
   return {
-    schema_version: 2,
+    schema_version: 3,
     collected_at: new Date().toISOString(),
     identity: { host: context.hostname, user: context.user, profile: context.profile },
     capabilities: context.profileConfig.capabilities,
     checkout: checkoutPath(context) ?? null,
-    skills: skillFacts(context),
     summary: {
       status:
         required_failures > 0

@@ -236,7 +236,7 @@ test("the installer delegates the held lock to a real skill sync during a switch
   );
   const result = run(cli, guarded);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /No supported agent installations/);
+  assert.match(result.stdout, /Tool skills: done/);
   assert.equal(existsSync(pending), false);
 
   if (process.platform === "darwin") {
