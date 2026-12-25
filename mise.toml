@@ -91,7 +91,9 @@ run = "mise outdated"
 [tasks."updates:homebrew"]
 description = "List packages the scheduled updater would upgrade, for the Homebrew owner"
 run = """
-command -v brew >/dev/null && test -O "$(brew --prefix)" || exit 0
+command -v brew >/dev/null || exit 0
+prefix=$(brew --prefix)
+test -O "$prefix" || exit 0
 brew update --quiet
 brew outdated --greedy-latest --verbose
 """

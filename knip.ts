@@ -16,5 +16,5 @@ export default {
   project: ["**/*.ts", "!chezmoi/**"],
   includeEntryExports: true,
   ignoreDependencies: ["@effect/language-service", "vite"],
-  ignoreBinaries: ["brew", "chezmoi", "codex", "mise", "ruby"],
+  ignoreBinaries: ["chezmoi", "codex", "mise", "ruby"],
 } satisfies KnipConfig;
