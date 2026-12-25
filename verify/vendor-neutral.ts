@@ -35,9 +35,10 @@ function allowed(file: string, content: string): boolean {
         "uses: uinaf/.github/.github/actions/scan@",
         "client-id: ${{ vars.UINAF_CI_APP_CLIENT_ID }}",
         "private-key: ${{ secrets.UINAF_CI_APP_PRIVATE_KEY }}",
+        "~/.claude/plugins/marketplaces/uinaf/.claude-plugin/marketplace.json",
       ]);
     case "agents/layers.json":
-      return /^"marketplace": "uinaf\/ffss",?$/.test(content.trim());
+      return /^"(marketplace": "uinaf\/ffss|marketplaceId": "uinaf)",?$/.test(content.trim());
     case "package.json":
     case "pnpm-lock.yaml":
       return content.includes("@uinaf/oxlint-");

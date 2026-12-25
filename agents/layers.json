@@ -3,6 +3,7 @@
     "plugins": [
       {
         "marketplace": "uinaf/ffss",
+        "marketplaceId": "uinaf",
         "name": "ffss",
         "harnesses": ["claude", "codex", "opencode"]
       }
@@ -26,6 +27,7 @@
       },
       {
         "marketplace": "putdotio/putstack",
+        "marketplaceId": "putdotio",
         "name": "putstack",
         "harnesses": ["claude", "codex", "opencode"]
       }
