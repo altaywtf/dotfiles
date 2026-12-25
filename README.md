@@ -26,3 +26,5 @@
 | Audit a repository or host             | [Security audits](docs/security-audits.md)                     |
 | Install mobile and TV tooling          | [Mobile and TV development](docs/mobile-and-tv-development.md) |
 | Test and submit changes                | [Contributing](CONTRIBUTING.md)                                |
+
+[MIT](LICENSE)
