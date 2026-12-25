@@ -29,7 +29,6 @@
         "jq",
         "ripgrep",
         "shellcheck",
-        "actionlint",
         "chezmoi",
         "gitleaks",
         "trufflehog",

@@ -36,7 +36,12 @@ jobs:
           node-version-file: ".node-version"
 
       - name: Install verification tools
-        run: brew install actionlint age chezmoi mise shellcheck
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          brew install age chezmoi mise shellcheck
+          mise --no-config use --global "$(sed -nE 's/^"(github:jdx\/arbitre)" = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml)"
+          printf '%s\n' "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
 
       - name: Verify repository
         run: mise trust && mise run --continue-on-error verify:fast
@@ -74,7 +79,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/bin/mise" sh
-          tools=$(sed -nE 's/^(chezmoi|shellcheck|actionlint|gitleaks) = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml | tr '\n' ' ')
+          tools=$(sed -nE 's/^"?(chezmoi|shellcheck|github:jdx\/arbitre|gitleaks)"? = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml | tr '\n' ' ')
           # shellcheck disable=SC2086
           "$RUNNER_TEMP/bin/mise" --no-config use --global $tools
           printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"

@@ -37,7 +37,7 @@ run = "shellcheck dotfiles $(git ls-files --cached --others --exclude-standard '
 
 [tasks."check:workflows"]
 description = "Lint GitHub workflows"
-run = "actionlint"
+run = "arbitre"
 
 [tasks."check:files"]
 description = "Check whitespace, the CLAUDE.md pointer, the wallpaper plist and empty chezmoi directories"
