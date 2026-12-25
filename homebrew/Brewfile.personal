@@ -8,6 +8,7 @@ cask "paper-design"
 brew "asc"
 brew "openclaw/tap/crabbox"
 brew "openclaw/tap/gitcrawl"
+brew "putdotio/tap/putemu"
 brew "putdotio/tap/putio-cli"
 
 # Fleet host tools
