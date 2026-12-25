@@ -187,11 +187,11 @@ function removeCopiedRules(runtime: Runtime, directory: string) {
     return;
   }
 
-  for (const name of readdirSync(directory)) {
-    const path = join(directory, name);
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
     const rule = ownedRule(runtime, path);
 
-    if (rule.matches(current(path))) {
+    if (entry.isFile() && rule.matches(readFileSync(path, "utf8"))) {
       rule.remove();
     } else {
       writeLine(runtime.stderr, `OpenCode no longer reads ${path}; move it to keep it`);

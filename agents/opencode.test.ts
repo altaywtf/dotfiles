@@ -183,11 +183,15 @@ test("OpenCode sync removes its old rule copies and keeps edited ones", ({ onTes
   }
 
   writeFileSync(edited, "mine\n");
+  symlinkSync("missing", join(copies, "link.md"));
+  mkdirSync(join(copies, "folder"));
   syncOpenCode(runtime, "devbox", []);
   assert.equal(existsSync(stale), false);
   assert.equal(readFileSync(edited, "utf8"), "mine\n");
 
   rmSync(edited);
+  rmSync(join(copies, "link.md"));
+  rmSync(join(copies, "folder"), { recursive: true });
   syncOpenCode(runtime, "devbox", []);
   assert.equal(existsSync(copies), false);
 });

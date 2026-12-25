@@ -67,18 +67,18 @@ test("replaces file links from earlier syncs with one folder link per plugin", (
   symlinkSync(join(marketplace, "rules/comms.md"), join(rules, "kit-comms.md"));
   symlinkSync(join(marketplace, "rules/gone.md"), join(rules, "kit-gone.md"));
   writeFileSync(join(rules, "mine.md"), "## Mine\n");
-  symlinkSync(join(home, "elsewhere.md"), join(rules, "other.md"));
+  symlinkSync(join(marketplace, "rules/comms.md"), join(rules, "my-rule.md"));
   const failures: Array<SyncFailure> = [];
 
   syncClaudeRules(runtime, kit, failures);
   syncClaudeRules(runtime, kit, failures);
 
   assert.deepEqual(failures, []);
-  assert.deepEqual(readdirSync(rules).sort(), ["kit", "mine.md", "other.md"]);
-  assert.equal(readlinkSync(join(rules, "kit")), join(marketplace, "rules"));
+  assert.deepEqual(readdirSync(rules).sort(), ["kit@fixture", "mine.md", "my-rule.md"]);
+  assert.equal(readlinkSync(join(rules, "kit@fixture")), join(marketplace, "rules"));
 
   syncClaudeRules(runtime, [], failures);
-  assert.deepEqual(readdirSync(rules).sort(), ["mine.md", "other.md"]);
+  assert.deepEqual(readdirSync(rules).sort(), ["mine.md", "my-rule.md"]);
   assert.equal(existsSync(join(marketplace, "rules/comms.md")), true);
 });
 
@@ -86,17 +86,17 @@ test("a conflict with your own files changes nothing", () => {
   const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
   const rules = rulesOf(home);
   const old = join(rules, "kit-comms.md");
-  mkdirSync(join(rules, "kit"), { recursive: true });
+  mkdirSync(join(rules, "kit@fixture"), { recursive: true });
   symlinkSync(join(marketplace, "rules/comms.md"), old);
   const failures: Array<SyncFailure> = [];
 
   syncClaudeRules(runtime, kit, failures);
   assert.match(failures[0]?.diagnostic ?? "", /is not a link/);
 
-  rmSync(join(rules, "kit"), { recursive: true });
-  symlinkSync(home, join(rules, "kit"));
+  rmSync(join(rules, "kit@fixture"), { recursive: true });
+  symlinkSync(home, join(rules, "kit@fixture"));
   syncClaudeRules(runtime, kit, failures);
   assert.match(failures[1]?.diagnostic ?? "", /remove it to link/);
-  assert.equal(readlinkSync(join(rules, "kit")), home);
+  assert.equal(readlinkSync(join(rules, "kit@fixture")), home);
   assert.equal(existsSync(old), true);
 });

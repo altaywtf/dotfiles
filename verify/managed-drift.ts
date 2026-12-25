@@ -68,7 +68,7 @@ function changedRules(
   let codexRules = false;
 
   for (const plugin of plugins) {
-    const { name, marketplaceId, harnesses } = plugin;
+    const { marketplaceId, harnesses } = plugin;
 
     const checkout =
       marketplaces[marketplaceId]?.installLocation ??
@@ -86,7 +86,7 @@ function changedRules(
     }
 
     codexRules ||= harnesses.includes("codex");
-    const link = claudeRuleLink(home, name);
+    const link = claudeRuleLink(home, plugin);
 
     if (harnesses.includes("claude") && linkTarget(link) !== ruleFolder(root)) {
       changed.push(link);

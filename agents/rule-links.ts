@@ -7,7 +7,7 @@ import {
   rmSync,
   symlinkSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Schema } from "effect";
 
 import { decodeOrThrow, readJsonFile } from "./decode.ts";
@@ -84,7 +84,12 @@ function currentLink(path: string): string | undefined {
 
 export const ruleFolder = (root: string) => join(root, "rules");
 
-export const claudeRuleLink = (home: string, name: string) => join(home, ".claude/rules", name);
+export const claudeRuleLink = (home: string, { name, marketplaceId }: RulePlugin) =>
+  join(home, ".claude/rules", `${name}@${marketplaceId}`);
+
+const syncedLink = (path: string, target: string) =>
+  basename(target) === "rules" ||
+  (basename(dirname(target)) === "rules" && path.endsWith(`-${basename(target)}`));
 
 export function syncClaudeRules(
   runtime: Runtime,
@@ -121,12 +126,8 @@ export function syncClaudeRules(
         continue;
       }
 
-      const path = claudeRuleLink(home, plugin.name);
+      const path = claudeRuleLink(home, plugin);
       const target = currentLink(path);
-
-      if (links.has(path)) {
-        throw new Error(`Multiple plugins target ${path}`);
-      }
 
       if (target === undefined && existsSync(path)) {
         throw new Error(`${path} is not a link; move it to keep it`);
@@ -154,7 +155,12 @@ export function syncClaudeRules(
       const path = join(rulesHome, name);
       const target = currentLink(path);
 
-      if (target !== undefined && owned(path, target) && !links.has(path)) {
+      if (
+        target !== undefined &&
+        !links.has(path) &&
+        owned(path, target) &&
+        syncedLink(path, target)
+      ) {
         ownedRule(runtime, path).remove();
         writeLine(runtime.stdout, `${label}: removed rule link ${path}`);
       }
