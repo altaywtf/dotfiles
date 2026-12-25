@@ -2,6 +2,7 @@ import { Console, DateTime, Effect, FileSystem, Option } from "effect";
 import { basename, dirname, join } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 import { CliFailure, fail } from "../lib/program.ts";
+import { templateData } from "../profiles/selection.ts";
 
 export type ChezmoiContext = {
   readonly repoRoot: string;
@@ -9,6 +10,18 @@ export type ChezmoiContext = {
   readonly baseArgs: ReadonlyArray<string>;
   readonly dryRun: boolean;
 };
+
+export const chezmoiArgs = (repoRoot: string, home: string, profile: string) => [
+  "--source",
+  join(repoRoot, "chezmoi"),
+  "--destination",
+  home,
+  "--override-data",
+  JSON.stringify({
+    ...templateData(profile),
+    temporarySource: process.env.DOTFILES_TEMPORARY_SOURCE === "1",
+  }),
+];
 
 const runChezmoi = Effect.fn("runChezmoi")(function* (
   context: ChezmoiContext,

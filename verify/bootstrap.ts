@@ -19,6 +19,8 @@ import {
 import { fail, runMain } from "../lib/program.ts";
 import { checkMiseDoctor, resolveZsh, runCleanZsh } from "./shell-probe.ts";
 import { hostProbes } from "./host-probes.ts";
+import { checkManagedContents } from "./managed-drift.ts";
+import { createRuntime } from "../agents/runtime.ts";
 import { readPersistedProfile } from "../profiles/current.ts";
 import { validatePlatform } from "../profiles/selection.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
@@ -85,6 +87,13 @@ const program = Effect.gen(function* () {
   const darwin = process.platform === "darwin";
   const probes = hostProbes(config.capabilities, darwin);
   const zsh = yield* resolveZsh();
+  let edited = 0;
+  let todo = 0;
+
+  const remind = Effect.fn("remind")(function* (line: string) {
+    todo += 1;
+    yield* Console.warn(`to do: ${line}`);
+  });
 
   const shell = Effect.fn("bootstrapShellCheck")(function* (
     command: string,
@@ -180,8 +189,10 @@ const program = Effect.gen(function* () {
   });
 
   const runtime = Effect.gen(function* () {
-    if (yield* shell("mise ls --current --missing --no-header")) {
-      return yield* fail("mise still reports missing configured tools");
+    const missingTools = yield* shell("mise ls --current --missing --no-header");
+
+    if (missingTools) {
+      return yield* fail(`mise reports missing tools:\n${missingTools}`);
     }
 
     yield* shell("node --version");
@@ -245,7 +256,6 @@ const program = Effect.gen(function* () {
       "python --version",
       `python -c 'import yaml; assert yaml.__version__ == "${PYYAML_VERSION}"'`,
       "uv --version",
-      "gh auth status",
       "gh stack --help",
       "bun --version",
       "java -version",
@@ -255,6 +265,11 @@ const program = Effect.gen(function* () {
       "aws --version",
       "topgrade --version",
     ]);
+
+    if ((yield* shell("gh auth status >/dev/null 2>&1; printf %s $?")) !== "0") {
+      yield* remind("GitHub login: run gh auth login");
+    }
+
     const androidHome = yield* shell('printf %s "$ANDROID_HOME"');
 
     if (!androidHome && !darwin) {
@@ -321,20 +336,31 @@ const program = Effect.gen(function* () {
   });
 
   const configuration = Effect.gen(function* () {
-    const paths = [
-      join(home, ".config/dotfiles/profile"),
-      join(home, ".config/mise/config.toml"),
-      join(home, ".gitconfig"),
-      join(home, ".config/git/allowed_signers"),
-      join(home, ".codex/config.toml"),
-      join(home, ".gitconfig.local"),
-      join(home, ".ssh/config"),
-    ];
+    const paths = [join(home, ".config/dotfiles/profile"), join(home, ".codex/config.toml")];
 
     for (const path of paths) {
       if (!(yield* fs.exists(path))) {
         return yield* fail(`missing ${path}`);
       }
+    }
+
+    const shims = join(process.env.MISE_DATA_DIR || join(home, ".local/share/mise"), "shims");
+
+    const managed = yield* checkManagedContents(
+      createRuntime({ ...process.env, PATH: `${shims}:${process.env.PATH ?? ""}` }),
+      { repoRoot, home, profile },
+      config.agentLayers,
+    );
+
+    edited = managed.edited.length;
+    yield* Effect.forEach(managed.edited, (line) => Console.warn(`warning: ${line}`));
+
+    if (managed.broken.length > 0) {
+      return yield* fail(managed.broken.join("\n"));
+    }
+
+    if (!(yield* fs.exists(join(home, ".gitconfig.local")))) {
+      yield* remind("Git identity: run ./identity/configure-git.ts");
     }
 
     if ((yield* readPersistedProfile(join(home, ".config/dotfiles/profile"))) !== profile) {
@@ -383,13 +409,7 @@ const program = Effect.gen(function* () {
       string,
       Effect.Effect<
         void,
-        Effect.Error<
-          | typeof environment
-          | typeof commonTools
-          | typeof homebrew
-          | typeof configuration
-          | typeof host
-        >,
+        Effect.Error<typeof commonTools | typeof homebrew | typeof configuration | typeof host>,
         CommandRunner | FileSystem.FileSystem
       >,
     ]
@@ -419,8 +439,13 @@ const program = Effect.gen(function* () {
     yield* Console.log("all live probes completed");
   }
 
+  const notes = [
+    ...(edited > 0 ? [`${edited} edited`] : []),
+    ...(todo > 0 ? [`${todo} to do`] : []),
+  ];
+
   yield* Console.log(
-    `bootstrap verification ok (${profile}, ${Math.floor((Date.now() - started) / 1000)}s)`,
+    `bootstrap verification ok (${[profile, `${Math.floor((Date.now() - started) / 1000)}s`, ...notes].join(", ")})`,
   );
 }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
