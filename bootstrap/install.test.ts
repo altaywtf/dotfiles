@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -71,26 +71,27 @@ function recoveryFixture(t: TestContext) {
     `"$SOURCE/agents/resolve-profile.ts" --expected "$2"\nif [ "$STOP" = sync ]; then exit 23; fi`,
   );
 
+  const environment = (file: string, stop = "") => ({
+    ...process.env,
+    HOME: home,
+    TEST_LOG: log,
+    SOURCE: source,
+    STOP: stop,
+    PATH: file.startsWith("agents/") ? bin : `${bin}:${process.env.PATH}`,
+    DOTFILES_INSTALL_REPO_ROOT: root,
+    MISE_DATA_DIR: process.env.MISE_DATA_DIR ?? join(process.env.HOME ?? "", ".local/share/mise"),
+    MISE_GLOBAL_CONFIG_FILE:
+      process.env.MISE_GLOBAL_CONFIG_FILE ??
+      join(process.env.HOME ?? "", ".config/mise/config.toml"),
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_CACHE_HOME: join(home, ".cache"),
+    XDG_DATA_HOME: join(home, ".local/share"),
+    XDG_STATE_HOME: join(home, ".local/state"),
+  });
+
   const run = (file: string, args: Array<string>, stop = "") =>
     spawnSync(process.execPath, [join(source, file), ...args], {
-      env: {
-        ...process.env,
-        HOME: home,
-        TEST_LOG: log,
-        SOURCE: source,
-        STOP: stop,
-        PATH: file.startsWith("agents/") ? bin : `${bin}:${process.env.PATH}`,
-        DOTFILES_INSTALL_REPO_ROOT: root,
-        MISE_DATA_DIR:
-          process.env.MISE_DATA_DIR ?? join(process.env.HOME ?? "", ".local/share/mise"),
-        MISE_GLOBAL_CONFIG_FILE:
-          process.env.MISE_GLOBAL_CONFIG_FILE ??
-          join(process.env.HOME ?? "", ".config/mise/config.toml"),
-        XDG_CONFIG_HOME: join(home, ".config"),
-        XDG_CACHE_HOME: join(home, ".cache"),
-        XDG_DATA_HOME: join(home, ".local/share"),
-        XDG_STATE_HOME: join(home, ".local/state"),
-      },
+      env: environment(file, stop),
       encoding: "utf8",
     });
 
@@ -106,7 +107,7 @@ function recoveryFixture(t: TestContext) {
 
   writeFileSync(join(config, "gatewai.json"), gateway);
 
-  return { run, save, root, home, config, marker, pending, log, settings, gateway };
+  return { run, environment, save, root, home, config, marker, pending, log, settings, gateway };
 }
 
 for (const direct of [false, true]) {
@@ -169,6 +170,43 @@ test.runIf(process.platform === "linux")(
     assert.equal(apply("--profile", "base", "--switch-profile").status, 2);
     assert.equal(apply().status, 1);
     assert.equal(read(log), "bin/mise\nbin/mise\n");
+  },
+);
+
+test(
+  "scheduled maintenance waits for a competing writer, then applies",
+  { timeout: 60_000 },
+  async (t) => {
+    const { environment, home, log } = recoveryFixture(t);
+    const unlock = acquireDirectoryLock(join(home, ".dotfiles-profile.lock"));
+
+    const child = spawn(process.execPath, [join(source, installer), "--maintenance"], {
+      env: environment(installer),
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+
+    t.onTestFinished(() => void child.kill());
+
+    const closed = new Promise<number | null>((finish) => {
+      child.once("close", finish);
+    });
+
+    let stderr = "";
+    let released = false;
+
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+
+      if (!released && stderr.includes("waiting up to 15 minutes")) {
+        released = true;
+        unlock();
+      }
+    });
+
+    const status = await closed;
+    assert.match(stderr, /waiting up to 15 minutes/);
+    assert.equal(status, 0, stderr);
+    assert.match(read(log), /agents\/sync\.ts/);
   },
 );
 

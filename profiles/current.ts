@@ -22,6 +22,7 @@ export const profileModelFile = () => join(import.meta.dirname, "profiles.json")
 
 const markerPath = (home: string) => join(home, ".config/dotfiles/profile");
 const lockPath = (home: string) => join(home, ".dotfiles-profile.lock");
+const maintenanceLockWaitMs = 15 * 60_000;
 const PendingJson = Schema.fromJsonString(Pending);
 
 function safe(path: string, directory: boolean, uid: number | undefined) {
@@ -185,7 +186,7 @@ export const syncProfile = Effect.fn("syncProfile")(function* (expected: string 
   return profile;
 });
 
-const lockHome = Effect.fn("lockProfileHome")(function* (home: string) {
+const lockHome = Effect.fn("lockProfileHome")(function* (home: string, waitMs: number) {
   if (!isAbsolute(home)) {
     return yield* refusal("absolute HOME is required", 3);
   }
@@ -196,7 +197,7 @@ const lockHome = Effect.fn("lockProfileHome")(function* (home: string) {
       try: () => {
         safe(lock, true, process.getuid?.());
 
-        return acquireDirectoryLock(lock);
+        return acquireDirectoryLock(lock, { waitMs });
       },
       catch: (cause) => refusal(`cannot acquire profile lock: ${String(cause)}`, 3, cause),
     }),
@@ -217,7 +218,7 @@ export function withProfileSync<T>(
         const home = env.HOME ?? "";
 
         if (!(yield* checkDelegation(home, expected, "sync", env))) {
-          yield* lockHome(home);
+          yield* lockHome(home, 0);
         }
 
         return yield* Effect.try({ try: sync, catch: toCliFailure });
@@ -230,7 +231,7 @@ export const beginProfile = Effect.fn("beginProfile")(function* (request: Reques
   const home = yield* homeDirectory();
   const path = markerPath(home);
   const fs = yield* FileSystem.FileSystem;
-  const lock = yield* lockHome(home);
+  const lock = yield* lockHome(home, request.maintenance ? maintenanceLockWaitMs : 0);
   const state = yield* inspect(path);
   const { target, change } = yield* decide(state, request);
   const pending = `${path}.pending`;
