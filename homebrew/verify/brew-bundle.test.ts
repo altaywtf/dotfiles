@@ -1,12 +1,10 @@
-#!/usr/bin/env node
-
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
-import { Cause, Console, Effect, FileSystem, Layer } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
-import { fail, runMain } from "../../lib/program.ts";
+import { test } from "vite-plus/test";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -200,13 +198,8 @@ exit "\${FAKE_BREW_EXIT:-0}"
     const directory = yield* withLocal("devbox", [], { DOTFILES_BREWFILE_LOCAL: temporary });
     assert.equal(directory.result.status, 1);
     assert.match(directory.result.stderr, /invalid local Brewfile: .* must be a regular file/);
-    yield* Console.log(
-      "ok Homebrew bundles preserve profile boundaries, local declarations, and maintenance failures",
-    );
-  }).pipe(
-    Effect.catchCause((cause) => fail(Cause.pretty(cause))),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
-  ),
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
 );
 
-runMain(program);
+test("Homebrew bundles preserve profile boundaries, local declarations and maintenance failures", () =>
+  Effect.runPromise(program));

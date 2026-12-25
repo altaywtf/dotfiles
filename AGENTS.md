@@ -11,7 +11,7 @@ Public macOS and Ubuntu bootstrap framework.
 
 - Identify the affected profile or repository-only tooling, then read its [task guide](README.md#guides).
 - Keep repository-local instructions, secrets, and services with their consumer. Linux host packages and provisioning belong to the host.
-- Pin binary-release tools in the [mise templates](chezmoi/.chezmoitemplates/mise.toml) and their OS siblings (enforced by [profiles.ts](verify/profiles.ts) and [runtime-pins.test.ts](verify/runtime-pins.test.ts)). [Homebrew](homebrew/) owns compiled packages, GUI apps, system services, and tools called by fixed privileged paths.
+- Pin binary-release tools in the [mise templates](chezmoi/.chezmoitemplates/mise.toml) and their OS siblings (enforced by [profiles.test.ts](verify/profiles.test.ts) and [runtime-pins.test.ts](verify/runtime-pins.test.ts)). [Homebrew](homebrew/) owns compiled packages, GUI apps, system services, and tools called by fixed privileged paths.
 - Keep the repository standalone; it runs without a companion workspace manager.
 - Document manual setup when automation would need opaque app-state edits or machine-specific credential juggling.
 - Write automation in TypeScript/Effect. Bundle installed client adapters so they run without the checkout or its dependencies. Keep shell to the pre-Node launcher and small native exec shims such as sudo askpass and Git signing.
@@ -27,7 +27,7 @@ Public macOS and Ubuntu bootstrap framework.
 
 ## Verify and Deliver
 
-- Follow [Contributing](CONTRIBUTING.md) for setup, checks, and delivery. Pick focused checks by domain from [checks.json](verify/checks.json); docs-only changes need no live profile checks or audits.
+- Follow [Contributing](CONTRIBUTING.md) for setup, checks, and delivery. Focus with `pnpm exec vp test <path>` or one `check:*` task from [mise.toml](mise.toml); docs-only changes need no live profile checks or audits.
 - For TypeScript edits, iterate with `pnpm exec vp test run --since-last-run`, then finish with `mise run verify:fast` or `mise run verify` (`--since-last-run` misses `.tmpl`, shell, and `fs`-read fixture edits).
 - Run live checks only on the matching host and user.
 - A push to `main` rolls out once CI passes: it moves the `verified` branch, and machines with the [scheduled updater](docs/software-updates.md#dotfiles-convergence) fast-forward a clean checkout to it and apply their profile, without rollback.

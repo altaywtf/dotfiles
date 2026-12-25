@@ -11,7 +11,6 @@ const HumanSteps = Schema.TupleWithRest(
   [
     Schema.Literals([
       "install-oh-my-zsh",
-      "trust-agent-worktrees",
       "install-gh-extensions",
       "configure-codex",
       "sync-agents",

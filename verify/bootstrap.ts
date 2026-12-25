@@ -139,15 +139,6 @@ const program = Effect.gen(function* () {
     yield* checkMiseDoctor("login interactive", "-lic");
     yield* checkMiseDoctor("interactive", "-ic");
 
-    const trust = yield* runner.run(process.execPath, [
-      join(repoRoot, "bootstrap/trust-agent-worktrees.ts"),
-      "--check",
-    ]);
-
-    if (trust.status !== 0) {
-      return yield* fail("trusted agent worktrees");
-    }
-
     const truecolor = yield* runner.run("/usr/bin/env", [
       "-u",
       "COLORTERM",

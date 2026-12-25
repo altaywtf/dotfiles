@@ -28,7 +28,7 @@ function allowed(file: string, content: string): boolean {
         "uinaf/recall",
         '"github>uinaf/.github:renovate-vite-plus-versions"',
       ]);
-    case "verify/profiles.ts":
+    case "verify/profiles.test.ts":
       return content.includes(String.raw`uinaf\/recall`);
     case "LICENSE":
       return content.includes("Copyright (c) 2026 uinaf");
@@ -47,8 +47,8 @@ function allowed(file: string, content: string): boolean {
       return content.trim() === '- "@uinaf/*"';
     case "vite.config.ts":
       return containsAny(content, ["@uinaf/oxlint-config", '"uinaf/no-comments"']);
-    case "homebrew/verify/brew-bundle.ts":
-    case "homebrew/verify/external-homebrew.ts":
+    case "homebrew/verify/brew-bundle.test.ts":
+    case "homebrew/verify/external-homebrew.test.ts":
       return content.includes("uinaf/tap");
     default:
       return false;

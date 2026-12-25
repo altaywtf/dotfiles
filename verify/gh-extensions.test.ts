@@ -1,10 +1,9 @@
-#!/usr/bin/env node
-
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
-import { Console, Effect, FileSystem, Layer } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import { join, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
-import { CliFailure, fail, runMain, isCliFailure } from "../lib/program.ts";
+import { fail } from "../lib/program.ts";
+import { test } from "vite-plus/test";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const installer = join(repoRoot, "bootstrap/install-gh-extensions.ts");
@@ -68,14 +67,8 @@ const program = Effect.scoped(
     if (!missing.stderr.includes("gh is required; run ./dotfiles apply so mise installs gh")) {
       return yield* fail("missing gh failure was not actionable");
     }
-
-    yield* Console.log("ok GitHub CLI extension installer is idempotent and validates gh-stack");
-  }).pipe(
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
-    Effect.mapError((error) =>
-      isCliFailure(error) ? error : new CliFailure({ exitCode: 1, message: String(error) }),
-    ),
-  ),
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
 );
 
-runMain(program);
+test("the GitHub CLI extension installer is idempotent and validates gh-stack", () =>
+  Effect.runPromise(program));

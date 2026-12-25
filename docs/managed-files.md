@@ -57,7 +57,6 @@ installed profile:
 ```zsh
 mise run verify:bootstrap workstation # the installed profile
 mise run verify:devbox-services       # macOS only
-mise run bootstrap:trust-agent-worktrees # re-trust existing agent worktrees
 ```
 
 ### Blood

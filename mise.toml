@@ -7,19 +7,47 @@
 idiomatic_version_file_enable_tools = ["node", "pnpm"]
 
 [tasks.verify]
-description = "Run the complete repository gate"
-run = "./verify/run.ts"
+description = "Run every repository check, then scan Git history for secrets"
+depends = ["verify:fast"]
+run = "node ./audit/repo.ts --skip-mscp"
 
 [tasks."verify:fast"]
-description = "Run every deterministic repository check"
-run = "./verify/run.ts --skip-security"
+description = "Run every repository check"
+depends = ["check:*"]
 
-[tasks."verify:domain"]
-description = "Run one focused verification domain"
-usage = '''
-arg "<domain>" help="Verification domain"
-'''
-run = './verify/run.ts --domain "$usage_domain"'
+[tasks."check:code"]
+description = "Check formatting, lint and types"
+run = "pnpm check"
+
+[tasks."check:test"]
+description = "Run every test; pass paths to focus"
+run = "pnpm exec vp test run"
+
+[tasks."check:unused"]
+description = "Find unused files, exports and dependencies"
+run = "pnpm exec knip"
+
+[tasks."check:names"]
+description = "Keep owner names to external coordinates"
+run = "node ./verify/vendor-neutral.ts"
+
+[tasks."check:shell"]
+description = "Lint shell sources"
+run = "shellcheck dotfiles $(git ls-files '*.sh' chezmoi/private_dot_local/private_libexec)"
+
+[tasks."check:workflows"]
+description = "Lint GitHub workflows"
+run = "actionlint"
+
+[tasks."check:files"]
+description = "Check whitespace, the CLAUDE.md pointer, the wallpaper plist and empty chezmoi directories"
+run = [
+  "git diff --check",
+  "git diff --cached --check",
+  'test ! -L CLAUDE.md && test "$(cat CLAUDE.md)" = "@AGENTS.md"',
+  'test "$(uname)" != Darwin || plutil -lint -s bootstrap/darwin/assets/black-wallpaper.plist',
+  'test -z "$(find chezmoi -type d -empty)"',
+]
 
 [tasks."verify:bootstrap"]
 description = "Verify one live profile"
@@ -101,10 +129,6 @@ run = "node ./bootstrap/darwin/xcode.ts"
 [tasks."xcode:check"]
 description = "Verify the selected Xcode matches the declared release pin"
 run = "node ./bootstrap/darwin/xcode.ts --check"
-
-[tasks."bootstrap:trust-agent-worktrees"]
-description = "Trust mise configs in generated agent worktrees"
-run = "./bootstrap/trust-agent-worktrees.ts"
 
 [tasks."maintenance:transcript-health"]
 description = "Verify local archives and remote snapshot freshness"

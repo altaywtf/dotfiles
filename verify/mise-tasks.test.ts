@@ -1,8 +1,6 @@
-#!/usr/bin/env node
-
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { test } from "vite-plus/test";
@@ -103,25 +101,6 @@ test("tasks resolve the repository Node and pnpm pins without a global config", 
 test("task arguments fail before live commands run", () => {
   assert.notEqual(run("mise", ["run", "audit", "unknown"]).status, 0);
   assert.notEqual(run("mise", ["run", "verify:bootstrap", "unknown"]).status, 0);
-});
-
-test("focused verification preserves the delegated failure code", () => {
-  const bin = mkdtempSync(join(tmpdir(), "dotfiles-mise-bin-"));
-
-  try {
-    const node = join(bin, "node");
-    writeFileSync(node, '#!/bin/sh\n[ "${1:-}" = --version ] && exit 0\nexit 23\n');
-    chmodSync(node, 0o755);
-
-    const result = run("mise", ["run", "verify:domain", "static"], {
-      MISE_DISABLE_TOOLS: "node,pnpm",
-      PATH: `${bin}:${process.env.PATH ?? ""}`,
-    });
-
-    assert.equal(result.status, 23, result.stderr);
-  } finally {
-    rmSync(bin, { force: true, recursive: true });
-  }
 });
 
 test("audit routing is explicit and preserves failures", () => {

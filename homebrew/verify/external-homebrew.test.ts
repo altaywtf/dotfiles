@@ -1,15 +1,13 @@
-#!/usr/bin/env node
-
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
-import { Cause, Console, Effect, FileSystem, Layer, Predicate, Schema } from "effect";
+import { Effect, FileSystem, Layer, Predicate, Schema } from "effect";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
 import { configureExternalCapabilities } from "../external-capabilities.ts";
-import { fail, runMain } from "../../lib/program.ts";
 import { readProfileModelEffect, requireProfile } from "../../profiles/model.ts";
 import type { ProfileModel } from "../../profiles/model.ts";
+import { test } from "vite-plus/test";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -275,11 +273,8 @@ const program = Effect.scoped(
     process.env.TEST_CODESIGN_FAIL = "1";
     assert.equal((yield* validateBundle(validBundle).pipe(Effect.option))._tag, "None");
     delete process.env.TEST_CODESIGN_FAIL;
-    yield* Console.log("ok external Homebrew XML plist is typed, unambiguous, and fail closed");
-  }).pipe(
-    Effect.catchCause((cause) => fail(Cause.pretty(cause))),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
-  ),
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
 );
 
-runMain(program);
+test("external Homebrew capabilities are typed, unambiguous and fail closed", () =>
+  Effect.runPromise(program));

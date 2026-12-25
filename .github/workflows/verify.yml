@@ -39,7 +39,7 @@ jobs:
         run: brew install actionlint age chezmoi mise shellcheck
 
       - name: Verify repository
-        run: ./verify/run.ts --skip-security
+        run: mise trust && mise run --continue-on-error verify:fast
 
       - name: Scan
         if: ${{ !cancelled() }}
@@ -82,7 +82,7 @@ jobs:
           sudo apt-get install -y -qq age zsh >/dev/null
 
       - name: Verify repository
-        run: ./verify/run.ts --skip-security
+        run: mise trust && mise run --continue-on-error verify:fast
 
       - name: Converge an isolated unattended account twice
         run: |
