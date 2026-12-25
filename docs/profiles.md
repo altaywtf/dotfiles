@@ -28,7 +28,7 @@ To add an install step, declare it in the
 
 Both devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
 Both workstation profiles install [OpenCode](https://opencode.ai/download)
-from the stable channel. OpenCode handles updates after installation.
+through Homebrew. OpenCode handles updates after installation.
 
 ## Switch or Recover
 

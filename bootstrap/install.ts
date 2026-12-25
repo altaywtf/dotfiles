@@ -106,8 +106,8 @@ const runStep = Effect.fn("runInstallStep")(function* (
       );
 
       return yield* renderSettingsAfterPluginInstalls(step, profile);
-    case "install-workstation-apps":
-      return yield* execute(step, bootstrap("darwin/install-workstation-apps.ts"), []);
+    case "install-browse":
+      return yield* execute(step, bootstrap("darwin/install-browse.ts"), []);
     default: {
       const unsupported: never = step;
 

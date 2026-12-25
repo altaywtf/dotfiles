@@ -94,11 +94,11 @@ const LocalSettings = Schema.Struct({
   ),
 });
 
-export function openCodeCommand(runtime: Runtime): string | undefined {
-  const desktopCli = "/Applications/OpenCode.app/Contents/Resources/opencode-cli";
+export const openCodeDesktopCli = "/Applications/OpenCode.app/Contents/Resources/opencode-cli";
 
-  if (existsSync(desktopCli) && runtime.env.HOME === userInfo().homedir) {
-    return desktopCli;
+export function openCodeCommand(runtime: Runtime): string | undefined {
+  if (existsSync(openCodeDesktopCli) && runtime.env.HOME === userInfo().homedir) {
+    return openCodeDesktopCli;
   }
 
   return runtime.commandExists("opencode") ? "opencode" : undefined;

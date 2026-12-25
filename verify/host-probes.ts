@@ -1,3 +1,4 @@
+import { openCodeDesktopCli } from "../agents/opencode.ts";
 import type { ProfileConfig } from "../profiles/model.ts";
 
 type HostProbes = {
@@ -19,12 +20,12 @@ export function hostProbes(
         ? ["asc --version", "crabbox --version", "gitcrawl --version"]
         : []),
       ...(devbox ? ["opencode --version"] : []),
-      ...(workstation ? ["op --version"] : []),
+      ...(workstation ? ["op --version", `${openCodeDesktopCli} --version`] : []),
       ...(tailscale ? ["tailscale status --peers=false"] : []),
       ...(darwin && devbox ? ["xcodes version"] : []),
     ],
     scripts: [
-      ...(workstation ? ["bootstrap/darwin/install-workstation-apps.ts"] : []),
+      ...(workstation ? ["bootstrap/darwin/install-browse.ts"] : []),
       ...(darwin ? ["bootstrap/darwin/xcode.ts"] : []),
       ...(darwin && devbox ? ["bootstrap/darwin/configure-power.ts"] : []),
     ],

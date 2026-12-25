@@ -14,7 +14,8 @@ const tailscale = "tailscale status --peers=false";
 const personalTools = ["asc --version", "crabbox --version", "gitcrawl --version"];
 const xcode = "bootstrap/darwin/xcode.ts";
 const power = "bootstrap/darwin/configure-power.ts";
-const workstationApps = "bootstrap/darwin/install-workstation-apps.ts";
+const browse = "bootstrap/darwin/install-browse.ts";
+const desktop = "/Applications/OpenCode.app/Contents/Resources/opencode-cli --version";
 const none = { commands: [], scripts: [], ghosttyConfig: false, remotePrompt: false };
 
 const macSelections = selections.filter((profile) => profile !== "devbox managed");
@@ -38,14 +39,14 @@ test("macOS profiles require the tools their role installs", () => {
     },
     workstation: {
       ...none,
-      commands: ["op --version"],
-      scripts: [workstationApps, xcode],
+      commands: ["op --version", desktop],
+      scripts: [browse, xcode],
       ghosttyConfig: true,
     },
     "workstation personal": {
       ...none,
-      commands: [...personalTools, "op --version", tailscale],
-      scripts: [workstationApps, xcode],
+      commands: [...personalTools, "op --version", desktop, tailscale],
+      scripts: [browse, xcode],
       ghosttyConfig: true,
     },
   };

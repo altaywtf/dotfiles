@@ -1,7 +1,11 @@
-import { Console, Effect, Schema } from "effect";
+#!/usr/bin/env node
+
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
+import { Console, Effect, Layer, Schema } from "effect";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
-import { fail } from "../../lib/program.ts";
+import { fail, runMain } from "../../lib/program.ts";
 
 const browseReleaseService = "https://anoma.ly/release";
 
@@ -99,3 +103,22 @@ export const ensureBrowse = Effect.fn("ensureBrowse")(function* (
 
   yield* download(arch === "arm64" ? "macos-arm64" : "macos-x64", binary);
 });
+
+const main = Effect.gen(function* () {
+  const args = process.argv.slice(2);
+  const checkOnly = args[0] === "--check";
+
+  if (args.length > (checkOnly ? 1 : 0)) {
+    return yield* fail("Usage: bootstrap/darwin/install-browse.ts [--check]", 2);
+  }
+
+  if (process.platform !== "darwin") {
+    return yield* fail("Browse setup requires macOS");
+  }
+
+  yield* ensureBrowse(process.env.HOME || "", checkOnly);
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  runMain(main);
+}
