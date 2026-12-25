@@ -218,11 +218,12 @@ sudo prompt.
 ## Check Available Updates
 
 ```sh
-mise run maintenance:check  # pending updates; a live macOS scan takes about a minute
-mise run maintenance:verify # adds bootstrap verification
+mise run maintenance:check # a live macOS scan takes about a minute
 ```
 
-Template pins not yet applied stay pending even when `mise outdated` is empty.
+It lists dotfiles commits, mise tools, Homebrew packages, App Store apps and
+macOS updates, and exits non-zero if any of them could not be checked. Run one
+source with `mise run updates:homebrew`. `./dotfiles check` covers drift.
 
 If mise hides a release, check [`minimum_release_age` and its exemptions](../chezmoi/private_dot_config/mise/config.toml.tmpl).
 Mise exempts whole tools. [Renovate](../renovate.json) can exempt individual update types.

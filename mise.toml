@@ -73,12 +73,49 @@ flag "--format <format>" help="Output format" default="text" {
 run = 'node ./audit/run.ts "$usage_scope" "$usage_format"'
 
 [tasks."maintenance:check"]
-description = "Inspect available updates as JSON, refreshing metadata and scan caches"
-run = "node ./maintenance/check.ts"
+description = "List pending updates; fails if any source cannot be checked"
+run = [
+  "mise run --quiet --continue-on-error --output keep-order 'updates:*'",
+  "echo 'Every source was checked. A source with nothing listed is up to date.'",
+]
 
-[tasks."maintenance:verify"]
-description = "Collect a live-applicability snapshot with full bootstrap verification"
-run = "node ./maintenance/check.ts --verify"
+[tasks."updates:dotfiles"]
+description = "List verified dotfiles commits this checkout has not applied"
+run = ["git fetch --quiet origin verified", "git log --format='pending %h %s' HEAD..FETCH_HEAD"]
+
+[tasks."updates:runtimes"]
+description = "List mise tools that differ from their pins"
+dir = "{{env.HOME}}"
+run = "mise outdated"
+
+[tasks."updates:homebrew"]
+description = "List packages the scheduled updater would upgrade, for the Homebrew owner"
+run = """
+command -v brew >/dev/null && test -O "$(brew --prefix)" || exit 0
+brew update --quiet
+brew outdated --greedy-latest --verbose
+"""
+
+[tasks."updates:app-store"]
+description = "List App Store updates where mas is installed"
+env = { MAS_NO_AUTO_INDEX = "1" }
+run = """
+command -v mas >/dev/null || exit 0
+mas outdated
+"""
+
+[tasks."updates:macos"]
+description = "List macOS updates; softwareupdate exits 0 even when its scan fails"
+run = """
+test "$(uname)" = Darwin || exit 0
+listing=$(softwareupdate --list 2>&1)
+echo "$listing"
+case "$listing" in
+  *"Scan finished with error"*) exit 1 ;;
+  *"* Label: "* | *"No new software available"*) ;;
+  *) exit 1 ;;
+esac
+"""
 
 [tasks."maintenance:enable"]
 description = "Enable six-hour software updates for the current user"

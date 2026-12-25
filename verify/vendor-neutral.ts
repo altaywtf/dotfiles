@@ -20,8 +20,6 @@ function allowed(file: string, content: string): boolean {
     case "chezmoi/.chezmoitemplates/mise.toml":
     case "chezmoi/private_dot_config/mise/config.toml.tmpl":
     case "docs/software-updates.md":
-    case "maintenance/check.ts":
-    case "maintenance/check.test.ts":
       return content.includes("uinaf/recall");
     case "renovate.json":
       return containsAny(content, [
