@@ -104,10 +104,21 @@ export const ensureBrowse = Effect.fn("ensureBrowse")(function* (
   yield* download(arch === "arm64" ? "macos-arm64" : "macos-x64", binary);
 });
 
+const main = Effect.gen(function* () {
+  const args = process.argv.slice(2);
+  const checkOnly = args[0] === "--check";
+
+  if (args.length > (checkOnly ? 1 : 0)) {
+    return yield* fail("Usage: bootstrap/darwin/install-browse.ts [--check]", 2);
+  }
+
+  if (process.platform !== "darwin") {
+    return yield* fail("Browse setup requires macOS");
+  }
+
+  yield* ensureBrowse(process.env.HOME || "", checkOnly);
+}).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  runMain(
-    ensureBrowse(process.env.HOME || "", process.argv[2] === "--check").pipe(
-      Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
-    ),
-  );
+  runMain(main);
 }
