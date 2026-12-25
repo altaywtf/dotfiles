@@ -134,8 +134,6 @@ the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
     fetches them through its extension proxy after onboarding consent. Accept
     each "extension added" prompt. Deleting a file there removes that extension
     from every profile.
-- Quit Chrome, then run `./bootstrap/darwin/configure-chrome.ts`. Rerun it
-  after adding a Chrome profile.
 
 ### Devbox Options
 
