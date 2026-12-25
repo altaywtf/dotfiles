@@ -290,6 +290,25 @@ test("a guarded switch resumes only forward across apply, publication and agent 
   assert.match(read(settings), /KEEP/);
 });
 
+test("one apply settles the Claude settings that a plugin install changes", (t) => {
+  const { root, run, settings } = recoveryFixture(t);
+  writeFileSync(
+    join(root, "agents/sync.ts"),
+    `#!${process.execPath}
+const fs = require("node:fs");
+const path = ${JSON.stringify(settings)};
+const current = JSON.parse(fs.readFileSync(path, "utf8"));
+fs.writeFileSync(path, JSON.stringify({ ...current, enabledPlugins: { "kit@kit": true } }));
+`,
+  );
+  const first = run(cli, ["apply"]);
+  assert.equal(first.status, 0, first.stderr);
+  const settled = read(settings);
+  assert.deepEqual(JSON.parse(settled).enabledPlugins, { "kit@kit": true, "kit@inline": false });
+  assert.equal(run("bootstrap/apply-dotfiles.ts", ["--profile", "devbox personal"]).status, 0);
+  assert.equal(read(settings), settled);
+});
+
 test("repeat maintenance leaves the saved selection in place", (t) => {
   const { run, marker } = recoveryFixture(t);
   const installed = statSync(marker).ino;

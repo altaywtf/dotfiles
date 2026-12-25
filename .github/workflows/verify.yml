@@ -9,6 +9,10 @@ on:
 
 permissions: {}
 
+env:
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: "v2026.12.16"
+
 jobs:
   verify:
     runs-on: macos-26
@@ -66,8 +70,6 @@ jobs:
       - name: Install mise and the verification tools
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # renovate: datasource=github-releases depName=jdx/mise
-          MISE_VERSION: "v2026.12.16"
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
@@ -81,13 +83,6 @@ jobs:
 
       - name: Verify repository
         run: ./verify/run.ts --skip-security
-
-      - name: Preview base in a fresh home
-        run: |
-          set -euo pipefail
-          home="$(mktemp -d)"
-          HOME="$home" ./dotfiles diff base
-          HOME="$home" ./dotfiles diff base --personal
 
       - name: Converge an isolated unattended account twice
         run: |
@@ -145,9 +140,73 @@ jobs:
           done
           systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
 
+  sandbox:
+    name: Apply ${{ matrix.profile }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [base, devbox --managed]
+    concurrency:
+      group: sandbox-${{ matrix.profile }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # chezmoi resolves .chezmoi.homeDir from the real user, so a changed HOME is not enough.
+      # The runner's /home has default ACLs that make new directories group-writable.
+      - name: Create a fresh account
+        run: |
+          set -euo pipefail
+          curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/mise" sh
+          sudo install -m 0755 "$RUNNER_TEMP/mise" /usr/local/bin/mise
+          sudo apt-get install -y -qq age zsh >/dev/null
+          sudo useradd --create-home --home-dir /srv/sandbox --skel "$(mktemp -d)" --shell /usr/bin/zsh sandbox
+          sudo cp -R "$GITHUB_WORKSPACE" /srv/sandbox/dotfiles
+          sudo chown -R sandbox: /srv/sandbox/dotfiles
+
+      - name: Apply once and expect no drift
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          cat > "$RUNNER_TEMP/sandbox.sh" <<'SANDBOX'
+          set -euo pipefail
+          umask 022
+          read -ra profile <<< "$PROFILE"
+          mise trust
+          ./dotfiles prepare
+          ./dotfiles diff base --personal
+          ./dotfiles diff "${profile[@]}"
+          test ! -e ~/.config/dotfiles/profile
+          ./dotfiles apply "${profile[@]}"
+
+          export PATH="$HOME/.local/share/mise/shims:$PATH"
+          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData(process.argv[1])))' "${PROFILE/ --/ }")"
+          managed() { chezmoi --source chezmoi --override-data "$data" "$@"; }
+          managed diff
+          managed verify
+          zsh -lic 'node --version && claude --version && codex --version'
+
+          : > ~/.gitconfig
+          if managed verify; then echo "an emptied file went unnoticed"; exit 1; fi
+          ./dotfiles apply
+          managed verify
+          SANDBOX
+          sudo install -m 0755 "$RUNNER_TEMP/sandbox.sh" /usr/local/bin/dotfiles-sandbox
+          sudo -u sandbox env -i -C /srv/sandbox/dotfiles HOME=/srv/sandbox USER=sandbox TERM=xterm \
+            PATH=/usr/local/bin:/usr/bin:/bin GITHUB_TOKEN="$GITHUB_TOKEN" PROFILE="$PROFILE" \
+            bash /usr/local/bin/dotfiles-sandbox
+
   promote:
     name: Move the verified branch
-    needs: [verify, verify-linux]
+    needs: [verify, verify-linux, sandbox]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -172,7 +231,7 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [verify, verify-linux]
+    needs: [verify, verify-linux, sandbox]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 15

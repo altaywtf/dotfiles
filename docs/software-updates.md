@@ -29,7 +29,7 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 
 [converge.ts](../maintenance/converge.ts) updates to the `verified` branch, which
 [CI](../.github/workflows/verify.yml) moves to each `main` commit that passes on
-macOS and Linux. Without that branch on `origin` it fails, so a fork must run the
+macOS, Linux and the profile sandboxes. Without that branch on `origin` it fails, so a fork must run the
 workflow on `main` first.
 
 It skips a checkout that is dirty, detached, diverged or ahead of `verified`, with
