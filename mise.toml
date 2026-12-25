@@ -33,7 +33,7 @@ run = "node ./verify/vendor-neutral.ts"
 
 [tasks."check:shell"]
 description = "Lint shell sources"
-run = "shellcheck dotfiles $(git ls-files '*.sh' chezmoi/private_dot_local/private_libexec)"
+run = "shellcheck dotfiles $(git ls-files --cached --others --exclude-standard '*.sh' chezmoi/private_dot_local/private_libexec)"
 
 [tasks."check:workflows"]
 description = "Lint GitHub workflows"
@@ -44,7 +44,7 @@ description = "Check whitespace, the CLAUDE.md pointer, the wallpaper plist and 
 run = [
   "git diff --check",
   "git diff --cached --check",
-  'test ! -L CLAUDE.md && test "$(cat CLAUDE.md)" = "@AGENTS.md"',
+  'test -f AGENTS.md && test ! -L CLAUDE.md && test "$(cat CLAUDE.md)" = "@AGENTS.md"',
   'test "$(uname)" != Darwin || plutil -lint -s bootstrap/darwin/assets/black-wallpaper.plist',
   'test -z "$(find chezmoi -type d -empty)"',
 ]
