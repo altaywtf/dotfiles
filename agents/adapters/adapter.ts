@@ -26,13 +26,13 @@ type RuleSync = {
   profile: string;
   plugins: ReadonlyArray<Plugin>;
   failures: Array<SyncFailure>;
-  mode: "sync" | "adopt";
 };
 
 export type Adapter = {
   label: string;
   available: (runtime: Runtime) => boolean;
   syncRules: (request: RuleSync) => void;
+  adoptRules?: (request: RuleSync) => void;
   cli?: { binary: string; plugins: PluginCommands; mcps: McpCommands };
 };
 

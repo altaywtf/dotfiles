@@ -5,9 +5,9 @@ import type { Adapter } from "./adapter.ts";
 export const opencode: Adapter = {
   label: "OpenCode",
   available: (runtime) => openCodeCommand(runtime) !== undefined,
-  syncRules({ runtime, profile, plugins, failures, mode }) {
+  syncRules({ runtime, profile, plugins, failures }) {
     try {
-      syncOpenCode(runtime, profile, plugins, mode);
+      syncOpenCode(runtime, profile, plugins);
     } catch (error) {
       failures.push({ summary: "OpenCode configuration", diagnostic: errorMessage(error) });
     }

@@ -1,10 +1,15 @@
 import { Effect, FileSystem, Option } from "effect";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { openCodeCommand } from "../agents/opencode.ts";
+import { openCodeCommand, openCodeConfig, openCodeRules } from "../agents/opencode.ts";
 import { ownedRule, pluginRules } from "../agents/plugin-rules.ts";
 import { readLayeredPlugins } from "../agents/plugins/catalog.ts";
-import { marketplacePluginRoot, readMarketplaces } from "../agents/rule-links.ts";
+import {
+  claudeRuleLink,
+  marketplacePluginRoot,
+  readMarketplaces,
+  ruleFolder,
+} from "../agents/rule-links.ts";
 import type { Runtime } from "../agents/runtime.ts";
 import { chezmoiArgs } from "../bootstrap/managed-files.ts";
 import { CommandRunner } from "../lib/command.ts";
@@ -45,6 +50,9 @@ const changedFiles = Effect.fn("changedFiles")(function* (
     .map((line) => line.slice(3));
 });
 
+const linkTarget = (path: string) =>
+  lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ? readlinkSync(path) : undefined;
+
 function changedRules(
   runtime: Runtime,
   { repoRoot, home, profile }: Target,
@@ -55,15 +63,12 @@ function changedRules(
   const changed: Array<string> = [];
   const opencode = openCodeCommand(runtime) !== undefined;
 
-  const openCodeRules = join(
-    runtime.env.XDG_CONFIG_HOME || join(home, ".config"),
-    "opencode/dotfiles-rules",
-  );
+  const openCodeSettings = join(openCodeConfig(runtime.env, home), "opencode.jsonc");
 
   let codexRules = false;
 
   for (const plugin of plugins) {
-    const { name, marketplaceId, harnesses } = plugin;
+    const { marketplaceId, harnesses } = plugin;
 
     const checkout =
       marketplaces[marketplaceId]?.installLocation ??
@@ -76,18 +81,23 @@ function changedRules(
       continue;
     }
 
-    const rules = pluginRules(join(root, "rules"));
-    codexRules ||= harnesses.includes("codex") && rules.length > 0;
+    if (pluginRules(ruleFolder(root)).length === 0) {
+      continue;
+    }
 
-    for (const rule of rules) {
-      const copies = [
-        ...(harnesses.includes("claude") ? [join(home, `.claude/rules/${name}-${rule.name}`)] : []),
-        ...(opencode && harnesses.includes("opencode")
-          ? [join(openCodeRules, `${name}@${marketplaceId}-${rule.name}`)]
-          : []),
-      ];
+    codexRules ||= harnesses.includes("codex");
+    const link = claudeRuleLink(home, plugin);
 
-      changed.push(...copies.filter((path) => contents(path)?.trim() !== rule.body));
+    if (harnesses.includes("claude") && linkTarget(link) !== ruleFolder(root)) {
+      changed.push(link);
+    }
+
+    if (
+      opencode &&
+      harnesses.includes("opencode") &&
+      !contents(openCodeSettings)?.includes(JSON.stringify(openCodeRules(root)))
+    ) {
+      changed.push(openCodeSettings);
     }
   }
 
@@ -99,7 +109,7 @@ function changedRules(
     }
   }
 
-  return changed;
+  return [...new Set(changed)];
 }
 
 export const checkManagedContents = Effect.fn("checkManagedContents")(function* (

@@ -43,8 +43,8 @@ Workstation setup installs [Browse](https://opencode.ai/browse) at
 [Configure Helium](bootstrap.md#workstation-options) to add its extension, then
 pair Helium with `browse pair`.
 
-The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`
-and `dotfiles-rules/`. Move hand edits out of the generated config before
+The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`.
+Move hand edits out of the generated config before
 syncing. Use `~/.config/opencode/AGENTS.md` for additional global instructions.
 Call plugin skills by directory name without the marketplace prefix.
 Sign in to MCP servers through `/mcps`. If the skill catalog is stale, run `/reload`.

@@ -14,8 +14,7 @@ const headersHelper = (env: NodeJS.ProcessEnv, mcp: Mcp) =>
 export const claude: CliAdapter = {
   label: "Claude Code",
   available: (runtime) => runtime.commandExists("claude"),
-  syncRules: ({ runtime, plugins, failures, mode }) =>
-    syncClaudeRules(runtime, plugins, failures, mode),
+  syncRules: ({ runtime, plugins, failures }) => syncClaudeRules(runtime, plugins, failures),
   cli: {
     binary: "claude",
     plugins: {
