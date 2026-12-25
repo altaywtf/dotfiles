@@ -160,13 +160,15 @@ jobs:
           persist-credentials: false
 
       # chezmoi resolves .chezmoi.homeDir from the real user, so a changed HOME is not enough.
-      # The runner's /home has default ACLs that make new directories group-writable.
+      # The runner's /home and /usr/share/zsh have ACLs that let other users write.
       - name: Create a fresh account
         run: |
           set -euo pipefail
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/mise" sh
           sudo install -m 0755 "$RUNNER_TEMP/mise" /usr/local/bin/mise
           sudo apt-get install -y -qq age zsh >/dev/null
+          sudo setfacl -R -b /usr/share/zsh
+          sudo chmod -R go-w /usr/share/zsh
           sudo useradd --create-home --home-dir /srv/sandbox --skel "$(mktemp -d)" --shell /usr/bin/zsh sandbox
           sudo cp -R "$GITHUB_WORKSPACE" /srv/sandbox/dotfiles
           sudo chown -R sandbox: /srv/sandbox/dotfiles
@@ -192,12 +194,33 @@ jobs:
           managed() { chezmoi --source chezmoi --override-data "$data" "$@"; }
           managed diff
           managed verify
-          zsh -lic 'node --version && claude --version && codex --version'
+          expect() {
+            local status=0
+            ./dotfiles check > ~/check.log 2>&1 || status=$?
+            cat ~/check.log
+            [ "$status" "$1" 0 ]
+            grep -qF -- "$2" ~/check.log
+          }
+          expect -eq 'to do: Git identity'
 
+          printf '\n# mine\n' >> ~/.gitconfig
+          expect -eq "warning: $HOME/.gitconfig differs"
           : > ~/.gitconfig
-          if managed verify; then echo "an emptied file went unnoticed"; exit 1; fi
+          expect -ne "empty $HOME/.gitconfig"
+          ./dotfiles apply
+
+          printf '\nmine\n' >> ~/.codex/AGENTS.md
+          expect -eq "warning: $HOME/.codex/AGENTS.md differs"
+          for path in ~/.codex/AGENTS.md ~/.claude/rules/*.md ~/.claude/plugins/marketplaces/ffss/.claude-plugin/marketplace.json; do
+            mv "$path" ~/kept
+            expect -ne "missing $path"
+            mv ~/kept "$path"
+          done
+          rm ~/.codex/AGENTS.md
           ./dotfiles apply
           managed verify
+          expect -eq 'to do: Git identity'
+          if grep 'warning:' ~/check.log; then exit 1; fi
           SANDBOX
           sudo install -m 0755 "$RUNNER_TEMP/sandbox.sh" /usr/local/bin/dotfiles-sandbox
           sudo -u sandbox env -i -C /srv/sandbox/dotfiles HOME=/srv/sandbox USER=sandbox TERM=xterm \

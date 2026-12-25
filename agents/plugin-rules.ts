@@ -21,9 +21,13 @@ export function ownedRule(runtime: Runtime, path: string) {
       ? readFileSync(receipt, "utf8")
       : undefined;
 
+  const matches = (current: string | undefined) =>
+    current !== undefined && digest(current) === previous;
+
   return {
+    matches,
     canChange(current: string | undefined) {
-      if (current !== undefined && digest(current) === previous) {
+      if (matches(current)) {
         return true;
       }
 

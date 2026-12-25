@@ -6,10 +6,10 @@ import { join, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
 import { beginProfile, profileModelFile, resolveProfile } from "../profiles/current.ts";
+import { chezmoiArgs } from "./managed-files.ts";
 import { prepareAgentSource } from "../agents/agent-source.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
 import type { InstallStep } from "../profiles/model.ts";
-import { templateData } from "../profiles/selection.ts";
 
 const sourceRoot = resolve(import.meta.dirname, "..");
 const repoRoot = process.env.DOTFILES_INSTALL_REPO_ROOT || sourceRoot;
@@ -52,12 +52,7 @@ const renderSettingsAfterPluginInstalls = (step: InstallStep, profile: string) =
   const home = process.env.HOME ?? "";
 
   return execute(step, "chezmoi", [
-    "--source",
-    join(sourceRoot, "chezmoi"),
-    "--destination",
-    home,
-    "--override-data",
-    JSON.stringify(templateData(profile)),
+    ...chezmoiArgs(sourceRoot, home, profile),
     "--force",
     "apply",
     "--parent-dirs",

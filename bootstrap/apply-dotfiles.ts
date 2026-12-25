@@ -5,13 +5,13 @@ import { Console, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { join, resolve } from "node:path";
 import { validateLocalAgentFragments } from "../agents/local-fragments.ts";
 import { linkAgentSource, prepareAgentSource } from "../agents/agent-source.ts";
-import { backupPreexistingTargets } from "./managed-files.ts";
+import { backupPreexistingTargets, chezmoiArgs } from "./managed-files.ts";
 import type { ChezmoiContext } from "./managed-files.ts";
 import { convergeUserManager } from "./linux/user-manager.ts";
 import { CommandRunner } from "../lib/command.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
 import { dotfilesTarget, resolveProfile } from "../profiles/current.ts";
-import { templateData, validatePlatform } from "../profiles/selection.ts";
+import { validatePlatform } from "../profiles/selection.ts";
 import { disableDevboxPhotoAnalysis } from "./darwin/photo-analysis.ts";
 import { checkTemporarySource } from "./temporary-source.ts";
 import { cleanupPersonal } from "./personal.ts";
@@ -198,26 +198,14 @@ const program = Effect.gen(function* () {
     return yield* fail(`canonical config path must be a directory: ${configDir}`);
   }
 
-  const temporarySource = process.env.DOTFILES_TEMPORARY_SOURCE === "1";
-
-  if (temporarySource) {
+  if (process.env.DOTFILES_TEMPORARY_SOURCE === "1") {
     yield* checkTemporarySource(home);
   }
 
   const context: ChezmoiContext = {
     repoRoot,
     home,
-    baseArgs: [
-      "--source",
-      sourceDir,
-      "--destination",
-      home,
-      "--override-data",
-      JSON.stringify({
-        ...templateData(profile),
-        temporarySource,
-      }),
-    ],
+    baseArgs: chezmoiArgs(repoRoot, home, profile),
     dryRun: args.dryRun,
   };
 

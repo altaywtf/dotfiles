@@ -104,7 +104,7 @@ gh auth login
   [local Brewfile](profiles.md#local-homebrew-additions) or
   [external capabilities](profiles.md#externally-managed-homebrew-capabilities).
 - Provisioning that applies from a clone and then deletes it sets
-  `DOTFILES_TEMPORARY_SOURCE=1` for `./dotfiles apply`; the profile then
+  `DOTFILES_TEMPORARY_SOURCE=1` for `./dotfiles apply` and `check`; the profile then
   renders no updater.
 
 On macOS, run these host-wide steps once from the administrator account:
@@ -161,6 +161,13 @@ mise run maintenance:check
 mise run audit host
 mise run audit workstation   # workstations
 ```
+
+`./dotfiles check` compares managed files and agent rules with this checkout:
+
+- A missing or emptied file fails.
+- An edited file prints `warning:`. The next apply overwrites an edited file;
+  `mise run agents:sync` keeps an edited rule until you move it aside.
+- A missing GitHub login or Git identity prints `to do:`.
 
 Devbox profiles also run [devbox verification](devbox.md#verification).
 
