@@ -14,6 +14,7 @@ const Plugins = Schema.Struct({
   plugins: Schema.Array(
     Schema.Struct({
       marketplace: Schema.String,
+      marketplaceId: Schema.optionalKey(Schema.String),
       name: Schema.String,
       harnesses: Schema.Array(Schema.String),
     }),
@@ -62,7 +63,10 @@ test("the tracked catalog resolves each profile without local settings", (t) => 
     ];
 
     const plugins = [...raw.base.plugins, ...(personal ? raw.personal.plugins : [])].map(
-      (plugin) => ({ ...plugin, marketplaceId: plugin.marketplace.split("/")[1] }),
+      (plugin) => ({
+        ...plugin,
+        marketplaceId: plugin.marketplaceId ?? plugin.marketplace.split("/")[1],
+      }),
     );
 
     assert.deepEqual(readLayeredPlugins(root, name, layers), { layers: expected, plugins });
