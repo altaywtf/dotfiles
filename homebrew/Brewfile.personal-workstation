@@ -32,6 +32,7 @@ cask "gcloud-cli"
 
 # Desktop utilities
 cask "cleanshot"
+cask "notion"
 cask "tuna"
 
 # Platform development
