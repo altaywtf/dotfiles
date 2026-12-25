@@ -41,6 +41,7 @@ Before you trust a pass, break the behavior that you changed, run again, and exp
 
 ## When It Fails
 
-- Read the first failure. Later ones often follow from it.
+- Read up from the end of the output. The run stops at the first unexpected result.
+- Ignore earlier `FAILED: missing` and `FAILED: empty` lines. The sandbox removes and empties files to test the check, so a passing run prints them too.
 - A failure on `main` too means an outside change, such as a renamed plugin marketplace. Report it, and fix it in its own PR.
 - Keep the check as strict as it is. Change it only when the promise changes.
