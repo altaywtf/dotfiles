@@ -56,6 +56,26 @@ arg "<profile>" help="Profile to verify"
 '''
 run = './verify/bootstrap.ts --profile "$usage_profile"'
 
+[tasks."verify:sandbox"]
+description = "Apply this checkout to a new account in an Ubuntu container"
+usage = '''
+arg "<profile>" help="Profile to apply: base or devbox"
+flag "--managed" help="Use the managed variant"
+'''
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+index="$(mktemp -d)"
+trap 'rm -rf "$index"' EXIT
+export GIT_INDEX_FILE="$index/index"
+git add --all
+tree="$(git write-tree)"
+variant=()
+[ "${usage_managed:-false}" != true ] || variant=(--managed)
+git archive "$tree" | docker run --rm --interactive --env GITHUB_TOKEN ubuntu:26.04 \
+  bash -c 'mkdir /source && cd /source && tar -x && exec bash verify/linux/sandbox.sh "$@"' sandbox "$usage_profile" ${variant[@]+"${variant[@]}"}
+'''
+
 [tasks."verify:devbox-services"]
 description = "Verify live devbox services"
 run = "./verify/darwin/devbox-services.ts"

@@ -164,73 +164,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # chezmoi resolves .chezmoi.homeDir from the real user, so a changed HOME is not enough.
-      # The runner's /home and /usr/share/zsh have ACLs that let other users write.
-      - name: Create a fresh account
+      - name: Apply the profile to a new account
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/mise" sh
-          sudo install -m 0755 "$RUNNER_TEMP/mise" /usr/local/bin/mise
-          sudo apt-get install -y -qq age zsh >/dev/null
-          sudo setfacl -R -b /usr/share/zsh
-          sudo chmod -R go-w /usr/share/zsh
-          sudo useradd --create-home --home-dir /srv/sandbox --skel "$(mktemp -d)" --shell /usr/bin/zsh sandbox
-          sudo cp -R "$GITHUB_WORKSPACE" /srv/sandbox/dotfiles
-          sudo chown -R sandbox: /srv/sandbox/dotfiles
-
-      - name: Apply once and expect no drift
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PROFILE: ${{ matrix.profile }}
-        run: |
-          cat > "$RUNNER_TEMP/sandbox.sh" <<'SANDBOX'
-          set -euo pipefail
-          umask 022
-          read -ra profile <<< "$PROFILE"
-          mise trust
-          ./dotfiles prepare
-          ./dotfiles diff base --personal
-          ./dotfiles diff "${profile[@]}"
-          test ! -e ~/.config/dotfiles/profile
-          ./dotfiles apply "${profile[@]}"
-
-          export PATH="$HOME/.local/share/mise/shims:$PATH"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData(process.argv[1])))' "${PROFILE/ --/ }")"
-          managed() { chezmoi --source chezmoi --override-data "$data" "$@"; }
-          managed diff
-          managed verify
-          expect() {
-            local status=0
-            ./dotfiles check > ~/check.log 2>&1 || status=$?
-            cat ~/check.log
-            [ "$status" "$1" 0 ]
-            grep -qF -- "$2" ~/check.log
-          }
-          expect -eq 'to do: Git identity'
-
-          printf '\n# mine\n' >> ~/.gitconfig
-          expect -eq "warning: $HOME/.gitconfig differs"
-          : > ~/.gitconfig
-          expect -ne "empty $HOME/.gitconfig"
-          ./dotfiles apply
-
-          printf '\nmine\n' >> ~/.codex/AGENTS.md
-          expect -eq "warning: $HOME/.codex/AGENTS.md differs"
-          for path in ~/.codex/AGENTS.md ~/.claude/rules/* ~/.claude/plugins/marketplaces/uinaf/.claude-plugin/marketplace.json; do
-            mv "$path" ~/kept
-            expect -ne "missing $path"
-            mv ~/kept "$path"
-          done
-          rm ~/.codex/AGENTS.md
-          ./dotfiles apply
-          managed verify
-          expect -eq 'to do: Git identity'
-          if grep 'warning:' ~/check.log; then exit 1; fi
-          SANDBOX
-          sudo install -m 0755 "$RUNNER_TEMP/sandbox.sh" /usr/local/bin/dotfiles-sandbox
-          sudo -u sandbox env -i -C /srv/sandbox/dotfiles HOME=/srv/sandbox USER=sandbox TERM=xterm \
-            PATH=/usr/local/bin:/usr/bin:/bin GITHUB_TOKEN="$GITHUB_TOKEN" PROFILE="$PROFILE" \
-            bash /usr/local/bin/dotfiles-sandbox
+          "$RUNNER_TEMP/mise" trust
+          "$RUNNER_TEMP/mise" run verify:sandbox ${{ matrix.profile }}
 
   promote:
     name: Move the verified branch

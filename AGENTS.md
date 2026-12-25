@@ -29,6 +29,7 @@ Public macOS and Ubuntu bootstrap framework.
 
 - Follow [Contributing](CONTRIBUTING.md) for setup, checks, and delivery. Focus with `pnpm exec vp test <path>` or one `check:*` task from [mise.toml](mise.toml); docs-only changes need no live profile checks or audits.
 - For TypeScript edits, iterate with `pnpm exec vp test run --since-last-run`, then finish with `mise run verify:fast` or `mise run verify` (`--since-last-run` misses `.tmpl`, shell, and `fs`-read fixture edits).
+- For changes to what a profile installs or what `./dotfiles check` reports, use [verify-dotfiles](.agents/skills/verify-dotfiles/SKILL.md).
 - Run live checks only on the matching host and user.
 - A push to `main` rolls out once CI passes: it moves the `verified` branch, and machines with the [scheduled updater](docs/software-updates.md#dotfiles-convergence) fast-forward a clean checkout to it and apply their profile, without rollback.
 - Use proper-case headings and sentence-case prose.
