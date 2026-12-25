@@ -9,6 +9,7 @@ import { beginProfile, profileModelFile, resolveProfile } from "../profiles/curr
 import { prepareAgentSource } from "../agents/agent-source.ts";
 import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
 import type { InstallStep } from "../profiles/model.ts";
+import { templateData } from "../profiles/selection.ts";
 
 const sourceRoot = resolve(import.meta.dirname, "..");
 const repoRoot = process.env.DOTFILES_INSTALL_REPO_ROOT || sourceRoot;
@@ -46,6 +47,23 @@ const execute = Effect.fn("executeInstallCommand")(function* (
 });
 
 const bootstrap = (name: string) => resolve(repoRoot, "bootstrap", name);
+
+const renderSettingsAfterPluginInstalls = (step: InstallStep, profile: string) => {
+  const home = process.env.HOME ?? "";
+
+  return execute(step, "chezmoi", [
+    "--source",
+    join(sourceRoot, "chezmoi"),
+    "--destination",
+    home,
+    "--override-data",
+    JSON.stringify(templateData(profile)),
+    "--force",
+    "apply",
+    "--parent-dirs",
+    join(home, ".claude/settings.json"),
+  ]);
+};
 
 const runStep = Effect.fn("runInstallStep")(function* (
   step: InstallStep,
@@ -87,12 +105,14 @@ const runStep = Effect.fn("runInstallStep")(function* (
     case "configure-codex":
       return yield* execute(step, bootstrap("configure-codex.ts"), []);
     case "sync-agents":
-      return yield* execute(
+      yield* execute(
         step,
         resolve(repoRoot, "agents/sync.ts"),
         ["--profile", profile, ...(maintenance ? ["--update"] : [])],
         yield* transaction.delegate("sync"),
       );
+
+      return yield* renderSettingsAfterPluginInstalls(step, profile);
     case "install-workstation-apps":
       return yield* execute(step, bootstrap("darwin/install-workstation-apps.ts"), []);
     default: {
