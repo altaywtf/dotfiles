@@ -211,7 +211,7 @@ jobs:
 
           printf '\nmine\n' >> ~/.codex/AGENTS.md
           expect -eq "warning: $HOME/.codex/AGENTS.md differs"
-          for path in ~/.codex/AGENTS.md ~/.claude/rules/*.md; do
+          for path in ~/.codex/AGENTS.md ~/.claude/rules/*.md ~/.claude/plugins/marketplaces/ffss/.claude-plugin/marketplace.json; do
             mv "$path" ~/kept
             expect -ne "missing $path"
             mv ~/kept "$path"

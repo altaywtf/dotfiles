@@ -71,8 +71,8 @@ function changedRules(
 
     const root = marketplacePluginRoot(checkout, plugin);
 
-    if (root === undefined) {
-      changed.push(checkout);
+    if (root === undefined || !existsSync(root)) {
+      changed.push(root ?? join(checkout, ".claude-plugin/marketplace.json"));
       continue;
     }
 
