@@ -1,7 +1,11 @@
-import { Console, Effect, Schema } from "effect";
+#!/usr/bin/env node
+
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
+import { Console, Effect, Layer, Schema } from "effect";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
-import { fail } from "../../lib/program.ts";
+import { fail, runMain } from "../../lib/program.ts";
 
 const browseReleaseService = "https://anoma.ly/release";
 
@@ -99,3 +103,11 @@ export const ensureBrowse = Effect.fn("ensureBrowse")(function* (
 
   yield* download(arch === "arm64" ? "macos-arm64" : "macos-x64", binary);
 });
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  runMain(
+    ensureBrowse(process.env.HOME || "", process.argv[2] === "--check").pipe(
+      Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
+    ),
+  );
+}

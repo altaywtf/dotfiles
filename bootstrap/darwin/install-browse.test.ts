@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { test } from "vite-plus/test";
 import { CommandError, CommandRunner, type CommandResult } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
-import { ensureBrowse } from "./browse-cli.ts";
+import { ensureBrowse } from "./install-browse.ts";
 
 const sha = "a".repeat(64);
 const binary = "/home/user/.local/bin/browse";

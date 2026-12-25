@@ -18,7 +18,7 @@ const HumanSteps = Schema.TupleWithRest(
   ],
 );
 
-const DesktopSteps = Schema.Tuple([Schema.Literal("install-workstation-apps")]);
+const DesktopSteps = Schema.Tuple([Schema.Literal("install-browse")]);
 
 const externalHomebrew = Schema.optionalKey(
   Schema.Array(
