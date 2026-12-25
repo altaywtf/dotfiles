@@ -71,11 +71,9 @@ Keep private settings outside the generated files:
 
 | File                                      | Effect                                                                                                   |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `~/.config/dotfiles/claude-automode.json` | Claude `autoMode`; without it, `autoMode` is kept                                                        |
 | `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                                             |
 | `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                                               |
 | `~/.config/dotfiles/opencode.json`        | Personal profiles: `claudeConfigDirs` sets the Claude account rotation order                             |
-| `~/.config/dotfiles/codex.rules`          | Renders to `~/.codex/rules/local.rules`                                                                  |
 | `~/.config/dotfiles/gatewai.json`         | Personal devboxes and workstations: Claude Code gateway `baseUrl` and `keyCommand`, provisioned per host |
 
 - [Sign in to each Claude account](https://opencode.ai/docs/claude-agent#rotate-between-accounts)

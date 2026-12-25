@@ -26,10 +26,6 @@
 {{- $gateway := includeTemplate "fragment" $gatewayPath | fromJson -}}
 {{- $managed = $managed | setValueAtPath "apiKeyHelper" $gateway.keyCommand | setValueAtPath "env.ANTHROPIC_BASE_URL" (trimSuffix "/v1" $gateway.baseUrl) -}}
 {{- end -}}
-{{- $autoMode := includeTemplate "fragment" (joinPath .chezmoi.homeDir ".config/dotfiles/claude-automode.json") -}}
-{{- if $autoMode -}}
-{{- $managed = $managed | setValueAtPath "autoMode" ($autoMode | fromJson) -}}
-{{- end -}}
 {{- $local := includeTemplate "fragment" (joinPath .chezmoi.homeDir ".config/dotfiles/claude-settings.json") -}}
 {{- if $local -}}
 {{- $managed = mergeOverwrite $managed ($local | fromJson) -}}

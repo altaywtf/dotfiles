@@ -5,10 +5,8 @@ node_modules/
 .zcompdump*
 agents/local.json
 **/.config/chezmoi/
-**/.config/dotfiles/claude-automode.json
 **/.config/dotfiles/claude-settings.json
 **/.config/dotfiles/codex.json
-**/.config/dotfiles/codex.rules
 **/.config/dotfiles/zshenv.local
 /chezmoi/*dot_config/*dotfiles/*zshenv.local*
 Brewfile.composed.*

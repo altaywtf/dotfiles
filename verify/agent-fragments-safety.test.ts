@@ -21,7 +21,7 @@ function linkReadableCheckout(name: string) {
 }
 
 test("restricts linked local fragment that a checkout update left group and other readable", () => {
-  const { home, target } = linkReadableCheckout("codex.rules");
+  const { home, target } = linkReadableCheckout("claude-settings.json");
 
   const result = runWrapperResult(home);
 
@@ -31,7 +31,7 @@ test("restricts linked local fragment that a checkout update left group and othe
 });
 
 test("a preview reports a readable local fragment target without changing it", () => {
-  const { home, target } = linkReadableCheckout("codex.rules");
+  const { home, target } = linkReadableCheckout("claude-settings.json");
 
   const result = runWrapperResult(home, "base", ["--dry-run"]);
 
@@ -43,7 +43,7 @@ test("a preview reports a readable local fragment target without changing it", (
 test("rejects local fragment granting group or other write access", () => {
   for (const mode of [0o660, 0o602]) {
     const { home } = createFixture();
-    const fragment = join(home, ".config/dotfiles/codex.rules");
+    const fragment = join(home, ".config/dotfiles/claude-settings.json");
     mkdirSync(dirname(fragment), { recursive: true });
     writeFileSync(fragment, "");
     chmodSync(fragment, mode);
@@ -58,9 +58,9 @@ test("rejects local fragment granting group or other write access", () => {
 test("rejects a broken local fragment link", () => {
   for (const profile of ["base", "devbox personal"]) {
     const { home } = createFixture();
-    const fragment = join(home, ".config/dotfiles/codex.rules");
+    const fragment = join(home, ".config/dotfiles/claude-settings.json");
     mkdirSync(dirname(fragment), { recursive: true });
-    symlinkSync(join(home, "missing-codex.rules"), fragment);
+    symlinkSync(join(home, "missing-settings"), fragment);
 
     const result = runWrapperResult(home, profile);
 
@@ -77,7 +77,7 @@ test("rejects local fragment owned by another user", (context) => {
   }
 
   const { home } = createFixture();
-  const fragment = join(home, ".config/dotfiles/codex.rules");
+  const fragment = join(home, ".config/dotfiles/claude-settings.json");
   mkdirSync(dirname(fragment), { recursive: true });
   symlinkSync("/usr/bin/true", fragment);
 
@@ -89,7 +89,7 @@ test("rejects local fragment owned by another user", (context) => {
 
 test("rejects a local fragment symlink resolving to a directory", () => {
   const { home, root } = createFixture();
-  const fragment = join(home, ".config/dotfiles/codex.rules");
+  const fragment = join(home, ".config/dotfiles/claude-settings.json");
   const directory = join(root, "private/rules");
   mkdirSync(dirname(fragment), { recursive: true });
   mkdirSync(directory, { recursive: true });

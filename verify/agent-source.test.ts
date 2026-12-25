@@ -31,8 +31,6 @@ test("links the stored agent source before rendering what reads it", () => {
   const { home } = createFixture();
 
   const source = agentSourceFixture(home, {
-    "settings/claude-automode.json": "{}\n",
-    "settings/codex.rules": "",
     "settings/claude-settings.json": '{"model":"local-model","env":{"LOCAL":"1"}}\n',
   });
 
@@ -40,12 +38,10 @@ test("links the stored agent source before rendering what reads it", () => {
 
   const local = join(home, ".config/dotfiles");
   assert.equal(
-    readlinkSync(join(local, "claude-automode.json")),
-    join(source, "settings/claude-automode.json"),
+    readlinkSync(join(local, "claude-settings.json")),
+    join(source, "settings/claude-settings.json"),
   );
-  assert.equal(readlinkSync(join(local, "codex.rules")), join(source, "settings/codex.rules"));
   const settings = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
-  assert.deepEqual(settings.autoMode, {});
   assert.equal(settings.model, "local-model");
   assert.equal(settings.env.LOCAL, "1");
   assert.equal(settings.env.DISABLE_ERROR_REPORTING, "1");
@@ -53,22 +49,22 @@ test("links the stored agent source before rendering what reads it", () => {
 
 test("drops an agent source link whose file is gone", () => {
   const { home } = createFixture();
-  const source = agentSourceFixture(home, { "settings/codex.rules": "" });
+  const source = agentSourceFixture(home, { "settings/claude-settings.json": "{}\n" });
   runWrapper(home);
 
-  rmSync(join(source, "settings/codex.rules"));
+  rmSync(join(source, "settings/claude-settings.json"));
   runWrapper(home);
 
-  assert.equal(existsSync(join(home, ".config/dotfiles/codex.rules")), false);
+  assert.equal(existsSync(join(home, ".config/dotfiles/claude-settings.json")), false);
 });
 
 test("refuses to replace a hand-written fragment with a agent source link", () => {
   const { home } = createFixture();
-  agentSourceFixture(home, { "settings/codex.rules": "" });
-  writeFileSync(join(home, ".config/dotfiles/codex.rules"), "", { mode: 0o600 });
+  agentSourceFixture(home, { "settings/claude-settings.json": "{}\n" });
+  writeFileSync(join(home, ".config/dotfiles/claude-settings.json"), "", { mode: 0o600 });
 
   const result = runWrapperResult(home);
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /codex\.rules is a regular file/);
+  assert.match(result.stderr, /claude-settings\.json is a regular file/);
 });
