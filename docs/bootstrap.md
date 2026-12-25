@@ -12,7 +12,7 @@ the system PATH, and `zsh` as login shell. A managed devbox gets them from its
 provisioning; elsewhere:
 
 ```sh
-sudo apt-get install -y git curl zsh lynis age clang
+sudo apt-get install -y git curl libatomic1 zsh lynis age clang
 arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)
