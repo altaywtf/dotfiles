@@ -1,30 +1,12 @@
-#!/usr/bin/env node
-
 import assert from "node:assert/strict";
-import { Console, Effect } from "effect";
 import { spawn } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { runMain, toCliFailure } from "../lib/program.ts";
 
-import { readProfileModel } from "../profiles/model.ts";
 import { templateData } from "../profiles/selection.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const sourceDir = resolve(repoRoot, "chezmoi");
-
-const profiles = Object.keys(readProfileModel(join(repoRoot, "profiles/profiles.json")).profiles);
 
 export function runApply(
   profile: string,
@@ -109,56 +91,4 @@ export function runApply(
       finish();
     });
   });
-}
-
-async function verifyProfiles(): Promise<void> {
-  const root = mkdtempSync(join(tmpdir(), "dotfiles-homes-"));
-
-  try {
-    const results = await Promise.allSettled(
-      profiles.map((profile) => runApply(profile, join(root, profile))),
-    );
-
-    const failure = results.find((result) => result.status === "rejected");
-
-    if (failure?.status === "rejected") {
-      throw failure.reason;
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-function filesReferencing(directory: string, needle: string): Array<string> {
-  return readdirSync(directory, { recursive: true, encoding: "utf8" })
-    .map((entry) => join(directory, entry))
-    .filter((path) => lstatSync(path).isFile() && readFileSync(path, "utf8").includes(needle));
-}
-
-async function verifyTemporarySource(): Promise<void> {
-  const root = mkdtempSync(join(tmpdir(), "dotfiles-temporary-source-"));
-
-  try {
-    const checkout = join(root, "checkout");
-    cpSync(sourceDir, join(checkout, "chezmoi"), { recursive: true });
-    await runApply("devbox", join(root, "persistent"), { source: join(checkout, "chezmoi") });
-    assert.notDeepEqual(filesReferencing(join(root, "persistent/home"), checkout), []);
-    await runApply("devbox", join(root, "scoped"), {
-      source: join(checkout, "chezmoi"),
-      temporarySource: true,
-    });
-    rmSync(checkout, { recursive: true });
-    assert.deepEqual(filesReferencing(join(root, "scoped/home"), checkout), []);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
-  runMain(
-    Effect.tryPromise({
-      try: () => Promise.all([verifyProfiles(), verifyTemporarySource()]),
-      catch: toCliFailure,
-    }).pipe(Effect.tap(() => Console.log("ok all profiles apply in disposable homes"))),
-  );
 }

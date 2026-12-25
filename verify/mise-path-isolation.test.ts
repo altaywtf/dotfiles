@@ -1,12 +1,10 @@
-#!/usr/bin/env node
-
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
-import { Cause, Console, Effect, FileSystem, Layer } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
-import { fail, runMain } from "../lib/program.ts";
 import { checkMiseDoctor, resolveZsh, runCleanZsh } from "./shell-probe.ts";
+import { test } from "vite-plus/test";
 
 const program = Effect.scoped(
   Effect.gen(function* () {
@@ -89,11 +87,8 @@ esac
     }
 
     Object.assign(process.env, saved);
-    yield* Console.log("ok mise PATH probes are isolated from an activated caller shell");
-  }).pipe(
-    Effect.catchCause((cause) => fail(Cause.pretty(cause))),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
-  ),
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
 );
 
-runMain(program);
+test("mise PATH probes are isolated from an activated caller shell", () =>
+  Effect.runPromise(program));

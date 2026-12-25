@@ -62,12 +62,7 @@ function recoveryFixture(t: TestContext) {
     `if [ "$STOP" = apply ]; then exit 23; fi\nexec "$SOURCE/bootstrap/apply-dotfiles.ts" "$@"`,
   );
 
-  for (const name of [
-    "install-oh-my-zsh",
-    "trust-agent-worktrees",
-    "install-gh-extensions",
-    "configure-codex",
-  ]) {
+  for (const name of ["install-oh-my-zsh", "install-gh-extensions", "configure-codex"]) {
     stub(`bootstrap/${name}.ts`);
   }
 

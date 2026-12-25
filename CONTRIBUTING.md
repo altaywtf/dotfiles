@@ -18,13 +18,13 @@ mise trust
 
 ```zsh
 pnpm exec vp fmt              # format before committing
-mise run verify:domain config # one domain from verify/checks.json
-mise run verify:fast          # all deterministic checks
+pnpm exec vp test agents      # tests under one path
+mise run verify:fast          # every check
 mise run verify               # also scans Git history for secrets (needs trufflehog)
 ```
 
-Focused domain runs skip `scope: "complete"` checks in
-[checks.json](verify/checks.json).
+The `check:*` tasks in [mise.toml](mise.toml) are the checks; run one with
+`mise run check:shell`. A new `*.test.ts` file runs without registration.
 
 History cannot drop a committed false positive. After review, pin it by commit,
 file, line, and detector in

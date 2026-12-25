@@ -1,7 +1,5 @@
-#!/usr/bin/env node
-
 import assert from "node:assert/strict";
-import { Console, Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { spawn } from "node:child_process";
 import {
   chmodSync,
@@ -13,9 +11,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { runMain, toCliFailure } from "../lib/program.ts";
 import { join, resolve } from "node:path";
 
+import { test, type TestContext } from "vite-plus/test";
 import { runApply } from "./home-fixture.ts";
 import { templateData } from "../profiles/selection.ts";
 
@@ -358,29 +356,22 @@ async function verifyModeAndIdempotence(root: string): Promise<void> {
   assert.equal(statSync(path, { bigint: true }).mtimeNs, reorderedMtime);
 }
 
-async function main(): Promise<void> {
+function temporaryRoot(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "dotfiles-claude-settings-"));
+  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
 
-  try {
-    const results = await Promise.allSettled([
-      ...fixtures.map((fixture, index) => renderFixture(fixture, join(root, "render", `${index}`))),
-      verifyMissingFile(root),
-      verifyMalformedFile(root),
-      verifyModeAndIdempotence(root),
-    ]);
-
-    const failure = results.find((result) => result.status === "rejected");
-
-    if (failure?.status === "rejected") {
-      throw failure.reason;
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  return root;
 }
 
-runMain(
-  Effect.tryPromise({ try: main, catch: toCliFailure }).pipe(
-    Effect.tap(() => Console.log("ok Claude user settings preserve unrelated state")),
-  ),
+test.for(fixtures)("Claude settings render from $contents for $profile", (fixture, t) =>
+  renderFixture(fixture, temporaryRoot(t)),
 );
+
+test("a missing Claude settings file is created with the managed values", (t) =>
+  verifyMissingFile(temporaryRoot(t)));
+
+test("malformed Claude settings stop the apply and stay in place", (t) =>
+  verifyMalformedFile(temporaryRoot(t)));
+
+test("Claude settings keep their bytes when nothing managed changed", (t) =>
+  verifyModeAndIdempotence(temporaryRoot(t)));

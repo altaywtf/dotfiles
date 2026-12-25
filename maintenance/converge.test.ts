@@ -381,7 +381,6 @@ function runInstall(t: TestContext, args: Array<string>, failure = false) {
   for (const name of [
     "apply-dotfiles.ts",
     "install-oh-my-zsh.ts",
-    "trust-agent-worktrees.ts",
     "install-gh-extensions.ts",
     "configure-codex.ts",
   ]) {

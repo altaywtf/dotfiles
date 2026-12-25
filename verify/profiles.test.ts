@@ -1,17 +1,15 @@
-#!/usr/bin/env node
-
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
-import { Cause, Console, Effect, FileSystem, Layer } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../lib/command.ts";
-import { fail, runMain } from "../lib/program.ts";
 import { readPersistedProfile, resolveProfile } from "../profiles/current.ts";
 import { readProfileModelEffect } from "../profiles/model.ts";
 import { templateData } from "../profiles/selection.ts";
 
 import { runWrapperResult, cleanupFixtures } from "./agent-fragments-fixture.ts";
+import { test } from "vite-plus/test";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const modelPath = join(repoRoot, "profiles/profiles.json");
@@ -254,11 +252,7 @@ const program = Effect.scoped(
     assert.match(gitconfig, /^\[core\]$/m);
     assert.match(gitconfig, /^\[gpg\]$/m);
     assert.match(gitconfig, /^\[include\]$/m);
-    yield* Console.log("ok profile layers and applied dotfiles");
-  }).pipe(
-    Effect.catchCause((cause) => fail(Cause.pretty(cause))),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
-  ),
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
 );
 
-runMain(program);
+test("profiles resolve, render and apply their managed paths", () => Effect.runPromise(program));

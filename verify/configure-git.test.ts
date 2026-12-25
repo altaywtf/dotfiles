@@ -1,14 +1,12 @@
-#!/usr/bin/env node
-
-import { templateData } from "../profiles/selection.ts";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
-import { Cause, Console, Effect, FileSystem, Layer } from "effect";
+import { templateData } from "../profiles/selection.ts";
+import { Effect, FileSystem, Layer } from "effect";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../lib/command.ts";
-import { fail, runMain } from "../lib/program.ts";
+import { test } from "vite-plus/test";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const configurator = join(repoRoot, "identity/configure-git.ts");
@@ -300,12 +298,7 @@ const program = Effect.scoped(
     const invalidResult = yield* configure(invalid.home, "workstation personal", invalid.key);
     assert.equal(invalidResult.status, 1);
     assert.match(invalidResult.stderr, /key file is not an SSH private key/);
-
-    yield* Console.log("ok Git bootstrap preserves developer signing");
-  }).pipe(
-    Effect.catchCause((cause) => fail(Cause.pretty(cause))),
-    Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)),
-  ),
+  }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices))),
 );
 
-runMain(program);
+test("Git bootstrap preserves developer signing", () => Effect.runPromise(program));

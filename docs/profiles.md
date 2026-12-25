@@ -85,7 +85,7 @@ as one quoted argument to internal tools: `./homebrew/brew-bundle.ts 'devbox per
 For packages another trusted installer supplies, create
 `~/.config/dotfiles/external-homebrew.plist`. `ExternalHomebrew` in
 [external-capabilities.ts](../homebrew/external-capabilities.ts) owns the
-schema; the [fixtures](../homebrew/verify/external-homebrew.ts) show examples.
+schema; the [fixtures](../homebrew/verify/external-homebrew.test.ts) show examples.
 Packages only an outside installer supplies go in the profile's
 `externalHomebrew` list, so the bundle never trusts their tap.
 

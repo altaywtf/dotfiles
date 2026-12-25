@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
-export function readPid(path: string): number | undefined {
+function readPid(path: string): number | undefined {
   try {
     const pid = Number(readFileSync(path, "utf8"));
 

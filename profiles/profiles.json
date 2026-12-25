@@ -6,7 +6,6 @@
       "install-runtimes",
       "install-repository-dependencies",
       "install-oh-my-zsh",
-      "trust-agent-worktrees",
       "install-gh-extensions",
       "configure-codex",
       "sync-agents"

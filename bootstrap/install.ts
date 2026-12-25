@@ -79,8 +79,6 @@ const runStep = Effect.fn("runInstallStep")(function* (
       return yield* transaction.publish;
     case "install-oh-my-zsh":
       return yield* execute(step, bootstrap("install-oh-my-zsh.ts"), []);
-    case "trust-agent-worktrees":
-      return yield* execute(step, bootstrap("trust-agent-worktrees.ts"), []);
     case "install-gh-extensions":
       return yield* execute(step, bootstrap("install-gh-extensions.ts"), []);
     case "install-runtimes":
