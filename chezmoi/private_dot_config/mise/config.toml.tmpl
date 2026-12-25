@@ -9,6 +9,9 @@
 {{- if .profile.devbox }}
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate "devbox/mise.toml" .) "" }}
 {{- end }}
+{{- if .profile.personal }}
+{{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate "personal/mise.toml" .) "" }}
+{{- end }}
 {{ includeTemplate "mise-tasks.toml" . }}
 [settings]
 node.npm_shim = false

@@ -171,6 +171,7 @@ const program = Effect.scoped(
       "darwin/mise.toml",
       "linux/mise.toml",
       "devbox/mise.toml",
+      "personal/mise.toml",
       "mise-tasks.toml",
     ]) {
       const parsed = yield* run("python3", [
@@ -197,6 +198,7 @@ const program = Effect.scoped(
         profile.startsWith("devbox"),
         profile,
       );
+      assert.equal(/^"npm:greptile" =/m.test(mise.stdout), profile.endsWith(" personal"), profile);
 
       const destination = join(temporary, `render-${profile}`);
       yield* fs.makeDirectory(destination);

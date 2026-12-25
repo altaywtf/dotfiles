@@ -221,6 +221,7 @@ test("mise templates declare exact pins without floating or range versions", () 
     "chezmoi/.chezmoitemplates/darwin/mise.toml",
     "chezmoi/.chezmoitemplates/linux/mise.toml",
     "chezmoi/.chezmoitemplates/devbox/mise.toml",
+    "chezmoi/.chezmoitemplates/personal/mise.toml",
   ];
 
   for (const file of files) {
