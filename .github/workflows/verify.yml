@@ -304,11 +304,11 @@ jobs:
       - name: Create semantic release
         uses: cycjimmy/semantic-release-action@ad51787758d9654d5a75150a89a6fa9b3ccef95e # v8.1.4
         with:
-          semantic_version: 25.0.9
+          semantic_version: 26.0.3
           extra_plugins: |
-            @semantic-release/commit-analyzer@13.0.1
-            @semantic-release/release-notes-generator@14.1.1
-            @semantic-release/github@12.0.11
+            @semantic-release/commit-analyzer@14.0.0
+            @semantic-release/release-notes-generator@15.0.1
+            @semantic-release/github@13.0.2
             conventional-changelog-conventionalcommits@10.2.1
         env:
           GITHUB_TOKEN: ${{ steps.release-bot.outputs.token }}
