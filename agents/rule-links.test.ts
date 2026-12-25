@@ -58,81 +58,45 @@ function fixture(rules: Record<string, string>) {
 
 const kit = [{ name: "kit", marketplaceId: "fixture" }];
 
-test("links each plugin rule into the Claude rules directory", () => {
+const rulesOf = (home: string) => join(home, ".claude/rules");
+
+test("replaces file links from earlier syncs with one folder link per plugin", () => {
   const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
-
-  const failures: Array<SyncFailure> = [];
-
-  syncClaudeRules(runtime, kit, failures);
-
-  assert.deepEqual(failures, []);
-  assert.equal(
-    readlinkSync(join(home, ".claude/rules/kit-comms.md")),
-    join(marketplace, "rules/comms.md"),
-  );
-});
-
-test("retains an unverified stale link and local rules", () => {
-  const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
-  const rulesHome = join(home, ".claude/rules");
-  mkdirSync(rulesHome, { recursive: true });
-  symlinkSync(join(marketplace, "rules/gone.md"), join(rulesHome, "kit-gone.md"));
-  writeFileSync(join(rulesHome, "mine.md"), "## Mine\n");
-  const failures: Array<SyncFailure> = [];
-
-  syncClaudeRules(runtime, kit, failures, "adopt");
-  syncClaudeRules(runtime, [], failures);
-
-  assert.deepEqual(failures, []);
-  assert.equal(readlinkSync(join(rulesHome, "kit-gone.md")), join(marketplace, "rules/gone.md"));
-  assert.equal(existsSync(join(rulesHome, "mine.md")), true);
-});
-
-test("removes a verified link when its plugin is deselected", () => {
-  const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
-  const rulesHome = join(home, ".claude/rules");
-  mkdirSync(rulesHome, { recursive: true });
-  symlinkSync(join(marketplace, "rules/comms.md"), join(rulesHome, "kit-comms.md"));
-  const failures: Array<SyncFailure> = [];
-  syncClaudeRules(runtime, kit, failures, "adopt");
-  assert.deepEqual(readdirSync(rulesHome), ["kit-comms.md"]);
-  syncClaudeRules(runtime, [], failures);
-  assert.deepEqual(failures, []);
-  assert.deepEqual(readdirSync(rulesHome), []);
-});
-
-test("refuses to replace a rule file of your own", () => {
-  const { home, runtime } = fixture({ "comms.md": "## Comms\n" });
-  mkdirSync(join(home, ".claude/rules"), { recursive: true });
-  writeFileSync(join(home, ".claude/rules/kit-comms.md"), "## Mine\n");
-  const failures: Array<SyncFailure> = [];
-
-  syncClaudeRules(runtime, kit, failures);
-
-  assert.match(failures[0]?.diagnostic ?? "", /is not a link/);
-});
-
-test("a conflicting rule leaves the old links in place until the whole plan is valid", () => {
-  const { home, marketplace, runtime } = fixture({ "a.md": "new", "z.md": "conflict" });
-  const rules = join(home, ".claude/rules");
+  const rules = rulesOf(home);
   mkdirSync(rules, { recursive: true });
-  const old = join(marketplace, "old.md");
-  writeFileSync(old, "old");
-  const first = join(rules, "kit-a.md");
-  const retired = join(rules, "retired.md");
-  symlinkSync(old, first);
-  symlinkSync(old, retired);
-  const conflict = join(rules, "kit-z.md");
-  writeFileSync(conflict, "mine");
+  symlinkSync(join(marketplace, "rules/comms.md"), join(rules, "kit-comms.md"));
+  symlinkSync(join(marketplace, "rules/gone.md"), join(rules, "kit-gone.md"));
+  writeFileSync(join(rules, "mine.md"), "## Mine\n");
+  symlinkSync(join(home, "elsewhere.md"), join(rules, "other.md"));
   const failures: Array<SyncFailure> = [];
+
+  syncClaudeRules(runtime, kit, failures);
+  syncClaudeRules(runtime, kit, failures);
+
+  assert.deepEqual(failures, []);
+  assert.deepEqual(readdirSync(rules).sort(), ["kit", "mine.md", "other.md"]);
+  assert.equal(readlinkSync(join(rules, "kit")), join(marketplace, "rules"));
+
+  syncClaudeRules(runtime, [], failures);
+  assert.deepEqual(readdirSync(rules).sort(), ["mine.md", "other.md"]);
+  assert.equal(existsSync(join(marketplace, "rules/comms.md")), true);
+});
+
+test("a conflict with your own files changes nothing", () => {
+  const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
+  const rules = rulesOf(home);
+  const old = join(rules, "kit-comms.md");
+  mkdirSync(join(rules, "kit"), { recursive: true });
+  symlinkSync(join(marketplace, "rules/comms.md"), old);
+  const failures: Array<SyncFailure> = [];
+
   syncClaudeRules(runtime, kit, failures);
   assert.match(failures[0]?.diagnostic ?? "", /is not a link/);
-  assert.equal(readlinkSync(first), old);
-  assert.equal(readlinkSync(retired), old);
 
-  rmSync(conflict);
+  rmSync(join(rules, "kit"), { recursive: true });
+  symlinkSync(home, join(rules, "kit"));
   syncClaudeRules(runtime, kit, failures);
-  assert.equal(failures.length, 1);
-  assert.equal(readlinkSync(first), old);
-  assert.deepEqual(readdirSync(rules).sort(), ["kit-a.md", "kit-z.md", "retired.md"]);
+  assert.match(failures[1]?.diagnostic ?? "", /remove it to link/);
+  assert.equal(readlinkSync(join(rules, "kit")), home);
+  assert.equal(existsSync(old), true);
 });

@@ -123,14 +123,13 @@ function syncRules(
   { runtime, profile, available }: Session,
   plugins: ReadonlyArray<Plugin>,
   failures: Array<SyncFailure>,
-  mode: "sync" | "adopt",
+  mode: "syncRules" | "adoptRules",
 ): void {
   for (const harness of available) {
-    ADAPTERS[harness].syncRules({
+    ADAPTERS[harness][mode]?.({
       runtime,
       profile,
       failures,
-      mode,
       plugins: plugins.filter((plugin) => plugin.harnesses.includes(harness)),
     });
   }
@@ -143,7 +142,7 @@ export function syncPlugins(
   return syncOwned(session, category, { entries: plugins, localNames }, (ledger) => {
     if (session.update && ledger.previous.length > 0) {
       const skipped: Array<SyncFailure> = [];
-      syncRules(session, ledger.previous, skipped, "adopt");
+      syncRules(session, ledger.previous, skipped, "adoptRules");
 
       for (const failure of skipped) {
         writeLine(
@@ -162,7 +161,7 @@ export function syncPlugins(
       session,
       mergeLockEntries(PLUGIN_HARNESSES, plugins, ledger.retained, pluginRef),
       ledger.failures,
-      "sync",
+      "syncRules",
     );
   });
 }

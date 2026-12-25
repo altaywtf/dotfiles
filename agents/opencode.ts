@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { Schema } from "effect";
 import parseFrontmatter from "front-matter";
 import { isInside } from "../lib/paths.ts";
@@ -12,7 +12,7 @@ import { checkLocalFile } from "./local.ts";
 import { personalMcps } from "./mcps/catalog.ts";
 import { ownedRule, pluginRules } from "./plugin-rules.ts";
 import type { Plugin } from "./plugins/entries.ts";
-import { marketplacePluginRoot, readMarketplaces } from "./rule-links.ts";
+import { marketplacePluginRoot, readMarketplaces, ruleFolder } from "./rule-links.ts";
 import { writeLine, type Runtime } from "./runtime.ts";
 
 const SkillFields = Schema.Struct({
@@ -182,26 +182,37 @@ function syncServiceEnv(
   writeLine(runtime.stdout, "OpenCode: restart the service when idle to apply its settings");
 }
 
-function ownedRules(target: string, existing: string) {
-  const json = existing.slice(existing.indexOf("\n") + 1);
-
-  if (generated(json) !== existing) {
-    throw new Error(`Refusing to replace unmanaged edits at ${target}`);
+function removeCopiedRules(runtime: Runtime, directory: string) {
+  if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+    return;
   }
 
-  const schema = Schema.fromJsonString(
-    Schema.Struct({ instructions: Schema.Array(Schema.String) }),
-  );
+  for (const name of readdirSync(directory)) {
+    const path = join(directory, name);
+    const rule = ownedRule(runtime, path);
 
-  return decodeOrThrow(schema, json, () => `Invalid generated configuration at ${target}`)
-    .instructions;
+    if (rule.matches(current(path))) {
+      rule.remove();
+    } else {
+      writeLine(runtime.stderr, `OpenCode no longer reads ${path}; move it to keep it`);
+    }
+  }
+
+  if (readdirSync(directory).length === 0) {
+    rmdirSync(directory);
+  }
 }
+
+export const openCodeConfig = (env: NodeJS.ProcessEnv, home: string) =>
+  join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
+
+export const openCodeRules = (root: string) => join(ruleFolder(root), "*.md");
 
 export function syncOpenCode(
   runtime: Runtime,
   profile: string,
   plugins: ReadonlyArray<Plugin>,
-  mode: "sync" | "check" | "adopt" = "sync",
+  mode: "sync" | "check" = "sync",
 ) {
   const home = runtime.env.HOME;
 
@@ -209,19 +220,19 @@ export function syncOpenCode(
     throw new Error("OpenCode requires an absolute HOME");
   }
 
-  const config = join(runtime.env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
+  const config = openCodeConfig(runtime.env, home);
   const target = join(config, "opencode.jsonc");
   const existing = current(target);
-  const rulesRoot = join(config, "dotfiles-rules");
 
-  if (lstatSync(rulesRoot, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    throw new Error(`Refusing to follow symlink at ${rulesRoot}`);
+  if (
+    existing !== undefined &&
+    generated(existing.slice(existing.indexOf("\n") + 1)) !== existing
+  ) {
+    throw new Error(`Refusing to replace unmanaged edits at ${target}`);
   }
 
-  const previous = existing === undefined ? [] : ownedRules(target, existing);
-
   const marketplaces = readMarketplaces(home);
-  const rules = new Map<string, string>();
+  const instructions: Array<string> = [];
   const skills: Array<string> = [];
 
   const servers = new Map<
@@ -253,9 +264,8 @@ export function syncOpenCode(
       skills.push(dir);
     }
 
-    for (const { name, body } of pluginRules(join(root, "rules"))) {
-      const file = join(rulesRoot, `${plugin.name}@${plugin.marketplaceId}-${name}`);
-      rules.set(file, `${body}\n`);
+    if (pluginRules(ruleFolder(root)).length > 0) {
+      instructions.push(openCodeRules(root));
     }
 
     const path = join(root, ".mcp.json");
@@ -300,20 +310,10 @@ export function syncOpenCode(
     $schema: "https://opencode.ai/config.json",
     providers: isPersonalProfile(profile) ? personalProviders(home) : undefined,
     compaction: { buffer: 600_000 },
-    instructions: [...rules.keys()],
+    instructions,
     skills,
     mcp: { servers: configured },
   };
-
-  if (mode === "adopt") {
-    for (const [path, content] of rules) {
-      if (previous.includes(path) && current(path) === content) {
-        ownedRule(runtime, path).remember(content);
-      }
-    }
-
-    return settings;
-  }
 
   const checkOnly = mode === "check";
 
@@ -328,45 +328,6 @@ export function syncOpenCode(
 
   const desired = generated(`${JSON.stringify(settings, null, 2)}\n`);
 
-  for (const [path, content] of rules) {
-    const before = current(path);
-    const rule = ownedRule(runtime, path);
-
-    if (before === content) {
-      if (!checkOnly) {
-        rule.remember(content);
-      }
-
-      continue;
-    }
-
-    if (checkOnly) {
-      throw new Error(`OpenCode configuration drift: ${path}; run mise run agents:sync`);
-    }
-
-    if (before !== undefined && !previous.includes(path)) {
-      throw new Error(`Refusing to replace unmanaged rule at ${path}`);
-    }
-
-    if (before !== undefined && !rule.canChange(before)) {
-      continue;
-    }
-
-    writeFileAtomic(path, content);
-    rule.remember(content);
-  }
-
-  for (const path of previous) {
-    if (!checkOnly && dirname(path) === rulesRoot && !rules.has(path)) {
-      const rule = ownedRule(runtime, path);
-      const before = current(path);
-
-      if (before !== undefined && rule.canChange(before)) {
-        rule.remove();
-      }
-    }
-  }
-
   if (existing !== desired) {
     if (checkOnly) {
       throw new Error(`OpenCode configuration drift: ${target}; run mise run agents:sync`);
@@ -380,9 +341,10 @@ export function syncOpenCode(
   }
 
   if (!checkOnly) {
+    removeCopiedRules(runtime, join(config, "dotfiles-rules"));
     writeLine(
       runtime.stdout,
-      `OpenCode: ${rules.size} rules, ${skills.length} skill sources, ${Object.keys(configured).length} MCP servers`,
+      `OpenCode: ${instructions.length} rule folders, ${skills.length} skill sources, ${Object.keys(configured).length} MCP servers`,
     );
   }
 

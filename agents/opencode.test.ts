@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { test } from "vite-plus/test";
 import { createRuntime } from "./runtime.ts";
 import { syncOpenCode } from "./opencode.ts";
+import { ownedRule } from "./plugin-rules.ts";
 import type { Plugin } from "./plugins/entries.ts";
 
 test("OpenCode follows profile changes, protects hand edits and keeps the last complete config on failure", ({
@@ -60,12 +61,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
 
   const original = readFileSync(config, "utf8");
   const settings = JSON.parse(original.slice(original.indexOf("\n") + 1));
-  const paths: Array<string> = settings.instructions;
-
-  assert.deepEqual(
-    paths.map((path) => readFileSync(path, "utf8")),
-    ["---\n\nFirst\n\n---\n\nSecond\n", "Last\n"],
-  );
+  assert.deepEqual(settings.instructions, [join(root, "rules/*.md")]);
   assert.deepEqual(settings.skills, [join(root, "skills")]);
   assert.deepEqual(settings.mcp.servers.remote, { type: "remote", url: "https://example.org/mcp" });
   assert.deepEqual(settings.mcp.servers.paper, {
@@ -74,11 +70,7 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
   });
   assert.deepEqual(settings.mcp.servers.browse.command, [browse, "mcp"]);
 
-  rmSync(join(home, ".local/state/dotfiles/agents/rules"), { recursive: true });
-  syncOpenCode(runtime, "workstation personal", [plugin], "adopt");
-  writeFileSync(join(root, "rules/a.md"), "Updated");
   syncOpenCode(runtime, "devbox personal", [plugin]);
-  assert.equal(readFileSync(paths[0], "utf8"), "Updated\n");
   const devbox = readFileSync(config, "utf8");
   assert.match(devbox, /"paper"/);
   assert.doesNotMatch(devbox, /"browse"/);
@@ -92,18 +84,9 @@ test("OpenCode follows profile changes, protects hand edits and keeps the last c
 
   const other: Plugin = { ...plugin, harnesses: ["claude"] };
   assert.throws(() => syncOpenCode(runtime, "devbox", [other], "check"), /drift/);
-  rmSync(paths[1]);
-  symlinkSync("unexpected", paths[1]);
-  assert.throws(() => syncOpenCode(runtime, "devbox", [other]), /regular file/);
   assert.equal(readFileSync(config, "utf8"), original);
-  assert.equal(existsSync(paths[0]), false);
-  rmSync(paths[1]);
-  writeFileSync(paths[1], "Last\n");
-  writeFileSync(paths[0], "local edit\n");
   syncOpenCode(runtime, "devbox", [other]);
   assert.doesNotMatch(readFileSync(config, "utf8"), /paper|browse|example.org|fixture/);
-  assert.equal(readFileSync(paths[0], "utf8"), "local edit\n");
-  assert.equal(existsSync(paths[1]), false);
 
   writeFileSync(config, "{}");
   assert.throws(() => syncOpenCode(runtime, "devbox", [other]), /unmanaged edits/);
@@ -184,4 +167,27 @@ test("OpenCode sync isolates Claude skills while preserving private service sett
   writeFileSync(service, invalid);
   assert.throws(() => sync(), /Invalid OpenCode service/);
   assert.equal(readFileSync(service, "utf8"), invalid);
+});
+
+test("OpenCode sync removes its old rule copies and keeps edited ones", ({ onTestFinished }) => {
+  const home = mkdtempSync(join(tmpdir(), "opencode-copies-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const runtime = createRuntime({ HOME: home });
+  const copies = join(home, ".config/opencode/dotfiles-rules");
+  const [stale, edited] = ["kit@a-stale.md", "kit@a-edited.md"].map((name) => join(copies, name));
+  mkdirSync(copies, { recursive: true });
+
+  for (const path of [stale, edited]) {
+    writeFileSync(path, "copy\n");
+    ownedRule(runtime, path).remember("copy\n");
+  }
+
+  writeFileSync(edited, "mine\n");
+  syncOpenCode(runtime, "devbox", []);
+  assert.equal(existsSync(stale), false);
+  assert.equal(readFileSync(edited, "utf8"), "mine\n");
+
+  rmSync(edited);
+  syncOpenCode(runtime, "devbox", []);
+  assert.equal(existsSync(copies), false);
 });

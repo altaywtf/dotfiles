@@ -14,8 +14,9 @@ const PluginList = Schema.fromJsonString(
 export const codex: CliAdapter = {
   label: "Codex",
   available: (runtime) => runtime.commandExists("codex"),
-  syncRules: ({ runtime, plugins, failures, mode }) =>
-    syncCodexRules(runtime, plugins, failures, mode),
+  syncRules: ({ runtime, plugins, failures }) => syncCodexRules(runtime, plugins, failures),
+  adoptRules: ({ runtime, plugins, failures }) =>
+    syncCodexRules(runtime, plugins, failures, "adopt"),
   cli: {
     binary: "codex",
     plugins: {
