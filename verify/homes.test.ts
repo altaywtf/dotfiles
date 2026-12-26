@@ -43,6 +43,11 @@ test.for(selections)(
         ["devbox personal", "workstation personal"].includes(profile),
     );
 
+    assert.equal(
+      installed(".config/systemd/user/dotfiles-opencode.service"),
+      process.platform === "linux" && ["devbox", "devbox personal"].includes(profile),
+    );
+
     for (const unit of ["service", "timer"]) {
       assert.equal(
         installed(`.config/systemd/user/dotfiles-software-update.${unit}`),

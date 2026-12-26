@@ -1,0 +1,12 @@
+[Unit]
+Description=Start the shared OpenCode service
+
+[Service]
+Type=exec
+ExitType=cgroup
+WorkingDirectory=%h
+Environment="PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=%h/.local/share/mise/shims/opencode service start
+
+[Install]
+WantedBy=default.target
