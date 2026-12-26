@@ -4,8 +4,9 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { test } from "vite-plus/test";
-import { Effect, FileSystem, Match, Result, Schema } from "effect";
+import { test, vi } from "vite-plus/test";
+import type { TestContext } from "vite-plus/test";
+import { Effect, FileSystem, Result, Schema } from "effect";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { CommandRunner } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
@@ -32,105 +33,120 @@ const RenderedJob = Schema.fromJsonString(
   }),
 );
 
-test("on-demand updates reuse the loaded service without killing its current work", async () => {
+const systemService = `system/${updateLabel}.fixture`;
+const systemPlist = `/Library/LaunchDaemons/${updateLabel}.fixture.plist`;
+const sudoConfig = "SUDO_AGE_CIPHERTEXT_FILE=/fixture/sudo.age\n";
+
+async function scheduler(
+  t: TestContext,
+  options: {
+    loaded?: "gui" | "system";
+    systemPlist?: boolean;
+    kickstartStatus?: number;
+    devbox?: string;
+  } = {},
+) {
+  const uid = process.getuid?.();
+  assert.ok(uid, "enrollment requires an unprivileged Unix user");
+  const home = await mkdtemp(join(tmpdir(), "dotfiles-schedule-"));
+  t.onTestFinished(() => rm(home, { recursive: true, force: true }));
+  const gui = `gui/${uid}/${updateLabel}`;
+  const plist = join(home, `Library/LaunchAgents/${updateLabel}.plist`);
+  const config = join(home, ".config/dotfiles");
+  await mkdir(config, { recursive: true });
+
+  if (options.devbox !== undefined) {
+    await writeFile(join(config, "devbox.env"), options.devbox, { mode: 0o600 });
+  }
+
+  const installPlist = async () => {
+    await mkdir(dirname(plist), { recursive: true });
+    await writeFile(plist, "fixture: plutil is stubbed at the process boundary", { mode: 0o600 });
+  };
+
+  const services = { gui, system: systemService };
+  let loaded = options.loaded && services[options.loaded];
   const calls: Array<Array<string>> = [];
 
   const runner = CommandRunner.of({
     run: (command, args = []) => {
       calls.push([command, ...args]);
 
-      return Effect.succeed({ status: 0, stdout: "loaded", stderr: "" });
-    },
-  });
-
-  await Effect.runPromise(
-    manageSchedule("run", "/fixture/home", 501).pipe(
-      Effect.provideService(CommandRunner, runner),
-      Effect.provide(nodeServices),
-    ),
-  );
-  const kickstarts = calls.filter(([, subcommand]) => subcommand === "kickstart");
-  assert.deepEqual(
-    kickstarts.map((call) => call.at(-1)),
-    [`gui/501/${updateLabel}`],
-  );
-  assert.equal(kickstarts[0]?.includes("-k"), false);
-  assert.deepEqual(
-    calls.filter(([, subcommand]) => subcommand !== "print" && subcommand !== "kickstart"),
-    [],
-  );
-});
-
-const systemService = `system/${updateLabel}.fixture`;
-
-function systemRunner(calls: Array<Array<string>>, kickstartStatus = 0, systemLoaded = true) {
-  return CommandRunner.of({
-    run: (command, args = []) => {
-      calls.push([command, ...args]);
-
       if (command === "id") {
-        return Effect.succeed({ status: 0, stdout: "fixture", stderr: "" });
+        return Effect.succeed({ status: 0, stdout: "fixture\n", stderr: "" });
       }
 
-      const status =
-        args[0] === "print"
-          ? args[1] === systemService && systemLoaded
-            ? 0
-            : 113
-          : kickstartStatus;
+      if (command === "plutil") {
+        return Effect.succeed({ status: 0, stdout: JSON.stringify(fixturePlist), stderr: "" });
+      }
 
-      return Effect.succeed({ status, stdout: "", stderr: "" });
+      if (args[0] === "print") {
+        const status = args[1] === loaded ? 0 : 113;
+
+        return Effect.succeed({
+          status,
+          stdout: status === 0 ? launchdPrintFixture : "",
+          stderr: "",
+        });
+      }
+
+      if (args[0] === "bootstrap") {
+        loaded = gui;
+      }
+
+      const status = args.includes("kickstart") ? (options.kickstartStatus ?? 0) : 0;
+
+      return Effect.succeed({ status, stdout: "", stderr: status ? "launch failed" : "" });
     },
   });
-}
 
-async function runSystemUpdate(
-  runner: CommandRunner["Service"],
-  options: { devbox?: string; interactive: boolean },
-) {
-  const home = await mkdtemp(join(tmpdir(), "dotfiles-schedule-run-"));
-
-  try {
-    if (options.devbox !== undefined) {
-      await mkdir(join(home, ".config/dotfiles"), { recursive: true });
-      await writeFile(join(home, ".config/dotfiles/devbox.env"), options.devbox, { mode: 0o600 });
-    }
-
-    return await Effect.runPromise(
-      manageSchedule("run", home, 501, options.interactive).pipe(
+  const manage = (action: string, interactive = false) =>
+    Effect.runPromise(
+      manageSchedule(action, home, uid, interactive).pipe(
+        Effect.updateService(FileSystem.FileSystem, (fs) => ({
+          ...fs,
+          exists: (path) =>
+            path === systemPlist ? Effect.succeed(options.systemPlist ?? false) : fs.exists(path),
+        })),
         Effect.provideService(CommandRunner, runner),
         Effect.provide(nodeServices),
         Effect.result,
       ),
     );
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
+
+  const systemProbes = [
+    ["launchctl", "print", gui],
+    ["id", "-un", String(uid)],
+    ["launchctl", "print", systemService],
+  ];
+
+  return { uid, home, config, gui, plist, installPlist, calls, manage, systemProbes };
 }
 
-test("a missing job cannot silently run an uncoordinated updater", async () => {
-  const calls: Array<Array<string>> = [];
+test("on-demand updates reuse the loaded service without killing its current work", async (t) => {
+  const { manage, gui, calls } = await scheduler(t, { loaded: "gui" });
+  assert.ok(Result.isSuccess(await manage("run")));
+  assert.deepEqual(
+    calls.filter(([, action]) => action !== "print"),
+    [["launchctl", "kickstart", gui]],
+  );
+});
 
-  const result = await runSystemUpdate(systemRunner(calls, 0, false), {
-    devbox: "SUDO_AGE_CIPHERTEXT_FILE=/fixture/sudo.age\n",
-    interactive: false,
-  });
+test("a missing job cannot silently run an uncoordinated updater", async (t) => {
+  const { manage, systemProbes, calls } = await scheduler(t, { devbox: sudoConfig });
+  const result = await manage("run");
 
   assert.ok(Result.isFailure(result));
   assert.match(String(result.failure), /enable the scheduler first/);
-  assert.deepEqual(calls, [
-    ["launchctl", "print", `gui/501/${updateLabel}`],
-    ["id", "-un", "501"],
-    ["launchctl", "print", systemService],
-  ]);
+  assert.deepEqual(calls, systemProbes);
 });
 
 const kickstart = ["/bin/launchctl", "kickstart", systemService];
 
-test.each([
+test.for([
   {
     caller: "enrolled devboxes use the sudo helper",
-    options: { devbox: "SUDO_AGE_CIPHERTEXT_FILE=/fixture/sudo.age\n", interactive: false },
+    options: { devbox: sudoConfig, interactive: false },
     argv: [process.execPath, join(repoRoot, "identity/devbox-sudo.ts"), "--", ...kickstart],
   },
   {
@@ -144,10 +160,15 @@ test.each([
     options: { interactive: true },
     argv: ["/usr/bin/sudo", "--", ...kickstart],
   },
-])("system updater kickstart: $caller", async ({ options, argv, status = 0 }) => {
-  const calls: Array<Array<string>> = [];
-  const result = await runSystemUpdate(systemRunner(calls, status), options);
-  assert.deepEqual(calls.at(-1), argv);
+])("system updater kickstart: $caller", async ({ options, argv, status = 0 }, t) => {
+  const { manage, calls, systemProbes } = await scheduler(t, {
+    loaded: "system",
+    kickstartStatus: status,
+    ...options,
+  });
+
+  const result = await manage("run", options.interactive);
+  assert.deepEqual(calls, [...systemProbes, argv]);
 
   if (status === 0) {
     assert.ok(Result.isSuccess(result));
@@ -157,91 +178,42 @@ test.each([
   }
 });
 
-test("on-demand launch failures reach the caller", async () => {
-  const runner = CommandRunner.of({
-    run: (_command, args = []) =>
-      Effect.succeed({
-        status: args[0] === "kickstart" ? 5 : 0,
-        stdout: "",
-        stderr: "launch failed",
-      }),
-  });
-
-  const failure = await Effect.runPromise(
-    manageSchedule("run", "/fixture/home", 501).pipe(
-      Effect.provideService(CommandRunner, runner),
-      Effect.provide(nodeServices),
-      Effect.flip,
-    ),
-  );
-
-  assert.ok(isCliFailure(failure));
-  assert.equal(failure.exitCode, 5);
+test("on-demand launch failures reach the caller", async (t) => {
+  const { manage } = await scheduler(t, { loaded: "gui", kickstartStatus: 5 });
+  const result = await manage("run");
+  assert.ok(Result.isFailure(result) && isCliFailure(result.failure));
+  assert.equal(result.failure.exitCode, 5);
 });
 
 for (const loaded of [false, true]) {
-  test(`disabling a ${loaded ? "loaded" : "missing"} job persists its disabled state`, async () => {
-    const calls: Array<Array<string>> = [];
-
-    const runner = CommandRunner.of({
-      run: (command, args = []) => {
-        calls.push([command, ...args]);
-
-        if (command === "id") {
-          return Effect.succeed({ status: 0, stdout: "fixture", stderr: "" });
-        }
-
-        return Effect.succeed({
-          status: args[0] === "print" && (!loaded || args[1] === systemService) ? 113 : 0,
-          stdout: "",
-          stderr: "",
-        });
-      },
-    });
-
-    await Effect.runPromise(
-      manageSchedule("disable", "/fixture/home", 501).pipe(
-        Effect.provideService(CommandRunner, runner),
-        Effect.provide(nodeServices),
-      ),
-    );
-    const service = `gui/501/${updateLabel}`;
+  test(`disabling a ${loaded ? "loaded" : "missing"} job persists its disabled state`, async (t) => {
+    const { manage, calls, gui, uid } = await scheduler(t, { loaded: loaded ? "gui" : undefined });
+    assert.ok(Result.isSuccess(await manage("disable")));
     assert.deepEqual(calls, [
-      ["launchctl", "print", service],
-      ["launchctl", "disable", service],
-      ...(loaded ? [["launchctl", "bootout", service]] : []),
-      ["id", "-un", "501"],
+      ["launchctl", "print", gui],
+      ["launchctl", "disable", gui],
+      ...(loaded ? [["launchctl", "bootout", gui]] : []),
+      ["id", "-un", String(uid)],
       ["launchctl", "print", systemService],
     ]);
   });
 }
 
-test("disabling fails while the system updater stays enrolled", async () => {
-  const calls: Array<Array<string>> = [];
-
-  const failure = await Effect.runPromise(
-    manageSchedule("disable", "/fixture/home", 501).pipe(
-      Effect.provideService(CommandRunner, systemRunner(calls)),
-      Effect.provide(nodeServices),
-      Effect.flip,
-    ),
-  );
-
-  assert.ok(isCliFailure(failure));
-  assert.match(failure.message, /system updater still enrolled/);
+test("disabling fails while the system updater stays enrolled", async (t) => {
+  const { manage } = await scheduler(t, { loaded: "system" });
+  const result = await manage("disable");
+  assert.ok(Result.isFailure(result) && isCliFailure(result.failure));
+  assert.match(result.failure.message, /system updater still enrolled/);
 });
 
 for (const kind of ["regular", "writable", "symlink", "system"] as const) {
   test(`enrollment checks the ${kind} plist before enabling a job`, async (t) => {
-    const uid = process.getuid?.();
-    assert.ok(uid, "enrollment requires an unprivileged Unix user");
-    const home = await mkdtemp(join(tmpdir(), "dotfiles-enrollment-"));
-    t.onTestFinished(() => rm(home, { recursive: true, force: true }));
-    const plist = join(home, `Library/LaunchAgents/${updateLabel}.plist`);
-    await mkdir(dirname(plist), { recursive: true });
-    await mkdir(join(home, ".config/dotfiles"), { recursive: true });
-    await writeFile(join(home, ".config/dotfiles/profile"), "workstation\n", { mode: 0o600 });
-    await writeFile(plist, "fixture: plutil is stubbed at the process boundary", { mode: 0o600 });
+    const { manage, calls, uid, gui, config, plist, installPlist } = await scheduler(t, {
+      systemPlist: kind === "system",
+    });
+
+    await writeFile(join(config, "profile"), "workstation\n", { mode: 0o600 });
+    await installPlist();
 
     if (kind === "writable") {
       await chmod(plist, 0o622);
@@ -249,73 +221,35 @@ for (const kind of ["regular", "writable", "symlink", "system"] as const) {
 
     if (kind === "symlink") {
       await rm(plist);
-      await symlink(join(home, ".config/dotfiles/profile"), plist);
+      await symlink(join(config, "profile"), plist);
     }
 
-    const calls: Array<Array<string>> = [];
-    let loaded = false;
+    const result = await manage("enable");
 
-    const runner = CommandRunner.of({
-      run: (command, args = []) => {
-        calls.push([command, ...args]);
-
-        if (command === "id") {
-          return Effect.succeed({ status: 0, stdout: "fixture", stderr: "" });
-        }
-
-        if (args[0] === "bootstrap") {
-          loaded = true;
-        }
-
-        return Effect.succeed({
-          status: args[0] === "print" && !loaded ? 113 : 0,
-          stdout: "",
-          stderr: "",
-        });
-      },
-    });
-
-    const operation = Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-
-      return yield* manageSchedule("enable", home, uid).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          exists: (path) =>
-            kind === "system" &&
-            path === "/Library/LaunchDaemons/local.dotfiles.software-update.fixture.plist"
-              ? Effect.succeed(true)
-              : fs.exists(path),
-        }),
-      );
-    }).pipe(Effect.provideService(CommandRunner, runner), Effect.provide(nodeServices));
-
-    const service = `gui/${uid}/${updateLabel}`;
+    const probes = [
+      ["launchctl", "print", gui],
+      ["id", "-un", String(uid)],
+    ];
 
     if (kind === "regular") {
-      await Effect.runPromise(operation);
+      assert.ok(Result.isSuccess(result));
       assert.deepEqual(calls, [
-        ["launchctl", "print", service],
-        ["id", "-un", String(uid)],
+        ...probes,
         ["plutil", "-lint", plist],
-        ["launchctl", "enable", service],
+        ["launchctl", "enable", gui],
         ["launchctl", "bootstrap", `gui/${uid}`, plist],
-        ["launchctl", "print", service],
+        ["launchctl", "print", gui],
       ]);
     } else {
-      const failure = await Effect.runPromise(operation.pipe(Effect.flip));
-      assert.match(
-        String(failure),
-        Match.value(kind).pipe(
-          Match.when("system", () => /system updater already enrolled/),
-          Match.when("symlink", () => /must not be a symlink/),
-          Match.orElse(() => /owning user/),
-        ),
-      );
-      assert.deepEqual(calls, [
-        ["launchctl", "print", service],
-        ["id", "-un", String(uid)],
-      ]);
+      const reason = {
+        system: /system updater already enrolled/,
+        symlink: /must not be a symlink/,
+        writable: /owning user/,
+      };
+
+      assert.ok(Result.isFailure(result));
+      assert.match(String(result.failure), reason[kind]);
+      assert.deepEqual(calls, probes);
     }
   });
 }
@@ -469,44 +403,19 @@ test("stale, missing, and unreadable receipts are flagged while fresh ones pass"
 });
 
 test("status compares the loaded job with the rendered on-disk plist", async (t) => {
-  const uid = process.getuid?.();
-  assert.ok(uid);
-  const home = await mkdtemp(join(tmpdir(), "dotfiles-status-"));
-  t.onTestFinished(() => rm(home, { recursive: true, force: true }));
-  const plist = join(home, `Library/LaunchAgents/${updateLabel}.plist`);
-  await mkdir(dirname(plist), { recursive: true });
-  await writeFile(plist, "fixture: plutil is stubbed at the process boundary");
+  const { manage, home, gui, calls, plist, installPlist } = await scheduler(t, { loaded: "gui" });
+  await installPlist();
   await mkdir(join(home, ".local/state/dotfiles/updates"), { recursive: true });
   await writeFile(
     join(home, ".local/state/dotfiles/updates/software-update.json"),
-    JSON.stringify({
-      startedAt: new Date().toISOString(),
-      finishedAt: new Date().toISOString(),
-      exitCode: 0,
-    }),
+    receipt(new Date().toISOString()),
   );
-  const calls: Array<Array<string>> = [];
-
-  const runner = CommandRunner.of({
-    run: (command, args = []) => {
-      calls.push([command, ...args]);
-
-      if (command === "plutil") {
-        return Effect.succeed({ status: 0, stdout: JSON.stringify(fixturePlist), stderr: "" });
-      }
-
-      return Effect.succeed({ status: 0, stdout: launchdPrintFixture, stderr: "" });
-    },
-  });
-
-  await Effect.runPromise(
-    manageSchedule("status", home, uid).pipe(
-      Effect.provideService(CommandRunner, runner),
-      Effect.provide(nodeServices),
-    ),
-  );
+  const log = vi.spyOn(console, "log");
+  assert.ok(Result.isSuccess(await manage("status")));
+  assert.match(log.mock.calls.flat().join("\n"), /match the on-disk plist/);
+  assert.doesNotMatch(log.mock.calls.flat().join("\n"), /WARNING/);
   assert.deepEqual(calls, [
-    ["launchctl", "print", `gui/${uid}/${updateLabel}`],
+    ["launchctl", "print", gui],
     ["plutil", "-convert", "json", "-o", "-", plist],
   ]);
 });
@@ -602,59 +511,25 @@ test("rendered profiles keep updater scope, scheduling, and paths valid", async 
 
 for (const loaded of [true, false]) {
   test(`status inspects a system updater and ${loaded ? "compares its plist" : "fails when neither domain is loaded"}`, async (t) => {
-    const uid = process.getuid?.();
-    assert.ok(uid);
-    const home = await mkdtemp(join(tmpdir(), "dotfiles-system-status-"));
-    t.onTestFinished(() => rm(home, { recursive: true, force: true }));
-    const service = "system/local.dotfiles.software-update.fixture";
-    const plist = "/Library/LaunchDaemons/local.dotfiles.software-update.fixture.plist";
-    const calls: Array<Array<string>> = [];
-
-    const runner = CommandRunner.of({
-      run: (command, args = []) => {
-        calls.push([command, ...args]);
-
-        if (command === "id") {
-          return Effect.succeed({ status: 0, stdout: "fixture\n", stderr: "" });
-        }
-
-        if (command === "plutil") {
-          return Effect.succeed({ status: 0, stdout: JSON.stringify(fixturePlist), stderr: "" });
-        }
-
-        return Effect.succeed({
-          status: loaded && args[1] === service ? 0 : 113,
-          stdout: launchdPrintFixture,
-          stderr: "",
-        });
-      },
+    const { manage, systemProbes, calls } = await scheduler(t, {
+      systemPlist: true,
+      loaded: loaded ? "system" : undefined,
     });
 
-    const operation = Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-
-      return yield* manageSchedule("status", home, uid).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          exists: (path) => (path === plist ? Effect.succeed(true) : fs.exists(path)),
-        }),
-      );
-    }).pipe(Effect.provideService(CommandRunner, runner), Effect.provide(nodeServices));
+    const log = vi.spyOn(console, "log");
+    const result = await manage("status");
 
     if (loaded) {
-      await Effect.runPromise(operation);
+      assert.ok(Result.isSuccess(result));
+      assert.match(log.mock.calls.flat().join("\n"), /match the on-disk plist/);
     } else {
-      assert.match(
-        String(await Effect.runPromise(operation.pipe(Effect.flip))),
-        /not loaded in the GUI or system domain/,
-      );
+      assert.ok(Result.isFailure(result));
+      assert.match(String(result.failure), /not loaded in the GUI or system domain/);
     }
 
     assert.deepEqual(calls, [
-      ["launchctl", "print", `gui/${uid}/${updateLabel}`],
-      ["id", "-un", String(uid)],
-      ["launchctl", "print", service],
-      ...(loaded ? [["plutil", "-convert", "json", "-o", "-", plist]] : []),
+      ...systemProbes,
+      ...(loaded ? [["plutil", "-convert", "json", "-o", "-", systemPlist]] : []),
     ]);
   });
 }
