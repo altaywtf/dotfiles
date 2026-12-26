@@ -33,12 +33,14 @@ On a Linux devbox with systemd 250 or newer, enable startup once after applying 
 sudo loginctl enable-linger "$(id -un)"
 systemctl --user daemon-reload
 systemctl --user enable --now dotfiles-opencode.service
-opencode service status
 ```
 
 The [user unit](../chezmoi/private_dot_config/systemd/user/dotfiles-opencode.service)
-starts OpenCode at boot. Use `opencode service status` to check readiness.
-Managed devboxes omit the unit.
+starts OpenCode at boot. Managed devboxes omit the unit.
+
+`enable --now` returns while OpenCode starts. Check `opencode service status`
+for the server URL. If it still reports stopped after startup, inspect
+`journalctl --user -u dotfiles-opencode.service -b`.
 
 Use `.agents/skills` or a plugin for shared skills. OpenCode skips `.claude/skills`.
 If sync reports a change to service settings, restart the service when idle.
