@@ -13,30 +13,35 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { test } from "vite-plus/test";
-import type { TestContext } from "vite-plus/test";
+import { join, resolve } from "node:path";
+import { test, type TestContext } from "vite-plus/test";
 import { codexProjectRoots } from "./configure-codex.ts";
 
 const script = resolve(import.meta.dirname, "configure-codex.ts");
 const codexInstalled = spawnSync("codex", ["--version"], { stdio: "ignore" }).status === 0;
 
-function run(home: string, userHome = process.env.HOME) {
-  return spawnSync(script, [], {
-    encoding: "utf8",
-    env: { ...process.env, CODEX_HOME: home, HOME: userHome },
-  });
-}
-
-function codexConfig(t: TestContext, contents: string) {
-  const root = mkdtempSync(join(tmpdir(), "dotfiles-codex-config-"));
+function codexConfig(t: TestContext, contents = "") {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "dotfiles-codex-config-")));
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const home = join(root, "codex");
+  const home = join(root, ".codex");
   const config = join(home, "config.toml");
   mkdirSync(home);
   writeFileSync(config, contents);
 
-  return { home, config };
+  const run = () =>
+    spawnSync(script, [], {
+      encoding: "utf8",
+      env: { ...process.env, CODEX_HOME: home, HOME: root, CODEX_CONFIG_PATH: undefined },
+    });
+
+  const apply = () => {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+
+    return readFileSync(config, "utf8");
+  };
+
+  return { root, home, config, run, apply };
 }
 
 function assertDefaults(contents: string): void {
@@ -79,85 +84,55 @@ test(
   "installed Codex replaces full access with auto review, preserves unrelated config, and is idempotent",
   { skip: !codexInstalled },
   (t) => {
-    const { home, config } = codexConfig(
+    const { config, apply } = codexConfig(
       t,
       'forced_login_method = "chatgpt"\nservice_tier = "default"\n# keep this comment\napproval_policy = "never"\napprovals_reviewer = "user"\ndefault_permissions = ":danger-full-access"\nsandbox_mode = "danger-full-access"\n\n[features]\nfast_mode = false\n\n[mcp_servers.fixture]\ncommand = "example"\n',
     );
 
     chmodSync(config, 0o644);
 
-    const first = run(home);
-    assert.equal(first.status, 0, first.stderr);
-    const contents = readFileSync(config, "utf8");
+    const contents = apply();
     assert.ok(contents.includes("# keep this comment"));
     assert.ok(contents.includes('[mcp_servers.fixture]\ncommand = "example"'));
     assertDefaults(contents);
     assert.equal(statSync(config).mode & 0o777, 0o600);
 
-    const second = run(home);
-    assert.equal(second.status, 0, second.stderr);
-    assert.equal(readFileSync(config, "utf8"), contents);
-  },
-);
-
-test(
-  "installed Codex clears Fast mode on personal profiles too",
-  { skip: !codexInstalled },
-  (t) => {
-    const { home, config } = codexConfig(
-      t,
-      'service_tier = "fast"\n\n[features]\nfast_mode = true\n',
-    );
-
-    const result = run(home);
-    assert.equal(result.status, 0, result.stderr);
-    assertDefaults(readFileSync(config, "utf8"));
+    assert.equal(apply(), contents);
   },
 );
 
 test("installed Codex does not overwrite malformed input", { skip: !codexInstalled }, (t) => {
-  const { home, config } = codexConfig(t, "model = [\n");
-  const result = run(home);
+  const { run, config } = codexConfig(t, "model = [\n");
+  const result = run();
   assert.notEqual(result.status, 0);
   assert.equal(readFileSync(config, "utf8"), "model = [\n");
 });
 
 test(
-  "installed Codex trusts project checkouts and worktrees on every profile",
+  "installed Codex clears Fast mode and reconciles project and worktree trust",
   { skip: !codexInstalled },
-  () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "dotfiles-codex-trust-")));
-    const home = join(root, ".codex");
-    const config = join(home, "config.toml");
+  (t) => {
+    const { root, home, config, apply } = codexConfig(t);
     const repo = join(root, "projects/owner/repo");
-    const worktree = join(root, ".codex/worktrees/lane");
+    const worktree = join(home, "worktrees/lane");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(worktree, { recursive: true });
+    writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n");
+    mkdirSync(join(home, "sessions"));
+    chmodSync(home, 0o755);
+    chmodSync(join(home, "sessions"), 0o755);
+    const kept = `[projects."${root}"]\ntrust_level = "trusted"\n`;
+    const gone = `[projects."${root}/projects/owner/gone"]\ntrust_level = "trusted"\n`;
+    writeFileSync(config, `service_tier = "fast"\n[features]\nfast_mode = true\n${kept}\n${gone}`);
 
-    try {
-      mkdirSync(join(repo, ".git"), { recursive: true });
-      mkdirSync(worktree, { recursive: true });
-      writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n");
-      mkdirSync(join(home, "sessions"), { recursive: true });
-      chmodSync(home, 0o755);
-      chmodSync(join(home, "sessions"), 0o755);
-      const kept = `[projects."${root}"]\ntrust_level = "trusted"\n`;
-      const gone = `[projects."${root}/projects/owner/gone"]\ntrust_level = "trusted"\n`;
-      writeFileSync(config, `${kept}\n${gone}`);
-
-      const first = run(home, root);
-      assert.equal(first.status, 0, first.stderr);
-      const contents = readFileSync(config, "utf8");
-      assert.ok(contents.includes(kept));
-      assert.ok(contents.includes(`[projects."${repo}"]\ntrust_level = "trusted"\n`));
-      assert.ok(contents.includes(`[projects."${worktree}"]\ntrust_level = "trusted"\n`));
-      assert.ok(!contents.includes("owner/gone"));
-      assert.equal(statSync(join(home, "sessions")).mode & 0o777, 0o700);
-
-      const second = run(home, root);
-      assert.equal(second.status, 0, second.stderr);
-      assert.equal(readFileSync(config, "utf8"), contents);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const contents = apply();
+    assertDefaults(contents);
+    assert.ok(contents.includes(kept));
+    assert.ok(contents.includes(`[projects."${repo}"]\ntrust_level = "trusted"\n`));
+    assert.ok(contents.includes(`[projects."${worktree}"]\ntrust_level = "trusted"\n`));
+    assert.ok(!contents.includes("owner/gone"));
+    assert.equal(statSync(join(home, "sessions")).mode & 0o777, 0o700);
+    assert.equal(apply(), contents);
   },
 );
 
@@ -165,16 +140,13 @@ test(
   "installed Codex lets the local fragment override a managed key",
   { skip: !codexInstalled },
   (t) => {
-    const { home, config } = codexConfig(t, "");
-    const userHome = dirname(home);
+    const { root: userHome, apply } = codexConfig(t);
     mkdirSync(join(userHome, ".config/dotfiles"), { recursive: true });
     writeFileSync(
       join(userHome, ".config/dotfiles/codex.json"),
       JSON.stringify({ model: "openai/gpt-6.1-sol", model_provider: "gateway" }),
     );
-    const result = run(home, userHome);
-    assert.equal(result.status, 0, result.stderr);
-    const root = readFileSync(config, "utf8").split(/^\[/m)[0];
+    const root = apply().split(/^\[/m)[0];
     assert.match(root, /^model = "openai\/gpt-6\.1-sol"$/m);
     assert.match(root, /^model_provider = "gateway"$/m);
     assert.match(root, /^model_reasoning_effort = "medium"$/m);
@@ -193,11 +165,10 @@ test("project roots follow CODEX_HOME", () => {
 });
 
 test("rejects a local Codex fragment that is not a key path map", (t) => {
-  const { home, config } = codexConfig(t, "");
-  const userHome = dirname(home);
+  const { root: userHome, run, config } = codexConfig(t);
   mkdirSync(join(userHome, ".config/dotfiles"), { recursive: true });
   writeFileSync(join(userHome, ".config/dotfiles/codex.json"), '{"model": {"nested": 1}}');
-  const result = run(home, userHome);
+  const result = run();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /codex\.json must be a JSON object/);
   assert.equal(readFileSync(config, "utf8"), "");

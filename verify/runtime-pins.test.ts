@@ -8,8 +8,10 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 
 const MiseSettings = Schema.fromJsonString(
   Schema.Struct({
-    minimum_release_age: Schema.String,
-    minimum_release_age_excludes: Schema.Array(Schema.String),
+    settings: Schema.Struct({
+      minimum_release_age: Schema.String,
+      minimum_release_age_excludes: Schema.Array(Schema.String),
+    }),
   }),
 );
 
@@ -46,22 +48,16 @@ const XcodePin = Schema.fromJsonString(
   Schema.Struct({ version: Schema.Finite, release: Schema.String, build: Schema.String }),
 );
 
-function miseSettings() {
-  const source = read("chezmoi/private_dot_config/mise/config.toml.tmpl");
-  const settings = source.slice(source.indexOf("[settings]"), source.indexOf("[settings.github]"));
-
+function parseToml(file: string, input = read(file)) {
   const parsed = spawnSync(
     "python3",
-    [
-      "-c",
-      "import sys,tomllib,json; print(json.dumps(tomllib.loads(sys.stdin.read())['settings']))",
-    ],
-    { input: settings, encoding: "utf8" },
+    ["-c", "import sys,tomllib,json; print(json.dumps(tomllib.loads(sys.stdin.read())))"],
+    { input, encoding: "utf8" },
   );
 
-  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.equal(parsed.status, 0, `${file}: ${parsed.stderr}`);
 
-  return Schema.decodeSync(MiseSettings)(parsed.stdout);
+  return parsed.stdout;
 }
 
 test("Xcode pin is a dotted release and its build", () => {
@@ -72,7 +68,10 @@ test("Xcode pin is a dotted release and its build", () => {
 });
 
 test("mise accepts immediate CLI, Blood and shared Node and Python updates", () => {
-  const mise = miseSettings();
+  const file = "chezmoi/private_dot_config/mise/config.toml.tmpl";
+  const source = read(file);
+  const settings = source.slice(source.indexOf("[settings]"), source.indexOf("[settings.github]"));
+  const mise = Schema.decodeSync(MiseSettings)(parseToml(file, settings)).settings;
   const renovate = Schema.decodeSync(Renovate)(read("renovate.json"));
 
   const cliRule = renovate.packageRules.find(
@@ -167,7 +166,9 @@ const MiseTools = Schema.fromJsonString(
   }),
 );
 
-test("mise templates declare exact pins without floating or range versions", () => {
+test("mise templates are standalone TOML and declare exact pins", () => {
+  parseToml("chezmoi/.chezmoitemplates/mise-tasks.toml");
+
   const files = [
     "chezmoi/.chezmoitemplates/mise.toml",
     "chezmoi/.chezmoitemplates/darwin/mise.toml",
@@ -177,14 +178,7 @@ test("mise templates declare exact pins without floating or range versions", () 
   ];
 
   for (const file of files) {
-    const parsed = spawnSync(
-      "python3",
-      ["-c", "import sys,tomllib,json; print(json.dumps(tomllib.loads(sys.stdin.read())))"],
-      { input: read(file), encoding: "utf8" },
-    );
-
-    assert.equal(parsed.status, 0, `${file}: ${parsed.stderr}`);
-    const { tools: entries } = Schema.decodeSync(MiseTools)(parsed.stdout);
+    const { tools: entries } = Schema.decodeSync(MiseTools)(parseToml(file));
 
     for (const [name, entry] of Object.entries(entries)) {
       const version = Predicate.isString(entry) ? entry : entry.version;

@@ -1,377 +1,167 @@
 import assert from "node:assert/strict";
 import { Schema } from "effect";
-import { spawn } from "node:child_process";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "vite-plus/test";
-import { runApply } from "./home-fixture.ts";
-import { templateData } from "../profiles/selection.ts";
+import { runApply, temporaryRoot } from "./home-fixture.ts";
 
-type Settings = Record<string, Schema.Json | undefined> & {
-  autoMemoryDirectory?: string;
-  autoMemoryEnabled?: boolean;
-  env?: Record<string, Schema.Json>;
-  modelSettings?: Record<string, Record<string, Schema.Json | undefined>>;
-  permissions?: Record<string, Schema.Json | undefined>;
-};
-
-type Fixture = {
-  contents: string;
-  profile?: string;
-  expected?: Settings;
-  gateway?: string;
-  malformed?: boolean;
-};
-
-const repoRoot = resolve(import.meta.dirname, "..");
-const JsonRecord = Schema.Record(Schema.String, Schema.Json);
-const JsonDocument = Schema.fromJsonString(JsonRecord);
-
-const decodeSettings = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.StructWithRest(
-      Schema.Struct({
-        autoMemoryDirectory: Schema.optionalKey(Schema.String),
-        autoMemoryEnabled: Schema.optionalKey(Schema.Boolean),
-        env: Schema.optionalKey(JsonRecord),
-        modelSettings: Schema.optionalKey(Schema.Record(Schema.String, JsonRecord)),
-        permissions: Schema.optionalKey(JsonRecord),
-      }),
-      [JsonRecord],
-    ),
-  ),
+const decodeSettings = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
 
-const sourceDir = join(repoRoot, "chezmoi");
-const templatePath = join(sourceDir, "private_dot_claude/modify_private_settings.json");
-const managedMode = "defaultMode";
-const memoryDirectory = "~/.claude/memory";
-
-const managedEnv = {
-  CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1",
-  DISABLE_ERROR_REPORTING: "1",
-  DISABLE_FEEDBACK_COMMAND: "1",
+const defaults = {
+  model: "claude-opus-5-6[1m]",
+  modelSettings: { "claude-opus-5-6": { effortLevel: "medium" } },
+  effortLevel: "medium",
+  outputStyle: "Concise",
+  tui: "fullscreen",
+  viewMode: "focus",
+  showTurnDuration: false,
+  awaySummaryEnabled: false,
+  spinnerTipsEnabled: false,
+  syncClaudeAiPlugins: false,
+  autoMemoryEnabled: false,
+  autoMemoryDirectory: "~/.claude/memory",
+  attribution: { sessionUrl: false },
+  permissions: { defaultMode: "auto" },
+  env: {
+    CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1",
+    DISABLE_ERROR_REPORTING: "1",
+    DISABLE_FEEDBACK_COMMAND: "1",
+  },
 };
 
-function unmanagedEnv(env: Record<string, Schema.Json> | undefined) {
-  const rest = Object.fromEntries(
-    Object.entries(env ?? {}).filter(([key]) => !Object.hasOwn(managedEnv, key)),
-  );
+function settings(t: TestContext, contents?: string) {
+  const root = temporaryRoot(t);
+  const path = join(root, "home/.claude/settings.json");
 
-  return Object.keys(rest).length > 0 ? rest : undefined;
+  if (contents !== undefined) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, contents, { mode: 0o600 });
+  }
+
+  const read = () => readFileSync(path, "utf8");
+
+  const apply = async (profile = "workstation") => {
+    await runApply(profile, root);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+
+    return decodeSettings(read());
+  };
+
+  return { path, read, apply, root };
 }
 
-const fixtures: Array<Fixture> = [
-  { contents: "", expected: {} },
-  {
-    contents: '{"theme":"dark","cleanupPeriodDays":30}',
-    expected: { theme: "dark", cleanupPeriodDays: 30 },
-  },
-  {
-    contents: '{"env":{"KEEP":"yes"},"permissions":{"allow":["Read"]}}',
-    expected: { env: { KEEP: "yes" }, permissions: { allow: ["Read"] } },
-  },
-  {
-    contents: '{"env":{"CLAUDE_CODE_DISABLE_1M_CONTEXT":"1"}}',
-    expected: { env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: "1" } },
-  },
-  {
-    contents: '{"env":{"CLAUDE_CODE_DISABLE_1M_CONTEXT":"1","KEEP":"yes"}}',
-    expected: { env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: "1", KEEP: "yes" } },
-  },
-  {
-    contents:
-      '{"modelSettings":{"claude-opus-5-6":{"effortLevel":"high","maxEffortLevel":"xhigh"},"claude-opus-5-5":{"effortLevel":"low"},"claude-sonnet-5":{"effortLevel":"low"}}}',
-    expected: {
-      modelSettings: {
-        "claude-opus-5-6": { maxEffortLevel: "xhigh" },
-        "claude-opus-5-5": { effortLevel: "low" },
-        "claude-sonnet-5": { effortLevel: "low" },
-      },
-    },
-  },
-  {
-    contents: '{\n    "theme": "dark",\n    "env": {\n        "KEEP": "yes"\n    }\n}\n',
-    expected: { theme: "dark", env: { KEEP: "yes" } },
-  },
-  {
-    contents: '{"syncClaudeAiPlugins":true,"theme":"dark"}',
-    expected: { theme: "dark" },
-  },
-  {
-    contents: '{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false","KEEP":"yes"}}',
-    expected: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", KEEP: "yes" } },
-  },
-  {
-    contents: "{}",
-    profile: "base personal",
-    gateway: '{"baseUrl":"https://gateway.test/v1","keyCommand":"/bin/echo key"}',
-    expected: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } },
-  },
-  {
-    contents: '{"env":{"KEEP":"yes"}}',
-    profile: "workstation personal",
-    expected: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", KEEP: "yes" } },
-  },
-  {
-    contents: '{"enabledPlugins":{"kit@kit":true,"other@other":false,"kept@inline":true}}',
-    expected: {
-      enabledPlugins: {
-        "kit@kit": true,
-        "kit@inline": false,
-        "other@other": false,
-        "kept@inline": true,
-      },
-    },
-  },
-  {
-    contents: '{"env":{"KEEP":"yes"}}',
-    profile: "workstation personal",
-    gateway: '{"baseUrl":"https://gateway.test/v1","keyCommand":"/bin/echo key"}',
-    expected: {
-      apiKeyHelper: "/bin/echo key",
-      env: {
-        ANTHROPIC_BASE_URL: "https://gateway.test",
-        ENABLE_CLAUDEAI_MCP_SERVERS: "false",
-        KEEP: "yes",
-      },
-    },
-  },
-  {
-    contents: '{"env":{"KEEP":"yes"}}',
-    gateway: '{"baseUrl":"https://gateway.test/v1","keyCommand":"/bin/echo key"}',
-    expected: { env: { KEEP: "yes" } },
-  },
-  { contents: '{"env":', malformed: true },
-];
+test("a missing Claude settings file is created with the managed values", async (t) => {
+  assert.deepEqual(await settings(t).apply(), defaults);
+});
 
-function settingsPath(root: string): string {
-  return join(root, "home/.claude/settings.json");
-}
-
-function writeSettings(root: string, contents: string, mode = 0o600): void {
-  const path = settingsPath(root);
-  mkdirSync(join(root, "home/.claude"), { recursive: true });
-  writeFileSync(path, contents, { mode });
-  chmodSync(path, mode);
-}
-
-function renderFixture(fixture: Fixture, root: string): Promise<void> {
-  return new Promise((finish, reject) => {
-    const home = join(root, "home");
-    const temp = join(root, "tmp");
-    mkdirSync(home, { recursive: true });
-    mkdirSync(temp, { recursive: true });
-
-    if (fixture.gateway !== undefined) {
-      mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
-      writeFileSync(join(home, ".config/dotfiles/gatewai.json"), fixture.gateway, { mode: 0o600 });
-    }
-
-    const child = spawn(
-      "chezmoi",
-      [
-        "--source",
-        sourceDir,
-        "--override-data",
-        JSON.stringify(templateData(fixture.profile ?? "workstation")),
-        "execute-template",
-        "--with-stdin",
-        "--file",
-        templatePath,
-      ],
-      {
-        cwd: repoRoot,
-        env: {
-          ...process.env,
-          HOME: home,
-          XDG_CONFIG_HOME: join(root, "xdg/config"),
-          XDG_CACHE_HOME: join(root, "xdg/cache"),
-          XDG_DATA_HOME: join(root, "xdg/data"),
-          XDG_STATE_HOME: join(root, "xdg/state"),
-          TMPDIR: temp,
-          GIT_CONFIG_GLOBAL: join(root, "gitconfig"),
-          GIT_CONFIG_NOSYSTEM: "1",
-          NO_COLOR: "1",
-        },
-        stdio: ["pipe", "pipe", "pipe"],
-      },
-    );
-
-    const stdout: Array<Buffer> = [];
-    const stderr: Array<Buffer> = [];
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.on("error", reject);
-    child.on("close", (status) => {
-      const output = Buffer.concat(stderr).toString();
-
-      try {
-        if (fixture.malformed) {
-          assert.notEqual(status, 0);
-          assert.match(output, /fromJson|invalid character|unexpected end/i);
-          finish();
-
-          return;
-        }
-
-        assert.equal(status, 0, output);
-        const actual = decodeSettings(Buffer.concat(stdout).toString());
-        const expected = fixture.expected ?? {};
-        assert.deepEqual(
-          {
-            ...actual,
-            env: unmanagedEnv(actual.env),
-            model: undefined,
-            modelSettings: {
-              ...actual.modelSettings,
-              "claude-opus-5-6": {
-                ...actual.modelSettings?.["claude-opus-5-6"],
-                effortLevel: undefined,
-              },
-            },
-            effortLevel: undefined,
-            outputStyle: undefined,
-            tui: undefined,
-            viewMode: undefined,
-            showTurnDuration: undefined,
-            awaySummaryEnabled: undefined,
-            spinnerTipsEnabled: undefined,
-            attribution: undefined,
-            syncClaudeAiPlugins: undefined,
-            permissions: { ...actual.permissions, [managedMode]: undefined },
-          },
-          {
-            ...expected,
-            env: expected.env,
-            model: undefined,
-            modelSettings: {
-              ...expected.modelSettings,
-              "claude-opus-5-6": {
-                ...expected.modelSettings?.["claude-opus-5-6"],
-                effortLevel: undefined,
-              },
-            },
-            effortLevel: undefined,
-            outputStyle: undefined,
-            tui: undefined,
-            viewMode: undefined,
-            showTurnDuration: undefined,
-            awaySummaryEnabled: undefined,
-            spinnerTipsEnabled: undefined,
-            attribution: undefined,
-            syncClaudeAiPlugins: undefined,
-            autoMemoryDirectory: memoryDirectory,
-            autoMemoryEnabled: false,
-            permissions: { ...expected.permissions, [managedMode]: undefined },
-          },
-        );
-        assert.equal(actual.model, "claude-opus-5-6[1m]");
-        assert.equal(actual.modelSettings?.["claude-opus-5-6"]?.effortLevel, "medium");
-        assert.equal(actual.effortLevel, "medium");
-        assert.equal(actual.outputStyle, "Concise");
-        assert.equal(actual.tui, "fullscreen");
-        assert.equal(actual.viewMode, "focus");
-        assert.equal(actual.showTurnDuration, false);
-        assert.equal(actual.awaySummaryEnabled, false);
-        assert.equal(actual.spinnerTipsEnabled, false);
-        assert.equal(actual.syncClaudeAiPlugins, false);
-        assert.equal(actual.autoMemoryEnabled, false);
-        assert.equal(actual.autoMemoryDirectory, memoryDirectory);
-        assert.deepEqual(actual.attribution, { sessionUrl: false });
-        assert.equal(actual.permissions?.[managedMode], "auto");
-        assert.deepEqual({ ...actual.env, ...managedEnv }, actual.env);
-        finish();
-      } catch (error) {
-        reject(error);
-      }
-    });
-    child.stdin.end(fixture.contents);
-  });
-}
-
-async function verifyMissingFile(root: string): Promise<void> {
-  const fixtureRoot = join(root, "missing");
-  await runApply("workstation", fixtureRoot);
-  const path = settingsPath(fixtureRoot);
-  const written = decodeSettings(readFileSync(path, "utf8"));
-  assert.equal(written.autoMemoryEnabled, false);
-  assert.equal(written.autoMemoryDirectory, memoryDirectory);
-  assert.equal(written.permissions?.[managedMode], "auto");
-  assert.deepEqual(written.env, managedEnv);
-  assert.equal(Number(statSync(path, { bigint: true }).mode & 0o777n), 0o600);
-}
-
-async function verifyMalformedFile(root: string): Promise<void> {
-  const fixtureRoot = join(root, "malformed");
+test("malformed Claude settings stop the apply and stay in place", async (t) => {
   const original = '{"env":';
-  writeSettings(fixtureRoot, original);
-  await assert.rejects(
-    runApply("workstation", fixtureRoot),
-    /fromJson|invalid character|unexpected end/i,
+  const { root, read } = settings(t, original);
+  await assert.rejects(runApply("workstation", root), /fromJson|invalid character|unexpected end/i);
+  assert.equal(read(), original);
+});
+
+test("Claude keeps unrelated settings and repairs permissions without rewriting stable bytes", async (t) => {
+  const local = { theme: "dark", cleanupPeriodDays: 30 };
+
+  const env = {
+    KEEP: "yes",
+    CLAUDE_CODE_DISABLE_1M_CONTEXT: "1",
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+  };
+
+  const permissions = { allow: ["Read"] };
+
+  const { path, read, apply } = settings(
+    t,
+    JSON.stringify({ ...local, env, permissions, syncClaudeAiPlugins: true }, null, 4),
   );
-  assert.equal(readFileSync(settingsPath(fixtureRoot), "utf8"), original);
-}
 
-async function verifyModeAndIdempotence(root: string): Promise<void> {
-  const fixtureRoot = join(root, "wrong-mode");
-  const path = settingsPath(fixtureRoot);
-  writeSettings(fixtureRoot, '{"theme":"light"}\n', 0o644);
-  await runApply("workstation", fixtureRoot);
-  const firstContents = readFileSync(path, "utf8");
-  const firstMtime = statSync(path, { bigint: true }).mtimeNs;
-  assert.equal(decodeSettings(firstContents).autoMemoryEnabled, false);
-  assert.equal(decodeSettings(firstContents).autoMemoryDirectory, memoryDirectory);
-  assert.equal(decodeSettings(firstContents).model, "claude-opus-5-6[1m]");
-  assert.equal(
-    decodeSettings(firstContents).modelSettings?.["claude-opus-5-6"]?.effortLevel,
-    "medium",
-  );
-  assert.equal(decodeSettings(firstContents).effortLevel, "medium");
-  assert.equal(decodeSettings(firstContents).outputStyle, "Concise");
-  assert.equal(decodeSettings(firstContents).permissions?.[managedMode], "auto");
-  assert.equal(Number(statSync(path, { bigint: true }).mode & 0o777n), 0o600);
-  await runApply("workstation", fixtureRoot);
-  assert.equal(readFileSync(path, "utf8"), firstContents);
-  assert.equal(statSync(path, { bigint: true }).mtimeNs, firstMtime);
+  chmodSync(path, 0o644);
+  const written = await apply();
+  assert.deepEqual(written, {
+    ...defaults,
+    ...local,
+    env: { ...defaults.env, ...env },
+    permissions: { ...defaults.permissions, ...permissions },
+  });
 
-  const reordered = `${JSON.stringify(
-    Object.fromEntries(Object.entries(Schema.decodeSync(JsonDocument)(firstContents)).toReversed()),
-  )}\n`;
+  const mtime = () => statSync(path, { bigint: true }).mtimeNs;
+  const first = read();
+  const firstMtime = mtime();
+  await apply();
+  assert.equal(read(), first);
+  assert.equal(mtime(), firstMtime);
 
+  const reordered = `${JSON.stringify(Object.fromEntries(Object.entries(written).toReversed()))}\n`;
   writeFileSync(path, reordered);
-  const reorderedMtime = statSync(path, { bigint: true }).mtimeNs;
-  await runApply("workstation", fixtureRoot);
-  assert.equal(readFileSync(path, "utf8"), reordered);
-  assert.equal(statSync(path, { bigint: true }).mtimeNs, reorderedMtime);
-}
+  const reorderedMtime = mtime();
+  await apply();
+  assert.equal(read(), reordered);
+  assert.equal(mtime(), reorderedMtime);
+});
 
-function temporaryRoot(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "dotfiles-claude-settings-"));
-  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+test("Claude overrides only the selected model's effort", async (t) => {
+  const otherModels = {
+    "claude-opus-5-5": { effortLevel: "low" },
+    "claude-sonnet-5": { effortLevel: "low" },
+  };
 
-  return root;
-}
+  const modelSettings = {
+    "claude-opus-5-6": { effortLevel: "high", maxEffortLevel: "xhigh" },
+    ...otherModels,
+  };
 
-test.for(fixtures)("Claude settings render from $contents for $profile", (fixture, t) =>
-  renderFixture(fixture, temporaryRoot(t)),
-);
+  const { apply } = settings(t, JSON.stringify({ modelSettings }));
+  assert.deepEqual(await apply(), {
+    ...defaults,
+    modelSettings: {
+      "claude-opus-5-6": { effortLevel: "medium", maxEffortLevel: "xhigh" },
+      ...otherModels,
+    },
+  });
+});
 
-test("a missing Claude settings file is created with the managed values", (t) =>
-  verifyMissingFile(temporaryRoot(t)));
+test("Claude disables inline duplicates only for enabled marketplace plugins", async (t) => {
+  const enabledPlugins = { "kit@kit": true, "other@other": false, "kept@inline": true };
+  const { apply } = settings(t, JSON.stringify({ enabledPlugins }));
+  assert.deepEqual(await apply(), {
+    ...defaults,
+    enabledPlugins: { ...enabledPlugins, "kit@inline": false },
+  });
+});
 
-test("malformed Claude settings stop the apply and stay in place", (t) =>
-  verifyMalformedFile(temporaryRoot(t)));
+const personal = { ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
+const gateway = { baseUrl: "https://gateway.test/v1", keyCommand: "/bin/echo key" };
 
-test("Claude settings keep their bytes when nothing managed changed", (t) =>
-  verifyModeAndIdempotence(temporaryRoot(t)));
+test("a personal workstation without a gateway keeps local environment settings", async (t) => {
+  const { apply } = settings(t, '{"env":{"KEEP":"yes"}}');
+  assert.deepEqual(await apply("workstation personal"), {
+    ...defaults,
+    env: { ...defaults.env, ...personal, KEEP: "yes" },
+  });
+});
+
+test.for([
+  { profile: "workstation", expected: {} },
+  { profile: "base personal", expected: { env: personal } },
+  {
+    profile: "workstation personal",
+    expected: {
+      apiKeyHelper: gateway.keyCommand,
+      env: { ...personal, ANTHROPIC_BASE_URL: "https://gateway.test" },
+    },
+  },
+])("Claude gateway scope for $profile", async ({ profile, expected }, t) => {
+  const { apply, root } = settings(t, '{"env":{"KEEP":"yes"}}');
+  const config = join(root, "home/.config/dotfiles");
+  mkdirSync(config, { recursive: true });
+  writeFileSync(join(config, "gatewai.json"), JSON.stringify(gateway), { mode: 0o600 });
+  assert.deepEqual(await apply(profile), {
+    ...defaults,
+    ...expected,
+    env: { ...defaults.env, KEEP: "yes", ...expected.env },
+  });
+});

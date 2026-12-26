@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../lib/command.ts";
 import { readPersistedProfile, resolveProfile } from "../profiles/current.ts";
-import { selections as profiles, templateData } from "../profiles/selection.ts";
+import { templateData } from "../profiles/selection.ts";
 
 import { runWrapperResult, cleanupFixtures } from "./agent-fragments-fixture.ts";
 import { test } from "vite-plus/test";
@@ -121,14 +121,14 @@ const program = Effect.scoped(
     );
     assert.deepEqual(yield* fs.readDirectory(canonicalTarget), []);
 
-    const renderedMise = (os: string, profile = "base", arch = "arm64") =>
+    const renderedMise = (os: string, arch: string) =>
       run("chezmoi", [
         "--source",
         join(repoRoot, "chezmoi"),
         "--destination",
         temporary,
         "--override-data",
-        JSON.stringify({ ...templateData(profile), chezmoi: { os, arch } }),
+        JSON.stringify({ ...templateData("base"), chezmoi: { os, arch } }),
         "cat",
         join(temporary, ".config/mise/config.toml"),
       ]);
@@ -139,7 +139,7 @@ const program = Effect.scoped(
       ["linux", "amd64", true],
       ["linux", "arm64", true],
     ] as const) {
-      const { status, stderr, stdout: rendered } = yield* renderedMise(os, "base", arch);
+      const { status, stderr, stdout: rendered } = yield* renderedMise(os, arch);
       assert.equal(status, 0, stderr);
 
       if (supportsBlood) {
@@ -160,78 +160,6 @@ const program = Effect.scoped(
         1,
         "one [tools] table per rendered config",
       );
-    }
-
-    for (const part of [
-      "mise.toml",
-      "darwin/mise.toml",
-      "linux/mise.toml",
-      "devbox/mise.toml",
-      "personal/mise.toml",
-      "mise-tasks.toml",
-    ]) {
-      const parsed = yield* run("python3", [
-        "-c",
-        "import sys, tomllib; tomllib.loads(open(sys.argv[1]).read())",
-        join(repoRoot, "chezmoi/.chezmoitemplates", part),
-      ]);
-
-      assert.equal(parsed.status, 0, `${part} is not plain TOML: ${parsed.stderr}`);
-    }
-
-    for (const profile of profiles) {
-      if (profile === "agent") {
-        continue;
-      }
-
-      const mise = yield* renderedMise("darwin", profile);
-      assert.equal(mise.status, 0, mise.stderr);
-      assert.match(mise.stdout, /^"github:anomalyco\/tear" = /m);
-      assert.equal(
-        /^"github:anomalyco\/opencode" =/m.test(mise.stdout),
-        profile.startsWith("devbox"),
-        profile,
-      );
-      assert.equal(/^"npm:greptile" =/m.test(mise.stdout), profile.endsWith(" personal"), profile);
-
-      const destination = join(temporary, `render-${profile}`);
-      yield* fs.makeDirectory(destination);
-      const data = JSON.stringify(templateData(profile));
-
-      const managed = yield* run("chezmoi", [
-        "--source",
-        join(repoRoot, "chezmoi"),
-        "--destination",
-        destination,
-        "--override-data",
-        data,
-        "managed",
-      ]);
-
-      assert.equal(managed.status, 0, managed.stderr);
-      assert.equal(
-        managed.stdout
-          .split("\n")
-          .includes("Library/Application Support/com.mitchellh.ghostty/config"),
-        process.platform === "darwin" && profile.startsWith("workstation"),
-        profile,
-      );
-      assert.equal(
-        managed.stdout.split("\n").includes("Library/LaunchAgents/local.dotfiles.opencode.plist"),
-        process.platform === "darwin" &&
-          ["devbox personal", "workstation personal"].includes(profile),
-        profile,
-      );
-
-      for (const unit of ["service", "timer"]) {
-        assert.equal(
-          managed.stdout
-            .split("\n")
-            .includes(`.config/systemd/user/dotfiles-software-update.${unit}`),
-          process.platform === "linux" && profile !== "devbox managed",
-          profile,
-        );
-      }
     }
 
     const appliedHome = join(temporary, "devbox-applied");

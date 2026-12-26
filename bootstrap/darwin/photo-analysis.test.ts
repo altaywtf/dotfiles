@@ -3,7 +3,6 @@ import { test } from "vite-plus/test";
 import { Effect } from "effect";
 import { CommandError, CommandRunner } from "../../lib/command.ts";
 import { isCliFailure } from "../../lib/program.ts";
-import { layer as nodeServices, type NodeServices } from "@effect/platform-node/NodeServices";
 import { checkDevboxPhotoAnalysis, disableDevboxPhotoAnalysis } from "./photo-analysis.ts";
 
 const profiles = [
@@ -15,49 +14,26 @@ const profiles = [
   "devbox personal",
 ];
 
-function run<A, E>(
-  effect: Effect.Effect<A, E, CommandRunner | NodeServices>,
-  runner: CommandRunner["Service"],
-) {
-  return Effect.runPromise(
-    effect.pipe(Effect.provideService(CommandRunner, runner), Effect.provide(nodeServices)),
-  );
+function run<A, E>(effect: Effect.Effect<A, E, CommandRunner>, runner: CommandRunner["Service"]) {
+  return Effect.runPromise(effect.pipe(Effect.provideService(CommandRunner, runner)));
 }
 
-function launchctlRunner(loaded: boolean, bootoutStatus = 0) {
+function launchctlRunner(status = 0, stdout = '"com.apple.photoanalysisd" => disabled') {
   const calls: Array<Array<string>> = [];
 
   const runner = CommandRunner.of({
     run: (command, args = []) => {
       calls.push([command, ...args]);
-      const status = args[0] === "print" ? (loaded ? 0 : 113) : bootoutStatus;
 
-      return Effect.succeed({ status, stdout: "", stderr: "" });
+      return Effect.succeed({ status, stdout, stderr: "" });
     },
   });
 
   return { calls, runner };
 }
 
-test("Photos analysis policy applies only to macOS devbox profiles", async () => {
-  for (const profile of profiles) {
-    for (const platform of ["darwin", "linux"] as const) {
-      for (const dryRun of [false, true]) {
-        const { calls, runner } = launchctlRunner(false);
-        await run(disableDevboxPhotoAnalysis(profile, 501, dryRun, platform), runner);
-        assert.deepEqual(
-          calls,
-          platform === "darwin" && !dryRun && ["devbox", "devbox personal"].includes(profile)
-            ? [["launchctl", "disable", "gui/501/com.apple.photoanalysisd"]]
-            : [],
-        );
-      }
-    }
-  }
-});
-
 test("Photos analysis policy reports a rejected launchctl change", async () => {
-  const { runner } = launchctlRunner(false, 5);
+  const { runner } = launchctlRunner(5);
 
   const failure = await run(
     disableDevboxPhotoAnalysis("devbox", 501, false, "darwin").pipe(Effect.flip),
@@ -70,28 +46,18 @@ test("Photos analysis policy reports a rejected launchctl change", async () => {
 
 for (const profile of profiles) {
   for (const platform of ["darwin", "linux"] as const) {
-    test(`Photos verification boundary: ${profile} on ${platform}`, async () => {
-      const calls: Array<Array<string>> = [];
-
-      const runner = CommandRunner.of({
-        run: (command, args = []) => {
-          calls.push([command, ...args]);
-
-          return Effect.succeed({
-            status: 0,
-            stdout: '"com.apple.photoanalysisd" => disabled',
-            stderr: "",
-          });
-        },
-      });
-
-      await run(checkDevboxPhotoAnalysis(profile, 501, platform), runner);
+    test(`Photos preview, apply and check: ${profile} on ${platform}`, async () => {
+      const { calls, runner } = launchctlRunner();
+      const applies = platform === "darwin" && ["devbox", "devbox personal"].includes(profile);
+      await run(disableDevboxPhotoAnalysis(profile, 501, true, platform), runner);
+      assert.deepEqual(calls, []);
+      await run(disableDevboxPhotoAnalysis(profile, 501, false, platform), runner);
       assert.deepEqual(
-        calls,
-        platform === "darwin" && profile.startsWith("devbox")
-          ? [["launchctl", "print-disabled", "gui/501"]]
-          : [],
+        calls.splice(0),
+        applies ? [["launchctl", "disable", "gui/501/com.apple.photoanalysisd"]] : [],
       );
+      await run(checkDevboxPhotoAnalysis(profile, 501, platform), runner);
+      assert.deepEqual(calls, applies ? [["launchctl", "print-disabled", "gui/501"]] : []);
     });
   }
 }
@@ -103,9 +69,7 @@ for (const output of [
   '"com.apple.photoanalysisd.other" => disabled',
 ]) {
   test(`Photos verification rejects drift: ${output}`, async () => {
-    const runner = CommandRunner.of({
-      run: () => Effect.succeed({ status: 0, stdout: output, stderr: "" }),
-    });
+    const { runner } = launchctlRunner(0, output);
 
     await assert.rejects(
       run(checkDevboxPhotoAnalysis("devbox", 501, "darwin"), runner),

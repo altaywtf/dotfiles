@@ -4,7 +4,6 @@ import { test } from "vite-plus/test";
 import { profiles, requireProfile } from "./model.ts";
 import {
   decide,
-  facts,
   roleArguments,
   selectRole,
   Selection,
@@ -13,49 +12,41 @@ import {
 } from "./selection.ts";
 
 test("selection round-trips through role arguments, markers, layers and template facts", () => {
-  assert.deepEqual([...selections].sort(), [
-    "agent",
-    "base",
-    "base personal",
-    "devbox",
-    "devbox managed",
-    "devbox personal",
-    "workstation",
-    "workstation personal",
-  ]);
+  const layers = {
+    agent: [],
+    base: ["base"],
+    "base personal": ["base", "personal"],
+    devbox: ["base", "devbox"],
+    "devbox managed": ["base", "devbox"],
+    "devbox personal": ["base", "devbox", "personal"],
+    workstation: ["base", "workstation"],
+    "workstation personal": ["base", "workstation", "personal"],
+  };
+
+  assert.deepEqual([...selections].sort(), Object.keys(layers).sort());
 
   for (const selection of selections) {
     const [role, option] = roleArguments(selection);
-
-    const decoded = Effect.runSync(
-      selectRole(
-        role,
-        { personal: option === "--personal", managed: option === "--managed" },
-        false,
-      ),
-    );
-
-    assert.equal(decoded, selection);
-    assert.equal(Schema.encodeSync(Selection)(selection), selection);
-    const profile = requireProfile(selection);
-    const { personal, devbox, workstation, tailscale } = profile.capabilities;
+    const personal = option === "--personal";
     const managed = option === "--managed";
-    assert.deepEqual(templateData(selection).profile, {
+    assert.equal(Effect.runSync(selectRole(role, { personal, managed }, false)), selection);
+
+    const profile = requireProfile(selection);
+    const workstation = role === "workstation";
+
+    const expected = {
       personal,
-      devbox,
+      devbox: role === "devbox",
       workstation,
       agent: role === "agent",
       managed,
-      personalHost: personal && (workstation || devbox),
-      tailscale,
-    });
+      personalHost: ["devbox personal", "workstation personal"].includes(selection),
+      tailscale: ["devbox", "devbox personal", "workstation personal"].includes(selection),
+    };
 
-    const layers =
-      role === "agent"
-        ? []
-        : ["base", ...(role === "base" ? [] : [role]), ...(personal ? ["personal"] : [])];
-
-    assert.deepEqual(profile.agentLayers, layers);
+    assert.deepEqual(templateData(selection).profile, expected, selection);
+    assert.deepEqual(profile.capabilities, expected, selection);
+    assert.deepEqual(profile.agentLayers, layers[selection], selection);
 
     for (const platform of ["darwin", "linux"] as const) {
       const resolve = () =>
@@ -72,7 +63,6 @@ test("selection round-trips through role arguments, markers, layers and template
     }
   }
 
-  assert.equal(facts("base personal").personalHost, false);
   assert.deepEqual(
     { ...profiles["devbox managed"], capabilities: undefined },
     { ...profiles.devbox, capabilities: undefined },
