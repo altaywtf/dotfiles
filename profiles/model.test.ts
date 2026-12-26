@@ -84,6 +84,10 @@ test("selection round-trips through role arguments, markers, layers and template
   );
   assert.deepEqual(model.profiles["base personal"].brewfiles, ["homebrew/Brewfile"]);
   assert.deepEqual(model.profiles["base personal"].installSteps, model.profiles.base.installSteps);
+  assert.deepEqual(model.profiles.workstation.installSteps.slice(-2), [
+    "install-browse",
+    "sync-agents",
+  ]);
   assert.deepEqual(model.profiles.agent.installSteps, ["agent-runtime"]);
   assert.deepEqual(model.profiles.agent.brewfiles, []);
 });

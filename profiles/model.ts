@@ -105,10 +105,9 @@ function compose(model: typeof Document.Type, name: Selection): ProfileConfig {
       ...(model.base.externalHomebrew ?? []),
       ...(addition?.externalHomebrew ?? []),
     ],
-    installSteps: [
-      ...model.base.installSteps,
-      ...(workstation ? model.workstation.installSteps : []),
-    ],
+    installSteps: model.base.installSteps.flatMap((step) =>
+      step === "sync-agents" && workstation ? [...model.workstation.installSteps, step] : [step],
+    ),
   };
 }
 
