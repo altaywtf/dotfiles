@@ -147,7 +147,8 @@ Ghostty falls back to Menlo without Berkeley Mono Variable.
 
 Follow [Devbox setup](devbox.md). On macOS, the logged-in owner may apply the
 optional desktop baseline, which sets [mise.desktop.toml](../mise.desktop.toml)
-and a black wallpaper:
+and a black wallpaper. The personal profile also pins Helium and Ghostty
+beside Finder through [mise.personal-desktop.toml](../mise.personal-desktop.toml):
 
 ```zsh
 ./bootstrap/darwin/configure-desktop.ts

@@ -34,6 +34,17 @@ test("the check fails on drift and when mise loads no settings", { skip }, async
   assert.ok(Exit.isFailure(await check(0, unloaded.stdout)));
 });
 
+test("only the personal desktop pins Helium and Ghostty", { skip }, () => {
+  assert.match(status(["-E", "desktop"]).stdout, /persistent-apps\s+\[\]/);
+  const personal = status(["-E", "desktop,personal-desktop"]);
+  assert.equal(personal.status, 0, personal.stderr);
+  assert.match(
+    personal.stdout,
+    /persistent-apps\s+\["\/Applications\/Helium.app","\/Applications\/Ghostty.app"\]/,
+  );
+  assert.match(personal.stdout, /show-recents\s+false/);
+});
+
 for (const [baseline, expected] of [
   ["spotlight", ["indexing"]],
   [
