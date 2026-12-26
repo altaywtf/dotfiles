@@ -32,7 +32,14 @@ test.for(selections)(
     const mise = readFileSync(join(home, ".config/mise/config.toml"), "utf8");
     assert.match(mise, /^"github:anomalyco\/tear" = /m);
     assert.equal(/^"github:anomalyco\/opencode" =/m.test(mise), profile.startsWith("devbox"));
-    assert.equal(/^"npm:greptile" =/m.test(mise), profile.endsWith(" personal"));
+
+    const linuxTools =
+      process.platform === "linux" && process.arch === "x64" && profile === "devbox personal";
+
+    for (const tool of ["openclaw/crabbox", "putdotio/homebrew-tap", "putdotio/putio-cli"]) {
+      assert.equal(mise.includes(`"github:${tool}"`), linuxTools, tool);
+    }
+
     assert.equal(
       installed("Library/Application Support/com.mitchellh.ghostty/config"),
       process.platform === "darwin" && profile.startsWith("workstation"),

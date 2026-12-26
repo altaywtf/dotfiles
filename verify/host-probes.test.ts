@@ -14,7 +14,8 @@ const probes = (profile: string, darwin: boolean) =>
   sorted(hostProbes(requireProfile(profile).capabilities, darwin));
 
 const tailscale = "tailscale status --peers=false";
-const personalTools = ["asc --version", "crabbox --version", "gitcrawl --version"];
+const sharedTools = ["crabbox --version", "putemu --version", "putio version"];
+const personalTools = ["asc --version", ...sharedTools];
 const xcode = "bootstrap/darwin/xcode.ts";
 const power = "bootstrap/darwin/configure-power.ts";
 const browse = "bootstrap/darwin/install-browse.ts";
@@ -68,7 +69,10 @@ test("Linux profiles skip macOS-only tools", () => {
     ["base", none],
     ["base personal", none],
     ["devbox", devbox],
-    ["devbox personal", devbox],
+    [
+      "devbox personal",
+      { ...devbox, commands: [...devbox.commands, ...(process.arch === "x64" ? sharedTools : [])] },
+    ],
     ["devbox managed", { ...devbox, commands: ["opencode --version"] }],
   ] as const) {
     assert.deepEqual(probes(profile, false), sorted(expected), profile);
