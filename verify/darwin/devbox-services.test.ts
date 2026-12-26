@@ -10,14 +10,14 @@ const disabled = "/Users/example/.local/state/dotfiles/updates/software-update.d
 const system = "system/local.dotfiles.software-update.example";
 const gui = "gui/502/local.dotfiles.software-update";
 
-for (const [name, files, loaded, expected] of [
-  ["accepts the system updater", [plist, receipt], [system], /example loaded/],
-  ["rejects an unloaded system updater", [plist, receipt], [gui], /is not loaded/],
-  ["accepts the GUI updater", [receipt], [gui], /gui\/502.* loaded/],
-  ["rejects a lost updater", [receipt], [], /no updater is loaded/],
-  ["accepts a disabled updater", [receipt, disabled], [], /not enrolled/],
-  ["accepts a Mac that never enrolled", [], [], /not enrolled/],
-] satisfies ReadonlyArray<[string, Array<string>, Array<string>, RegExp]>) {
+for (const [name, files, loaded, exit, expected] of [
+  ["accepts the system updater", [plist, receipt], [system], "Success", /example loaded/],
+  ["rejects an unloaded system updater", [plist, receipt], [gui], "Failure", /is not loaded/],
+  ["accepts the GUI updater", [receipt], [gui], "Success", /gui\/502.* loaded/],
+  ["rejects a lost updater", [receipt], [], "Failure", /no updater is loaded/],
+  ["accepts a disabled updater", [receipt, disabled], [], "Success", /not enrolled/],
+  ["accepts a Mac that never enrolled", [], [], "Success", /not enrolled/],
+] satisfies ReadonlyArray<[string, Array<string>, Array<string>, "Success" | "Failure", RegExp]>) {
   test(`devbox services ${name}`, async () => {
     const runner = CommandRunner.of({
       run: (command, args = []) =>
@@ -30,14 +30,18 @@ for (const [name, files, loaded, expected] of [
 
     const fs = FileSystem.makeNoop({ exists: (path) => Effect.succeed(files.includes(path)) });
 
-    const outcome = await Effect.runPromise(
+    const [outcome, message] = await Effect.runPromise(
       checkUpdater("/Users/example", 502, "example").pipe(
-        Effect.match({ onFailure: (error) => error.message, onSuccess: (message) => message }),
+        Effect.match({
+          onFailure: (error) => ["Failure", error.message] as const,
+          onSuccess: (message) => ["Success", message] as const,
+        }),
         Effect.provideService(CommandRunner, runner),
         Effect.provideService(FileSystem.FileSystem, fs),
       ),
     );
 
-    assert.match(outcome, expected);
+    assert.equal(outcome, exit);
+    assert.match(message, expected);
   });
 }

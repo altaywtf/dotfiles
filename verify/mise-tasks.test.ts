@@ -99,7 +99,9 @@ test("tasks resolve the repository Node and pnpm pins without a global config", 
 });
 
 test("task arguments fail before live commands run", () => {
-  assert.notEqual(run("mise", ["run", "audit", "unknown"]).status, 0);
+  const audit = run("mise", ["run", "audit", "unknown"]);
+  assert.notEqual(audit.status, 0);
+  assert.match(audit.stderr, /Invalid choice.*unknown/s);
   assert.notEqual(run("mise", ["run", "verify:bootstrap", "unknown"]).status, 0);
 });
 

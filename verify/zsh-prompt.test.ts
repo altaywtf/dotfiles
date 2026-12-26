@@ -84,12 +84,12 @@ const program = Effect.scoped(
     ]);
     const inheritedPath = `${home}/fake-tools:/opt/homebrew/bin:/usr/bin:/bin:${home}/.local/share/mise/shims`;
     yield* check(
-      'shims="$HOME/.local/share/mise/shims"; (( ${path[(Ie)$shims]} == 1 )); (( ${path[(Ie)/opt/homebrew/bin]} > 1 ))',
+      'shims="$HOME/.local/share/mise/shims"; (( ${path[(Ie)$shims]} == 1 )) && (( ${path[(Ie)/opt/homebrew/bin]} > 1 ))',
       { HOME: home, PATH: inheritedPath },
       ["-dlc"],
     );
     yield* check(
-      String.raw`source "$1" 2>/dev/null; [[ -o promptsubst ]]; cd "$HOME/repo"; helper="$(devbox_git_prompt_info)"; [[ "$helper" == *demo* ]]; rendered="$(print -P -- "$PROMPT")"; [[ "$rendered" == *demo* ]]; [[ "$rendered" != *"\$(devbox_git_prompt_info)"* ]]`,
+      String.raw`source "$1" 2>/dev/null; [[ -o promptsubst ]] && cd "$HOME/repo" && helper="$(devbox_git_prompt_info)" && [[ "$helper" == *demo* ]] && rendered="$(print -P -- "$PROMPT")" && [[ "$rendered" == *demo* ]] && [[ "$rendered" != *"\$(devbox_git_prompt_info)"* ]]`,
       { HOME: home, PATH: "/usr/bin:/bin", SSH_CONNECTION: "test", TERM: "xterm-256color" },
       ["-dfc"],
     );
@@ -99,12 +99,12 @@ const program = Effect.scoped(
       ["-dfc"],
     );
     yield* check(
-      'source "$1" 2>/dev/null; expected="$HOME/Library/Android/sdk"; [[ "$ANDROID_HOME" == "$expected" ]]; [[ "$path[1]" == "$expected/platform-tools" ]]; [[ "$path[2]" == "$expected/emulator" ]]; [[ "$path[3]" == "$expected/cmdline-tools/latest/bin" ]]; [[ -z "${ANDROID_SDK_ROOT:-}" ]]',
+      'source "$1" 2>/dev/null; expected="$HOME/Library/Android/sdk"; [[ "$ANDROID_HOME" == "$expected" ]] && [[ "$path[1]" == "$expected/platform-tools" ]] && [[ "$path[2]" == "$expected/emulator" ]] && [[ "$path[3]" == "$expected/cmdline-tools/latest/bin" ]] && [[ -z "${ANDROID_SDK_ROOT:-}" ]]',
       { HOME: home, PATH: "/usr/bin:/bin" },
       ["-dfc"],
     );
     yield* check(
-      'source "$1" 2>/dev/null; shims_index=${path[(Ie)$HOME/.local/share/mise/shims]}; brew_index=${path[(Ie)/opt/homebrew/bin]}; (( shims_index > 0 )); (( brew_index == 0 || shims_index < brew_index ))',
+      'source "$1" 2>/dev/null; shims_index=${path[(Ie)$HOME/.local/share/mise/shims]}; brew_index=${path[(Ie)/opt/homebrew/bin]}; (( shims_index > 0 )) && (( brew_index == 0 || shims_index < brew_index ))',
       { HOME: home, PATH: inheritedPath },
       ["-dfc"],
     );

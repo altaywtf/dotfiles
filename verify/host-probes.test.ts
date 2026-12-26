@@ -7,8 +7,14 @@ import { hostProbes } from "./host-probes.ts";
 
 const model = readProfileModel(join(import.meta.dirname, "../profiles/profiles.json"));
 
+const sorted = (probes: ReturnType<typeof hostProbes>) => ({
+  ...probes,
+  commands: [...probes.commands].sort(),
+  scripts: [...probes.scripts].sort(),
+});
+
 const probes = (profile: string, darwin: boolean) =>
-  hostProbes(requireProfile(model, profile).capabilities, darwin);
+  sorted(hostProbes(requireProfile(model, profile).capabilities, darwin));
 
 const tailscale = "tailscale status --peers=false";
 const personalTools = ["asc --version", "crabbox --version", "gitcrawl --version"];
@@ -53,7 +59,7 @@ test("macOS profiles require the tools their role installs", () => {
 
   assert.deepEqual(
     Object.fromEntries(macSelections.map((profile) => [profile, probes(profile, true)])),
-    expected,
+    Object.fromEntries(Object.entries(expected).map(([name, value]) => [name, sorted(value)])),
   );
 });
 
@@ -68,6 +74,6 @@ test("Linux profiles skip macOS-only tools", () => {
     ["devbox personal", devbox],
     ["devbox managed", { ...devbox, commands: ["opencode --version"] }],
   ] as const) {
-    assert.deepEqual(probes(profile, false), expected, profile);
+    assert.deepEqual(probes(profile, false), sorted(expected), profile);
   }
 });

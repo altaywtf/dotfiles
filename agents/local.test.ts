@@ -41,6 +41,9 @@ test("rejects a symlink and a group or world writable file", () => {
   assert.throws(() => readLocalOverlay(root), /must be a regular file/);
   rmSync(path);
   writeFileSync(path, "{}", { mode: 0o600 });
-  chmodSync(path, 0o664);
-  assert.throws(() => readLocalOverlay(root), /must not be group or world writable/);
+
+  for (const mode of [0o620, 0o602]) {
+    chmodSync(path, mode);
+    assert.throws(() => readLocalOverlay(root), /must not be group or world writable/);
+  }
 });

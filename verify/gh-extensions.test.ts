@@ -11,6 +11,7 @@ const installer = join(repoRoot, "bootstrap/install-gh-extensions.ts");
 const fakeGh = `#!/usr/bin/env bash
 set -euo pipefail
 printf 'arg=%s\\n' "$@" >>"$FAKE_GH_LOG"
+[ "\${1:-}" != "\${FAKE_GH_FAIL:-}" ] || exit 7
 case "\${1:-} \${2:-}" in
   "--version "|"extension install"|"stack --help") ;;
   *) exit 64 ;;
@@ -53,6 +54,15 @@ const program = Effect.scoped(
 
     if ((yield* fs.readFileString(log)) !== expected) {
       return yield* fail("installer did not install and verify github/gh-stack");
+    }
+
+    const broken = yield* runner.run(process.execPath, [installer], {
+      env: { PATH: `${bin}:/usr/bin:/bin`, FAKE_GH_LOG: log, FAKE_GH_FAIL: "stack" },
+      extendEnv: true,
+    });
+
+    if (broken.status !== 1 || !broken.stderr.includes("gh stack --help exited 7")) {
+      return yield* fail(`broken extension returned ${broken.status}: ${broken.stderr}`);
     }
 
     const missing = yield* runner.run(process.execPath, [installer], {

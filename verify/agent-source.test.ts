@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "vite-plus/test";
 
@@ -55,7 +55,8 @@ test("drops an agent source link whose file is gone", () => {
   rmSync(join(source, "settings/claude-settings.json"));
   runWrapper(home);
 
-  assert.equal(existsSync(join(home, ".config/dotfiles/claude-settings.json")), false);
+  const link = join(home, ".config/dotfiles/claude-settings.json");
+  assert.equal(lstatSync(link, { throwIfNoEntry: false }), undefined);
 });
 
 test("refuses to replace a hand-written fragment with a agent source link", () => {
