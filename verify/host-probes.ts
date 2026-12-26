@@ -30,7 +30,7 @@ export function hostProbes(
       ...(darwin ? ["bootstrap/darwin/xcode.ts"] : []),
       ...(darwin && devbox ? ["bootstrap/darwin/configure-power.ts"] : []),
     ],
-    ghosttyConfig: workstation && darwin,
+    ghosttyConfig: darwin && (workstation || personalHost),
     remotePrompt: devbox,
   };
 }

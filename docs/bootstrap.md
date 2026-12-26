@@ -139,6 +139,12 @@ the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 
 ### Devbox Options
 
+Personal Mac devboxes share Helium and the Ghostty configuration with
+workstations. Run `duti -s net.imput.helium https` in the desktop session
+and confirm the browser change. Check `duti -d http` and `duti -d https`.
+If HTTP still uses another browser, run `duti -s net.imput.helium http`.
+Ghostty falls back to Menlo without Berkeley Mono Variable.
+
 Follow [Devbox setup](devbox.md). On macOS, the logged-in owner may apply the
 optional desktop baseline, which sets [mise.desktop.toml](../mise.desktop.toml)
 and a black wallpaper:

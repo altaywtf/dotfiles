@@ -87,20 +87,21 @@ exit "\${FAKE_BREW_EXIT:-0}"
     assert.equal((yield* fs.stat(privateFile)).mode & 0o777, 0o600);
     assert.ok(personal.includes("arg=uinaf/tap\n"));
     assert.ok((yield* bundle("workstation personal")).includes("arg=uinaf/tap\n"));
-    assert.equal((personal.match(/^arg=bundle$/gm) || []).length, 3);
+    assert.equal((personal.match(/^arg=bundle$/gm) || []).length, 4);
 
     for (const file of [
       "homebrew/Brewfile",
       "homebrew/Brewfile.devbox",
       "homebrew/Brewfile.personal",
+      "homebrew/Brewfile.desktop",
     ]) {
       assert.ok(personal.includes(`arg=${join(repoRoot, file)}`));
     }
 
     const maintenance = yield* bundle("devbox personal", ["--maintenance"]);
-    assert.equal((maintenance.match(/^arg=--no-upgrade$/gm) || []).length, 3);
+    assert.equal((maintenance.match(/^arg=--no-upgrade$/gm) || []).length, 4);
     assert.doesNotMatch(maintenance, /^arg=(cleanup|trust)$/m);
-    assert.equal((maintenance.match(/^arg=check$/gm) || []).length, 3);
+    assert.equal((maintenance.match(/^arg=check$/gm) || []).length, 4);
     const missingLog = join(temporary, "missing-packages.log");
 
     const missing = yield* execute(
