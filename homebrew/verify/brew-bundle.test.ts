@@ -76,10 +76,14 @@ exit "\${FAKE_BREW_EXIT:-0}"
     const devbox = yield* bundle("devbox");
     assert.equal(devbox.includes("arg=uinaf/tap\n"), false);
     assert.equal((yield* bundle("workstation")).includes("arg=uinaf/tap\n"), false);
-    assert.equal((devbox.match(/^arg=bundle$/gm) || []).length, 2);
-    assert.equal((devbox.match(/^profile=devbox$/gm) || []).length, 2);
+    assert.equal((devbox.match(/^arg=bundle$/gm) || []).length, 3);
+    assert.equal((devbox.match(/^profile=devbox$/gm) || []).length, 3);
 
-    for (const file of ["homebrew/Brewfile", "homebrew/Brewfile.devbox"]) {
+    for (const file of [
+      "homebrew/Brewfile",
+      "homebrew/Brewfile.desktop",
+      "homebrew/Brewfile.devbox",
+    ]) {
       assert.ok(devbox.includes(`arg=${join(repoRoot, file)}`));
     }
 
@@ -113,8 +117,8 @@ exit "\${FAKE_BREW_EXIT:-0}"
 
     assert.equal(missing.status, 0, missing.stderr);
     const missingCommands = yield* fs.readFileString(missingLog);
-    assert.equal((missingCommands.match(/^arg=--no-upgrade$/gm) || []).length, 4);
-    assert.equal((missingCommands.match(/^arg=check$/gm) || []).length, 2);
+    assert.equal((missingCommands.match(/^arg=--no-upgrade$/gm) || []).length, 6);
+    assert.equal((missingCommands.match(/^arg=check$/gm) || []).length, 3);
 
     const failedInstall = yield* execute(
       "homebrew/brew-bundle.ts",
@@ -164,14 +168,14 @@ exit "\${FAKE_BREW_EXIT:-0}"
 
     const localInstall = yield* withLocal("devbox");
     assert.equal(localInstall.result.status, 0, localInstall.result.stderr);
-    assert.equal((localInstall.log.match(/^arg=bundle$/gm) || []).length, 3);
+    assert.equal((localInstall.log.match(/^arg=bundle$/gm) || []).length, 4);
     assert.ok(
       localInstall.log.indexOf(`arg=${local}\n`) >
         localInstall.log.indexOf(`arg=${join(repoRoot, "homebrew/Brewfile.devbox")}\n`),
     );
     const localMaintenance = yield* withLocal("devbox", ["--maintenance"]);
     assert.equal(localMaintenance.result.status, 0, localMaintenance.result.stderr);
-    assert.equal((localMaintenance.log.match(/^arg=check$/gm) || []).length, 3);
+    assert.equal((localMaintenance.log.match(/^arg=check$/gm) || []).length, 4);
     assert.ok(localMaintenance.log.includes(`arg=${local}`));
     const localCleanup = yield* withLocal("devbox", ["--cleanup"]);
     assert.equal(localCleanup.result.status, 0, localCleanup.result.stderr);

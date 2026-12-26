@@ -34,8 +34,8 @@ const roles = {
   base,
   devbox: {
     installSteps: base.installSteps,
-    brewfiles: [...base.brewfiles, "homebrew/Brewfile.devbox"],
-    personalBrewfiles: ["homebrew/Brewfile.personal", "homebrew/Brewfile.desktop"],
+    brewfiles: [...base.brewfiles, "homebrew/Brewfile.desktop", "homebrew/Brewfile.devbox"],
+    personalBrewfiles: ["homebrew/Brewfile.personal"],
   },
   workstation: {
     installSteps: [...setup, "install-browse", "sync-agents"],

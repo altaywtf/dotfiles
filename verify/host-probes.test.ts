@@ -33,6 +33,7 @@ test("macOS profiles require the tools their role installs", () => {
       ...none,
       commands: ["opencode --version", tailscale, "xcodes version"],
       scripts: [xcode, power],
+      ghosttyConfig: true,
       remotePrompt: true,
     },
     "devbox personal": {

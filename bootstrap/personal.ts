@@ -115,8 +115,8 @@ export const cleanupPersonal = Effect.fn("cleanupPersonal")(function* (
 
   if (
     process.platform === "darwin" &&
-    (before.workstation || before.personalHost) &&
-    !(after.workstation || after.personalHost)
+    (before.workstation || before.devbox) &&
+    !(after.workstation || after.devbox)
   ) {
     yield* Console.warn(
       "Review the retained Ghostty settings at ~/Library/Application Support/com.mitchellh.ghostty/config",

@@ -47,7 +47,7 @@ for (const [profile, { brewfiles: layers }] of Object.entries(profiles)) {
       for (const name of ["ghostty", "helium-browser", "duti"]) {
         assert.equal(
           entries.some((entry) => entry.includes(`"${name}"`)),
-          profile.startsWith("workstation") || profile === "devbox personal",
+          profile.startsWith("workstation") || profile.startsWith("devbox"),
           `${profile}: ${name}`,
         );
       }
