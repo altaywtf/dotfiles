@@ -5,7 +5,7 @@ import { Console, Effect, FileSystem, Layer } from "effect";
 import { dirname, join, resolve } from "node:path";
 import { CommandRunner } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
-import { readPersistedProfile } from "../../profiles/current.ts";
+import { configureDefaultBrowser } from "./configure-helium.ts";
 import { applyMacosDefaults, checkMacosDefaults } from "./macos-defaults.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -21,7 +21,8 @@ const usage = `Usage:
   bootstrap/darwin/configure-desktop.ts [--check]
 
 Applies or verifies the owner desktop baseline for a macOS devbox: the settings
-in mise.desktop.toml and a black system wallpaper.`;
+in mise.desktop.toml and a black system wallpaper. Applying also asks macOS
+to use Helium for web links.`;
 
 const wallpaperIsBlack = Effect.fn("wallpaperIsBlack")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -96,14 +97,8 @@ const program = Effect.gen(function* () {
 
   const fs = yield* FileSystem.FileSystem;
 
-  const profile = yield* readPersistedProfile(
-    join(process.env.HOME ?? "", ".config/dotfiles/profile"),
-  );
-
-  const baseline = profile === "devbox personal" ? "desktop,personal-desktop" : "desktop";
-
   if (checkOnly) {
-    yield* checkMacosDefaults(baseline);
+    yield* checkMacosDefaults("desktop");
 
     if (!(yield* wallpaperIsBlack())) {
       return yield* fail("desktop wallpaper is not black");
@@ -114,7 +109,7 @@ const program = Effect.gen(function* () {
     return;
   }
 
-  yield* applyMacosDefaults(baseline);
+  yield* applyMacosDefaults("desktop");
 
   const runner = yield* CommandRunner;
   const lint = yield* runner.run("plutil", ["-lint", wallpaperSource]);
@@ -133,12 +128,13 @@ const program = Effect.gen(function* () {
   );
   yield* Effect.sleep("1 second");
 
-  yield* checkMacosDefaults(baseline);
+  yield* checkMacosDefaults("desktop");
 
   if (!(yield* wallpaperIsBlack())) {
     return yield* fail("desktop wallpaper did not converge");
   }
 
+  yield* configureDefaultBrowser();
   yield* Console.log("desktop baseline applied");
 }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 

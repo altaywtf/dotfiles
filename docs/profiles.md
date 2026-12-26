@@ -68,7 +68,7 @@ Change the agent source separately. Run `./dotfiles check` afterward.
 Review any reported local edits or uncertain leftovers. Remove unwanted
 packages manually. Existing processes can continue until logout.
 On macOS, review `~/Library/Application Support/com.mitchellh.ghostty/config`
-when leaving a workstation or personal devbox for a profile without Ghostty.
+when leaving a workstation or devbox for a profile without Ghostty.
 After leaving a devbox,
 [restore Photos analysis](devbox.md#photos-analysis-on-macos) if needed.
 

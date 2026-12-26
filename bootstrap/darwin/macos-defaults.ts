@@ -5,7 +5,7 @@ import { fail } from "../../lib/program.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 
-type Baseline = "desktop" | "desktop,personal-desktop" | "spotlight";
+type Baseline = "desktop" | "spotlight";
 
 const defaults = (baseline: Baseline) => [
   "-C",
@@ -28,7 +28,7 @@ export const checkMacosDefaults = Effect.fn("checkMacosDefaults")(function* (bas
   }
 
   if (result.stdout.trim() === "") {
-    return yield* fail(`mise loaded no settings for ${baseline}`);
+    return yield* fail(`mise loaded no settings from mise.${baseline}.toml`);
   }
 });
 

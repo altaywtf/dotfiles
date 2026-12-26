@@ -5,7 +5,7 @@
 {{ if ne .chezmoi.os "darwin" }}
 Library
 {{ end }}
-{{ if not (or .profile.workstation .profile.personalHost) }}
+{{ if not (or .profile.workstation .profile.devbox) }}
 Library/Application Support/com.mitchellh.ghostty
 {{ end }}
 {{ if not .profile.personalHost }}

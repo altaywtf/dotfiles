@@ -139,20 +139,17 @@ the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 
 ### Devbox Options
 
-Personal Mac devboxes share Helium and the Ghostty configuration with
-workstations. Run `duti -s net.imput.helium https` in the desktop session
-and confirm the browser change. Check `duti -d http` and `duti -d https`.
-If HTTP still uses another browser, run `duti -s net.imput.helium http`.
+Mac devboxes share Helium and the Ghostty configuration with workstations.
 Ghostty falls back to Menlo without Berkeley Mono Variable.
 
 Follow [Devbox setup](devbox.md). On macOS, the logged-in owner may apply the
 optional desktop baseline, which sets [mise.desktop.toml](../mise.desktop.toml)
-and a black wallpaper. The personal profile also pins Helium and Ghostty
-beside Finder through [mise.personal-desktop.toml](../mise.personal-desktop.toml):
+and a black wallpaper. It pins Helium and Ghostty beside Finder. Confirm the
+macOS prompt to use Helium for web links. Check `duti -d http` and `duti -d https`.
 
 ```zsh
 ./bootstrap/darwin/configure-desktop.ts
-./verify/bootstrap.ts --profile devbox --desktop
+./verify/bootstrap.ts --desktop
 ```
 
 For an unattended macOS devbox, turn FileVault off and enable automatic login
