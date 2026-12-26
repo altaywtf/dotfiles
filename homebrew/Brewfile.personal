@@ -4,6 +4,7 @@ tap "openclaw/tap", trusted: true
 tap "putdotio/tap", trusted: true
 
 # Personal development tools
+cask "paper-design"
 brew "asc"
 brew "openclaw/tap/crabbox"
 brew "putdotio/tap/putemu"
