@@ -70,9 +70,12 @@ const program = Effect.scoped(
     yield* fs.remove(marker);
     yield* fs.writeFileString(marker, "devbox\nextra\n", { mode: 0o600 });
     assert.equal((yield* readPersistedProfile(marker).pipe(Effect.option))._tag, "None");
-    yield* fs.writeFileString(marker, "devbox\n", { mode: 0o666 });
-    yield* fs.chmod(marker, 0o666);
-    assert.equal((yield* readPersistedProfile(marker).pipe(Effect.option))._tag, "None");
+    yield* fs.writeFileString(marker, "devbox\n");
+
+    for (const mode of [0o620, 0o602]) {
+      yield* fs.chmod(marker, mode);
+      assert.equal((yield* readPersistedProfile(marker).pipe(Effect.option))._tag, "None");
+    }
 
     const unsafeMarker = yield* run(
       process.execPath,
