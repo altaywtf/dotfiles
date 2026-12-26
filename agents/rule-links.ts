@@ -117,12 +117,18 @@ export function syncClaudeRules(
       roots.some((root) => isInside(root, resolve(dirname(path), target)));
 
     const links = new Map<string, string>();
+    const missing: Array<string> = [];
 
     for (const plugin of plugins) {
       const marketplace = marketplaces[plugin.marketplaceId];
       const root = marketplace && marketplacePluginRoot(marketplace.installLocation, plugin);
 
-      if (root === undefined || pluginRules(ruleFolder(root)).length === 0) {
+      if (!root || !existsSync(root)) {
+        missing.push(`${plugin.name}@${plugin.marketplaceId}`);
+        continue;
+      }
+
+      if (pluginRules(ruleFolder(root)).length === 0) {
         continue;
       }
 
@@ -149,6 +155,15 @@ export function syncClaudeRules(
         symlinkSync(target, path);
         writeLine(runtime.stdout, `${label}: linked rules ${path} -> ${target}`);
       }
+    }
+
+    if (missing.length > 0) {
+      writeLine(
+        runtime.stderr,
+        `${label}: kept old rule links; no marketplace checkout for ${missing.join(", ")}`,
+      );
+
+      return;
     }
 
     for (const name of readdirSync(rulesHome)) {

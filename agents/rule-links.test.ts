@@ -82,6 +82,19 @@ test("replaces file links from earlier syncs with one folder link per plugin", (
   assert.equal(existsSync(join(marketplace, "rules/comms.md")), true);
 });
 
+test("a missing marketplace checkout keeps the current links", () => {
+  const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
+  const link = join(rulesOf(home), "kit@fixture");
+  const failures: Array<SyncFailure> = [];
+  syncClaudeRules(runtime, kit, failures);
+  assert.deepEqual(failures, []);
+
+  rmSync(marketplace, { recursive: true });
+  syncClaudeRules(runtime, kit, failures);
+  assert.deepEqual(failures, []);
+  assert.equal(readlinkSync(link), join(marketplace, "rules"));
+});
+
 test("a conflict with your own files changes nothing", () => {
   const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
   const rules = rulesOf(home);
