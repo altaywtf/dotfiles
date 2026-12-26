@@ -15,6 +15,9 @@ Library/LaunchAgents/local.dotfiles.opencode.plist
 .config/systemd
 .config/environment.d
 {{ end }}
+{{ if or (not .profile.devbox) .profile.managed }}
+.config/systemd/user/dotfiles-opencode.service
+{{ end }}
 {{ if or .temporarySource .profile.managed }}
 .config/systemd/user/dotfiles-software-update.service
 .config/systemd/user/dotfiles-software-update.timer

@@ -27,6 +27,19 @@ After rebooting a personal devbox or workstation, sign in to macOS to start the
 before connecting remotely. For a manual start, open OpenCode on a workstation
 or run `opencode service start` on a devbox.
 
+On a Linux devbox with systemd, enable startup once after applying the profile:
+
+```sh
+sudo loginctl enable-linger "$(id -un)"
+systemctl --user daemon-reload
+systemctl --user enable --now dotfiles-opencode.service
+opencode service status
+```
+
+The [user unit](../chezmoi/private_dot_config/systemd/user/dotfiles-opencode.service)
+starts OpenCode at boot. Check the server with `opencode service status` because
+the unit records only the startup command. Managed devboxes omit the unit.
+
 Use `.agents/skills` or a plugin for shared skills. OpenCode skips `.claude/skills`.
 If sync reports a change to service settings, restart the service when idle.
 
