@@ -60,6 +60,8 @@ export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 ```
 
 - Run Homebrew commands as the user who owns its prefix.
+- If `/usr/local/bin` is missing, run `sudo install -d -o root -g wheel -m 0755 /usr/local/bin`
+  before installing the Brewfile. The Docker Desktop cask expects that directory.
 - On a Mac set up over SSH, run `configure-power.ts` from
   [Apply a Profile](#apply-a-profile) right after `prepare`. A fresh Mac mini
   idle-sleeps, and SSH sessions then time out until someone wakes it locally.
