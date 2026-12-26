@@ -37,12 +37,15 @@ enabled. Check `docker context show` for `desktop-linux`. Existing Colima
 images and volumes stay in their original profiles. Linux hosts provision
 Docker Engine separately.
 
-When upgrading from Colima, install the new bundle first. `./dotfiles check`
-reports Colima as an extra package until you remove it or add `brew "colima"`
-to `Brewfile.local`. To retire it, check each profile for needed data, stop
-its workloads and run `brew services stop colima` if you enabled the service.
-Stop remaining profiles with `colima stop --profile <name>`, then run
-`brew tab --installed-on-request lima` and `brew uninstall colima`.
+When upgrading from Colima, install the new bundle first. Choose one option
+before running `./dotfiles check`:
+
+- Keep Colima: add `brew "colima"` to `Brewfile.local`.
+- Retire Colima: remove any `brew "colima"` entry from `Brewfile.local`.
+  Check each profile for needed data, stop its workloads and run
+  `brew services stop colima` if you enabled the service. Stop remaining
+  profiles with `colima stop --profile <name>`, then run
+  `brew tab --installed-on-request lima` and `brew uninstall colima`.
 
 Use [Playwright's Chromium headless shell](managed-files.md#mise) for devbox
 browser automation. Desktop Chrome stays on workstations. Personal Mac
