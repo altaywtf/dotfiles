@@ -42,7 +42,8 @@ test.for(selections)(
 
     assert.equal(
       installed("Library/Application Support/com.mitchellh.ghostty/config"),
-      process.platform === "darwin" && profile.startsWith("workstation"),
+      process.platform === "darwin" &&
+        (profile.startsWith("workstation") || profile === "devbox personal"),
     );
     const loginAgent = "Library/LaunchAgents/local.dotfiles.opencode.plist";
     assert.equal(

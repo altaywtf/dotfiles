@@ -2,15 +2,10 @@
 
 tap "anomalyco/tap", trusted: true
 
-# Desktop defaults
-brew "duti"
-
 # Human desktop
-cask "ghostty"
 cask "1password"
 cask "1password-cli"
 cask "google-chrome"
-cask "helium-browser"
 cask "opencode-desktop"
 cask "slack"
 cask "claude"

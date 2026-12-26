@@ -5,6 +5,7 @@ import { Console, Effect, FileSystem, Layer } from "effect";
 import { dirname, join, resolve } from "node:path";
 import { CommandRunner } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
+import { readPersistedProfile } from "../../profiles/current.ts";
 import { applyMacosDefaults, checkMacosDefaults } from "./macos-defaults.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -95,8 +96,14 @@ const program = Effect.gen(function* () {
 
   const fs = yield* FileSystem.FileSystem;
 
+  const profile = yield* readPersistedProfile(
+    join(process.env.HOME ?? "", ".config/dotfiles/profile"),
+  );
+
+  const baseline = profile === "devbox personal" ? "desktop,personal-desktop" : "desktop";
+
   if (checkOnly) {
-    yield* checkMacosDefaults("desktop");
+    yield* checkMacosDefaults(baseline);
 
     if (!(yield* wallpaperIsBlack())) {
       return yield* fail("desktop wallpaper is not black");
@@ -107,7 +114,7 @@ const program = Effect.gen(function* () {
     return;
   }
 
-  yield* applyMacosDefaults("desktop");
+  yield* applyMacosDefaults(baseline);
 
   const runner = yield* CommandRunner;
   const lint = yield* runner.run("plutil", ["-lint", wallpaperSource]);
@@ -126,7 +133,7 @@ const program = Effect.gen(function* () {
   );
   yield* Effect.sleep("1 second");
 
-  yield* checkMacosDefaults("desktop");
+  yield* checkMacosDefaults(baseline);
 
   if (!(yield* wallpaperIsBlack())) {
     return yield* fail("desktop wallpaper did not converge");

@@ -1,0 +1,3 @@
+brew "duti"
+cask "ghostty"
+cask "helium-browser"

@@ -35,11 +35,11 @@ const roles = {
   devbox: {
     installSteps: base.installSteps,
     brewfiles: [...base.brewfiles, "homebrew/Brewfile.devbox"],
-    personalBrewfiles: ["homebrew/Brewfile.personal"],
+    personalBrewfiles: ["homebrew/Brewfile.personal", "homebrew/Brewfile.desktop"],
   },
   workstation: {
     installSteps: [...setup, "install-browse", "sync-agents"],
-    brewfiles: [...base.brewfiles, "homebrew/Brewfile.workstation"],
+    brewfiles: [...base.brewfiles, "homebrew/Brewfile.desktop", "homebrew/Brewfile.workstation"],
     personalBrewfiles: ["homebrew/Brewfile.personal", "homebrew/Brewfile.personal-workstation"],
   },
 } as const satisfies Record<string, Role>;
