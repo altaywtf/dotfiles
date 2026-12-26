@@ -1,29 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Schema } from "effect";
-import { afterEach, test } from "vite-plus/test";
+import { test } from "vite-plus/test";
 
 import { HARNESSES } from "../harness.ts";
 import { writeLayer } from "../layer-fixture.ts";
+import { agentDirectories } from "../runtime-fixture.ts";
 import { personalMcps, readLayeredMcps } from "./catalog.ts";
 
-const temporaryDirectories: Array<string> = [];
 const fixtureSharedMcps = [{ name: "shared-mcp", url: "https://mcp.fixture.test/mcp" }];
 
-afterEach(() => {
-  for (const path of temporaryDirectories.splice(0)) {
-    rmSync(path, { force: true, recursive: true });
-  }
-});
-
-type Fixture = { repoDir: string };
-
-function createFixture(): Fixture {
-  const repoDir = mkdtempSync(join(tmpdir(), "dotfiles-mcp-catalog-"));
-  temporaryDirectories.push(repoDir);
-  mkdirSync(join(repoDir, "agents"), { recursive: true });
+function createFixture() {
+  const { repoDir } = agentDirectories();
   writeManifest(repoDir, "base", fixtureSharedMcps);
 
   return { repoDir };
@@ -32,14 +21,6 @@ function createFixture(): Fixture {
 function writeManifest(repoDir: string, layer: string, mcps: Schema.Json): void {
   writeLayer(repoDir, layer, { mcps });
 }
-
-test("defaults a manifest entry to every harness", () => {
-  const { repoDir } = createFixture();
-  const mcps = readLayeredMcps(repoDir, "base", ["base"]).mcps;
-
-  assert.equal(mcps.length, 1);
-  assert.deepEqual(mcps[0]?.harnesses, HARNESSES);
-});
 
 const url = "https://mcp.fixture.test/mcp";
 

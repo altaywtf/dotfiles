@@ -1,144 +1,69 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Schema } from "effect";
-import { afterEach, test } from "vite-plus/test";
+import { test } from "vite-plus/test";
 
-import { profiles } from "../profiles/model.ts";
 import { HARNESSES, PLUGIN_HARNESSES } from "./harness.ts";
 import { writeLayer } from "./layer-fixture.ts";
 import { readLayeredPlugins } from "./plugins/catalog.ts";
-import { pluginRef } from "./plugins/entries.ts";
-import { createRuntime, type Runtime } from "./runtime.ts";
+import { createRuntime } from "./runtime.ts";
+import { agentDirectories, FixtureRuntime } from "./runtime-fixture.ts";
 import { main } from "./sync.ts";
-
-type CommandCall = {
-  command: string;
-  args: ReadonlyArray<string>;
-};
-
-type FixtureFailure = {
-  stderr: string;
-  stdout: string;
-};
-
-type FixtureOptions = {
-  failures?: ReadonlyMap<string, FixtureFailure>;
-  profile?: string;
-};
-
-type FakeResult = { status: number; stdout: string; stderr: string };
-
-class BufferWriter {
-  value = "";
-
-  write(message: string): void {
-    this.value += message;
-  }
-}
-
-class FixtureRuntime implements Runtime {
-  readonly env: NodeJS.ProcessEnv;
-  readonly stdout = new BufferWriter();
-  readonly stderr = new BufferWriter();
-  readonly calls: Array<CommandCall> = [];
-  readonly installedCommands = new Set(["claude", "codex"]);
-  codexPlugins: Array<string> = [];
-  readonly failures: ReadonlyMap<string, FixtureFailure>;
-  readonly profile: string;
-  readonly repoDir: string;
-
-  constructor(repoDir: string, home: string, options: FixtureOptions = {}) {
-    this.repoDir = repoDir;
-    this.failures = options.failures ?? new Map();
-    this.profile = options.profile ?? "workstation";
-    this.env = { HOME: home };
-  }
-
-  commandExists(command: string): boolean {
-    return this.installedCommands.has(command);
-  }
-
-  run(command: string, args: ReadonlyArray<string>): FakeResult {
-    this.calls.push({ command, args });
-
-    if (command.endsWith("/resolve-profile.ts")) {
-      const expectedFlag = args.indexOf("--expected");
-      const expected = expectedFlag >= 0 ? args[expectedFlag + 1] : undefined;
-
-      if (expected !== undefined && expected !== this.profile) {
-        return { status: 3, stdout: "", stderr: "profile mismatch" };
-      }
-
-      if (!Object.hasOwn(profiles, this.profile)) {
-        return { status: 3, stdout: "", stderr: "unknown profile" };
-      }
-
-      return { status: 0, stdout: `${this.profile}\n`, stderr: "" };
-    }
-
-    const diagnostic = this.failures.get(`${command} ${args.join(" ")}`);
-
-    if (diagnostic !== undefined) {
-      return { status: 1, stdout: diagnostic.stdout, stderr: diagnostic.stderr };
-    }
-
-    if (
-      command === "codex" &&
-      args[0] === "plugin" &&
-      args[1] === "list" &&
-      args[2] === "--marketplace"
-    ) {
-      return {
-        status: 0,
-        stdout: JSON.stringify({
-          available: [],
-          installed: this.codexPlugins.map((name) => ({
-            name,
-            marketplaceName: args[3],
-            version: "1.0.0",
-            installed: true,
-          })),
-        }),
-        stderr: "",
-      };
-    }
-
-    if (command === "claude" && args.join(" ") === "plugin list --json") {
-      return { status: 0, stdout: "[]", stderr: "" };
-    }
-
-    if (command === "codex" && args.join(" ") === "plugin list --json") {
-      return {
-        status: 0,
-        stdout: JSON.stringify({
-          installed: this.codexPlugins.map((name) => ({ name, marketplaceName: "shared-market" })),
-        }),
-        stderr: "",
-      };
-    }
-
-    return { status: 0, stdout: "", stderr: "" };
-  }
-}
-
-const temporaryDirectories: Array<string> = [];
 
 const fixtureSharedPlugins = [
   { marketplace: "fixture/shared-market", name: "shared-plugin" },
   { marketplace: "fixture/shared-market", name: "second-plugin" },
 ];
 
-const fixturePersonalPlugins = [
-  { marketplace: "fixture/personal-market", name: "personal-plugin", harnesses: ["claude"] },
+const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
+const uninstallRetired = "claude plugin uninstall -y retired-plugin@retired-market";
+
+const claudeInstall = [
+  "claude plugin marketplace add fixture/shared-market",
+  "claude plugin list --json",
+  "claude plugin install shared-plugin@shared-market",
+  "claude plugin install second-plugin@shared-market",
 ];
 
-afterEach(() => {
-  for (const path of temporaryDirectories.splice(0)) {
-    rmSync(path, { force: true, recursive: true });
-  }
-});
+const codexInstall = [
+  "codex plugin marketplace add fixture/shared-market",
+  "codex plugin list --json",
+  "codex plugin add shared-plugin@shared-market",
+  "codex plugin add second-plugin@shared-market",
+  "codex plugin list --marketplace shared-market --json",
+];
+
+const updates = [
+  "claude plugin update shared-plugin@shared-market -y",
+  "claude plugin update second-plugin@shared-market -y",
+  "codex plugin marketplace upgrade shared-market",
+];
+
+function codexPlugins(runtime: FixtureRuntime, names: Array<string>) {
+  const installed = names.map((name) => ({
+    name,
+    marketplaceName: "shared-market",
+    version: "1.0.0",
+    installed: true,
+  }));
+
+  const stdout = JSON.stringify({ installed, available: [] });
+  runtime.replies.set("codex plugin list --json", { stdout });
+  runtime.replies.set("codex plugin list --marketplace shared-market --json", { stdout });
+}
+
+function pluginRuntime(repoDir: string, home: string) {
+  const runtime = new FixtureRuntime(repoDir, home);
+  runtime.allow(...claudeInstall, ...codexInstall);
+  runtime.replies.set("claude plugin list --json", { stdout: "[]" });
+  runtime.replies.set("codex plugin list --marketplace local-market --json", {
+    stdout: '{"installed":[]}',
+  });
+  codexPlugins(runtime, []);
+
+  return runtime;
+}
 
 const LockedPlugins = Schema.fromJsonString(
   Schema.Struct({
@@ -152,32 +77,18 @@ const LockedPlugins = Schema.fromJsonString(
   }),
 );
 
-type Fixture = { repoDir: string; home: string };
-
-function createFixture(): Fixture {
-  const root = mkdtempSync(join(tmpdir(), "dotfiles-agents-plugins-"));
-  temporaryDirectories.push(root);
-  const repoDir = join(root, "repo");
-  const home = join(root, "home");
-
-  mkdirSync(join(repoDir, "agents"), { recursive: true });
-  mkdirSync(join(repoDir, "profiles"), { recursive: true });
-  mkdirSync(home, { recursive: true });
-  mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
+function createFixture() {
+  const { repoDir, home } = agentDirectories();
   writeManifest(repoDir, "base", fixtureSharedPlugins);
-  writeManifest(repoDir, "personal", fixturePersonalPlugins);
+  writeManifest(repoDir, "personal", [
+    { marketplace: "fixture/personal-market", name: "personal-plugin", harnesses: ["claude"] },
+  ]);
 
-  return { repoDir, home };
+  return { repoDir, home, runtime: pluginRuntime(repoDir, home) };
 }
 
 function writeManifest(repoDir: string, layer: string, plugins: Schema.Json): void {
   writeLayer(repoDir, layer, { plugins });
-}
-
-function harnessCalls(runtime: FixtureRuntime, binary: string): Array<string> {
-  return runtime.calls
-    .filter((call) => call.command === binary && call.args[0] === "plugin")
-    .map((call) => call.args.join(" "));
 }
 
 function pluginLockPath(home: string): string {
@@ -198,23 +109,11 @@ function lockPlugin(plugin: {
 }
 
 function writePluginLock(home: string, plugins: Array<Parameters<typeof lockPlugin>[0]>): void {
-  mkdirSync(dirname(pluginLockPath(home)), { recursive: true });
   writeFileSync(
     pluginLockPath(home),
     JSON.stringify({ version: 1, plugins: plugins.map(lockPlugin) }, null, 2),
   );
 }
-
-test("defaults a manifest entry to every harness and derives the marketplace id", () => {
-  const { repoDir } = createFixture();
-  const plugins = readLayeredPlugins(repoDir, "base", ["base"]).plugins;
-  const first = plugins[0];
-
-  assert.ok(first !== undefined);
-  assert.deepEqual(first.harnesses, PLUGIN_HARNESSES);
-  assert.equal(first.marketplaceId, "shared-market");
-  assert.equal(pluginRef(first), "shared-plugin@shared-market");
-});
 
 test("honours an explicit marketplaceId when the marketplace name diverges", () => {
   const { repoDir } = createFixture();
@@ -281,108 +180,116 @@ function writeLocalPlugins(repoDir: string, plugins: Schema.Json): void {
   });
 }
 
+const localPlugin = {
+  marketplace: "/srv/fixture/local-market",
+  marketplaceId: "local-market",
+  name: "local",
+};
+
+function allowLocal(runtime: FixtureRuntime, marketplace = localPlugin.marketplace) {
+  runtime.allow(
+    `claude plugin marketplace add ${marketplace}`,
+    `codex plugin marketplace add ${marketplace}`,
+    "claude plugin install local@local-market",
+    "codex plugin add local@local-market",
+  );
+}
+
 test("local overlay plugins install after profile layers and skip Codex upgrade for a path", () => {
-  const { repoDir, home } = createFixture();
-  writeLocalPlugins(repoDir, [
-    { marketplace: "/srv/fixture/local-market", marketplaceId: "local-market", name: "local" },
-  ]);
-  const runtime = new FixtureRuntime(repoDir, home);
+  const { repoDir, runtime } = createFixture();
+  writeLocalPlugins(repoDir, [localPlugin]);
+  allowLocal(runtime);
+  runtime.allow(...updates, "claude plugin update local@local-market -y");
 
   assert.equal(main(["--update"], runtime), 0);
   assert.match(runtime.stdout.value, /Plugin layers: base, workstation, local/);
   assert.deepEqual(
-    harnessCalls(runtime, "codex").filter((call) => call.includes("local")),
+    runtime.argsFor("codex").filter((call) => call.includes("local")),
     [
       "plugin marketplace add /srv/fixture/local-market",
       "plugin add local@local-market",
       "plugin list --marketplace local-market --json",
     ],
   );
-  assert.ok(harnessCalls(runtime, "claude").includes("plugin install local@local-market"));
-});
-
-test("another checkout without the overlay keeps overlay-owned plugins", () => {
-  const { repoDir, home } = createFixture();
-  writeLocalPlugins(repoDir, [
-    { marketplace: "/srv/fixture/local-market", marketplaceId: "local-market", name: "local" },
-  ]);
-  assert.equal(main([], new FixtureRuntime(repoDir, home)), 0);
-  assert.equal(main([], new FixtureRuntime(repoDir, home)), 0);
-
-  const other = new FixtureRuntime(createFixture().repoDir, home);
-  assert.equal(main([], other), 0);
-  assert.equal(
-    harnessCalls(other, "claude").some((call) => call.includes("uninstall -y local@local-market")),
-    false,
-  );
-  const lock = Schema.decodeSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8"));
-  assert.ok(lock.plugins.some((plugin) => plugin.name === "local"));
+  assert.ok(runtime.calls.includes("claude plugin install local@local-market"));
 });
 
 test("omitting local plugins preserves ownership until this checkout explicitly retires them", () => {
-  const { repoDir, home } = createFixture();
-  writeLocalPlugins(repoDir, [
-    { marketplace: "/srv/fixture/local-market", marketplaceId: "local-market", name: "local" },
-  ]);
-  assert.equal(main([], new FixtureRuntime(repoDir, home)), 0);
-
+  const { repoDir, home, runtime } = createFixture();
+  writeLocalPlugins(repoDir, [localPlugin]);
+  allowLocal(runtime);
+  assert.equal(main([], runtime), 0);
+  assert.equal(main([], runtime), 0);
+  const other = pluginRuntime(createFixture().repoDir, home);
+  assert.equal(main([], other), 0);
+  const lock = Schema.decodeSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8"));
+  assert.deepEqual(lock.plugins.find((plugin) => plugin.name === "local")?.harnesses, HARNESSES);
   writeFileSync(join(repoDir, "agents/local.json"), '{"skills":[]}');
-
-  for (const checkout of [repoDir, createFixture().repoDir]) {
-    const omitted = new FixtureRuntime(checkout, home);
-    assert.equal(main([], omitted), 0, omitted.stderr.value);
-    assert.ok(!harnessCalls(omitted, "claude").includes("plugin uninstall -y local@local-market"));
-    assert.ok(!harnessCalls(omitted, "codex").includes("plugin remove local@local-market"));
-  }
+  assert.equal(main([], pluginRuntime(repoDir, home)), 0);
+  assert.equal(main([], other), 0);
 
   writeLocalPlugins(repoDir, []);
-  const runtime = new FixtureRuntime(repoDir, home);
-  assert.equal(main([], runtime), 0);
-  assert.ok(harnessCalls(runtime, "claude").includes("plugin uninstall -y local@local-market"));
-  assert.ok(harnessCalls(runtime, "codex").includes("plugin remove local@local-market"));
+  const retire = pluginRuntime(repoDir, home);
+  retire.allow(
+    "claude plugin uninstall -y local@local-market",
+    "codex plugin remove local@local-market",
+  );
+  assert.equal(main([], retire), 0);
+  assert.ok(retire.calls.includes("claude plugin uninstall -y local@local-market"));
+  assert.ok(retire.calls.includes("codex plugin remove local@local-market"));
 });
 
-test("applies the base layer across every installed harness", () => {
-  const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home);
+test("installs the base plugins on all available harnesses and initializes ownership without removals", () => {
+  const { repoDir, home, runtime } = createFixture();
+  assert.deepEqual(
+    readLayeredPlugins(repoDir, "base", ["base"]).plugins,
+    fixtureSharedPlugins.map((plugin) => ({
+      ...plugin,
+      marketplaceId: "shared-market",
+      harnesses: PLUGIN_HARNESSES,
+    })),
+  );
 
   assert.equal(main([], runtime), 0);
-  assert.deepEqual(harnessCalls(runtime, "claude"), [
-    "plugin marketplace add fixture/shared-market",
-    "plugin list --json",
-    "plugin install shared-plugin@shared-market",
-    "plugin install second-plugin@shared-market",
-  ]);
-  assert.deepEqual(harnessCalls(runtime, "codex"), [
-    "plugin marketplace add fixture/shared-market",
-    "plugin list --json",
-    "plugin add shared-plugin@shared-market",
-    "plugin add second-plugin@shared-market",
-    "plugin list --marketplace shared-market --json",
-  ]);
-  assert.match(runtime.stdout.value, /Plugin layers: base/);
+  assert.deepEqual(
+    runtime.calls.filter((call) => call.startsWith("claude ")),
+    claudeInstall,
+  );
+  assert.deepEqual(
+    runtime.calls.filter((call) => call.startsWith("codex ")),
+    codexInstall,
+  );
+  assert.deepEqual(JSON.parse(readFileSync(pluginLockPath(home), "utf8")), {
+    version: 1,
+    plugins: fixtureSharedPlugins.map(lockPlugin),
+  });
+  assert.match(
+    runtime.stdout.value,
+    /Initializing managed plugin lock without removing existing plugins/,
+  );
+  assert.match(runtime.stdout.value, /Plugin layers: base, workstation/);
   assert.match(runtime.stdout.value, /Done\./);
 });
 
 test("the first update adopts only matching installed Codex rules before upgrading", () => {
   for (const existing of ["old\n", "mine\n"]) {
-    const { repoDir, home } = createFixture();
+    const { home, runtime } = createFixture();
     writePluginLock(home, fixtureSharedPlugins);
-    const runtime = new FixtureRuntime(repoDir, home);
-    runtime.codexPlugins = fixtureSharedPlugins.map((plugin) => plugin.name);
+    runtime.allow(...updates);
+    codexPlugins(
+      runtime,
+      fixtureSharedPlugins.map((plugin) => plugin.name),
+    );
     const rule = join(home, ".codex/plugins/cache/shared-market/shared-plugin/1.0.0/rules/test.md");
     const target = join(home, ".codex/AGENTS.md");
     mkdirSync(dirname(rule), { recursive: true });
     writeFileSync(rule, "old\n");
     writeFileSync(target, existing);
-    const run = runtime.run.bind(runtime);
-    runtime.run = (command, args) => {
-      if (command === "codex" && args[2] === "upgrade") {
-        writeFileSync(rule, "new\n");
-      }
+    runtime.replies.set("codex plugin marketplace upgrade shared-market", () => {
+      writeFileSync(rule, "new\n");
 
-      return run(command, args);
-    };
+      return {};
+    });
 
     assert.equal(main(["--update"], runtime), 0, runtime.stderr.value);
     assert.equal(readFileSync(target, "utf8"), existing === "old\n" ? "new\n" : existing);
@@ -394,140 +301,87 @@ test("the first update adopts only matching installed Codex rules before upgradi
 });
 
 test("refreshes installed plugins and marketplaces on --update", () => {
-  const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home);
+  const { runtime } = createFixture();
+  runtime.allow(...updates);
 
   assert.equal(main(["--update"], runtime), 0);
-  assert.deepEqual(harnessCalls(runtime, "claude"), [
-    "plugin marketplace add fixture/shared-market",
-    "plugin list --json",
-    "plugin install shared-plugin@shared-market",
-    "plugin install second-plugin@shared-market",
-    "plugin update shared-plugin@shared-market -y",
-    "plugin update second-plugin@shared-market -y",
-  ]);
-  assert.deepEqual(harnessCalls(runtime, "codex"), [
-    "plugin marketplace add fixture/shared-market",
-    "plugin marketplace upgrade shared-market",
-    "plugin list --json",
-    "plugin add shared-plugin@shared-market",
-    "plugin add second-plugin@shared-market",
-    "plugin list --marketplace shared-market --json",
-  ]);
+  assert.deepEqual(
+    runtime.calls.toSorted(),
+    [...claudeInstall, ...codexInstall, ...updates].sort(),
+  );
 });
 
 test("skips refresh commands after their marketplace add or plugin install fails", () => {
-  const { repoDir, home } = createFixture();
-
-  const runtime = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      ["codex plugin marketplace add fixture/shared-market", { stdout: "", stderr: "name taken" }],
-      [
-        "claude plugin install shared-plugin@shared-market",
-        { stdout: "", stderr: "install failed" },
-      ],
-    ]),
-  });
+  const { repoDir, home, runtime } = createFixture();
+  runtime.fail("codex plugin marketplace add fixture/shared-market", "name taken");
+  runtime.fail("claude plugin install shared-plugin@shared-market", "install failed");
+  const update = "claude plugin update second-plugin@shared-market -y";
+  runtime.allow(update);
 
   assert.equal(main(["--update"], runtime), 1);
-  assert.deepEqual(harnessCalls(runtime, "codex"), [
-    "plugin marketplace add fixture/shared-market",
-    "plugin list --json",
-    "plugin add shared-plugin@shared-market",
-    "plugin add second-plugin@shared-market",
-    "plugin list --marketplace shared-market --json",
-  ]);
-  assert.deepEqual(harnessCalls(runtime, "claude"), [
-    "plugin marketplace add fixture/shared-market",
-    "plugin list --json",
-    "plugin install shared-plugin@shared-market",
-    "plugin install second-plugin@shared-market",
-    "plugin update second-plugin@shared-market -y",
-  ]);
+  assert.deepEqual(runtime.calls.toSorted(), [...claudeInstall, ...codexInstall, update].sort());
 
-  const addFailed = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      ["claude plugin marketplace add fixture/shared-market", { stdout: "", stderr: "name taken" }],
-    ]),
-  });
-
+  const addFailed = pluginRuntime(repoDir, home);
+  addFailed.fail("claude plugin marketplace add fixture/shared-market", "name taken");
+  addFailed.allow("codex plugin marketplace upgrade shared-market");
   assert.equal(main(["--update"], addFailed), 1);
-  assert.deepEqual(harnessCalls(addFailed, "claude"), [
-    "plugin marketplace add fixture/shared-market",
-    "plugin list --json",
-    "plugin install shared-plugin@shared-market",
-    "plugin install second-plugin@shared-market",
-  ]);
+  assert.deepEqual(
+    addFailed.calls.filter((call) => call.startsWith("claude ")),
+    claudeInstall,
+  );
 });
 
 test("after partial installation only remove plugins known to be new on that harness", () => {
-  const { repoDir, home } = createFixture();
-
-  const first = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      ["claude plugin install second-plugin@shared-market", { stdout: "", stderr: "interrupted" }],
-    ]),
-  });
-
-  first.codexPlugins = ["shared-plugin", "second-plugin"];
+  const { repoDir, home, runtime: first } = createFixture();
+  first.fail("claude plugin install second-plugin@shared-market", "interrupted");
+  codexPlugins(first, ["shared-plugin", "second-plugin"]);
   assert.equal(main([], first), 1);
   writeManifest(repoDir, "base", []);
   const retry = new FixtureRuntime(repoDir, home);
+  retry.allow("claude plugin uninstall -y shared-plugin@shared-market");
   assert.equal(main([], retry), 0, retry.stderr.value);
-  assert.deepEqual(
-    harnessCalls(retry, "claude").filter((c) => c.includes("uninstall")),
-    ["plugin uninstall -y shared-plugin@shared-market"],
-  );
-  assert.deepEqual(
-    harnessCalls(retry, "codex").filter((c) => c.includes("remove")),
-    [],
-  );
+  assert.deepEqual(retry.calls, ["claude plugin uninstall -y shared-plugin@shared-market"]);
   const again = new FixtureRuntime(repoDir, home);
   assert.equal(main([], again), 0);
-  assert.deepEqual(harnessCalls(again, "claude"), []);
+  assert.deepEqual(again.calls, []);
 });
 
 test("another checkout retains a local plugin recovered after a failed sync", () => {
-  const { repoDir, home } = createFixture();
+  const { repoDir, home, runtime: first } = createFixture();
   writeLocalPlugins(repoDir, [{ marketplace: "fixture/local-market", name: "local" }]);
-
-  const first = new FixtureRuntime(repoDir, home, {
-    failures: new Map([["codex plugin add local@local-market", { stdout: "", stderr: "failed" }]]),
-  });
+  allowLocal(first, "fixture/local-market");
+  first.fail("codex plugin add local@local-market", "failed");
 
   assert.equal(main([], first), 1);
-  const other = new FixtureRuntime(createFixture().repoDir, home);
+  const other = pluginRuntime(createFixture().repoDir, home);
   assert.equal(main([], other), 0, other.stderr.value);
   assert.match(other.stderr.value, /Unconfirmed install: local@local-market:codex/);
-  assert.ok(!harnessCalls(other, "claude").includes("plugin uninstall -y local@local-market"));
   writeLocalPlugins(repoDir, []);
-  const retry = new FixtureRuntime(repoDir, home);
+  const retry = pluginRuntime(repoDir, home);
+  retry.allow("claude plugin uninstall -y local@local-market");
   assert.equal(main([], retry), 0);
-  assert.ok(harnessCalls(retry, "claude").includes("plugin uninstall -y local@local-market"));
-  assert.ok(!harnessCalls(retry, "codex").includes("plugin remove local@local-market"));
+  assert.deepEqual(
+    retry.calls.filter((call) => call.includes("local@")),
+    ["claude plugin uninstall -y local@local-market"],
+  );
 });
 
 test("failed inventory never authorizes recovery even when the install succeeds", () => {
-  const { repoDir, home } = createFixture();
-
-  const first = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      ["claude plugin list --json", { stdout: "", stderr: "offline" }],
-      ["codex plugin add second-plugin@shared-market", { stdout: "", stderr: "failed" }],
-    ]),
-  });
+  const { repoDir, home, runtime: first } = createFixture();
+  first.fail("claude plugin list --json", "offline");
+  first.fail("codex plugin add second-plugin@shared-market", "failed");
 
   assert.equal(main([], first), 1);
   writeManifest(repoDir, "base", []);
   const retry = new FixtureRuntime(repoDir, home);
+  retry.allow("codex plugin remove shared-plugin@shared-market");
   assert.equal(main([], retry), 0);
   assert.match(retry.stderr.value, /Unconfirmed install: shared-plugin@shared-market:claude/);
-  assert.deepEqual(harnessCalls(retry, "claude"), []);
+  assert.deepEqual(retry.calls, ["codex plugin remove shared-plugin@shared-market"]);
 });
 
 test("does not prune or advance ownership when an install or refresh fails", () => {
   const { repoDir, home } = createFixture();
-  const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
   const previous = { version: 1, plugins: [...fixtureSharedPlugins, retired].map(lockPlugin) };
 
   for (const [command, stderr] of [
@@ -537,48 +391,41 @@ test("does not prune or advance ownership when an install or refresh fails", () 
   ] as const) {
     writePluginLock(home, [...fixtureSharedPlugins, retired]);
 
-    const runtime = new FixtureRuntime(repoDir, home, {
-      failures: new Map([[command, { stdout: "", stderr }]]),
-    });
-
+    const runtime = pluginRuntime(repoDir, home);
+    runtime.allow(...updates);
+    runtime.fail(command, stderr);
     assert.equal(main(["--update"], runtime), 1);
-    assert.equal(
-      harnessCalls(runtime, "claude").some((call) => call.includes("uninstall")),
-      false,
-    );
+    assert.match(runtime.stderr.value, new RegExp(stderr));
+    assert.ok(!runtime.calls.some((call) => call.includes("retired-plugin")));
     assert.deepEqual(JSON.parse(readFileSync(pluginLockPath(home), "utf8")), previous);
   }
 });
 
 test("adds the personal layer only for personal profiles", () => {
-  const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "devbox personal" });
+  const { runtime } = createFixture();
+  runtime.profile = "devbox personal";
+  runtime.allow(
+    "claude plugin marketplace add fixture/personal-market",
+    "claude plugin install personal-plugin@personal-market",
+  );
 
   assert.equal(main(["--profile", "devbox personal"], runtime), 0);
   assert.match(runtime.stdout.value, /Plugin layers: base, devbox, personal/);
-  assert.ok(
-    harnessCalls(runtime, "claude").includes("plugin install personal-plugin@personal-market"),
-  );
-  assert.ok(
-    harnessCalls(runtime, "claude").includes("plugin marketplace add fixture/personal-market"),
-  );
-  assert.equal(
-    harnessCalls(runtime, "codex").some((call) => call.includes("personal-plugin")),
-    false,
+  assert.deepEqual(
+    runtime.calls.filter((call) => call.includes("personal")),
+    [
+      "claude plugin marketplace add fixture/personal-market",
+      "claude plugin install personal-plugin@personal-market",
+    ],
   );
 });
 
 test("reports every failing command with a redacted diagnostic", () => {
-  const { repoDir, home } = createFixture();
-
-  const runtime = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      [
-        "claude plugin marketplace add fixture/shared-market",
-        { stdout: "", stderr: "fatal: repository not found\ntoken=stderr-secret" },
-      ],
-    ]),
-  });
+  const { runtime } = createFixture();
+  runtime.fail(
+    "claude plugin marketplace add fixture/shared-market",
+    "fatal: repository not found\ntoken=stderr-secret",
+  );
 
   assert.equal(main([], runtime), 1);
   assert.match(runtime.stderr.value, /Plugin sync failed with 1 failure:/);
@@ -592,42 +439,40 @@ test("reports every failing command with a redacted diagnostic", () => {
 });
 
 test("rejects a conflicting plugin definition across selected layers", () => {
-  const { repoDir, home } = createFixture();
+  const { repoDir, runtime } = createFixture();
   writeManifest(repoDir, "personal", [
     { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["claude"] },
   ]);
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "workstation personal" });
+  runtime.profile = "workstation personal";
 
   assert.equal(main([], runtime), 1);
   assert.match(runtime.stderr.value, /shared-plugin@shared-market is defined more than once/);
-  assert.equal(harnessCalls(runtime, "claude").length, 0);
+  assert.deepEqual(runtime.calls, []);
 });
 
 test("rejects one marketplace registered under different ids across layers", () => {
-  const { repoDir, home } = createFixture();
+  const { repoDir, runtime } = createFixture();
   writeManifest(repoDir, "personal", [
     { marketplace: "fixture/shared-market", marketplaceId: "other-id", name: "third-plugin" },
   ]);
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "workstation personal" });
+  runtime.profile = "workstation personal";
 
   assert.equal(main([], runtime), 1);
   assert.match(
     runtime.stderr.value,
     /fixture\/shared-market is registered as both shared-market and other-id/,
   );
-  assert.equal(harnessCalls(runtime, "claude").length, 0);
+  assert.deepEqual(runtime.calls, []);
 });
 
 test("collapses an identical plugin selected by more than one layer", () => {
-  const { repoDir, home } = createFixture();
+  const { repoDir, runtime } = createFixture();
   writeManifest(repoDir, "personal", fixtureSharedPlugins);
-  const runtime = new FixtureRuntime(repoDir, home, { profile: "workstation personal" });
+  runtime.profile = "workstation personal";
 
   assert.equal(main([], runtime), 0);
 
-  const installs = harnessCalls(runtime, "claude").filter((call) =>
-    call.startsWith("plugin install"),
-  );
+  const installs = runtime.argsFor("claude").filter((call) => call.startsWith("plugin install"));
 
   assert.deepEqual(installs, [
     "plugin install shared-plugin@shared-market",
@@ -635,91 +480,54 @@ test("collapses an identical plugin selected by more than one layer", () => {
   ]);
 });
 
-test("initializes a missing ownership lock without removing unowned plugins", () => {
-  const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home);
-
-  assert.equal(main([], runtime), 0);
-  assert.equal(
-    harnessCalls(runtime, "claude").some((call) => call.includes("uninstall")),
-    false,
-  );
-  assert.deepEqual(JSON.parse(readFileSync(pluginLockPath(home), "utf8")), {
-    version: 1,
-    plugins: readLayeredPlugins(repoDir, "workstation", ["base", "workstation"]).plugins.map(
-      (plugin) => ({ ...plugin, harnesses: HARNESSES }),
-    ),
-  });
-  assert.match(
-    runtime.stdout.value,
-    /Initializing managed plugin lock without removing existing plugins/,
-  );
-});
-
 test("prunes dropped plugins on present harnesses and defers absent ones until their CLI returns", () => {
-  const { repoDir, home } = createFixture();
-  writePluginLock(home, [
-    { marketplace: "fixture/shared-market", name: "shared-plugin" },
-    { marketplace: "fixture/retired-market", name: "retired-plugin" },
-  ]);
-
-  const removals = (runtime: FixtureRuntime, binary: string) =>
-    harnessCalls(runtime, binary).filter((call) => /^plugin (uninstall|remove) /.test(call));
-
-  const lockedHarnesses = () =>
-    Object.fromEntries(
-      Schema.decodeSync(LockedPlugins)(readFileSync(pluginLockPath(home), "utf8")).plugins.map(
-        (plugin) => [`${plugin.name}@${plugin.marketplaceId}`, [...plugin.harnesses].sort()],
-      ),
-    );
-
-  const withoutCodex = new FixtureRuntime(repoDir, home);
+  const { repoDir, home, runtime: withoutCodex } = createFixture();
+  writePluginLock(home, [fixtureSharedPlugins[0], retired]);
+  withoutCodex.allow(uninstallRetired);
   withoutCodex.installedCommands.delete("codex");
   assert.equal(main([], withoutCodex), 0);
-  assert.deepEqual(removals(withoutCodex, "claude"), [
-    "plugin uninstall -y retired-plugin@retired-market",
-  ]);
-  assert.deepEqual(harnessCalls(withoutCodex, "codex"), []);
+  assert.deepEqual(
+    withoutCodex.calls.filter((call) => call.includes("uninstall")),
+    [uninstallRetired],
+  );
+  assert.deepEqual(withoutCodex.argsFor("codex"), []);
   assert.match(withoutCodex.stdout.value, /Skipping Codex plugins: 'codex' is not installed/);
   assert.match(
     withoutCodex.stdout.value,
     /Skipping Codex plugin removal: 'codex' is not installed/,
   );
-  assert.deepEqual(lockedHarnesses(), {
-    "shared-plugin@shared-market": ["claude", "codex"],
-    "second-plugin@shared-market": ["claude"],
-    "retired-plugin@retired-market": ["codex"],
+  assert.deepEqual(JSON.parse(readFileSync(pluginLockPath(home), "utf8")), {
+    version: 1,
+    plugins: [
+      lockPlugin(fixtureSharedPlugins[0]),
+      lockPlugin({ ...fixtureSharedPlugins[1], harnesses: ["claude"] }),
+      lockPlugin({ ...retired, harnesses: ["codex"] }),
+    ],
   });
 
-  const withCodex = new FixtureRuntime(repoDir, home);
+  const withCodex = pluginRuntime(repoDir, home);
+  const remove = "codex plugin remove retired-plugin@retired-market";
+  withCodex.allow(remove);
   assert.equal(main([], withCodex), 0);
-  assert.deepEqual(removals(withCodex, "claude"), []);
-  assert.deepEqual(removals(withCodex, "codex"), ["plugin remove retired-plugin@retired-market"]);
-  assert.deepEqual(lockedHarnesses(), {
-    "shared-plugin@shared-market": ["claude", "codex"],
-    "second-plugin@shared-market": ["claude", "codex"],
+  assert.deepEqual(
+    withCodex.calls.filter((call) => call.includes("retired")),
+    [remove],
+  );
+  assert.deepEqual(JSON.parse(readFileSync(pluginLockPath(home), "utf8")), {
+    version: 1,
+    plugins: fixtureSharedPlugins.map(lockPlugin),
   });
 });
 
 test("does not advance ownership when a managed removal fails", () => {
-  const { repoDir, home } = createFixture();
-  const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
+  const { home, runtime } = createFixture();
   const previous = { version: 1, plugins: [...fixtureSharedPlugins, retired].map(lockPlugin) };
   writePluginLock(home, [...fixtureSharedPlugins, retired]);
-
-  const runtime = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      [
-        "claude plugin uninstall -y retired-plugin@retired-market",
-        { stdout: "", stderr: "remove failed" },
-      ],
-    ]),
-  });
+  runtime.fail(uninstallRetired, "remove failed");
+  runtime.allow("codex plugin remove retired-plugin@retired-market");
 
   assert.equal(main([], runtime), 1);
-  assert.ok(
-    harnessCalls(runtime, "claude").includes("plugin uninstall -y retired-plugin@retired-market"),
-  );
+  assert.ok(runtime.calls.includes(uninstallRetired));
   assert.deepEqual(JSON.parse(readFileSync(pluginLockPath(home), "utf8")), previous);
   assert.match(runtime.stderr.value, /Plugin sync failed with 1 failure:/);
 });
@@ -734,21 +542,10 @@ test.each([
     'Plugin "retired-plugin@retired-market" is not installed in user scope. Use --scope to specify the correct scope.',
   ],
 ])("drops a stale plugin Claude has already uninstalled %s from ownership", (_case, stderr) => {
-  const { repoDir, home } = createFixture();
-  const retired = { marketplace: "fixture/retired-market", name: "retired-plugin" };
+  const { home, runtime } = createFixture();
   writePluginLock(home, [...fixtureSharedPlugins, retired]);
-
-  const runtime = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      [
-        "claude plugin uninstall -y retired-plugin@retired-market",
-        {
-          stdout: "",
-          stderr,
-        },
-      ],
-    ]),
-  });
+  runtime.fail(uninstallRetired, stderr);
+  runtime.allow("codex plugin remove retired-plugin@retired-market");
 
   assert.equal(main([], runtime), 0);
   assert.match(
@@ -776,16 +573,15 @@ test.each([
     { marketplace: "fixture/shared-market", marketplaceId: "shared-market", name: "shared-plugin" },
   ],
 ])("rejects an ownership lock entry with %s before changing plugins", (_case, entry) => {
-  const { repoDir, home } = createFixture();
+  const { home, runtime } = createFixture();
   writeFileSync(pluginLockPath(home), JSON.stringify({ version: 1, plugins: [entry] }));
-  const runtime = new FixtureRuntime(repoDir, home);
 
   assert.equal(main([], runtime), 1);
   assert.match(
     runtime.stderr.value,
     /Invalid managed plugin lock.*expected explicit marketplace, marketplaceId, name, and harnesses/,
   );
-  assert.equal(harnessCalls(runtime, "claude").length, 0);
+  assert.deepEqual(runtime.calls, []);
 });
 
 test("a stalled inventory has a deadline even if the process ignores termination", () => {
@@ -800,16 +596,15 @@ test("a stalled inventory has a deadline even if the process ignores termination
 });
 
 test("sync drops retired harnesses from ownership and interrupted installs", () => {
-  const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home);
-  const retired = { marketplace: "fixture/old", name: "old", harnesses: ["antigravity"] };
+  const { home, runtime } = createFixture();
+  const obsolete = { marketplace: "fixture/old", name: "old", harnesses: ["antigravity"] };
   writePluginLock(home, [
-    retired,
+    obsolete,
     { ...fixtureSharedPlugins[0], harnesses: ["claude", "antigravity"] },
   ]);
   writeFileSync(
     pluginLockPath(home) + ".installs",
-    JSON.stringify([{ state: "installed", entry: lockPlugin(retired) }]),
+    JSON.stringify([{ state: "installed", entry: lockPlugin(obsolete) }]),
   );
   assert.equal(main([], runtime), 0, runtime.stderr.value);
   assert.doesNotMatch(readFileSync(pluginLockPath(home), "utf8"), /antigravity|fixture\/old/);
@@ -817,7 +612,7 @@ test("sync drops retired harnesses from ownership and interrupted installs", () 
 });
 
 test("builds Codex rules only from plugins selected for Codex", () => {
-  const { repoDir, home } = createFixture();
+  const { repoDir, home, runtime } = createFixture();
   writeManifest(repoDir, "base", [
     { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["codex"] },
     { marketplace: "fixture/shared-market", name: "second-plugin", harnesses: ["claude"] },
@@ -829,14 +624,13 @@ test("builds Codex rules only from plugins selected for Codex", () => {
     writeFileSync(join(rules, "rule.md"), `## ${name}\n`);
   }
 
-  const runtime = new FixtureRuntime(repoDir, home);
-  runtime.codexPlugins = ["shared-plugin", "second-plugin"];
+  codexPlugins(runtime, ["shared-plugin", "second-plugin"]);
   assert.equal(main([], runtime), 0, runtime.stderr.value);
   assert.equal(readFileSync(join(home, ".codex/AGENTS.md"), "utf8"), "## shared-plugin\n");
 });
 
 test("keeps existing Codex rules when a later marketplace cannot be listed", () => {
-  const { repoDir, home } = createFixture();
+  const { repoDir, home, runtime } = createFixture();
   writeManifest(repoDir, "base", [
     { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["codex"] },
     { marketplace: "fixture/other-market", name: "other-plugin", harnesses: ["codex"] },
@@ -845,16 +639,12 @@ test("keeps existing Codex rules when a later marketplace cannot be listed", () 
   mkdirSync(join(home, ".codex"), { recursive: true });
   writeFileSync(target, "existing rules\n");
 
-  const runtime = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      [
-        "codex plugin list --marketplace other-market --json",
-        { stdout: "", stderr: "unavailable" },
-      ],
-    ]),
-  });
-
-  runtime.codexPlugins = ["shared-plugin"];
+  runtime.allow(
+    "codex plugin marketplace add fixture/other-market",
+    "codex plugin add other-plugin@other-market",
+  );
+  runtime.fail("codex plugin list --marketplace other-market --json", "unavailable");
+  codexPlugins(runtime, ["shared-plugin"]);
 
   assert.equal(main([], runtime), 1);
   assert.match(runtime.stderr.value, /other-market --json.*unavailable/s);
@@ -862,17 +652,12 @@ test("keeps existing Codex rules when a later marketplace cannot be listed", () 
 });
 
 test("another harness's failure does not block OpenCode", () => {
-  const { repoDir, home } = createFixture();
+  const { repoDir, home, runtime } = createFixture();
   writeManifest(repoDir, "base", [
     { marketplace: "fixture/shared-market", name: "shared-plugin", harnesses: ["codex"] },
   ]);
 
-  const runtime = new FixtureRuntime(repoDir, home, {
-    failures: new Map([
-      ["codex plugin add shared-plugin@shared-market", { stdout: "", stderr: "install failed" }],
-    ]),
-  });
-
+  runtime.fail("codex plugin add shared-plugin@shared-market", "install failed");
   runtime.installedCommands.add("opencode");
 
   assert.equal(main([], runtime), 1);
@@ -882,8 +667,7 @@ test("another harness's failure does not block OpenCode", () => {
 });
 
 test("an OpenCode failure is reported and does not advance ownership", () => {
-  const { repoDir, home } = createFixture();
-  const runtime = new FixtureRuntime(repoDir, home);
+  const { home, runtime } = createFixture();
   runtime.installedCommands.add("opencode");
 
   assert.equal(main([], runtime), 1);

@@ -108,16 +108,6 @@ test("composes rules from the selected Codex plugins in manifest order", () => {
   assert.equal(lstatSync(target).mode & 0o777, 0o600);
 });
 
-test("leaves out installed plugins that are not selected for Codex", () => {
-  const { runtime, target } = fixture([kit, extra]);
-  const failures: Array<SyncFailure> = [];
-
-  syncCodexRules(runtime, [{ name: "extra", marketplaceId: "extra-market" }], failures);
-
-  assert.deepEqual(failures, []);
-  assert.equal(readFileSync(target, "utf8"), "## Extra\n");
-});
-
 test("preserves a conflicting file or link at the rules path", () => {
   for (const conflict of ["file", "broken link"] as const) {
     const { home, runtime, target } = fixture([extra]);
