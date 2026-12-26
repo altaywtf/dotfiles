@@ -1,7 +1,7 @@
 {{ $home := .chezmoi.homeDir | html -}}
 {{ $cli := "/Applications/OpenCode.app/Contents/Resources/opencode-cli" -}}
 {{ if .profile.devbox -}}
-{{ $cli = printf "%s/.local/share/mise/shims/opencode" $home -}}
+{{ $cli = printf "%s/.local/share/mise/installs/github-anomalyco-opencode/global/opencode" $home -}}
 {{ end -}}
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

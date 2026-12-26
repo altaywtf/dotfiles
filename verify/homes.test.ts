@@ -44,11 +44,21 @@ test.for(selections)(
       installed("Library/Application Support/com.mitchellh.ghostty/config"),
       process.platform === "darwin" && profile.startsWith("workstation"),
     );
+    const loginAgent = "Library/LaunchAgents/local.dotfiles.opencode.plist";
     assert.equal(
-      installed("Library/LaunchAgents/local.dotfiles.opencode.plist"),
+      installed(loginAgent),
       process.platform === "darwin" &&
         ["devbox personal", "workstation personal"].includes(profile),
     );
+
+    if (process.platform === "darwin" && profile === "devbox personal") {
+      const plist = readFileSync(join(home, loginAgent), "utf8");
+      assert.ok(
+        plist.includes(
+          `${home}/.local/share/mise/installs/github-anomalyco-opencode/global/opencode</string>`,
+        ),
+      );
+    }
 
     assert.equal(
       installed(".config/systemd/user/dotfiles-opencode.service"),

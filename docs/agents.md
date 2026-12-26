@@ -27,6 +27,10 @@ After rebooting a personal devbox or workstation, sign in to macOS to start the
 before connecting remotely. For a manual start, open OpenCode on a workstation
 or run `opencode service start` on a devbox.
 
+On macOS devboxes, keep the global mise link for OpenCode available at login.
+The login agent launches the CLI directly because macOS can reject the mise
+shim during startup.
+
 On a Linux devbox with systemd 250 or newer, enable startup once after applying the profile:
 
 ```sh
