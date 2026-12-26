@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { Effect, Schema } from "effect";
 import { errorMessage } from "../lib/diagnostics.ts";
 import { runMain, toCliFailure } from "../lib/program.ts";
-import { readProfileModel, requireProfile } from "../profiles/model.ts";
+import { requireProfile } from "../profiles/model.ts";
 import { ADAPTERS } from "./adapters/registry.ts";
 import { parseSyncArgs, PLUGIN_HARNESSES, type Session } from "./harness.ts";
 import { readLocalOverlay } from "./local.ts";
@@ -23,8 +23,7 @@ const isEmpty = Schema.is(Schema.Tuple([]));
 function sync(runtime: Runtime, expected: string | undefined, update: boolean): number {
   const repoDir = runtime.repoDir ?? resolve(import.meta.dirname, "..");
   const profile = resolveProfileName(runtime, import.meta.dirname, expected);
-  const model = readProfileModel(resolve(repoDir, "profiles/profiles.json"));
-  const { agentLayers } = requireProfile(model, profile);
+  const { agentLayers } = requireProfile(profile);
   const plugins = readLayeredPlugins(repoDir, profile, agentLayers);
   const mcps = readLayeredMcps(repoDir, profile, agentLayers, runtime.env.HOME);
   const local = readLocalOverlay(repoDir);

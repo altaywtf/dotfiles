@@ -17,13 +17,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "vite-plus/test";
 
-import { readProfileModel } from "../profiles/model.ts";
+import { selections as profiles } from "../profiles/selection.ts";
 import { Schema } from "effect";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const PackageManifest = Schema.fromJsonString(Schema.Struct({ packageManager: Schema.String }));
-const modelPath = join(repoRoot, "profiles/profiles.json");
-const profiles = Object.keys(readProfileModel(modelPath).profiles);
 
 type RunResult = { status: number | null; stdout: string; stderr: string };
 
@@ -74,9 +72,7 @@ test("operator command validates and delegates every profile", async () => {
   try {
     mkdirSync(join(fixture, "repo/bootstrap"), { recursive: true });
     mkdirSync(join(fixture, "repo/verify"), { recursive: true });
-    mkdirSync(join(fixture, "repo/profiles"), { recursive: true });
     mkdirSync(home);
-    cpSync(modelPath, join(fixture, "repo/profiles/profiles.json"));
     writeDelegate(join(fixture, "repo/bootstrap/install.ts"), "install.ts");
     writeDelegate(join(fixture, "repo/bootstrap/apply-dotfiles.ts"), "apply-dotfiles.ts");
     writeDelegate(join(fixture, "repo/verify/bootstrap.ts"), "verify-bootstrap.ts");

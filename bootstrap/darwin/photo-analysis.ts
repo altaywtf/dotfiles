@@ -1,8 +1,7 @@
 import { Console, Effect } from "effect";
 import { CommandRunner } from "../../lib/command.ts";
 import { fail } from "../../lib/program.ts";
-import { profileModelFile } from "../../profiles/current.ts";
-import { readProfileModelEffect, requireProfile } from "../../profiles/model.ts";
+import { requireProfile } from "../../profiles/model.ts";
 
 export const disableDevboxPhotoAnalysis = Effect.fn("disableDevboxPhotoAnalysis")(function* (
   profile: string,
@@ -14,8 +13,7 @@ export const disableDevboxPhotoAnalysis = Effect.fn("disableDevboxPhotoAnalysis"
     return;
   }
 
-  const model = yield* readProfileModelEffect(profileModelFile());
-  const { capabilities } = requireProfile(model, profile);
+  const { capabilities } = requireProfile(profile);
 
   if (!capabilities.devbox || capabilities.workstation) {
     return;
@@ -51,8 +49,7 @@ export const checkDevboxPhotoAnalysis = Effect.fn("checkDevboxPhotoAnalysis")(fu
     return;
   }
 
-  const model = yield* readProfileModelEffect(profileModelFile());
-  const { capabilities } = requireProfile(model, profile);
+  const { capabilities } = requireProfile(profile);
 
   if (!capabilities.devbox || capabilities.workstation) {
     return;

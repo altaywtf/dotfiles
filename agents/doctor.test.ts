@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
@@ -26,8 +26,6 @@ const parseReport = Schema.decodeSync(
     }),
   ),
 );
-
-const repoRoot = resolve(import.meta.dirname, "..");
 
 class BufferWriter {
   value = "";
@@ -106,10 +104,6 @@ function createFixture(): Fixture {
   mkdirSync(join(repoDir, "agents"), { recursive: true });
   mkdirSync(home, { recursive: true });
   syncOpenCode(new FixtureRuntime(repoDir, home, new Map()), "workstation", []);
-  writeFileSync(
-    join(repoDir, "profiles/profiles.json"),
-    readFileSync(join(repoRoot, "profiles/profiles.json")),
-  );
 
   writeLayer(repoDir, "base", {
     mcps: [{ name: "shared-mcp", url: "https://mcp.fixture.test/mcp" }],

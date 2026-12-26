@@ -5,10 +5,10 @@ import { Console, Effect, Layer } from "effect";
 import { join, resolve } from "node:path";
 import { CommandRunner } from "../lib/command.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
-import { beginProfile, profileModelFile, resolveProfile } from "../profiles/current.ts";
+import { beginProfile, resolveProfile } from "../profiles/current.ts";
 import { chezmoiArgs } from "./managed-files.ts";
 import { prepareAgentSource } from "../agents/agent-source.ts";
-import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
+import { requireProfile } from "../profiles/model.ts";
 import type { InstallStep } from "../profiles/model.ts";
 
 const sourceRoot = resolve(import.meta.dirname, "..");
@@ -77,10 +77,6 @@ const runStep = Effect.fn("runInstallStep")(function* (
       );
 
       return yield* transaction.publish;
-    case "install-oh-my-zsh":
-      return yield* execute(step, bootstrap("install-oh-my-zsh.ts"), []);
-    case "install-gh-extensions":
-      return yield* execute(step, bootstrap("install-gh-extensions.ts"), []);
     case "install-runtimes":
       yield* execute(step, "mise", ["install"]);
 
@@ -176,16 +172,9 @@ const program = Effect.gen(function* () {
     return yield* fail("invalid installer options", 2);
   }
 
-  const modelPath =
-    repoRoot === sourceRoot ? profileModelFile() : resolve(repoRoot, "profiles/profiles.json");
-
-  const model = yield* readProfileModelEffect(modelPath).pipe(
-    Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
-  );
-
   if (printSteps) {
     const profile = yield* resolveProfile(profileInput);
-    yield* Console.log(requireProfile(model, profile).installSteps.join("\n"));
+    yield* Console.log(requireProfile(profile).installSteps.join("\n"));
 
     return;
   }
@@ -198,7 +187,7 @@ const program = Effect.gen(function* () {
   });
 
   const profile = transaction.target;
-  const steps = requireProfile(model, profile).installSteps;
+  const steps = requireProfile(profile).installSteps;
 
   if (steps[0] === "agent-runtime") {
     const { agentRuntime } = yield* Effect.promise(() => import("./agent.ts"));

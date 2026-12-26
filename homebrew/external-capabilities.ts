@@ -2,9 +2,8 @@ import { Console, Effect, FileSystem, Option, Schema } from "effect";
 import { basename, isAbsolute, join } from "node:path";
 import { runCommand as runRaw } from "../lib/command.ts";
 import { CliFailure, fail } from "../lib/program.ts";
-import { requireProfile } from "../profiles/model.ts";
-import type { ProfileModel } from "../profiles/model.ts";
-import { brewfilePath, profileBrewfiles, withLocalBrewfile } from "./homebrew.ts";
+import { type ProfileConfig, requireProfile } from "../profiles/model.ts";
+import { brewfilePath, withLocalBrewfile } from "./homebrew.ts";
 
 const PackageName = Schema.String.pipe(Schema.check(Schema.isPattern(/^[A-Za-z0-9@+._/-]+$/)));
 
@@ -206,7 +205,7 @@ const validateBundle = Effect.fn("validateExternalHomebrewBundle")(function* (
 });
 
 export const configureExternalCapabilities = Effect.fn("configureExternalHomebrewCapabilities")(
-  function* (repoRoot: string, model: ProfileModel, profile: string) {
+  function* (repoRoot: string, profile: string, model: ProfileConfig = requireProfile(profile)) {
     const defaultPath = join(process.env.HOME || "", ".config/dotfiles/external-homebrew.plist");
     const path = process.env.DOTFILES_EXTERNAL_HOMEBREW_FILE || defaultPath;
 
@@ -269,7 +268,7 @@ export const configureExternalCapabilities = Effect.fn("configureExternalHomebre
     }
 
     const config = yield* parsePlist(path);
-    const files = yield* withLocalBrewfile(repoRoot, profileBrewfiles(model, profile));
+    const files = yield* withLocalBrewfile(repoRoot, model.brewfiles);
     const seen = new Set<string>();
 
     const skips: Record<
@@ -282,7 +281,7 @@ export const configureExternalCapabilities = Effect.fn("configureExternalHomebre
 
     for (const capability of config.capabilities) {
       const externalOnly =
-        requireProfile(model, profile).externalHomebrew?.some(
+        model.externalHomebrew?.some(
           (entry) => entry.packageType === capability.packageType && entry.name === capability.name,
         ) ?? false;
 

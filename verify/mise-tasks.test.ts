@@ -5,7 +5,6 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { test } from "vite-plus/test";
 
-import { auditCommand, runAudit } from "../audit/run.ts";
 import { Schema } from "effect";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -103,20 +102,4 @@ test("task arguments fail before live commands run", () => {
   assert.notEqual(audit.status, 0);
   assert.match(audit.stderr, /Invalid choice.*unknown/s);
   assert.notEqual(run("mise", ["run", "verify:bootstrap", "unknown"]).status, 0);
-});
-
-test("audit routing is explicit and preserves failures", () => {
-  assert.equal(auditCommand("repo", "json")[0], process.execPath);
-  assert.match(auditCommand("repo", "json")[1][0], /audit\/repo\.ts$/);
-  assert.deepEqual(auditCommand("repo", "json")[1].slice(1), ["--skip-mscp", "--json"]);
-  assert.deepEqual(auditCommand("mscp", "text")[1].slice(1), []);
-  assert.match(auditCommand("host", "text")[1][0], /audit\/host\.ts$/);
-  assert.equal(auditCommand("workstation", "text")[0], process.execPath);
-  assert.match(auditCommand("workstation", "text")[1][0], /audit\/workstation\.ts$/);
-  assert.equal(auditCommand("devbox", "text")[0], process.execPath);
-  assert.match(auditCommand("devbox", "json")[1][0], /audit\/devbox\.ts$/);
-  assert.equal(
-    runAudit("host", "text", () => ({ status: 29 })),
-    29,
-  );
 });

@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import {
   codexPrivateDirectories,
@@ -14,7 +14,7 @@ import {
 import { runMain, toCliFailure } from "../lib/program.ts";
 import { runPolicy } from "./engine.ts";
 import type { AuditFormat, AuditPolicy } from "./engine.ts";
-import { readProfileModel, requireProfile } from "../profiles/model.ts";
+import { requireProfile } from "../profiles/model.ts";
 import { readPersistedProfile } from "../profiles/current.ts";
 import { compromisedRoots, projectEnvFiles } from "./workstation.ts";
 import { devboxConfigPath, parseDevboxConfig } from "../lib/devbox-config.ts";
@@ -26,8 +26,6 @@ const homeDotfiles = {
 
 const sshConfigs = { kind: "files", path: ".ssh", maxDepth: 0, namePrefix: "config" } as const;
 
-const profileModelPath = fileURLToPath(new URL("../profiles/profiles.json", import.meta.url));
-
 export function devboxPolicy(
   user: string,
   devboxUser: string,
@@ -35,7 +33,7 @@ export function devboxPolicy(
   systemRoot = "/",
   profileName = "devbox",
 ): AuditPolicy {
-  const { capabilities } = requireProfile(readProfileModel(profileModelPath), profileName);
+  const { capabilities } = requireProfile(profileName);
 
   const codexPrivateSources = codexPrivateDirectories.map(
     (name) => ({ kind: "path", path: join(".codex", name) }) as const,

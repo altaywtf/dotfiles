@@ -6,11 +6,10 @@ import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "vite-plus/test";
-import { readProfileModel } from "../../profiles/model.ts";
-import { composeBrewfile, profileBrewfiles, removeComposedBrewfile } from "../homebrew.ts";
+import { profiles } from "../../profiles/model.ts";
+import { composeBrewfile, removeComposedBrewfile } from "../homebrew.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
-const model = readProfileModel(join(repoRoot, "profiles/profiles.json"));
 
 const evaluator = `require "json"
 entries = []
@@ -32,13 +31,11 @@ function evaluate(files: ReadonlyArray<string>): Array<string> {
   return result.stdout.trim().split("\n").filter(Boolean);
 }
 
-for (const profile of Object.keys(model.profiles)) {
+for (const [profile, { brewfiles: layers }] of Object.entries(profiles)) {
   test(`${profile} evaluates standalone and preserves its package set when composed`, async () => {
     const root = await mkdtemp(join(tmpdir(), "dotfiles-homebrew-layers-"));
 
     try {
-      const layers = profileBrewfiles(model, profile);
-
       for (const layer of layers) {
         await mkdir(dirname(join(root, layer)), { recursive: true });
         await copyFile(join(repoRoot, layer), join(root, layer));

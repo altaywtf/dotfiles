@@ -11,14 +11,13 @@ import { CliFailure, fail, runMain } from "../lib/program.ts";
 import {
   brewfilePath,
   composeBrewfile,
-  profileBrewfiles,
   removeComposedBrewfile,
   runHomebrewRaw,
   trustTaps,
   withLocalBrewfile,
 } from "./homebrew.ts";
-import { normalizeProfile, profileModelFile } from "../profiles/current.ts";
-import { readProfileModelEffect } from "../profiles/model.ts";
+import { normalizeProfile } from "../profiles/current.ts";
+import { requireProfile } from "../profiles/model.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 
@@ -116,19 +115,17 @@ const program = Effect.gen(function* () {
     Effect.mapError(() => new CliFailure({ exitCode: 2, message: usage })),
   );
 
-  const model = yield* readProfileModelEffect(profileModelFile());
-
   if (profile === "agent") {
     return yield* fail("agent has no Homebrew packages", 2);
   }
 
-  const files = yield* withLocalBrewfile(repoRoot, profileBrewfiles(model, profile));
+  const files = yield* withLocalBrewfile(repoRoot, requireProfile(profile).brewfiles);
 
   if (!(yield* commandAvailable("brew"))) {
     return yield* fail("brew is required before running this script");
   }
 
-  const external = yield* configureExternalCapabilities(repoRoot, model, profile);
+  const external = yield* configureExternalCapabilities(repoRoot, profile);
 
   if (args.maintenance) {
     const checks = yield* Effect.forEach(files, (file) =>

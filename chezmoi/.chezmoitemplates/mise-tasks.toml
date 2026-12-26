@@ -6,4 +6,12 @@ run = [
   "npm install --global npm@12.2.3",
   "python -m pip install --disable-pip-version-check PyYAML==6.0.5",
   "playwright-cli install-browser chromium --only-shell",
+  "mise bootstrap repos apply --yes --skip-dirty",
+  "gh extension install github/gh-stack",
+  "gh stack --help >/dev/null",
 ]
+
+# renovate: datasource=git-refs depName=https://github.com/ohmyzsh/ohmyzsh branch=master
+[bootstrap.repos."~/.oh-my-zsh"]
+url = "https://github.com/ohmyzsh/ohmyzsh.git"
+ref = "85eb471f60886ff4344dc7ede65b247640ccb287"

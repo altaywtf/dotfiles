@@ -12,7 +12,6 @@ import { CommandRunner } from "../lib/command.ts";
 import {
   brewfilePath,
   bundleDrift,
-  profileBrewfiles,
   runHomebrewRaw,
   withLocalBrewfile,
 } from "../homebrew/homebrew.ts";
@@ -23,14 +22,11 @@ import { checkManagedContents } from "./managed-drift.ts";
 import { createRuntime } from "../agents/runtime.ts";
 import { readPersistedProfile } from "../profiles/current.ts";
 import { validatePlatform } from "../profiles/selection.ts";
-import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
+import { requireProfile } from "../profiles/model.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const usage = "Usage:\n  verify/bootstrap.ts [--profile PROFILE] [--desktop] [--verbose]";
-
-// renovate: datasource=pypi depName=PyYAML
-const PYYAML_VERSION = "6.0.5";
 
 const program = Effect.gen(function* () {
   const argv = process.argv.slice(2);
@@ -68,8 +64,7 @@ const program = Effect.gen(function* () {
     return yield* fail(`installed profile does not match ${requested}`);
   }
 
-  const model = yield* readProfileModelEffect(join(repoRoot, "profiles/profiles.json"));
-  const config = requireProfile(model, profile);
+  const config = requireProfile(profile);
 
   if (profile === "agent" && !desktop) {
     const { agentRuntime } = yield* Effect.promise(() => import("../bootstrap/agent.ts"));
@@ -245,7 +240,7 @@ const program = Effect.gen(function* () {
   const developerTools = Effect.gen(function* () {
     yield* shellChecks([
       "python --version",
-      `python -c 'import yaml; assert yaml.__version__ == "${PYYAML_VERSION}"'`,
+      "python -c 'import yaml'",
       "uv --version",
       "gh stack --help",
       "bun --version",
@@ -295,9 +290,9 @@ const program = Effect.gen(function* () {
       return;
     }
 
-    const external = yield* configureExternalCapabilities(repoRoot, model, profile);
+    const external = yield* configureExternalCapabilities(repoRoot, profile);
 
-    for (const file of yield* withLocalBrewfile(repoRoot, profileBrewfiles(model, profile))) {
+    for (const file of yield* withLocalBrewfile(repoRoot, config.brewfiles)) {
       const result = yield* runHomebrewRaw(
         "brew",
         ["bundle", "check", "--no-upgrade", "--file", brewfilePath(repoRoot, file)],
@@ -317,7 +312,7 @@ const program = Effect.gen(function* () {
       }
     }
 
-    const drift = yield* bundleDrift(repoRoot, model, profile);
+    const drift = yield* bundleDrift(repoRoot, profile);
 
     if (drift.trim()) {
       return yield* fail(

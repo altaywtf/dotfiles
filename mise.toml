@@ -113,7 +113,17 @@ flag "--format <format>" help="Output format" default="text" {
   choices "text" "json"
 }
 '''
-run = 'node ./audit/run.ts "$usage_scope" "$usage_format"'
+run = '''
+case "$usage_scope" in
+  repo) set -- repo --skip-mscp ;;
+  mscp) set -- repo ;;
+  *) set -- "$usage_scope" ;;
+esac
+test "$usage_format" = text || set -- "$@" --json
+script="$1"
+shift
+exec node "./audit/$script.ts" "$@"
+'''
 
 [tasks."maintenance:check"]
 description = "List pending updates; fails if any source cannot be checked"

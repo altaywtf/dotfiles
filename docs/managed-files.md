@@ -79,7 +79,7 @@ Edit [the profile template](../chezmoi/.chezmoitemplates/mise.toml) or the
 [linux](../chezmoi/.chezmoitemplates/linux/mise.toml) sibling that owns the pin,
 preview with `mise run dotfiles:diff <profile>`, and run `mise run verify`.
 [mise-tasks.toml](../chezmoi/.chezmoitemplates/mise-tasks.toml) owns packages
-installed inside runtimes.
+installed inside runtimes, the GitHub CLI extension and the Oh My Zsh pin.
 
 - Apply landed pin updates with `node maintenance/converge.ts`.
 - [renovate.json](../renovate.json) owns holds and pins that move together.

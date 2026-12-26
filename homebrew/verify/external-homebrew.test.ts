@@ -5,8 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../../lib/command.ts";
 import { configureExternalCapabilities } from "../external-capabilities.ts";
-import { readProfileModelEffect, requireProfile } from "../../profiles/model.ts";
-import type { ProfileModel } from "../../profiles/model.ts";
+import { requireProfile } from "../../profiles/model.ts";
 import { test } from "vite-plus/test";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -63,8 +62,6 @@ const program = Effect.scoped(
     const fs = yield* FileSystem.FileSystem;
     const actual = yield* CommandRunner;
 
-    const model = yield* readProfileModelEffect(join(repoRoot, "profiles/profiles.json"));
-
     const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "dotfiles-external-homebrew." });
     const managed = join(temporary, "managed tool");
     const log = join(temporary, "managed.log");
@@ -94,7 +91,7 @@ const program = Effect.scoped(
     const validate = Effect.fn("validateExternalHomebrewFixture")(function* (
       profile: string = "workstation",
       extra: Readonly<Record<string, string>> = {},
-      profiles: ProfileModel = model,
+      model = requireProfile(profile),
     ) {
       Object.assign(process.env, {
         DOTFILES_EXTERNAL_HOMEBREW_FILE: config,
@@ -114,7 +111,7 @@ const program = Effect.scoped(
         }
       }
 
-      return yield* configureExternalCapabilities(repoRoot, profiles, profile);
+      return yield* configureExternalCapabilities(repoRoot, profile, model);
     });
 
     yield* write([
@@ -157,8 +154,7 @@ const program = Effect.scoped(
     yield* fs.symlink(config, symlink);
     process.env.DOTFILES_EXTERNAL_HOMEBREW_FILE = symlink;
     assert.equal(
-      (yield* configureExternalCapabilities(repoRoot, model, "workstation").pipe(Effect.option))
-        ._tag,
+      (yield* configureExternalCapabilities(repoRoot, "workstation").pipe(Effect.option))._tag,
       "None",
     );
     process.env.DOTFILES_EXTERNAL_HOMEBREW_FILE = config;
@@ -178,15 +174,9 @@ const program = Effect.scoped(
 
     const managedCask = "example/tap/managed-tool";
 
-    const externalModel: ProfileModel = {
-      ...model,
-      profiles: {
-        ...model.profiles,
-        workstation: {
-          ...requireProfile(model, "workstation"),
-          externalHomebrew: [{ packageType: "cask", name: managedCask }],
-        },
-      },
+    const externalModel: ReturnType<typeof requireProfile> = {
+      ...requireProfile("workstation"),
+      externalHomebrew: [{ packageType: "cask", name: managedCask }],
     };
 
     yield* write([command("cask", managedCask, ["version"])]);
@@ -198,7 +188,7 @@ const program = Effect.scoped(
       "None",
     );
     delete process.env.MANAGED_TOOL_EXIT;
-    assert.equal((yield* validate("devbox", {}, externalModel).pipe(Effect.option))._tag, "None");
+    assert.equal((yield* validate("devbox").pipe(Effect.option))._tag, "None");
     yield* fs.writeFileString(local, `cask "${managedCask}"\n`);
     yield* fs.chmod(local, 0o600);
 

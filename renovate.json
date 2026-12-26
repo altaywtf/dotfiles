@@ -52,11 +52,6 @@
       "schedule": ["at any time"]
     },
     {
-      "description": "Keep PyYAML install and live verification together",
-      "matchPackageNames": ["PyYAML"],
-      "groupName": "PyYAML"
-    },
-    {
       "description": "Keep CI and Linux bootstrap mise pins together",
       "matchPackageNames": ["jdx/mise"],
       "groupName": "mise"
@@ -64,7 +59,7 @@
     {
       "description": "Oh My Zsh digests merge after checks",
       "matchManagers": ["custom.regex"],
-      "matchFileNames": ["bootstrap/install-oh-my-zsh.ts"],
+      "matchFileNames": ["chezmoi/.chezmoitemplates/mise-tasks.toml"],
       "matchUpdateTypes": ["digest"],
       "automerge": true
     }
@@ -87,7 +82,7 @@
     {
       "customType": "regex",
       "description": "Annotated TypeScript dependency constants",
-      "managerFilePatterns": ["/^(bootstrap/agent|verify/bootstrap)\\.ts$/"],
+      "managerFilePatterns": ["/^bootstrap/agent\\.ts$/"],
       "matchStrings": [
         "// renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)\\s+(?:export )?const [A-Z_]+ = \"(?<currentValue>[^\"]+)\";"
       ]
@@ -95,9 +90,9 @@
     {
       "customType": "regex",
       "description": "Pinned oh-my-zsh revision, followed as a digest of its default branch",
-      "managerFilePatterns": ["/^bootstrap/install-oh-my-zsh\\.ts$/"],
+      "managerFilePatterns": ["/^chezmoi/\\.chezmoitemplates/mise-tasks\\.toml$/"],
       "matchStrings": [
-        "// renovate: datasource=(?<datasource>git-refs) depName=(?<depName>[^\\s]+) branch=(?<currentValue>[^\\s]+)\\s+const OH_MY_ZSH_REVISION = \"(?<currentDigest>[0-9a-f]{40})\";"
+        "# renovate: datasource=(?<datasource>git-refs) depName=(?<depName>[^\\s]+) branch=(?<currentValue>[^\\s]+)\\s[\\s\\S]+?\\nref = \"(?<currentDigest>[0-9a-f]{40})\""
       ]
     },
     {

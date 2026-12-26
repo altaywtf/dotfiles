@@ -1,8 +1,7 @@
 # Security Audits
 
 Audits report findings and change nothing. Run host checks as the audited user
-after `./dotfiles prepare`. Scopes live in the [`audit` task](../mise.toml) and
-[audit/run.ts](../audit/run.ts):
+after `./dotfiles prepare`. Scopes live in the [`audit` task](../mise.toml):
 
 ```zsh
 mise run audit workstation

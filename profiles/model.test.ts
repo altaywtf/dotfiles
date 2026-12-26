@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { test } from "vite-plus/test";
-import { parseProfileModel, requireProfile } from "./model.ts";
+import { profiles, requireProfile } from "./model.ts";
 import {
   decide,
   facts,
@@ -13,9 +11,6 @@ import {
   selections,
   templateData,
 } from "./selection.ts";
-
-const source = readFileSync(join(import.meta.dirname, "profiles.json"), "utf8");
-const model = parseProfileModel(source);
 
 test("selection round-trips through role arguments, markers, layers and template facts", () => {
   assert.deepEqual([...selections].sort(), [
@@ -42,7 +37,7 @@ test("selection round-trips through role arguments, markers, layers and template
 
     assert.equal(decoded, selection);
     assert.equal(Schema.encodeSync(Selection)(selection), selection);
-    const profile = requireProfile(model, selection);
+    const profile = requireProfile(selection);
     const { personal, devbox, workstation, tailscale } = profile.capabilities;
     const managed = option === "--managed";
     assert.deepEqual(templateData(selection).profile, {
@@ -79,35 +74,17 @@ test("selection round-trips through role arguments, markers, layers and template
 
   assert.equal(facts("base personal").personalHost, false);
   assert.deepEqual(
-    { ...model.profiles["devbox managed"], capabilities: undefined },
-    { ...model.profiles.devbox, capabilities: undefined },
+    { ...profiles["devbox managed"], capabilities: undefined },
+    { ...profiles.devbox, capabilities: undefined },
   );
-  assert.deepEqual(model.profiles["base personal"].brewfiles, ["homebrew/Brewfile"]);
-  assert.deepEqual(model.profiles["base personal"].installSteps, model.profiles.base.installSteps);
-  assert.deepEqual(model.profiles.workstation.installSteps.slice(-2), [
-    "install-browse",
-    "sync-agents",
-  ]);
-  assert.deepEqual(model.profiles.agent.installSteps, ["agent-runtime"]);
-  assert.deepEqual(model.profiles.agent.brewfiles, []);
+  assert.deepEqual(profiles["base personal"].brewfiles, ["homebrew/Brewfile"]);
+  assert.deepEqual(profiles["base personal"].installSteps, profiles.base.installSteps);
+  assert.deepEqual(profiles.workstation.installSteps.slice(-2), ["install-browse", "sync-agents"]);
+  assert.deepEqual(profiles.agent.installSteps, ["agent-runtime"]);
+  assert.deepEqual(profiles.agent.brewfiles, []);
 });
 
-test("reject malformed and unsupported declarations in any role", () => {
-  for (const input of [
-    "{",
-    "{}",
-    source.replace('"base":', '"extra":{}, "base":'),
-    source.replace('"agent-runtime"', '"sync-agents"'),
-    source.replace('"install-runtimes"', '"configure-codex"'),
-    source.replace('"sync-agents"', '"unknown"'),
-    source.replace('"sync-agents"', '"configure-codex"'),
-    source.replace('"homebrew/Brewfile.devbox"', '"homebrew/Brewfile"'),
-    source.replace('"workstation": {', '"workstation": {"externalHomebrew":[{}],'),
-    source.replace('"agent": {', '"agent": {"agentLayers":["base"],'),
-  ]) {
-    assert.throws(() => parseProfileModel(input));
-  }
-
+test("reject unknown selections", () => {
   for (const name of [
     "constructor",
     "__proto__",
@@ -121,7 +98,7 @@ test("reject malformed and unsupported declarations in any role", () => {
     "personal-devbox",
     "personal-workstation",
   ]) {
-    assert.throws(() => requireProfile(model, name));
+    assert.throws(() => requireProfile(name));
     assert.throws(() => Schema.decodeUnknownSync(Selection)(name));
   }
 });

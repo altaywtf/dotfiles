@@ -3,11 +3,10 @@ import { cpSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } fro
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "vite-plus/test";
-import { readProfileModel } from "../profiles/model.ts";
+import { selections } from "../profiles/selection.ts";
 import { runApply } from "./home-fixture.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const profiles = Object.keys(readProfileModel(join(repoRoot, "profiles/profiles.json")).profiles);
 
 function temporaryRoot(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "dotfiles-homes-"));
@@ -22,7 +21,7 @@ function filesReferencing(directory: string, needle: string): Array<string> {
     .filter((path) => lstatSync(path).isFile() && readFileSync(path, "utf8").includes(needle));
 }
 
-test.for(profiles)("%s applies in a disposable home", (profile, t) =>
+test.for(selections)("%s applies in a disposable home", (profile, t) =>
   runApply(profile, temporaryRoot(t)),
 );
 

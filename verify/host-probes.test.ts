@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import { test } from "vite-plus/test";
-import { readProfileModel, requireProfile } from "../profiles/model.ts";
+import { requireProfile } from "../profiles/model.ts";
 import { selections } from "../profiles/selection.ts";
 import { hostProbes } from "./host-probes.ts";
-
-const model = readProfileModel(join(import.meta.dirname, "../profiles/profiles.json"));
 
 const sorted = (probes: ReturnType<typeof hostProbes>) => ({
   ...probes,
@@ -14,7 +11,7 @@ const sorted = (probes: ReturnType<typeof hostProbes>) => ({
 });
 
 const probes = (profile: string, darwin: boolean) =>
-  sorted(hostProbes(requireProfile(model, profile).capabilities, darwin));
+  sorted(hostProbes(requireProfile(profile).capabilities, darwin));
 
 const tailscale = "tailscale status --peers=false";
 const personalTools = ["asc --version", "crabbox --version", "gitcrawl --version"];

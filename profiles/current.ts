@@ -18,8 +18,6 @@ import {
 
 export { normalizeProfile } from "./selection.ts";
 
-export const profileModelFile = () => join(import.meta.dirname, "profiles.json");
-
 const markerPath = (home: string) => join(home, ".config/dotfiles/profile");
 const lockPath = (home: string) => join(home, ".dotfiles-profile.lock");
 const maintenanceLockWaitMs = 15 * 60_000;

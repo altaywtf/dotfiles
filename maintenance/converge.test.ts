@@ -362,10 +362,6 @@ function runInstall(t: TestContext, args: Array<string>, failure = false) {
   const bin = join(root, "bin");
   mkdirSync(bin);
   mkdirSync(join(root, "profiles"), { recursive: true });
-  writeFileSync(
-    join(root, "profiles/profiles.json"),
-    readFileSync(join(source, "profiles/profiles.json")),
-  );
 
   function stub(path: string, name: string) {
     mkdirSync(resolve(path, ".."), { recursive: true });
@@ -378,12 +374,7 @@ function runInstall(t: TestContext, args: Array<string>, failure = false) {
 
   stub(join(root, "homebrew/brew-bundle.ts"), "brew-bundle.ts");
 
-  for (const name of [
-    "apply-dotfiles.ts",
-    "install-oh-my-zsh.ts",
-    "install-gh-extensions.ts",
-    "configure-codex.ts",
-  ]) {
+  for (const name of ["apply-dotfiles.ts", "configure-codex.ts"]) {
     stub(join(root, "bootstrap", name), name);
   }
 

@@ -1,18 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { Schema } from "effect";
 import { afterEach, test } from "vite-plus/test";
 
-import { readProfileModel } from "../profiles/model.ts";
+import { profiles } from "../profiles/model.ts";
 import { writeLayer } from "./layer-fixture.ts";
 import { HARNESSES } from "./harness.ts";
 import type { Runtime } from "./runtime.ts";
 import { main } from "./sync.ts";
-
-const repoRoot = resolve(import.meta.dirname, "..");
-const profileModel = readProfileModel(join(repoRoot, "profiles/profiles.json"));
 
 type CommandCall = {
   command: string;
@@ -83,7 +80,7 @@ class FixtureRuntime implements Runtime {
         return { status: 3, stdout: "", stderr: "profile mismatch" };
       }
 
-      if (!Object.hasOwn(profileModel.profiles, this.profile)) {
+      if (!Object.hasOwn(profiles, this.profile)) {
         return { status: 3, stdout: "", stderr: "unknown profile" };
       }
 
@@ -141,10 +138,6 @@ function createFixture(): Fixture {
   mkdirSync(join(repoDir, "profiles"), { recursive: true });
   mkdirSync(home, { recursive: true });
   mkdirSync(join(home, ".local/state/dotfiles/agents"), { recursive: true });
-  writeFileSync(
-    join(repoDir, "profiles", "profiles.json"),
-    readFileSync(join(repoRoot, "profiles", "profiles.json")),
-  );
   writeManifest(repoDir, "base", fixtureSharedMcps);
   writeManifest(repoDir, "personal", fixturePersonalMcps);
 

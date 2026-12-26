@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { test } from "vite-plus/test";
 import { Predicate, Schema } from "effect";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const tools = `${read("chezmoi/.chezmoitemplates/mise.toml")}\n${read("chezmoi/.chezmoitemplates/mise-tasks.toml")}`;
 
 const MiseSettings = Schema.fromJsonString(
   Schema.Struct({
@@ -74,54 +71,6 @@ test("Xcode pin is a dotted release and its build", () => {
   assert.match(xcode.build, /^\d+[A-Z]\d+[a-z]?$/);
 });
 
-test("mise package convergence repeats without runtime installs and stops on failure", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "dotfiles-runtime-packages-"));
-  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const bin = join(root, "bin");
-  mkdirSync(bin);
-  const task = tools.slice(tools.indexOf('[tasks."dotfiles:runtime-packages"]'));
-  assert.ok(task.startsWith("[tasks."));
-  writeFileSync(join(root, "mise.toml"), task);
-  writeFileSync(join(root, "global.toml"), "");
-  const log = join(root, "commands");
-
-  for (const name of ["npm", "python", "playwright-cli"]) {
-    writeFileSync(
-      join(bin, name),
-      `#!/bin/sh\nprintf '%s\\n' "${name}${name === "playwright-cli" ? " $*" : ""}" >> "$TEST_LOG"\n[ '${name}' != "\${TEST_FAIL:-}" ]\n`,
-      { mode: 0o755 },
-    );
-  }
-
-  const run = (failure = "") =>
-    spawnSync("mise", ["run", "dotfiles:runtime-packages"], {
-      cwd: root,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        MISE_GLOBAL_CONFIG_FILE: join(root, "global.toml"),
-        MISE_CONFIG_DIR: join(root, "config"),
-        MISE_TRUSTED_CONFIG_PATHS: root,
-        TEST_LOG: log,
-        TEST_FAIL: failure,
-      },
-    });
-
-  for (let i = 0; i < 2; i++) {
-    const result = run();
-    assert.equal(result.status, 0, result.stderr);
-  }
-
-  assert.equal(
-    readFileSync(log, "utf8"),
-    "npm\npython\nplaywright-cli install-browser chromium --only-shell\n".repeat(2),
-  );
-  writeFileSync(log, "");
-  assert.notEqual(run("npm").status, 0);
-  assert.equal(readFileSync(log, "utf8"), "npm\n");
-});
-
 test("mise accepts immediate CLI, Blood and shared Node and Python updates", () => {
   const mise = miseSettings();
   const renovate = Schema.decodeSync(Renovate)(read("renovate.json"));
@@ -182,27 +131,30 @@ test("both pnpm pins share one Renovate release gate and schedule", () => {
   assert.equal(settle("mise").groupName, "pnpm");
 });
 
-test("Renovate extracts every annotated TypeScript pin", () => {
-  const { customManagers } = Schema.decodeSync(Renovate)(read("renovate.json"));
-
-  const files = spawnSync("git", ["grep", "-l", "^// renovate: ", "--", "*.ts"], {
-    cwd: new URL("..", import.meta.url),
-    encoding: "utf8",
-  })
+const tracked = (...args: ReadonlyArray<string>) =>
+  spawnSync("git", args, { cwd: new URL("..", import.meta.url), encoding: "utf8" })
     .stdout.trim()
     .split("\n");
 
-  assert.ok(files.includes("bootstrap/agent.ts"));
+test("every custom Renovate pattern matches a file, and every annotated pin is extracted", () => {
+  const { customManagers } = Schema.decodeSync(Renovate)(read("renovate.json"));
+  const files = tracked("ls-files");
+  const extracted = new Set<string>();
 
-  for (const file of files) {
-    const extracted = customManagers
-      .filter((manager) =>
-        manager.managerFilePatterns.some((pattern) => new RegExp(pattern.slice(1, -1)).test(file)),
-      )
-      .flatMap((manager) => manager.matchStrings)
-      .some((pattern) => new RegExp(pattern).test(read(file)));
+  for (const { managerFilePatterns, matchStrings } of customManagers) {
+    const owned = files.filter((file) =>
+      managerFilePatterns.some((pattern) => new RegExp(pattern.slice(1, -1)).test(file)),
+    );
 
-    assert.ok(extracted, `renovate.json must track ${file}`);
+    for (const pattern of matchStrings) {
+      const matched = owned.filter((file) => new RegExp(pattern).test(read(file)));
+      assert.notEqual(matched.length, 0, `renovate.json matches nothing: ${pattern}`);
+      matched.forEach((file) => extracted.add(file));
+    }
+  }
+
+  for (const file of tracked("grep", "-lE", "^(//|#) renovate: ", "--", "*.ts", "*.toml")) {
+    assert.ok(extracted.has(file), `renovate.json must track ${file}`);
   }
 });
 

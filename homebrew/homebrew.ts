@@ -2,7 +2,6 @@ import { Effect, FileSystem, Option } from "effect";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { runChecked, runCommand } from "../lib/command.ts";
 import { CliFailure, fail } from "../lib/program.ts";
-import type { ProfileModel } from "../profiles/model.ts";
 import { requireProfile } from "../profiles/model.ts";
 
 const runRaw = runCommand;
@@ -36,10 +35,6 @@ export const requirePrefixOwner = Effect.fn("requireHomebrewPrefixOwner")(functi
     `Homebrew mutations must run as prefix owner ${ownerName}; current user is ${current.stdout.trim()}`,
   );
 });
-
-export function profileBrewfiles(model: ProfileModel, profile: string): ReadonlyArray<string> {
-  return requireProfile(model, profile).brewfiles;
-}
 
 export function brewfilePath(repoRoot: string, file: string): string {
   return isAbsolute(file) ? file : join(repoRoot, file);
@@ -126,12 +121,11 @@ export const removeComposedBrewfile = Effect.fn("removeComposedBrewfile")(functi
 
 export const bundleDrift = Effect.fn("homebrewBundleDrift")(function* (
   repoRoot: string,
-  model: ProfileModel,
   profile: string,
 ) {
   const composed = yield* composeBrewfile(
     repoRoot,
-    yield* withLocalBrewfile(repoRoot, profileBrewfiles(model, profile)),
+    yield* withLocalBrewfile(repoRoot, requireProfile(profile).brewfiles),
   );
 
   const result = yield* runRaw("brew", ["bundle", "cleanup", "--file", composed], {

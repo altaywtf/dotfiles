@@ -1,8 +1,8 @@
 # User Profiles
 
 A profile configures one Unix user; host permissions provide isolation.
-[The resolver](../profiles/model.ts) composes the role and personal option
-from [profiles.json](../profiles/profiles.json).
+[profiles/model.ts](../profiles/model.ts) declares each role's install steps and
+Brewfiles and adds the personal option.
 
 ## Choose a Profile
 
@@ -22,9 +22,9 @@ platform owns networking and updates; see
 [Managed Linux devbox](devbox.md#managed-linux-devbox). The Linux `agent` requires its own
 account. It cannot switch to or from a human role or use `--personal`.
 
-To add an install step, declare it in the
-[profile validator](../profiles/model.ts) and handle it in the
-[installer](../bootstrap/install.ts).
+To add an install step, add it to a role in [profiles/model.ts](../profiles/model.ts)
+and handle it in the [installer](../bootstrap/install.ts). To add a role, also
+name it in [selection.ts](../profiles/selection.ts) and [agents/layers.json](../agents/layers.json).
 
 Both devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
 Both workstation profiles install [OpenCode](https://opencode.ai/download)

@@ -12,8 +12,8 @@ import {
   resolveGitPath,
 } from "../lib/git-identities.ts";
 import { CliFailure, fail, runMain } from "../lib/program.ts";
-import { profileModelFile, resolveProfile } from "../profiles/current.ts";
-import { readProfileModelEffect, requireProfile } from "../profiles/model.ts";
+import { resolveProfile } from "../profiles/current.ts";
+import { requireProfile } from "../profiles/model.ts";
 import type { ProfileConfig } from "../profiles/model.ts";
 import { writeFileAtomicEffect } from "../lib/atomic-write.ts";
 
@@ -500,11 +500,7 @@ const program = Effect.gen(function* () {
     return yield* fail("agent does not configure human Git identities", 2);
   }
 
-  const model = yield* readProfileModelEffect(profileModelFile()).pipe(
-    Effect.mapError((error) => new CliFailure({ exitCode: 2, message: error.message })),
-  );
-
-  const profileConfig = requireProfile(model, profile);
+  const profileConfig = requireProfile(profile);
   const values = yield* buildConfiguration(args, profile, profileConfig);
   const home = process.env.HOME || "";
 

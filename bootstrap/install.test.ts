@@ -33,14 +33,9 @@ function recoveryFixture(t: TestContext) {
   const pending = `${marker}.pending`;
   const log = join(root, "operations");
 
-  for (const dir of [bin, config, join(root, "profiles")]) {
+  for (const dir of [bin, config]) {
     mkdirSync(dir, { recursive: true });
   }
-
-  writeFileSync(
-    join(root, "profiles/profiles.json"),
-    readFileSync(join(source, "profiles/profiles.json")),
-  );
 
   const stub = (file: string, action = ":") => {
     const path = join(root, file);
@@ -62,9 +57,7 @@ function recoveryFixture(t: TestContext) {
     `if [ "$STOP" = apply ]; then exit 23; fi\nexec "$SOURCE/bootstrap/apply-dotfiles.ts" "$@"`,
   );
 
-  for (const name of ["install-oh-my-zsh", "install-gh-extensions", "configure-codex"]) {
-    stub(`bootstrap/${name}.ts`);
-  }
+  stub("bootstrap/configure-codex.ts");
 
   stub(
     "agents/sync.ts",
@@ -409,72 +402,17 @@ test("migration preserves personal setup and a later switch keeps local override
   }
 });
 
-for (const maintenance of [false, true]) {
-  test(`unknown steps fail before any ${maintenance ? "maintenance" : "setup"} command`, (t) => {
-    const root = mkdtempSync(join(tmpdir(), "dotfiles-invalid-steps-"));
-    t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-
-    const model = JSON.parse(readFileSync(join(source, "profiles/profiles.json"), "utf8"));
-
-    model.base.installSteps = [
-      "apply-dotfiles",
-      "install-runtimes",
-      "install-repository-dependencies",
-      "not-a-real-step",
-    ];
-    mkdirSync(join(root, "profiles"), { recursive: true });
-    writeFileSync(join(root, "profiles/profiles.json"), JSON.stringify(model));
-
-    for (const file of ["bootstrap/apply-dotfiles.ts", "homebrew/brew-bundle.ts", "bin/mise"]) {
-      const path = join(root, file);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, '#!/bin/sh\nprintf invoked >> "$TEST_LOG"\n', { mode: 0o700 });
-    }
-
-    const log = join(root, "commands");
-
-    const result = spawnSync(
-      process.execPath,
-      [
-        join(source, "bootstrap/install.ts"),
-        "--profile",
-        "base",
-        ...(maintenance ? ["--maintenance"] : []),
-      ],
-      {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          HOME: root,
-          DOTFILES_INSTALL_REPO_ROOT: root,
-          MISE_DATA_DIR: join(root, "mise"),
-          PATH: `${join(root, "bin")}:${process.env.PATH}`,
-          TEST_LOG: log,
-        },
-      },
-    );
-
-    assert.equal(result.status, 2, result.stderr);
-    assert.match(result.stderr, /\["installSteps"\]\[3\]/);
-    assert.equal(existsSync(log), false, "validation must precede every mutating command");
-  });
-}
-
 test("apply keeps the recorded profile unless --switch-profile is given", (t) => {
   const root = mkdtempSync(join(tmpdir(), "dotfiles-switch-profile-"));
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
 
-  const model = JSON.parse(readFileSync(join(source, "profiles/profiles.json"), "utf8"));
-
-  model.base.installSteps = [
-    "apply-dotfiles",
-    "install-runtimes",
-    "install-repository-dependencies",
-  ];
-  mkdirSync(join(root, "profiles"), { recursive: true });
-  writeFileSync(join(root, "profiles/profiles.json"), JSON.stringify(model));
-
-  for (const file of ["bootstrap/apply-dotfiles.ts", "bin/mise"]) {
+  for (const file of [
+    "bootstrap/apply-dotfiles.ts",
+    "bootstrap/configure-codex.ts",
+    "agents/sync.ts",
+    "bin/mise",
+    "bin/chezmoi",
+  ]) {
     const path = join(root, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, '#!/bin/sh\nprintf "%s\\n" "$0" >> "$TEST_LOG"\n', { mode: 0o700 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "vite-plus/test";
@@ -23,7 +23,6 @@ function fixture(t: TestContext, commands: ReadonlyArray<string>, local?: string
   mkdirSync(join(repoDir, "agents"), { recursive: true });
   mkdirSync(home);
   mkdirSync(join(repoDir, "profiles"));
-  copyFileSync(join(repoRoot, "profiles/profiles.json"), join(repoDir, "profiles/profiles.json"));
 
   writeLayer(repoDir, "base", { mcps: [{ name: "shared", url: "https://mcp.fixture.test/mcp" }] });
 

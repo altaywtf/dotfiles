@@ -5,22 +5,18 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../lib/command.ts";
 import { readPersistedProfile, resolveProfile } from "../profiles/current.ts";
-import { readProfileModelEffect } from "../profiles/model.ts";
-import { templateData } from "../profiles/selection.ts";
+import { selections as profiles, templateData } from "../profiles/selection.ts";
 
 import { runWrapperResult, cleanupFixtures } from "./agent-fragments-fixture.ts";
 import { test } from "vite-plus/test";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const modelPath = join(repoRoot, "profiles/profiles.json");
 
 const program = Effect.scoped(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const runner = yield* CommandRunner;
     const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "dotfiles-profiles." });
-    const model = yield* readProfileModelEffect(modelPath);
-    const profiles = Object.keys(model.profiles);
 
     const run = (
       command: string,
@@ -185,8 +181,6 @@ const program = Effect.scoped(
 
     for (const profile of profiles) {
       if (profile === "agent") {
-        assert.deepEqual(model.profiles.agent.installSteps, ["agent-runtime"]);
-        assert.deepEqual(model.profiles.agent.agentLayers, []);
         continue;
       }
 
