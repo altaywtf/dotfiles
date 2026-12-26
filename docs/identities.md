@@ -32,8 +32,9 @@ unencrypted Ed25519 keys named `identity_auth` and `identity_signing`.
 
 `init` stores the declaration in `~/.config/dotfiles/identity.toml`. Review
 `planned` before applying. `apply` manages the default [Git and SSH](#developer-git-and-ssh)
-files and `~/.config/fnox/age.txt`. Move any existing legacy age key there
-before setup. Check its public recipient before and after the move.
+files and `~/.config/fnox/age.txt`. It creates an age key when that file is
+missing and does not look elsewhere, so move an existing key there before setup.
+Check its public recipient before and after the move.
 Keep the [sudo key](devbox.md#sudo-without-a-plaintext-password-file) separate.
 
 `doctor` exits 1 for local drift or failure. `needs_authorization` means

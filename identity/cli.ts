@@ -14,7 +14,6 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { parseArgs, types } from "node:util";
 import { parse, stringify } from "smol-toml";
-import { ageIdentityPath } from "./age.ts";
 import { githubSshConfig } from "./github-ssh.ts";
 import { Application, applicationIdentity } from "./application.ts";
 
@@ -392,22 +391,16 @@ function checkAge(
   pins: typeof Pins.Type | undefined,
   step: (name: string, operation: () => void) => void,
 ) {
-  const legacy = ageIdentityPath();
-
   if (!lstatSync(age, { throwIfNoEntry: false })) {
     if (pins) {
       throw new Problem("Restore missing age identity");
     }
 
-    if (safe(legacy, true)) {
-      throw new Problem("Move the existing age identity to ~/.config/fnox/age.txt before applying");
-    } else {
-      step("age.generate", () =>
-        provision(age, (temp) => {
-          run("age-keygen", ["-o", temp]);
-        }),
-      );
-    }
+    step("age.generate", () =>
+      provision(age, (temp) => {
+        run("age-keygen", ["-o", temp]);
+      }),
+    );
   }
 
   if (lstatSync(age, { throwIfNoEntry: false })) {

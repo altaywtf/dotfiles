@@ -8,7 +8,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -95,19 +94,14 @@ test("agent identity lifecycle preserves keys and reports drift without leaking 
 
   assert.equal(signed.status, 0, signed.stderr);
   assert.equal(spawnSync("git", ["verify-commit", "HEAD"], { env, cwd: home }).status, 0);
-  const legacy = join(home, ".config/sops/age/keys.txt");
-
-  mkdirSync(join(home, ".config/sops/age"), { recursive: true });
-  renameSync(age, legacy);
+  const ageIdentity = readFileSync(age);
   rmSync(join(home, ".config/dotfiles/identity.json"));
-  run(["apply"], 1);
-  assert.ok(!existsSync(age));
-  renameSync(legacy, age);
   rmSync(join(home, ".gitconfig.local"));
   writeFileSync(join(home, ".ssh/config.local"), "Host github.com\n  User git\n");
   run(["apply"], 1);
   rmSync(join(home, ".ssh/config.local"));
   assert.deepEqual(run(["apply"]).completed, ["git.configure"]);
+  assert.deepEqual(readFileSync(age), ageIdentity);
   assert.deepEqual(readFileSync(key), signature);
   run(["doctor"]);
   chmodSync(key, 0o644);
