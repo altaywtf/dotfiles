@@ -173,12 +173,29 @@ Devbox profiles also run [devbox verification](devbox.md#verification).
 
 ```zsh
 cd ~/projects/dotfiles
-git pull --ff-only
+git fetch origin verified
+git merge --ff-only FETCH_HEAD
 ```
 
+The `verified` branch holds the last commit that passed every check.
 Run `./dotfiles apply` and `./dotfiles check` to reuse the saved selection.
 Follow [Switch or Recover](profiles.md#switch-or-recover) for retired names.
 For package-only refreshes, use [Software updates](software-updates.md).
+
+### After a Long Gap
+
+An old updater can apply `main` by itself, so do the first update by hand:
+
+1. Run `mise run maintenance:disable` and wait for a running update to end.
+2. Back up `~/.zshrc`, `~/.zshenv`, `~/.gitconfig`, `~/.ssh/config`, `~/.claude`,
+   `~/.codex`, `~/.config`, `Brewfile.local` and `agents/local.json`. An apply
+   overwrites managed files. In `.zshrc` and `.zshenv` it keeps only
+   `# >>> NAME (managed) >>>` blocks and deletes your other lines.
+3. Update the checkout as above, then run `./dotfiles prepare` and
+   `./dotfiles diff`. Stop if the preview removes something you need.
+4. Run `./dotfiles apply`, `./dotfiles check` and `mise run agents:doctor`.
+   Read every warning.
+5. Enable updates again only where [this is allowed](software-updates.md#enable-and-use).
 
 ## Troubleshooting
 

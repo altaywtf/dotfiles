@@ -26,7 +26,8 @@ To update, or to recover after the platform replaces the machine, run this from
 the checkout. It reuses the saved selection and keeps your data:
 
 ```sh
-git pull --ff-only
+git fetch origin verified
+git merge --ff-only FETCH_HEAD
 ./dotfiles prepare
 ./dotfiles apply
 ./dotfiles check

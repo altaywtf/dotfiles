@@ -22,6 +22,8 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 - Runs get no sudo or interactive input; privileged installers may need an
   operator run. OS installs, reboots, and [Xcode](mobile-and-tv-development.md)
   stay manual.
+- Leave updates off on a Mac where someone else manages Homebrew: Topgrade
+  upgrades every formula and cask, also those in `external-homebrew.plist`.
 - Separate `topgrade` or `brew` processes can overlap a run; check for idle
   before interactive package work.
 
@@ -162,6 +164,10 @@ git config --local dotfiles.hygiene skip # exclude this owning clone
 git config --local --unset dotfiles.hygiene # include it again
 ```
 
+Scheduled hygiene also deletes Codex sessions: archived ones after 30 days and
+others after 90. Enable [transcript archives](#local-transcript-archives) first
+to keep them.
+
 ## Logs and Alerts
 
 ```sh
@@ -194,6 +200,12 @@ mise run maintenance:disable
 - Linux: `./dotfiles apply` reloads changed units.
 - A finished or timed-out run stops the processes it left. If some survive, the
   run fails and the alert says how many. Later runs still start.
+- A bad commit that passed CI: disable updates on affected machines, push a
+  revert, wait for `verified` to move, then
+  [update by hand](bootstrap.md#update-an-existing-machine). Never move
+  `verified` back; updated machines would stop following it.
+- If the updater cannot start after a failed update, run `./dotfiles prepare`
+  in the checkout and start it again.
 - Never delete Homebrew locks during another package run.
 
 ## Headless Devbox Updates
