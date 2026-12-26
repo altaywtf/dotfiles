@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { CommandRunner } from "../lib/command.ts";
 import { CliFailure, fail } from "../lib/program.ts";
-import { equivalent, facts, templateData, type Pending } from "../profiles/selection.ts";
+import { facts, templateData, type Pending } from "../profiles/selection.ts";
 
 const Settings = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
 
@@ -101,8 +101,7 @@ export const cleanupPersonal = Effect.fn("cleanupPersonal")(function* (
   source: string,
   change: Pending,
 ) {
-  const from = equivalent(change.from);
-  const before = facts(from);
+  const before = facts(change.from);
   const after = facts(change.to);
   const removePersonal = before.personal && !after.personal;
   const removeGateway = before.personalHost && !after.personalHost;
@@ -172,7 +171,7 @@ export const cleanupPersonal = Effect.fn("cleanupPersonal")(function* (
     "--destination",
     home,
     "--override-data",
-    JSON.stringify(templateData(from)),
+    JSON.stringify(templateData(change.from)),
     "cat",
     path,
   ]);

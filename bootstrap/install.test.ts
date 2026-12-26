@@ -346,16 +346,11 @@ test("repeat maintenance leaves the saved selection in place", (t) => {
   }
 });
 
-test("migration preserves personal setup and a later switch keeps local overrides", (t) => {
-  const { run, save, root, home, config, marker, log, settings } = recoveryFixture(t);
-  save("personal-devbox");
-  assert.match(
-    run(installer, ["--maintenance"]).stderr,
-    /\.\/dotfiles apply devbox --personal --switch-profile/,
-  );
-  assert.equal(existsSync(log), false);
-  const migration = run(cli, ["apply", "devbox", "--personal", "--switch-profile"]);
-  assert.equal(migration.status, 0, migration.stderr);
+test("a switch to personal preserves setup and a later switch keeps local overrides", (t) => {
+  const { run, save, root, home, config, marker, settings } = recoveryFixture(t);
+  save("devbox");
+  const first = run(cli, ["apply", "devbox", "--personal", "--switch-profile"]);
+  assert.equal(first.status, 0, first.stderr);
   assert.equal(read(marker), "devbox personal\n");
   const bare = run(cli, ["apply", "--agent-source", root]);
   assert.equal(bare.status, 0, bare.stderr);

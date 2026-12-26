@@ -185,7 +185,6 @@ git merge --ff-only FETCH_HEAD
 
 The `verified` branch holds the last commit that passed every check.
 Run `./dotfiles apply` and `./dotfiles check` to reuse the saved selection.
-Follow [Switch or Recover](profiles.md#switch-or-recover) for retired names.
 For package-only refreshes, use [Software updates](software-updates.md).
 
 ### After a Long Gap

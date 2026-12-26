@@ -62,7 +62,7 @@ The first apply records your selection before setup. If setup fails, rerun
 selection even when setup is incomplete.
 
 Preview the target with `./dotfiles diff devbox --personal`. The preview
-omits switch cleanup. Retired markers block preview until you migrate them.
+omits switch cleanup.
 Confirm a change with `./dotfiles apply devbox --personal --switch-profile`.
 Change the agent source separately. Run `./dotfiles check` afterward.
 Review any reported local edits or uncertain leftovers. Remove unwanted
@@ -71,14 +71,6 @@ On macOS, review `~/Library/Application Support/com.mitchellh.ghostty/config`
 when leaving a workstation or devbox for a profile without Ghostty.
 After leaving a devbox,
 [restore Photos analysis](devbox.md#photos-analysis-on-macos) if needed.
-
-If maintenance reports a retired marker, run its exact replacement first:
-
-| Saved marker           | Command                                                    |
-| ---------------------- | ---------------------------------------------------------- |
-| `developer`            | `./dotfiles apply base --switch-profile`                   |
-| `personal-devbox`      | `./dotfiles apply devbox --personal --switch-profile`      |
-| `personal-workstation` | `./dotfiles apply workstation --personal --switch-profile` |
 
 After interruption, rerun the guarded command printed by `./dotfiles check`.
 Leave `~/.config/dotfiles/profile.pending` in place until the installer finishes.

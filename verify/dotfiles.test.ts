@@ -84,9 +84,6 @@ exit "$DOTFILES_TEST_EXIT"
     ["base", "--managed"],
     ["devbox", "--managed", "--personal"],
     ["--managed"],
-    ["developer"],
-    ["personal-devbox"],
-    ["personal-workstation"],
     ["devbox", "--personal", "--personal"],
   ]) {
     run(["apply", ...args], 2);

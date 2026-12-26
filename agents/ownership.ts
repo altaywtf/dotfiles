@@ -177,7 +177,7 @@ function readEntries<H extends PluginHarness, T extends HarnessOwned<H>>(
     throw new Error(`${label}: every ${noun} must be unique`);
   }
 
-  return entries.filter((entry) => entry.harnesses.length > 0);
+  return entries;
 }
 
 function removeStale<H extends PluginHarness, T extends HarnessOwned<H>>(
@@ -243,7 +243,6 @@ export function syncOwned<H extends PluginHarness, T extends HarnessOwned<H> & S
     (value) => category.decode(value, `Invalid ${noun} install recovery entry`),
     (entry) => `${keyOf(entry)}:${entry.harnesses.join(",")}`,
     (entry) =>
-      entry.harnesses.length === 0 ||
       Boolean(
         saved?.some(
           (old) =>

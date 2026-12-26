@@ -39,12 +39,8 @@ export function safeName(message: string) {
 
 export const SafeName = safeName("must be a safe name");
 
-function harnessSet<const Input extends string, const H extends Input>(
-  accepted: readonly [Input, ...Array<Input>],
-  harnesses: readonly [H, ...Array<H>],
-  message: string,
-) {
-  const literal = Schema.Literals(accepted);
+function harnessSet<const H extends string>(harnesses: readonly [H, ...Array<H>], message: string) {
+  const literal = Schema.Literals(harnesses);
 
   return Schema.Array(literal.annotate({ message }))
     .annotate({ message })
@@ -53,9 +49,9 @@ function harnessSet<const Input extends string, const H extends Input>(
       Schema.decodeTo(
         Schema.Array(Schema.Literals(harnesses)),
         SchemaTransformation.transform({
-          decode: (selected: ReadonlyArray<Input>): ReadonlyArray<H> =>
+          decode: (selected: ReadonlyArray<H>): ReadonlyArray<H> =>
             harnesses.filter((harness) => selected.includes(harness)),
-          encode: (selected: ReadonlyArray<H>): ReadonlyArray<Input> => selected,
+          encode: (selected: ReadonlyArray<H>): ReadonlyArray<H> => selected,
         }),
       ),
     )
@@ -65,7 +61,6 @@ function harnessSet<const Input extends string, const H extends Input>(
 function manifestHarnesses<const H extends string>(harnesses: readonly [H, ...Array<H>]) {
   return harnessSet(
     harnesses,
-    harnesses,
     `harnesses must be a unique non-empty subset of ${harnesses.join(", ")}`,
   ).pipe(Schema.withDecodingDefaultKey(Effect.succeed(harnesses)));
 }
@@ -73,20 +68,14 @@ function manifestHarnesses<const H extends string>(harnesses: readonly [H, ...Ar
 export const ManifestHarnesses = manifestHarnesses(HARNESSES);
 export const PluginManifestHarnesses = manifestHarnesses(PLUGIN_HARNESSES);
 
-const savedHarnesses = [...PLUGIN_HARNESSES, "antigravity"] as const;
 const membership = "harnesses must be an explicit unique non-empty subset of ";
 
 export const PluginLockedHarnesses = harnessSet(
-  savedHarnesses,
   PLUGIN_HARNESSES,
   membership + PLUGIN_HARNESSES.join(", "),
 );
 
-export const McpLockedHarnesses = harnessSet(
-  savedHarnesses,
-  HARNESSES,
-  membership + HARNESSES.join(", "),
-);
+export const McpLockedHarnesses = harnessSet(HARNESSES, membership + HARNESSES.join(", "));
 
 export type SyncFailure = {
   diagnostic: string;

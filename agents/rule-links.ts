@@ -16,7 +16,7 @@ import { writeLine } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
 import { isInside } from "../lib/paths.ts";
-import { ownedRule, pluginRules } from "./plugin-rules.ts";
+import { pluginRules } from "./plugin-rules.ts";
 
 const KnownMarketplaces = Schema.Record(
   Schema.String,
@@ -86,10 +86,6 @@ export const ruleFolder = (root: string) => join(root, "rules");
 
 export const claudeRuleLink = (home: string, { name, marketplaceId }: RulePlugin) =>
   join(home, ".claude/rules", `${name}@${marketplaceId}`);
-
-const syncedLink = (path: string, target: string) =>
-  basename(target) === "rules" ||
-  (basename(dirname(target)) === "rules" && path.endsWith(`-${basename(target)}`));
 
 export function syncClaudeRules(
   runtime: Runtime,
@@ -174,9 +170,9 @@ export function syncClaudeRules(
         target !== undefined &&
         !links.has(path) &&
         owned(path, target) &&
-        syncedLink(path, target)
+        basename(target) === "rules"
       ) {
-        ownedRule(runtime, path).remove();
+        rmSync(path);
         writeLine(runtime.stdout, `${label}: removed rule link ${path}`);
       }
     }

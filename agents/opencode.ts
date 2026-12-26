@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Schema } from "effect";
@@ -10,7 +10,7 @@ import { decodeOr, decodeOrThrow, readJsonFile } from "./decode.ts";
 import { isDevboxProfile, isPersonalProfile, isWorkstationProfile, SafeName } from "./harness.ts";
 import { checkLocalFile } from "./local.ts";
 import { personalMcps } from "./mcps/catalog.ts";
-import { ownedRule, pluginRules } from "./plugin-rules.ts";
+import { pluginRules } from "./plugin-rules.ts";
 import type { Plugin } from "./plugins/entries.ts";
 import { marketplacePluginRoot, readMarketplaces, ruleFolder } from "./rule-links.ts";
 import { writeLine, type Runtime } from "./runtime.ts";
@@ -182,27 +182,6 @@ function syncServiceEnv(
   writeLine(runtime.stdout, "OpenCode: restart the service when idle to apply its settings");
 }
 
-function removeCopiedRules(runtime: Runtime, directory: string) {
-  if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
-    return;
-  }
-
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    const rule = ownedRule(runtime, path);
-
-    if (entry.isFile() && rule.matches(readFileSync(path, "utf8"))) {
-      rule.remove();
-    } else {
-      writeLine(runtime.stderr, `OpenCode no longer reads ${path}; move it to keep it`);
-    }
-  }
-
-  if (readdirSync(directory).length === 0) {
-    rmdirSync(directory);
-  }
-}
-
 export const openCodeConfig = (env: NodeJS.ProcessEnv, home: string) =>
   join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
 
@@ -341,7 +320,6 @@ export function syncOpenCode(
   }
 
   if (!checkOnly) {
-    removeCopiedRules(runtime, join(config, "dotfiles-rules"));
     writeLine(
       runtime.stdout,
       `OpenCode: ${instructions.length} rule folders, ${skills.length} skill sources, ${Object.keys(configured).length} MCP servers`,

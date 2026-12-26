@@ -60,12 +60,11 @@ const kit = [{ name: "kit", marketplaceId: "fixture" }];
 
 const rulesOf = (home: string) => join(home, ".claude/rules");
 
-test("replaces file links from earlier syncs with one folder link per plugin", () => {
+test("links one rules folder per plugin and removes only its own links", () => {
   const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
   const rules = rulesOf(home);
   mkdirSync(rules, { recursive: true });
-  symlinkSync(join(marketplace, "rules/comms.md"), join(rules, "kit-comms.md"));
-  symlinkSync(join(marketplace, "rules/gone.md"), join(rules, "kit-gone.md"));
+  symlinkSync(join(marketplace, "rules"), join(rules, "dropped@fixture"));
   writeFileSync(join(rules, "mine.md"), "## Mine\n");
   symlinkSync(join(marketplace, "rules/comms.md"), join(rules, "my-rule.md"));
   const failures: Array<SyncFailure> = [];
@@ -98,9 +97,9 @@ test("a missing marketplace checkout keeps the current links", () => {
 test("a conflict with your own files changes nothing", () => {
   const { home, marketplace, runtime } = fixture({ "comms.md": "## Comms\n" });
   const rules = rulesOf(home);
-  const old = join(rules, "kit-comms.md");
+  const old = join(rules, "dropped@fixture");
   mkdirSync(join(rules, "kit@fixture"), { recursive: true });
-  symlinkSync(join(marketplace, "rules/comms.md"), old);
+  symlinkSync(join(marketplace, "rules"), old);
   const failures: Array<SyncFailure> = [];
 
   syncClaudeRules(runtime, kit, failures);

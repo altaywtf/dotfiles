@@ -472,7 +472,7 @@ test("personal profiles own Paper on all installed harnesses and remove it on pr
   mkdirSync(join(home, ".paper/bin"), { recursive: true });
   writeFileSync(bin, "");
 
-  writeMcpLock(home, [{ name: "paper", harnesses: ["opencode", "antigravity"] }]);
+  writeMcpLock(home, []);
   assert.deepEqual(sync("workstation"), []);
   assert.deepEqual(
     sync("workstation personal").filter((call) => call.includes(" add ")),

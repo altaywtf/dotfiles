@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,7 +13,6 @@ import { join } from "node:path";
 import { test } from "vite-plus/test";
 import { createRuntime } from "./runtime.ts";
 import { syncOpenCode } from "./opencode.ts";
-import { ownedRule } from "./plugin-rules.ts";
 import type { Plugin } from "./plugins/entries.ts";
 
 test("OpenCode follows profile changes, protects hand edits and keeps the last complete config on failure", ({
@@ -167,31 +165,4 @@ test("OpenCode sync isolates Claude skills while preserving private service sett
   writeFileSync(service, invalid);
   assert.throws(() => sync(), /Invalid OpenCode service/);
   assert.equal(readFileSync(service, "utf8"), invalid);
-});
-
-test("OpenCode sync removes its old rule copies and keeps edited ones", ({ onTestFinished }) => {
-  const home = mkdtempSync(join(tmpdir(), "opencode-copies-"));
-  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
-  const runtime = createRuntime({ HOME: home });
-  const copies = join(home, ".config/opencode/dotfiles-rules");
-  const [stale, edited] = ["kit@a-stale.md", "kit@a-edited.md"].map((name) => join(copies, name));
-  mkdirSync(copies, { recursive: true });
-
-  for (const path of [stale, edited]) {
-    writeFileSync(path, "copy\n");
-    ownedRule(runtime, path).remember("copy\n");
-  }
-
-  writeFileSync(edited, "mine\n");
-  symlinkSync("missing", join(copies, "link.md"));
-  mkdirSync(join(copies, "folder"));
-  syncOpenCode(runtime, "devbox", []);
-  assert.equal(existsSync(stale), false);
-  assert.equal(readFileSync(edited, "utf8"), "mine\n");
-
-  rmSync(edited);
-  rmSync(join(copies, "link.md"));
-  rmSync(join(copies, "folder"), { recursive: true });
-  syncOpenCode(runtime, "devbox", []);
-  assert.equal(existsSync(copies), false);
 });

@@ -39,7 +39,7 @@ only a warning. Push or discard local work; a pushed commit applies once CI pass
 [Agent source](agents.md#local-settings) checkouts get the same checks but follow
 their default branch.
 
-A retired marker or interrupted switch pauses managed profile changes.
+An interrupted switch pauses managed profile changes.
 Follow [Switch or Recover](profiles.md#switch-or-recover). Checkout updates,
 mise trust, dependency preparation and independent Topgrade tasks can still run.
 

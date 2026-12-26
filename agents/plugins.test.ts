@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Schema } from "effect";
 import { test } from "vite-plus/test";
 
@@ -269,35 +269,6 @@ test("installs the base plugins on all available harnesses and initializes owner
   );
   assert.match(runtime.stdout.value, /Plugin layers: base, workstation/);
   assert.match(runtime.stdout.value, /Done\./);
-});
-
-test("the first update adopts only matching installed Codex rules before upgrading", () => {
-  for (const existing of ["old\n", "mine\n"]) {
-    const { home, runtime } = createFixture();
-    writePluginLock(home, fixtureSharedPlugins);
-    runtime.allow(...updates);
-    codexPlugins(
-      runtime,
-      fixtureSharedPlugins.map((plugin) => plugin.name),
-    );
-    const rule = join(home, ".codex/plugins/cache/shared-market/shared-plugin/1.0.0/rules/test.md");
-    const target = join(home, ".codex/AGENTS.md");
-    mkdirSync(dirname(rule), { recursive: true });
-    writeFileSync(rule, "old\n");
-    writeFileSync(target, existing);
-    runtime.replies.set("codex plugin marketplace upgrade shared-market", () => {
-      writeFileSync(rule, "new\n");
-
-      return {};
-    });
-
-    assert.equal(main(["--update"], runtime), 0, runtime.stderr.value);
-    assert.equal(readFileSync(target, "utf8"), existing === "old\n" ? "new\n" : existing);
-
-    if (existing === "mine\n") {
-      assert.match(runtime.stderr.value, /move it aside/);
-    }
-  }
 });
 
 test("refreshes installed plugins and marketplaces on --update", () => {
@@ -593,22 +564,6 @@ test("a stalled inventory has a deadline even if the process ignores termination
 
   assert.equal(result.status, 124);
   assert.match(result.stderr, /timed out after 300ms/);
-});
-
-test("sync drops retired harnesses from ownership and interrupted installs", () => {
-  const { home, runtime } = createFixture();
-  const obsolete = { marketplace: "fixture/old", name: "old", harnesses: ["antigravity"] };
-  writePluginLock(home, [
-    obsolete,
-    { ...fixtureSharedPlugins[0], harnesses: ["claude", "antigravity"] },
-  ]);
-  writeFileSync(
-    pluginLockPath(home) + ".installs",
-    JSON.stringify([{ state: "installed", entry: lockPlugin(obsolete) }]),
-  );
-  assert.equal(main([], runtime), 0, runtime.stderr.value);
-  assert.doesNotMatch(readFileSync(pluginLockPath(home), "utf8"), /antigravity|fixture\/old/);
-  assert.equal(existsSync(pluginLockPath(home) + ".installs"), false);
 });
 
 test("builds Codex rules only from plugins selected for Codex", () => {

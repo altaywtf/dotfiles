@@ -69,21 +69,12 @@ export const selectRole = Effect.fn("selectRole")(function* (
   return yield* normalizeProfile(managed ? "devbox managed" : personal ? `${role} personal` : role);
 });
 
-const Retired = Schema.Literals(["developer", "personal-devbox", "personal-workstation"]);
-export const Recorded = Schema.Union([Retired, Selection]);
-
-const replacements = {
-  developer: "base",
-  "personal-devbox": "devbox personal",
-  "personal-workstation": "workstation personal",
-} as const satisfies Record<typeof Retired.Type, Selection>;
-
-export const Pending = Schema.Struct({ from: Recorded, to: Selection });
+export const Pending = Schema.Struct({ from: Selection, to: Selection });
 
 export type Pending = typeof Pending.Type;
 
 export type State = {
-  readonly recorded: typeof Recorded.Type | undefined;
+  readonly recorded: Selection | undefined;
   readonly pending: Pending | undefined;
 };
 
@@ -94,19 +85,11 @@ export type Request = {
   readonly source?: string;
 };
 
-export const equivalent = (name: typeof Recorded.Type) =>
-  Schema.is(Retired)(name) ? replacements[name] : name;
-
 const recovery = (name: Selection) =>
   `./dotfiles apply ${roleArguments(name).join(" ")} --switch-profile`;
 
 function validChange({ from, to }: Pending) {
-  return (
-    from !== to &&
-    from !== "agent" &&
-    to !== "agent" &&
-    (!Schema.is(Retired)(from) || equivalent(from) === to)
-  );
+  return from !== to && from !== "agent" && to !== "agent";
 }
 
 export const validateState = Effect.fn("validateProfileState")(function* ({
@@ -130,10 +113,6 @@ export const readyProfile = Effect.fn("readyProfile")(function* (state: State) {
 
   if (pending) {
     return yield* refusal(`profile switch pending; resume with ${recovery(pending.to)}`, 3);
-  }
-
-  if (Schema.is(Retired)(recorded)) {
-    return yield* refusal(`retired profile ${recorded}; run ${recovery(equivalent(recorded))}`, 3);
   }
 
   return recorded;
@@ -169,13 +148,6 @@ export const decide = Effect.fn("decideProfile")(function* (
 
   if (pending && (!guarded || requested !== pending.to || maintenance || source !== undefined)) {
     return yield* refusal(`profile switch pending; resume with ${recovery(pending.to)}`, 3);
-  }
-
-  if (
-    Schema.is(Retired)(recorded) &&
-    (!guarded || requested !== equivalent(recorded) || maintenance)
-  ) {
-    return yield* refusal(`retired profile ${recorded}; run ${recovery(equivalent(recorded))}`, 3);
   }
 
   if (guarded && (requested === undefined || maintenance || source !== undefined)) {

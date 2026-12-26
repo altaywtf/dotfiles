@@ -9,9 +9,9 @@ import {
   decide,
   normalizeProfile,
   Pending,
-  Recorded,
   readyProfile,
   refusal,
+  Selection,
   validateState,
   type Request,
 } from "./selection.ts";
@@ -67,7 +67,7 @@ const inspect = Effect.fn("inspectProfile")(function* (
   const recorded =
     line === undefined
       ? undefined
-      : yield* Schema.decodeUnknownEffect(Recorded)(line.replace(/\r?\n$/, "")).pipe(
+      : yield* Schema.decodeUnknownEffect(Selection)(line.replace(/\r?\n$/, "")).pipe(
           Effect.mapError((cause) =>
             refusal(`corrupt profile marker: ${path}; inspect the saved selection`, 3, cause),
           ),

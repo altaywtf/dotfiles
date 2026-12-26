@@ -84,23 +84,20 @@ test("reject unknown selections", () => {
     "base  personal",
     " base",
     "devbox\n",
-    "developer",
     "personal-devbox",
-    "personal-workstation",
   ]) {
     assert.throws(() => requireProfile(name));
     assert.throws(() => Schema.decodeUnknownSync(Selection)(name));
   }
 });
 
-test("only the exact guarded command can start or resume a migration", () => {
+test("only the exact guarded command can resume a pending switch", () => {
   for (const [from, to] of [
-    ["developer", "base"],
-    ["personal-devbox", "devbox personal"],
-    ["personal-workstation", "workstation personal"],
+    ["workstation", "base"],
+    ["devbox", "devbox personal"],
+    ["devbox personal", "workstation personal"],
   ] as const) {
     for (const state of [
-      { recorded: from, pending: undefined },
       { recorded: from, pending: { from, to } },
       { recorded: to, pending: { from, to } },
     ]) {
@@ -135,5 +132,24 @@ test("only the exact guarded command can start or resume a migration", () => {
         assert.equal(run().target, requested);
       }
     }
+  }
+});
+
+test("a pending switch between agent and human profiles is inconsistent", () => {
+  for (const pending of [
+    { from: "agent", to: "base" },
+    { from: "base", to: "agent" },
+  ] as const) {
+    assert.throws(
+      () =>
+        Effect.runSync(
+          decide(
+            { recorded: pending.from, pending },
+            { requested: pending.to, guarded: true },
+            "linux",
+          ),
+        ),
+      /inconsistent/,
+    );
   }
 });
