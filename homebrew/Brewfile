@@ -24,11 +24,12 @@ brew "ffmpeg"
 brew "webp"
 
 # Containers
-brew "colima"
+brew "lima"
 brew "docker"
 brew "docker-buildx"
 brew "docker-compose"
 brew "docker-credential-helper"
+cask "docker-desktop", args: { "no-binaries" => true }
 
 # Security
 brew "lynis"

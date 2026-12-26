@@ -30,6 +30,13 @@ Both devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) t
 Both workstation profiles install [OpenCode](https://opencode.ai/download)
 through Homebrew. OpenCode handles updates after installation.
 
+The shared macOS Brewfile installs Docker Desktop alongside the Homebrew CLI
+and standalone Lima. Open Docker Desktop once to complete setup. In Settings,
+enable startup at sign-in, disable usage statistics and keep Resource Saver
+enabled. Check `docker context show` for `desktop-linux`. Existing Colima
+images and volumes stay in their original profiles. Linux hosts provision
+Docker Engine separately.
+
 Use [Playwright's Chromium headless shell](managed-files.md#mise) for devbox
 browser automation. Desktop Chrome stays on workstations. Personal Mac
 devboxes and workstations keep [Paper Desktop for local MCP](agents.md).
