@@ -8,7 +8,7 @@
 <plist version="1.0">
   <dict>
     <key>Label</key>
-    <string>local.dotfiles.opencode</string>
+    <string>local.dotfiles.opencode{{ if .profile.devbox }}.devbox{{ end }}</string>
     <key>ProgramArguments</key>
     <array>
       <string>{{ $cli }}</string>

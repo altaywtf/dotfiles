@@ -29,7 +29,8 @@ or run `opencode service start` on a devbox.
 
 On macOS devboxes, keep the global mise link for OpenCode available at login.
 The login agent launches the CLI directly because macOS can reject the mise
-shim during startup.
+shim during startup. The devbox label gives the signed CLI its own macOS
+background item. Log out and back in after upgrading from the shim.
 
 On a Linux devbox with systemd 250 or newer, enable startup once after applying the profile:
 
@@ -54,7 +55,7 @@ not reach Claude logins in the login keychain:
 
 ```zsh
 opencode service stop
-launchctl kickstart "gui/$(id -u)/local.dotfiles.opencode"
+launchctl kickstart "gui/$(id -u)/local.dotfiles.opencode.devbox"
 ```
 
 Workstation setup installs [Browse](https://opencode.ai/browse) at
