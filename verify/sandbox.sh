@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+
+if [ "$(id -u)" = 0 ]; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq age ca-certificates curl git libatomic1 xz-utils zsh >/dev/null
+  curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
+  useradd --create-home --skel "$(mktemp -d)" --shell /usr/bin/zsh sandbox
+  chown -R sandbox: origin.git
+  exec setpriv --reuid sandbox --regid sandbox --init-groups env -i HOME=/home/sandbox USER=sandbox TERM=xterm \
+    PATH=/usr/local/bin:/usr/bin:/bin GITHUB_TOKEN="${GITHUB_TOKEN:-}" SANDBOX_ORIGIN="$PWD/origin.git" \
+    bash "$PWD/sandbox.sh" "$@"
+fi
+
+: "${SANDBOX_ORIGIN:?this script changes the account that runs it; use mise run verify:sandbox}"
+[ -n "${GITHUB_TOKEN:-}" ] || unset GITHUB_TOKEN
+profile=("$@")
+
+managed() {
+  local data
+  data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData(process.argv[1])))' "${profile[*]/--/}")"
+  chezmoi --source chezmoi --override-data "$data" "$@"
+}
+
+expect() {
+  local status=0
+  ./dotfiles check > ~/check.log 2>&1 || status=$?
+  cat ~/check.log
+  if [ "$1" = pass ]; then
+    test "$status" -eq 0
+    grep -qF -- "$2" ~/check.log
+  else
+    test "$status" -ne 0
+    grep -qF -- "FAILED: configuration: $2" ~/check.log
+  fi
+}
+
+expect_clean() {
+  managed verify
+  if [ "$(uname)" = Darwin ]; then return; fi
+  expect pass 'to do: Git identity'
+  if grep 'warning:' ~/check.log; then exit 1; fi
+}
+
+snapshot() {
+  find ~/.zshrc* ~/.zshenv* ~/.zprofile* ~/.gitconfig* ~/.ssh ~/.config ~/.claude/settings.json ~/.claude/rules \
+    ~/.codex/AGENTS.md ~/.codex/config.toml ~/.local/state/dotfiles/agents \( -type f -o -type l \) | sort > ~/snapshot.paths
+  while IFS= read -r path; do
+    printf '%s ' "$(find "$path" -maxdepth 0 -exec ls -ldn {} + | awk '{print $1}')"
+    if [ -L "$path" ]; then readlink "$path"; else git hash-object --no-filters "$path"; fi
+    printf '%s\n' "$path"
+  done < ~/snapshot.paths
+}
+
+git clone -q "$SANDBOX_ORIGIN" ~/dotfiles
+cd ~/dotfiles
+mise trust
+./dotfiles prepare
+
+if next="$(git rev-parse --quiet --verify origin/next)"; then
+  ./dotfiles apply "${profile[@]}"
+  export PATH="$HOME/.local/share/mise/shims:$PATH"
+  printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
+  git --git-dir="$SANDBOX_ORIGIN" update-ref refs/heads/verified "$next"
+  node maintenance/converge.ts
+  test "$(git rev-parse HEAD)" = "$next"
+  grep -qx 'export MINE=1' ~/.zshrc
+  expect_clean
+  printf 'SANDBOX PASSED: upgrade %s\n' "$*"
+  exit
+fi
+
+./dotfiles diff base --personal
+./dotfiles diff "${profile[@]}"
+test ! -e ~/.config/dotfiles/profile
+./dotfiles apply "${profile[@]}"
+export PATH="$HOME/.local/share/mise/shims:$PATH"
+managed diff
+expect_clean
+if [ "$1" = workstation ]; then grep -q '"browse"' ~/.config/opencode/opencode.jsonc; fi
+
+snapshot > ~/before
+./dotfiles apply
+snapshot > ~/after
+diff ~/before ~/after
+
+if [ "$(uname)" != Darwin ]; then
+  printf '\n# mine\n' >> ~/.gitconfig
+  expect pass "warning: $HOME/.gitconfig differs"
+  : > ~/.gitconfig
+  expect fail "empty $HOME/.gitconfig"
+  printf '\nmine\n' >> ~/.codex/AGENTS.md
+  ./dotfiles apply
+  expect pass "warning: $HOME/.codex/AGENTS.md differs"
+  for path in ~/.codex/AGENTS.md ~/.claude/rules/* ~/.claude/plugins/marketplaces/uinaf/.claude-plugin/marketplace.json; do
+    mv "$path" ~/kept
+    expect fail "missing $path"
+    mv ~/kept "$path"
+  done
+  rm ~/.codex/AGENTS.md
+  ./dotfiles apply
+  expect_clean
+fi
+printf 'SANDBOX PASSED: %s\n' "$*"

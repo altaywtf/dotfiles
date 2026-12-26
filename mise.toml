@@ -61,19 +61,42 @@ description = "Apply this checkout to a new account in an Ubuntu container"
 usage = '''
 arg "<profile>" help="Profile to apply: base or devbox"
 flag "--managed" help="Use the managed variant"
+flag "--from <revision>" help="Apply this older revision first, then update to the checkout"
+flag "--include-untracked" help="Also send untracked files to the container"
 '''
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-index="$(mktemp -d)"
-trap 'rm -rf "$index"' EXIT
-export GIT_INDEX_FILE="$index/index"
-git add --all
-tree="$(git write-tree)"
+untracked="$(git ls-files --others --exclude-standard)"
+if [ -n "$untracked" ] && [ "${usage_include_untracked:-false}" != true ]; then
+  printf 'Untracked files; commit or remove them, or pass --include-untracked:\n%s\n' "$untracked" >&2
+  exit 1
+fi
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+head="$(git rev-parse HEAD)"
+from="$(git rev-parse --verify "${usage_from:-HEAD}^{commit}")"
+git init -q --bare --initial-branch verified "$work/origin.git"
+git rev-parse --path-format=absolute --git-path objects > "$work/origin.git/objects/info/alternates"
+origin() { git --git-dir="$work/origin.git" --work-tree="$PWD" -c user.name=sandbox -c user.email=sandbox@localhost "$@"; }
+origin read-tree "$head"
+origin add --all
+old="$(origin commit-tree -m old "$from^{tree}")"
+new="$(origin commit-tree -m new -p "$old" "$(origin write-tree)")"
+if [ -n "${usage_from:-}" ]; then
+  origin update-ref refs/heads/verified "$old"
+  origin update-ref refs/heads/next "$new"
+else
+  origin update-ref refs/heads/verified "$new"
+fi
+origin repack -adq
+rm "$work/origin.git/objects/info/alternates"
+cp verify/sandbox.sh "$work"
 variant=()
 [ "${usage_managed:-false}" != true ] || variant=(--managed)
-git archive "$tree" | docker run --rm --interactive --env GITHUB_TOKEN ubuntu:26.04 \
-  bash -c 'mkdir /source && cd /source && tar -x && exec bash verify/linux/sandbox.sh "$@"' sandbox "$usage_profile" ${variant[@]+"${variant[@]}"}
+tar -C "$work" -c origin.git sandbox.sh | GITHUB_TOKEN="${SANDBOX_GITHUB_TOKEN:-}" docker run --rm --interactive \
+  --env GITHUB_TOKEN --env MISE_VERSION ubuntu:26.04 \
+  bash -c 'mkdir /source && cd /source && tar -x && exec bash sandbox.sh "$@"' sandbox "$usage_profile" ${variant[@]+"${variant[@]}"}
 '''
 
 [tasks."verify:devbox-services"]

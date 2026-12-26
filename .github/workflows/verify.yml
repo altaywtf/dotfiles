@@ -154,7 +154,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [base, devbox --managed]
+        profile: [base, devbox --managed, devbox --managed --from FETCH_HEAD]
     concurrency:
       group: sandbox-${{ matrix.profile }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -166,16 +166,42 @@ jobs:
 
       - name: Apply the profile to a new account
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SANDBOX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          git fetch --quiet --depth=1 origin verified
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/mise" sh
           "$RUNNER_TEMP/mise" trust
           "$RUNNER_TEMP/mise" run verify:sandbox ${{ matrix.profile }}
 
+  sandbox-macos:
+    name: Apply workstation
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: sandbox-macos-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the prerequisites
+        run: brew install mise && brew install --cask opencode-desktop
+
+      - name: Apply the profile to the runner's account
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" bash verify/sandbox.sh workstation
+
   promote:
     name: Move the verified branch
-    needs: [verify, verify-linux, sandbox]
+    needs: [verify, verify-linux, sandbox, sandbox-macos]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -200,7 +226,7 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [verify, verify-linux, sandbox]
+    needs: [verify, verify-linux, sandbox, sandbox-macos]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 15
