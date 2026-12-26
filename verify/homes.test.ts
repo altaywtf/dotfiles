@@ -52,13 +52,23 @@ test.for(selections)(
         ["devbox personal", "workstation personal"].includes(profile),
     );
 
-    if (process.platform === "darwin" && profile === "devbox personal") {
+    if (installed(loginAgent)) {
       const plist = readFileSync(join(home, loginAgent), "utf8");
-      assert.ok(
-        plist.includes(
-          `${home}/.local/share/mise/installs/github-anomalyco-opencode/global/opencode</string>`,
-        ),
-      );
+
+      const label =
+        profile === "devbox personal"
+          ? "local.dotfiles.opencode.devbox"
+          : "local.dotfiles.opencode";
+
+      assert.ok(plist.includes(`<string>${label}</string>`));
+
+      if (profile === "devbox personal") {
+        assert.ok(
+          plist.includes(
+            `${home}/.local/share/mise/installs/github-anomalyco-opencode/global/opencode</string>`,
+          ),
+        );
+      }
     }
 
     assert.equal(
