@@ -9,7 +9,7 @@
 {{- if .profile.devbox }}
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate "devbox/mise.toml" .) "" }}
 {{- end }}
-{{- if .profile.personal }}
+{{- if and .profile.personal .profile.devbox (eq .chezmoi.os "linux") (eq .chezmoi.arch "amd64") }}
 {{ regexReplaceAll "(?m)^\\[tools\\]\n" (includeTemplate "personal/mise.toml" .) "" }}
 {{- end }}
 {{ includeTemplate "mise-tasks.toml" . }}

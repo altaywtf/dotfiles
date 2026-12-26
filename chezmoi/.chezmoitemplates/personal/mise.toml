@@ -1,2 +1,4 @@
 [tools]
-"npm:greptile" = "4.1.0"
+"github:openclaw/crabbox" = "0.85.1"
+"github:putdotio/homebrew-tap" = { version = "0.9.0", version_prefix = "putemu-v", asset_pattern = "putemu-*-linux-x64.tar.gz" }
+"github:putdotio/putio-cli" = { version = "2.1.2", asset_pattern = "putio-cli-*-linux-amd64.tar.gz" }

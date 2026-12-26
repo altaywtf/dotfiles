@@ -4,7 +4,7 @@ min_version = "2026.11.16"
 autohide = true
 tilesize = 31
 show_recents = false
-apps = ["/Applications/Google Chrome.app"]
+apps = []
 
 [bootstrap.settings.macos.defaults]
 "com.apple.dock" = { persistent-others = [], recent-apps = [] }

@@ -31,6 +31,7 @@ brew "uinaf/tap/git-ship"
 cask "gcloud-cli"
 
 # Desktop utilities
+cask "paper-design"
 cask "cleanshot"
 cask "notion"
 cask "tuna"

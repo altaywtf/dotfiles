@@ -16,8 +16,9 @@ export function hostProbes(
 
   return {
     commands: [
-      ...(darwin && personalHost
-        ? ["asc --version", "crabbox --version", "gitcrawl --version"]
+      ...(darwin && personalHost ? ["asc --version"] : []),
+      ...(personalHost && (darwin || process.arch === "x64")
+        ? ["crabbox --version", "putemu --version", "putio version"]
         : []),
       ...(devbox ? ["opencode --version"] : []),
       ...(workstation ? ["op --version", `${openCodeDesktopCli} --version`] : []),

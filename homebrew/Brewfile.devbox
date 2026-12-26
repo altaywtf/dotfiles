@@ -2,6 +2,3 @@
 
 # Remote devbox CLIs
 brew "tailscale"
-
-# mise.desktop.toml pins Chrome as the only Dock app
-cask "google-chrome"
