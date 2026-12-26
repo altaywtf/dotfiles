@@ -37,10 +37,8 @@ const program = Effect.scoped(
     const makeHome = Effect.fn("makeGitFixtureHome")(function* (name: string, encrypted = false) {
       const home = join(temporary, name);
       const signer = join(home, ".local/libexec/dotfiles/git-ssh-sign-agentless");
-      yield* fs.makeDirectory(join(home, ".colima"), { recursive: true });
       yield* fs.makeDirectory(join(home, ".ssh/config.d"), { recursive: true });
       yield* fs.makeDirectory(dirname(signer), { recursive: true });
-      yield* fs.writeFileString(join(home, ".colima/ssh_config"), "");
       yield* fs.copyFile(signerSource, signer);
       yield* fs.chmod(signer, 0o700);
       assert.equal(
@@ -67,9 +65,7 @@ const program = Effect.scoped(
 
       assert.equal(rendered.status, 0, rendered.stderr);
 
-      const ssh = rendered.stdout
-        .replaceAll("~/.ssh", `${home}/.ssh`)
-        .replaceAll("~/.colima", `${home}/.colima`);
+      const ssh = rendered.stdout.replaceAll("~/.ssh", `${home}/.ssh`);
 
       yield* fs.writeFileString(join(home, ".ssh/config"), ssh, { mode: 0o600 });
       const key = join(home, ".ssh/signing");
@@ -132,7 +128,7 @@ const program = Effect.scoped(
       JSON.stringify({ ...templateData("devbox"), chezmoi: { os: "darwin" } }),
     );
 
-    assert.match(darwin, /^Include ~\/\.colima\/ssh_config$/m);
+    assert.doesNotMatch(darwin, /colima/);
 
     const linux = yield* renderSsh(
       JSON.stringify({ ...templateData("devbox"), chezmoi: { os: "linux" } }),
