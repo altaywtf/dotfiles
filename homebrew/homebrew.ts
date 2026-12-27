@@ -165,6 +165,7 @@ export const bundleDrift = Effect.fn("homebrewBundleDrift")(function* (
 export const trustTaps = Effect.fn("trustHomebrewTaps")(function* (
   repoRoot: string,
   files: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>>,
 ) {
   const support = yield* runRaw("brew", ["trust", "--help"]);
 
@@ -172,18 +173,23 @@ export const trustTaps = Effect.fn("trustHomebrewTaps")(function* (
     return;
   }
 
-  const fs = yield* FileSystem.FileSystem;
+  const taps = new Set<string>();
 
   for (const file of files) {
-    const contents = yield* fs.readFileString(isAbsolute(file) ? file : join(repoRoot, file));
+    const listed = yield* run(
+      "brew",
+      ["bundle", "list", "--tap", "--file", brewfilePath(repoRoot, file)],
+      {
+        env: { ...env, HOMEBREW_NO_AUTO_UPDATE: "1" },
+      },
+    );
 
-    for (const line of contents.split("\n")) {
-      const tap = /^\s*tap\s+"([^"]+)"/.exec(line)?.[1];
-
-      if (!tap) {
+    for (const tap of listed.stdout.split("\n")) {
+      if (!tap || taps.has(tap)) {
         continue;
       }
 
+      taps.add(tap);
       const trusted = yield* runRaw("brew", ["trust", "--tap", tap]);
 
       if (trusted.status !== 0) {

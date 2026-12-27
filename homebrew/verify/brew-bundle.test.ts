@@ -27,6 +27,14 @@ const program = Effect.scoped(
       join(bin, "brew"),
       `#!/bin/sh
 if [ "\${1:-}" = --prefix ]; then printf '%s\\n' "$FAKE_BREW_PREFIX"; exit 0; fi
+if [ "$1 $2 $3" = "bundle list --cask" ]; then
+  sed -n -E 's/^[[:space:]]*cask "([^"]+)".*/\\1/p' "$5"
+  exit $?
+fi
+if [ "$1 $2 $3" = "bundle list --tap" ]; then
+  ruby -e 'def tap(name, **); puts name; end; def brew(*); end; def cask(*); end; load ARGV.first' "$5"
+  exit $?
+fi
 { printf 'umask=%s\\n' "$(umask)"; printf 'no_auto_update=%s\\n' "\${HOMEBREW_NO_AUTO_UPDATE:-}"; [ -z "\${HOMEBREW_BUNDLE_DOTFILES_PROFILE:-}" ] || printf 'profile=%s\\n' "$HOMEBREW_BUNDLE_DOTFILES_PROFILE"; printf 'arg=%s\\n' "$@"; } >> "$FAKE_BREW_LOG"
 if [ -n "\${FAKE_BREW_OUTPUT_DIR:-}" ]; then mkdir "$FAKE_BREW_OUTPUT_DIR/directory"; : > "$FAKE_BREW_OUTPUT_DIR/file"; : > "$FAKE_BREW_OUTPUT_DIR/executable"; chmod a+x "$FAKE_BREW_OUTPUT_DIR/executable"; fi
 if [ "\${1:-}" = bundle ] && [ "\${2:-}" = cleanup ]; then while [ "$#" -gt 0 ]; do if [ "$1" = --file ]; then sed -n -E 's/^((brew|cask|tap) ".*")$/cleanup_entry=\\1/p' "$2" >> "$FAKE_BREW_LOG"; break; fi; shift; done; fi
@@ -134,6 +142,34 @@ exit "\${FAKE_BREW_EXIT:-0}"
     assert.match(cleanup, /^arg=--force$/m);
     assert.doesNotMatch(cleanup, /^cleanup_entry=brew "asc"$/m);
     assert.equal((yield* fs.glob("Brewfile.composed.*", { root: repoRoot })).length, 0);
+    const managedConfig = join(temporary, "managed.plist");
+    const managedLog = join(temporary, "managed.log");
+
+    const capability = `<dict><key>packageType</key><string>cask</string>
+      <key>name</key><string>uinaf/tap/slopwake</string>
+      <key>validator</key><string>command</string>
+      <key>path</key><string>${join(bin, "brew")}</string>
+      <key>arguments</key><array><string>--version</string></array></dict>`;
+
+    yield* fs.writeFileString(
+      managedConfig,
+      (yield* fs.readFileString(external)).replace("<array/>", `<array>${capability}</array>`),
+      { mode: 0o600 },
+    );
+
+    const managed = yield* execute(
+      "homebrew/brew-bundle.ts",
+      ["--cleanup", "workstation"],
+      managedLog,
+      {
+        DOTFILES_EXTERNAL_HOMEBREW_FILE: managedConfig,
+      },
+    );
+
+    assert.equal(managed.status, 0, managed.stderr);
+    const commands = yield* fs.readFileString(managedLog);
+    assert.ok(commands.includes("arg=anomalyco/tap\n"));
+    assert.equal(commands.includes("arg=uinaf/tap\n"), false);
     assert.equal(
       (yield* execute(
         "homebrew/brew-bundle.ts",

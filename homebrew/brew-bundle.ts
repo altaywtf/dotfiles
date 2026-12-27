@@ -149,12 +149,12 @@ const program = Effect.gen(function* () {
     }
   }
 
-  yield* trustTaps(repoRoot, files);
+  const env = { ...external, HOMEBREW_BUNDLE_DOTFILES_PROFILE: profile };
+  yield* trustTaps(repoRoot, files, env);
 
   for (const file of files) {
     const path = brewfilePath(repoRoot, file);
     yield* Console.log(`\n## brew bundle --file ${path}`);
-    const env = { ...external, HOMEBREW_BUNDLE_DOTFILES_PROFILE: profile };
     const bundleArgs = ["bundle", ...(args.maintenance ? ["--no-upgrade"] : []), "--file", path];
     yield* execute("brew", bundleArgs, env);
   }
@@ -166,9 +166,7 @@ const program = Effect.gen(function* () {
   const composed = yield* composeBrewfile(repoRoot, files);
 
   yield* Effect.gen(function* () {
-    yield* trustTaps(repoRoot, [composed]);
     yield* Console.log(`\n## brew bundle cleanup --force (composed ${profile} host contract)`);
-    const env = { ...external, HOMEBREW_BUNDLE_DOTFILES_PROFILE: profile };
     yield* execute("brew", ["bundle", "cleanup", "--force", "--file", composed], env);
   }).pipe(Effect.ensuring(removeComposedBrewfile(repoRoot, composed).pipe(Effect.orDie)));
 }).pipe(Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
