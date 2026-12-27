@@ -14,6 +14,7 @@ function containsAny(content: string, values: ReadonlyArray<string>): boolean {
 
 function allowed(file: string, content: string): boolean {
   switch (file) {
+    case "homebrew/Brewfile.workstation":
     case "homebrew/Brewfile.personal":
     case "homebrew/Brewfile.personal-workstation":
       return content.includes("uinaf/tap");
@@ -50,7 +51,6 @@ function allowed(file: string, content: string): boolean {
     case "vite.config.ts":
       return containsAny(content, ["@uinaf/oxlint-config", '"uinaf/no-comments"']);
     case "homebrew/verify/brew-bundle.test.ts":
-    case "homebrew/verify/external-homebrew.test.ts":
       return content.includes("uinaf/tap");
     default:
       return false;

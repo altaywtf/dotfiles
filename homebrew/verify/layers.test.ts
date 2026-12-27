@@ -43,6 +43,11 @@ for (const [profile, { brewfiles: layers }] of Object.entries(profiles)) {
 
       const entries = evaluate(layers.map((layer) => join(root, layer)));
       const desktop = evaluate([join(repoRoot, "homebrew/Brewfile.personal-workstation")]);
+      assert.equal(
+        entries.some((entry) => entry.includes('/slopwake"')),
+        profile.startsWith("workstation"),
+        `${profile}: slopwake`,
+      );
 
       for (const name of ["ghostty", "helium-browser", "duti"]) {
         assert.equal(

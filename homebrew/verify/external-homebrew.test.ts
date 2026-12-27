@@ -199,7 +199,7 @@ const program = Effect.scoped(
       );
     }
 
-    yield* write([command("cask", "uinaf/tap/slopwake", ["version"])]);
+    yield* write([command("cask", "basecamp/tap/hey", ["version"])]);
     assert.equal((yield* validate().pipe(Effect.option))._tag, "None");
 
     const app = join(temporary, "Managed Browser.app");

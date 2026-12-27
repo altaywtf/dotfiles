@@ -75,7 +75,7 @@ exit "\${FAKE_BREW_EXIT:-0}"
 
     const devbox = yield* bundle("devbox");
     assert.equal(devbox.includes("arg=uinaf/tap\n"), false);
-    assert.equal((yield* bundle("workstation")).includes("arg=uinaf/tap\n"), false);
+    assert.ok((yield* bundle("workstation")).includes("arg=uinaf/tap\n"));
     assert.equal((devbox.match(/^arg=bundle$/gm) || []).length, 3);
     assert.equal((devbox.match(/^profile=devbox$/gm) || []).length, 3);
 
