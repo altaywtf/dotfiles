@@ -55,6 +55,34 @@ Personal devboxes on x86-64 Linux install `crabbox`, `putemu` and `putio`
 through mise. On macOS the personal Brewfile installs them. Crabbox provider
 access requires separate setup.
 
+## Windows Terminal
+
+On Windows 11, install Windows Terminal and PowerShell 7. Use the repository
+[Node](../.node-version) and [pnpm](../package.json) versions. Run these commands
+from the checkout as the desktop user. Replace `my-terminal` with a unique
+profile name and keep the same name for updates.
+
+```powershell
+pnpm install --frozen-lockfile
+node bootstrap/windows/apply.ts my-terminal
+node bootstrap/windows/apply.ts my-terminal --check
+```
+
+The [installer](../bootstrap/windows/apply.ts) registers [OpenMono Nerd](../bootstrap/openmono.ts)
+for this user. Sign out and back in to load new fonts. Open `wt.exe -p my-terminal`
+and check the font and colors. To make it the default, select it in **Settings → Startup**.
+
+The [fragment](../bootstrap/windows/terminal.ts) uses the
+[GitHub Dark High Contrast palette](https://github.com/mbadolato/iTerm2-Color-Schemes/blob/master/windowsterminal/GitHub%20Dark%20High%20Contrast.json)
+on black. Terminal keeps personal overrides in `settings.json`. The check
+compares the fragment, font files and user registrations. It cannot see
+overrides or font fallback.
+
+If the fragment differs, review `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\Dotfiles\terminal.json`
+and move it outside `Fragments` before applying again. To remove the profile,
+choose another default and move the fragment out. Remove unused fonts through
+Windows Settings. Windows runs separately from Unix profiles and their updater.
+
 ## Switch or Recover
 
 The first apply records your selection before setup. If setup fails, rerun

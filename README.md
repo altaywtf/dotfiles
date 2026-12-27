@@ -15,6 +15,7 @@
 | Task                                   | Guide                                                          |
 | -------------------------------------- | -------------------------------------------------------------- |
 | Choose packages and a user role        | [Profiles](docs/profiles.md)                                   |
+| Set up Windows Terminal                | [Windows](docs/profiles.md#windows-terminal)                   |
 | Set up age, Git, SSH, and recovery     | [Identities](docs/identities.md)                               |
 | Configure shared-host services         | [Devbox](docs/devbox.md)                                       |
 | Update software or clean old worktrees | [Maintenance](docs/software-updates.md)                        |
