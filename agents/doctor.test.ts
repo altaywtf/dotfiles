@@ -250,21 +250,33 @@ test("a stopped devbox server uses the installed user unit for recovery", () => 
   const { repoDir, home } = createFixture();
   const replies = new Map(healthy);
   replies.set("opencode service status", { stdout: "stopped" });
-  const unit = join(home, ".config/systemd/user/dotfiles-opencode.service");
+  const custom = join(home, "custom");
+  const start = "systemctl --user start dotfiles-opencode.service";
+  const fallback = "opencode service start";
 
-  for (const installed of [false, true]) {
+  for (const [systemctl, config, installed, expected] of [
+    [true, "", false, fallback],
+    [true, "", true, start],
+    [false, "", true, fallback],
+    [true, custom, false, fallback],
+    [true, custom, true, start],
+  ] as const) {
+    const runtime = doctorRuntime(repoDir, home, replies);
+    runtime.profile = "devbox personal";
+    runtime.env.XDG_CONFIG_HOME = config;
+
+    if (systemctl) {
+      runtime.installedCommands.add("systemctl");
+    }
+
     if (installed) {
+      const unit = join(config || join(home, ".config"), "systemd/user/dotfiles-opencode.service");
       mkdirSync(dirname(unit), { recursive: true });
       writeFileSync(unit, "[Service]\n");
     }
 
-    const runtime = doctorRuntime(repoDir, home, replies);
-    runtime.profile = "devbox personal";
     main(["--json"], runtime);
-    assert.equal(
-      openCodeRow(runtime, "server")?.repair,
-      installed ? "systemctl --user start dotfiles-opencode.service" : "opencode service start",
-    );
+    assert.equal(openCodeRow(runtime, "server")?.repair, expected);
   }
 });
 
