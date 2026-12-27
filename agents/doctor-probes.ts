@@ -1,4 +1,4 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { Option, Result, Schema } from "effect";
@@ -550,12 +550,26 @@ function openCodeFindings(
   const service = probe(cli, ["service", "status"]);
 
   if (service.status !== 0 || !URL.canParse(service.stdout.trim())) {
-    add(
-      "server",
-      "failed",
-      "service unavailable",
-      cli === "opencode" ? "opencode service start" : "Open OpenCode",
-    );
+    const unit = "dotfiles-opencode.service";
+
+    const manager = runtime.commandExists("systemctl")
+      ? probe("systemctl", ["--user", "show", "--property=LoadState", "--value", unit])
+      : undefined;
+
+    const config = runtime.env.XDG_CONFIG_HOME || (home && resolve(home, ".config"));
+
+    const installed =
+      manager?.status === 0
+        ? manager.stdout.trim() === "loaded"
+        : manager && config && existsSync(resolve(config, "systemd/user", unit));
+
+    const repair = installed
+      ? `systemctl --user start ${unit}`
+      : cli === "opencode"
+        ? "opencode service start"
+        : "Open OpenCode";
+
+    add("server", "failed", "service unavailable", repair);
 
     return rows;
   }

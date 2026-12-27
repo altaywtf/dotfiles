@@ -4,6 +4,8 @@ Description=Start the shared OpenCode service
 [Service]
 Type=exec
 OOMPolicy=continue
+KillMode=process
+SuccessExitStatus=143
 WorkingDirectory=%h
 Environment="PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStart=%h/.local/share/mise/shims/opencode serve --service

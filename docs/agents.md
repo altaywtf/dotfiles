@@ -43,6 +43,13 @@ systemctl --user enable --now dotfiles-opencode.service
 ```
 
 For a manual start with the unit, run `systemctl --user start dotfiles-opencode.service`.
+For a planned restart, wait for sessions and terminal jobs to finish, then run
+`systemctl --user restart dotfiles-opencode.service`. Starting from the CLI
+can leave the server outside systemd.
+
+The unit signals only the server so OpenCode can hand persistent terminals to
+a replacement server. A stopped unit can still have child processes. Check
+`systemctl --user status dotfiles-opencode.service` before maintenance.
 
 `enable --now` returns while OpenCode starts. Check `opencode service status`
 for the server URL. If it still reports stopped after startup, inspect
