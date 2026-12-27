@@ -97,6 +97,11 @@ if [ "$1" = workstation ]; then
   grep -qx edited "$fonts/OpenMonoNerd-Bold.ttf"
   rm "$fonts/OpenMonoNerd-Bold.ttf"
   if openmono --check; then exit 1; fi
+  ln -s missing "$fonts/OpenMonoNerd-Bold.ttf"
+  if openmono --check 2>"$font_home/error"; then exit 1; fi
+  grep -q 'move it aside and repeat the original' "$font_home/error"
+  test -L "$fonts/OpenMonoNerd-Bold.ttf"
+  rm "$fonts/OpenMonoNerd-Bold.ttf"
   openmono
   openmono --check
 fi

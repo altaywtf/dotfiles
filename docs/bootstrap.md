@@ -123,8 +123,9 @@ the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 ### Workstation Options
 
 - Personal Mac workstations and devboxes install [OpenMono Nerd](../bootstrap/openmono.ts)
-  in `~/Library/Fonts`. If a file differs, move it aside and rerun
-  `./dotfiles apply`. Restart Ghostty after applying. Other Mac desktops
+  in `~/Library/Fonts`. If a file differs, move it aside and repeat the
+  original apply command, including any `--switch-profile` flag.
+  Restart Ghostty after applying. Other Mac desktops
   use Berkeley Mono Variable if installed. Both fall back to Menlo.
 - On `workstation --personal`, `./bootstrap/darwin/app-store/personal.ts`
   removes unused bundled App Store apps; it may prompt for a password.

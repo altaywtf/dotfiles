@@ -30,10 +30,16 @@ const main = Effect.gen(function* () {
   for (const [name, hash] of Object.entries(openMono.files)) {
     const path = join(directory, name);
 
-    if (!(yield* fs.exists(path))) {
+    const info = yield* fs
+      .lstat(path)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+
+    if (!info) {
       missing.push({ name, path, hash });
-    } else if (digest(yield* fs.readFile(path)) !== hash) {
-      return yield* fail(`${path} differs; move it aside and run ./dotfiles apply`);
+    } else if (info.type !== "File" || digest(yield* fs.readFile(path)) !== hash) {
+      return yield* fail(
+        `${path} differs; move it aside and repeat the original dotfiles apply command`,
+      );
     }
   }
 
@@ -47,7 +53,8 @@ const main = Effect.gen(function* () {
     );
   }
 
-  const stage = yield* fs.makeTempDirectoryScoped();
+  yield* fs.makeDirectory(directory, { recursive: true });
+  const stage = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".openmono-" });
   const archive = join(stage, "OpenMonoNerd.zip");
   yield* runChecked("curl", ["-q", "-fsSL", "--max-time", "120", "-o", archive, openMono.url]);
 
@@ -62,7 +69,6 @@ const main = Effect.gen(function* () {
     "-d",
     stage,
   ]);
-  yield* fs.makeDirectory(directory, { recursive: true });
 
   for (const { name, path, hash } of missing) {
     const bytes = yield* fs.readFile(join(stage, name));
@@ -71,7 +77,7 @@ const main = Effect.gen(function* () {
       return yield* fail(`${name} failed SHA-256 verification`);
     }
 
-    yield* fs.writeFile(path, bytes, { flag: "wx" });
+    yield* fs.link(join(stage, name), path);
   }
 }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
