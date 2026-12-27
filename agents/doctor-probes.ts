@@ -551,12 +551,17 @@ function openCodeFindings(
 
   if (service.status !== 0 || !URL.canParse(service.stdout.trim())) {
     const unit = "dotfiles-opencode.service";
+
+    const manager = runtime.commandExists("systemctl")
+      ? probe("systemctl", ["--user", "show", "--property=LoadState", "--value", unit])
+      : undefined;
+
     const config = runtime.env.XDG_CONFIG_HOME || (home && resolve(home, ".config"));
 
     const installed =
-      config &&
-      runtime.commandExists("systemctl") &&
-      existsSync(resolve(config, "systemd/user", unit));
+      manager?.status === 0
+        ? manager.stdout.trim() === "loaded"
+        : manager && config && existsSync(resolve(config, "systemd/user", unit));
 
     const repair = installed
       ? `systemctl --user start ${unit}`

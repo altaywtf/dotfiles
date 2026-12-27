@@ -254,19 +254,27 @@ test("a stopped devbox server uses the installed user unit for recovery", () => 
   const start = "systemctl --user start dotfiles-opencode.service";
   const fallback = "opencode service start";
 
-  for (const [systemctl, config, installed, expected] of [
-    [true, "", false, fallback],
-    [true, "", true, start],
-    [false, "", true, fallback],
-    [true, custom, false, fallback],
-    [true, custom, true, start],
+  for (const [state, config, installed, expected] of [
+    ["not-found", "", false, fallback],
+    ["loaded", "", true, start],
+    [undefined, "", true, fallback],
+    ["loaded", custom, false, start],
+    ["unreachable", custom, true, start],
+    ["not-found", custom, true, fallback],
   ] as const) {
     const runtime = doctorRuntime(repoDir, home, replies);
     runtime.profile = "devbox personal";
     runtime.env.XDG_CONFIG_HOME = config;
 
-    if (systemctl) {
+    if (state) {
       runtime.installedCommands.add("systemctl");
+      runtime.replies.set(
+        "systemctl --user show --property=LoadState --value dotfiles-opencode.service",
+        {
+          status: state === "unreachable" ? 1 : 0,
+          stdout: state,
+        },
+      );
     }
 
     if (installed) {
