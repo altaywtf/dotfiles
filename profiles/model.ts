@@ -7,6 +7,7 @@ export type InstallStep =
   | "install-repository-dependencies"
   | "configure-codex"
   | "install-browse"
+  | "install-openmono"
   | "sync-agents";
 
 type ExternalPackage = { readonly packageType: "brew" | "cask"; readonly name: string };
@@ -70,6 +71,10 @@ function compose(name: Selection): ProfileConfig {
 
   return {
     ...config,
+    installSteps:
+      process.platform === "darwin" && capabilities.personalHost
+        ? ["install-openmono", ...config.installSteps]
+        : config.installSteps,
     capabilities,
     brewfiles: [...config.brewfiles, ...(personal ? personalBrewfiles : [])],
     agentLayers,

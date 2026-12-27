@@ -52,6 +52,7 @@ function recoveryFixture(t: TestContext) {
   );
   stub("bin/launchctl", 'if [ "$STOP" = policy ] && [ "$1" = disable ]; then exit 91; fi');
   stub("homebrew/brew-bundle.ts");
+  stub("bootstrap/darwin/install-openmono.ts");
   stub(
     "bootstrap/apply-dotfiles.ts",
     `if [ "$STOP" = apply ]; then exit 23; fi\nexec "$SOURCE/bootstrap/apply-dotfiles.ts" "$@"`,

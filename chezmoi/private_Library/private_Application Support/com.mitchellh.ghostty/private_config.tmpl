@@ -3,7 +3,7 @@ background = 000000
 
 shell-integration-features = ssh-env,ssh-terminfo
 
-font-family = Berkeley Mono Variable
+font-family = {{ if .profile.personalHost }}OpenMono Nerd{{ else }}Berkeley Mono Variable{{ end }}
 font-family = Menlo
 font-size = 16
 

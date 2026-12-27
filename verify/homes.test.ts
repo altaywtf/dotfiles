@@ -40,11 +40,26 @@ test.for(selections)(
       assert.equal(mise.includes(`"github:${tool}"`), linuxTools, tool);
     }
 
+    const ghostty = "Library/Application Support/com.mitchellh.ghostty/config";
     assert.equal(
-      installed("Library/Application Support/com.mitchellh.ghostty/config"),
+      installed(ghostty),
       process.platform === "darwin" &&
         (profile.startsWith("workstation") || profile.startsWith("devbox")),
     );
+
+    const personalDesktop =
+      process.platform === "darwin" &&
+      ["devbox personal", "workstation personal"].includes(profile);
+
+    if (installed(ghostty)) {
+      const family = personalDesktop ? "OpenMono Nerd" : "Berkeley Mono Variable";
+      assert.ok(
+        readFileSync(join(home, ghostty), "utf8").includes(
+          `font-family = ${family}\nfont-family = Menlo\nfont-size = 16`,
+        ),
+      );
+    }
+
     const loginAgent = "Library/LaunchAgents/local.dotfiles.opencode.plist";
     assert.equal(
       installed(loginAgent),

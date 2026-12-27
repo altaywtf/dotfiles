@@ -349,6 +349,7 @@ function runInstall(t: TestContext, failure: boolean) {
 
   for (const file of [
     "homebrew/brew-bundle.ts",
+    "bootstrap/darwin/install-openmono.ts",
     "bootstrap/apply-dotfiles.ts",
     "bootstrap/configure-codex.ts",
     "agents/sync.ts",
@@ -388,8 +389,9 @@ for (const failure of [false, true]) {
 
     if (process.platform === "darwin") {
       assert.match(steps, /^brew-bundle.ts --maintenance devbox personal$/m);
+      assert.match(steps, /^install-openmono\.ts \napply-dotfiles\.ts /m);
     } else {
-      assert.doesNotMatch(steps, /brew-bundle/);
+      assert.doesNotMatch(steps, /brew-bundle|install-openmono/);
     }
 
     assert.doesNotMatch(steps, /--retire-auth/);
