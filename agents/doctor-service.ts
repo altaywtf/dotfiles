@@ -130,6 +130,14 @@ function claudeAccountFinding(runtime: Runtime, home: string, directory: string)
     return { ...row, status: "ok", detail: "signed in" };
   }
 
+  return signedOutClaude(runtime, row, `CLAUDE_CONFIG_DIR=${directory} claude auth login`);
+}
+
+export function signedOutClaude(
+  runtime: Runtime,
+  row: Pick<Finding, "harness" | "check">,
+  repair: string,
+): Finding {
   if (process.platform === "darwin" && runtime.env.SSH_CONNECTION) {
     return {
       ...row,
@@ -142,7 +150,7 @@ function claudeAccountFinding(runtime: Runtime, home: string, directory: string)
     ...row,
     status: "needs_login",
     detail: "signed out",
-    repair: `CLAUDE_CONFIG_DIR=${directory} claude auth login`,
+    repair,
   };
 }
 
