@@ -246,6 +246,28 @@ test("a stopped service fails without launching an API probe or leaking child ou
   assert.ok(!runtime.calls.includes("opencode api get /api/mcp"));
 });
 
+test("a stopped devbox server uses the installed user unit for recovery", () => {
+  const { repoDir, home } = createFixture();
+  const replies = new Map(healthy);
+  replies.set("opencode service status", { stdout: "stopped" });
+  const unit = join(home, ".config/systemd/user/dotfiles-opencode.service");
+
+  for (const installed of [false, true]) {
+    if (installed) {
+      mkdirSync(dirname(unit), { recursive: true });
+      writeFileSync(unit, "[Service]\n");
+    }
+
+    const runtime = doctorRuntime(repoDir, home, replies);
+    runtime.profile = "devbox personal";
+    main(["--json"], runtime);
+    assert.equal(
+      openCodeRow(runtime, "server")?.repair,
+      installed ? "systemctl --user start dotfiles-opencode.service" : "opencode service start",
+    );
+  }
+});
+
 test("OpenCode checks managed servers even when live responses include other servers", () => {
   const { repoDir, home } = createFixture();
   const replies = new Map(healthy);
