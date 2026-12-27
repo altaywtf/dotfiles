@@ -10,6 +10,7 @@ cask "opencode-desktop"
 cask "slack"
 cask "claude"
 cask "chatgpt"
+cask "uinaf/tap/slopwake", trusted: true
 
 # Voice dictation
 cask "anomalyco/tap/hex"

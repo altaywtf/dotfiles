@@ -14,6 +14,8 @@ function containsAny(content: string, values: ReadonlyArray<string>): boolean {
 
 function allowed(file: string, content: string): boolean {
   switch (file) {
+    case "homebrew/Brewfile.workstation":
+      return content.trim() === 'cask "uinaf/tap/slopwake", trusted: true';
     case "homebrew/Brewfile.personal":
     case "homebrew/Brewfile.personal-workstation":
       return content.includes("uinaf/tap");
