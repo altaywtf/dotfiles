@@ -26,7 +26,7 @@ const scheme = {
   selectionBackground: "#ffffff",
 };
 
-export const terminal = Effect.fn("windows.terminal")(function* (
+export const prepareTerminal = Effect.fn("windows.prepareTerminal")(function* (
   local: string,
   name: string,
   check: boolean,
@@ -55,13 +55,17 @@ export const terminal = Effect.fn("windows.terminal")(function* (
       );
     }
 
-    return;
+    return { install: Effect.void };
   }
 
   if (check) {
     return yield* fail(`Missing ${path}`);
   }
 
-  yield* fs.makeDirectory(directory, { recursive: true });
-  yield* fs.writeFileString(path, text, { flag: "wx" });
+  return {
+    install: Effect.gen(function* () {
+      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.writeFileString(path, text, { flag: "wx" });
+    }),
+  };
 });

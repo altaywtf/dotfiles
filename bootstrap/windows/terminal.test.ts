@@ -3,7 +3,7 @@ import { Effect, FileSystem } from "effect";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
-import { terminal } from "./terminal.ts";
+import { prepareTerminal } from "./terminal.ts";
 
 test("Windows Terminal keeps personal settings and refuses fragment drift", () =>
   Effect.gen(function* () {
@@ -15,12 +15,14 @@ test("Windows Terminal keeps personal settings and refuses fragment drift", () =
     const personal = '{ "defaultProfile": "custom" } // personal';
     yield* fs.makeDirectory(root, { recursive: true });
     yield* fs.writeFileString(settings, personal);
-    const apply = terminal(local, "my-terminal", false);
-    const check = terminal(local, "my-terminal", true);
+    const prepare = prepareTerminal(local, "my-terminal", false);
+    const apply = Effect.flatMap(prepare, (terminal) => terminal.install);
+    const check = prepareTerminal(local, "my-terminal", true);
     assert.ok(yield* Effect.isFailure(check));
-    assert.ok(yield* Effect.isFailure(terminal(local, "../bad", false)));
+    assert.ok(yield* Effect.isFailure(prepareTerminal(local, "../bad", false)));
+    const { install } = yield* prepare;
     assert.equal(yield* fs.exists(path), false);
-    yield* apply;
+    yield* install;
     const text = yield* fs.readFileString(path);
     assert.match(text, /"name": "my-terminal"/);
     assert.match(text, /"commandline": "pwsh.exe"/);

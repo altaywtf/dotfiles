@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { CommandRunner, runChecked } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
 import { openMono } from "../openmono.ts";
-import { terminal } from "./terminal.ts";
+import { prepareTerminal } from "./terminal.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -26,7 +26,7 @@ const main = Effect.gen(function* () {
 
   const pwsh = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"];
   yield* runChecked("pwsh.exe", [...pwsh, "if ($PSVersionTable.PSVersion.Major -ne 7) { exit 1 }"]);
-  yield* terminal(local, name, check);
+  const terminal = yield* prepareTerminal(local, name, check);
   const fs = yield* FileSystem.FileSystem;
   const directory = join(local, "Microsoft", "Windows", "Fonts");
   const missing = [];
@@ -111,6 +111,8 @@ const main = Effect.gen(function* () {
       },
     );
   }
+
+  yield* terminal.install;
 }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));
 
 runMain(main);
