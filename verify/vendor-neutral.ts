@@ -51,7 +51,6 @@ function allowed(file: string, content: string): boolean {
     case "vite.config.ts":
       return containsAny(content, ["@uinaf/oxlint-config", '"uinaf/no-comments"']);
     case "homebrew/verify/brew-bundle.test.ts":
-    case "homebrew/verify/external-homebrew.test.ts":
       return content.includes("uinaf/tap");
     default:
       return false;

@@ -34,8 +34,7 @@ and install the app. Open slopwake once to configure it.
 
 The shared macOS Brewfile installs Docker Desktop alongside the Homebrew CLI
 and standalone Lima. Open Docker Desktop once to complete setup. In Settings,
-enable startup at sign-in, turn off **Open Docker Dashboard at startup**,
-disable usage statistics and keep Resource Saver
+enable startup at sign-in, disable usage statistics and keep Resource Saver
 enabled. Check `docker context show` for `desktop-linux`. Existing Colima
 images and volumes stay in their original profiles. Linux hosts provision
 Docker Engine separately.
