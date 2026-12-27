@@ -11,5 +11,5 @@ cask "slack"
 cask "claude"
 cask "chatgpt"
 
-# Voice dictation
-cask "anomalyco/tap/hex"
+# Voice dictation; the personal layer installs a cask that conflicts with this one
+cask "anomalyco/tap/hex" unless ENV["HOMEBREW_BUNDLE_DOTFILES_PROFILE"] == "workstation personal"

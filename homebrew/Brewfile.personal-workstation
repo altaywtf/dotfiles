@@ -30,6 +30,9 @@ brew "uinaf/tap/git-ship"
 # Cloud tooling
 cask "gcloud-cli"
 
+# Voice dictation
+cask "uinaf/tap/hex@beta"
+
 # Desktop utilities
 cask "cleanshot"
 cask "notion"
