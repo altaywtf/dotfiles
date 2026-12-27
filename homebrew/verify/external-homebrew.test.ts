@@ -199,8 +199,16 @@ const program = Effect.scoped(
       );
     }
 
-    yield* write([command("cask", "uinaf/tap/slopwake", ["version"])]);
-    assert.equal((yield* validate().pipe(Effect.option))._tag, "None");
+    const slopwake = "uinaf/tap/slopwake";
+    yield* write([command("cask", slopwake, ["version"])]);
+
+    for (const profile of ["workstation", "workstation personal"]) {
+      assert.equal((yield* validate(profile)).HOMEBREW_BUNDLE_CASK_SKIP, slopwake);
+    }
+
+    assert.equal((yield* validate("devbox").pipe(Effect.option))._tag, "None");
+    yield* write([command("cask", "grok-bot", ["version"])]);
+    assert.equal((yield* validate("workstation").pipe(Effect.option))._tag, "None");
 
     const app = join(temporary, "Managed Browser.app");
     yield* fs.makeDirectory(join(app, "Contents"), { recursive: true });
