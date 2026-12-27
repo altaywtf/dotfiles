@@ -29,8 +29,9 @@ name it in [selection.ts](../profiles/selection.ts) and [agents/layers.json](../
 Both devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
 Both workstation profiles install [OpenCode](https://opencode.ai/download)
 through Homebrew. OpenCode handles updates after installation.
-Both workstation profiles trust the full Homebrew tap that supplies slopwake
-and install the app. Open slopwake once to configure it.
+Standard workstations install slopwake in `~/Applications` with its standalone
+installer. Existing signed copies stay in place. Personal workstations use
+Homebrew. Open slopwake once to configure it.
 
 The shared macOS Brewfile installs Docker Desktop alongside the Homebrew CLI
 and standalone Lima. Open Docker Desktop once to complete setup. In Settings,

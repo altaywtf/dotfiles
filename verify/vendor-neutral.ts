@@ -14,7 +14,8 @@ function containsAny(content: string, values: ReadonlyArray<string>): boolean {
 
 function allowed(file: string, content: string): boolean {
   switch (file) {
-    case "homebrew/Brewfile.workstation":
+    case "bootstrap/darwin/install-slopwake.ts":
+      return containsAny(content, ["githubusercontent.com/uinaf/slopwake/", "dev.uinaf.slopwake"]);
     case "homebrew/Brewfile.personal":
     case "homebrew/Brewfile.personal-workstation":
       return content.includes("uinaf/tap");

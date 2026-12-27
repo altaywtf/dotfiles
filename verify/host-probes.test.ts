@@ -47,7 +47,7 @@ test("macOS profiles require the tools their role installs", () => {
     workstation: {
       ...none,
       commands: ["op --version", desktop],
-      scripts: [browse, xcode],
+      scripts: [browse, xcode, "bootstrap/darwin/install-slopwake.ts"],
       ghosttyConfig: true,
     },
     "workstation personal": {

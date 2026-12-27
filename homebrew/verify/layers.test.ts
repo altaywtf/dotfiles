@@ -45,7 +45,7 @@ for (const [profile, { brewfiles: layers }] of Object.entries(profiles)) {
       const desktop = evaluate([join(repoRoot, "homebrew/Brewfile.personal-workstation")]);
       assert.equal(
         entries.some((entry) => entry.includes('/slopwake"')),
-        profile.startsWith("workstation"),
+        profile === "workstation personal",
         `${profile}: slopwake`,
       );
 

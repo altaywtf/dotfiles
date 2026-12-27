@@ -68,6 +68,8 @@ const runStep = Effect.fn("runInstallStep")(function* (
   const profile = transaction.target;
 
   switch (step) {
+    case "install-slopwake":
+      return yield* execute(step, bootstrap("darwin/install-slopwake.ts"), []);
     case "install-openmono":
       return yield* execute(step, bootstrap("darwin/install-openmono.ts"), []);
     case "apply-dotfiles":

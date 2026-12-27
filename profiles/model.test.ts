@@ -33,6 +33,10 @@ test("selection round-trips through role arguments, markers, layers and template
 
     const profile = requireProfile(selection);
     const workstation = role === "workstation";
+    assert.equal(
+      profile.installSteps.some((step) => step === "install-slopwake"),
+      selection === "workstation",
+    );
 
     const expected = {
       personal,

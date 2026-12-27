@@ -1,7 +1,6 @@
 # Run through brew-bundle.ts so the shared Brewfile installs first.
 
 tap "anomalyco/tap", trusted: true
-tap "uinaf/tap", trusted: true
 
 # Human desktop
 cask "1password"
@@ -11,7 +10,6 @@ cask "opencode-desktop"
 cask "slack"
 cask "claude"
 cask "chatgpt"
-cask "uinaf/tap/slopwake"
 
 # Voice dictation
 cask "anomalyco/tap/hex"

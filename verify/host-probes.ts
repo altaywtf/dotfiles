@@ -28,6 +28,7 @@ export function hostProbes(
     scripts: [
       ...(darwin && personalHost ? ["bootstrap/darwin/install-openmono.ts"] : []),
       ...(workstation ? ["bootstrap/darwin/install-browse.ts"] : []),
+      ...(workstation && !personal ? ["bootstrap/darwin/install-slopwake.ts"] : []),
       ...(darwin ? ["bootstrap/darwin/xcode.ts"] : []),
       ...(darwin && devbox ? ["bootstrap/darwin/configure-power.ts"] : []),
     ],
