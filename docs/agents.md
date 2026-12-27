@@ -72,9 +72,10 @@ Sign in to MCP servers through `/mcps`. If the skill catalog is stale, run `/rel
 ## Agent Checks
 
 `mise run agents:doctor` checks the [local setup](../agents/doctor-probes.ts)
-from the home directory. It sends no prompts. Run it on the Mac itself to
-verify extra Claude accounts; over SSH a signed-out result shows as `unknown`. External credentials can work
-without a stored connection.
+from the home directory. It sends no prompts. Over SSH on macOS, a signed-out
+result for any Claude account shows as `unknown` because the login keychain
+may be unavailable. Run the check locally on the Mac to confirm.
+External credentials can work without a stored connection.
 
 Use `mise run agents:doctor -- --json` for automation. Inspect `findings` by
 `harness` and `check`. Exit 1 means a failed check, a missing login or a

@@ -3,7 +3,11 @@ import { resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { Option, Result, Schema } from "effect";
 import type { AgentLayer } from "../profiles/model.ts";
-import { claudeAccountFindings, serviceVersionFindings } from "./doctor-service.ts";
+import {
+  claudeAccountFindings,
+  serviceVersionFindings,
+  signedOutClaude,
+} from "./doctor-service.ts";
 import { openCodeCommand, staleSkills, syncOpenCode } from "./opencode.ts";
 import { readLayeredPlugins } from "./plugins/catalog.ts";
 import { ADAPTERS } from "./adapters/registry.ts";
@@ -307,11 +311,15 @@ function loginFinding(runtime: Runtime, harness: Harness): Finding {
           : undefined;
 
   if (loggedIn === false) {
+    if (harness === "claude") {
+      return signedOutClaude(runtime, row, "claude auth login");
+    }
+
     return {
       ...row,
       status: "needs_login",
       detail: "signed out",
-      repair: harness === "claude" ? "claude auth login" : "codex login",
+      repair: "codex login",
     };
   }
 

@@ -20,6 +20,7 @@ const parseReport = Schema.decodeSync(
           check: Schema.String,
           status: Schema.String,
           detail: Schema.String,
+          repair: Schema.optionalKey(Schema.String),
         }),
       ),
     }),
@@ -435,6 +436,7 @@ test("reports a service that still launches an older Claude Code from its own PA
     check: "claude version",
     status: "failed",
     detail: "service uses 2.1.353; 2.1.355 is installed",
+    repair: "Quit and reopen OpenCode when idle",
   });
   assert.equal(openCodeRow(stale, "version")?.status, "ok");
   assert.doesNotMatch(stale.stdout.value, /private-value/);
@@ -454,7 +456,7 @@ test("reports a running OpenCode service that is older than the installed one", 
   assert.equal(openCodeRow(runtime, "version")?.detail, "service uses 2.6.6; 2.6.7 is installed");
 });
 
-test("checks each extra Claude account and does not trust a signed-out result over SSH", () => {
+test("checks default and extra Claude logins over SSH and locally", () => {
   const { repoDir, home } = createFixture();
   mkdirSync(join(home, ".config/dotfiles"), { recursive: true });
   writeFileSync(
@@ -467,18 +469,31 @@ test("checks each extra Claude account and does not trust a signed-out result ov
 
   const probe = (loggedIn: boolean, ssh?: string) => {
     const replies = new Map(healthy);
-    replies.set(status, { status: loggedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn }) });
+    const reply = { status: loggedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn }) };
+    replies.set(status, reply);
+    replies.set("claude auth status --json", reply);
     const runtime = doctorRuntime(repoDir, home, replies);
     runtime.profile = "workstation personal";
     runtime.env.SSH_CONNECTION = ssh;
     syncOpenCode(runtime, runtime.profile, []);
     runtime.stdout.value = "";
-    main(["--json"], runtime);
+    const exit = main(["--json"], runtime);
 
-    return openCodeRow(runtime, check)?.status;
+    const login = parseReport(runtime.stdout.value).findings.find(
+      (row) => row.harness === "claude" && row.check === "login",
+    );
+
+    const extra = openCodeRow(runtime, check);
+    assert.equal(login?.status, extra?.status);
+    assert.equal(login?.detail, extra?.detail);
+    assert.equal(exit, login?.status === "needs_login" ? 1 : 0);
+    assert.equal(login?.repair, login?.status === "needs_login" ? "claude auth login" : undefined);
+
+    return login?.status;
   };
 
   assert.equal(probe(true), "ok");
+  assert.equal(probe(true, "client server"), "ok");
   assert.equal(probe(false), "needs_login");
   assert.equal(
     probe(false, "client server"),
