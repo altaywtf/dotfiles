@@ -7,6 +7,7 @@ export type InstallStep =
   | "install-repository-dependencies"
   | "configure-codex"
   | "install-browse"
+  | "install-slopwake"
   | "install-openmono"
   | "sync-agents";
 
@@ -74,7 +75,9 @@ function compose(name: Selection): ProfileConfig {
     installSteps:
       process.platform === "darwin" && capabilities.personalHost
         ? ["install-openmono", ...config.installSteps]
-        : config.installSteps,
+        : name === "workstation"
+          ? ["install-slopwake", ...config.installSteps]
+          : config.installSteps,
     capabilities,
     brewfiles: [...config.brewfiles, ...(personal ? personalBrewfiles : [])],
     agentLayers,
