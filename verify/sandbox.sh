@@ -90,7 +90,11 @@ if [ "$1" = workstation ]; then
   openmono
   openmono --check
   test "$(find "$fonts" -name 'OpenMonoNerd-*.ttf' | wc -l)" -eq 4
+  mv "$fonts/OpenMonoNerd-Regular.ttf" "$font_home/regular.ttf"
+  ln -s "$font_home/regular.ttf" "$fonts/OpenMonoNerd-Regular.ttf"
+  openmono --check
   https_proxy=http://127.0.0.1:1 openmono
+  test -L "$fonts/OpenMonoNerd-Regular.ttf"
   grep -qx keep "$fonts/existing.ttf"
   echo edited > "$fonts/OpenMonoNerd-Bold.ttf"
   if openmono --check || openmono; then exit 1; fi

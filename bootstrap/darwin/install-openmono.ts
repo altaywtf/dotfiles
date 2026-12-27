@@ -30,9 +30,10 @@ const main = Effect.gen(function* () {
   for (const [name, hash] of Object.entries(openMono.files)) {
     const path = join(directory, name);
 
-    const info = yield* fs
-      .lstat(path)
-      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+    const info = yield* fs.stat(path).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => fs.lstat(path)),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+    );
 
     if (!info) {
       missing.push({ name, path, hash });
