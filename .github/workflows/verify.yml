@@ -50,6 +50,26 @@ jobs:
         if: ${{ !cancelled() }}
         uses: uinaf/.github/.github/actions/scan@90f378c09abb9dde5c8ac9f770a5dca126112d86 # v4.18.0
 
+  verify-windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
+        with:
+          node-version-file: ".node-version"
+      - name: Apply Windows Terminal twice and check the user fonts
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node bootstrap/windows/apply.ts test-terminal
+          node bootstrap/windows/apply.ts test-terminal
+          node bootstrap/windows/apply.ts test-terminal --check
+
   verify-linux:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -201,7 +221,7 @@ jobs:
 
   promote:
     name: Move the verified branch
-    needs: [verify, verify-linux, sandbox, sandbox-macos]
+    needs: [verify, verify-linux, verify-windows, sandbox, sandbox-macos]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -226,7 +246,7 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [verify, verify-linux, sandbox, sandbox-macos]
+    needs: [verify, verify-linux, verify-windows, sandbox, sandbox-macos]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 15

@@ -1,0 +1,43 @@
+import { layer as nodeServices } from "@effect/platform-node/NodeServices";
+import { Effect, FileSystem } from "effect";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "vite-plus/test";
+import { prepareTerminal } from "./terminal.ts";
+
+test("Windows Terminal keeps personal settings and refuses fragment drift", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const local = yield* fs.makeTempDirectoryScoped();
+    const root = join(local, "Microsoft", "Windows Terminal");
+    const settings = join(root, "settings.json");
+    const path = join(root, "Fragments", "Dotfiles", "terminal.json");
+    const personal = '{ "defaultProfile": "custom" } // personal';
+    yield* fs.makeDirectory(root, { recursive: true });
+    yield* fs.writeFileString(settings, personal);
+    const prepare = prepareTerminal(local, "my-terminal", false);
+    const apply = Effect.flatMap(prepare, (terminal) => terminal.install);
+    const check = prepareTerminal(local, "my-terminal", true);
+    assert.ok(yield* Effect.isFailure(check));
+    assert.ok(yield* Effect.isFailure(prepareTerminal(local, "../bad", false)));
+    const { install } = yield* prepare;
+    assert.equal(yield* fs.exists(path), false);
+    yield* install;
+    const text = yield* fs.readFileString(path);
+    assert.match(text, /"name": "my-terminal"/);
+    assert.match(text, /"commandline": "pwsh.exe"/);
+    assert.match(text, /"face": "OpenMono Nerd"/);
+    assert.match(text, /"size": 16/);
+    assert.match(text, /"colorScheme": "Dotfiles GitHub Dark High Contrast"/);
+    assert.match(text, /"background": "#000000"/);
+    yield* fs.utimes(path, new Date(0), new Date(0));
+    const before = yield* fs.stat(path);
+    yield* apply;
+    yield* check;
+    assert.deepEqual((yield* fs.stat(path)).mtime, before.mtime);
+    yield* fs.writeFileString(path, "{}");
+    assert.ok(yield* Effect.isFailure(check));
+    assert.ok(yield* Effect.isFailure(apply));
+    assert.equal(yield* fs.readFileString(path), "{}");
+    assert.equal(yield* fs.readFileString(settings), personal);
+  }).pipe(Effect.scoped, Effect.provide(nodeServices), Effect.runPromise));
