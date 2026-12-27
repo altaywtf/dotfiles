@@ -25,7 +25,8 @@ of each plugin in Claude’s marketplace checkouts.
 After rebooting a personal devbox or workstation, sign in to macOS to start the
 [shared service](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)
 before connecting remotely. For a manual start, open OpenCode on a workstation
-or run `opencode service start` on a devbox.
+or run `systemctl --user start dotfiles-opencode.service` on a Linux devbox
+with the user unit installed.
 
 On macOS devboxes, keep the global mise link for OpenCode available at login.
 The login agent launches the CLI directly because macOS can reject the mise
