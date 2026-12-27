@@ -22,18 +22,19 @@ Select both `claude` and `opencode` for shared plugins. `mise run agents:sync`
 reads `skills/`, `rules/*.md` and HTTPS servers in `.mcp.json` from the root
 of each plugin in Claude’s marketplace checkouts.
 
-After rebooting a personal devbox or workstation, sign in to macOS to start the
+After rebooting a personal Mac, sign in to start the
 [shared service](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)
-before connecting remotely. For a manual start, open OpenCode on a workstation
-or run `systemctl --user start dotfiles-opencode.service` on a Linux devbox
-with the user unit installed.
+before connecting remotely. For a manual start on a workstation, open OpenCode.
 
 On macOS devboxes, keep the global mise link for OpenCode available at login.
 The login agent launches the CLI directly because macOS can reject the mise
 shim during startup. The devbox label gives the signed CLI its own macOS
 background item. Log out and back in after upgrading from the shim.
 
-On a Linux devbox with systemd 250 or newer, enable startup once after applying the profile:
+Managed Linux devboxes omit the [user unit](../chezmoi/private_dot_config/systemd/user/dotfiles-opencode.service).
+Run `opencode service start` there.
+
+On Linux devboxes with the user unit, enable startup once after applying the profile:
 
 ```sh
 sudo loginctl enable-linger "$(id -un)"
@@ -41,8 +42,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now dotfiles-opencode.service
 ```
 
-The [user unit](../chezmoi/private_dot_config/systemd/user/dotfiles-opencode.service)
-starts OpenCode at boot. Managed devboxes omit the unit.
+For a manual start with the unit, run `systemctl --user start dotfiles-opencode.service`.
 
 `enable --now` returns while OpenCode starts. Check `opencode service status`
 for the server URL. If it still reports stopped after startup, inspect
