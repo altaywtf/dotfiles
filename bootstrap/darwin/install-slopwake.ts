@@ -29,10 +29,8 @@ const main = Effect.gen(function* () {
   const directory = join(homedir(), "Applications");
   const target = join(directory, "slopwake.app");
 
-  for (const app of [target, "/Applications/slopwake.app"]) {
-    if (yield* fs.exists(app)) {
-      return yield* verify(app);
-    }
+  if (yield* fs.exists(target)) {
+    return yield* verify(target);
   }
 
   if (process.argv.includes("--check")) {
