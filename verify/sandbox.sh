@@ -79,7 +79,36 @@ test ! -e ~/.config/dotfiles/profile
 export PATH="$HOME/.local/share/mise/shims:$PATH"
 managed diff
 expect_clean
-if [ "$1" = workstation ]; then grep -q '"browse"' ~/.config/opencode/opencode.jsonc; fi
+if [ "$1" = workstation ]; then
+  grep -q '"browse"' ~/.config/opencode/opencode.jsonc
+  font_home="$(mktemp -d)"
+  node_bin="$(node -p process.execPath)"
+  fonts="$font_home/Library/Fonts"
+  mkdir -p "$fonts"
+  echo keep > "$fonts/existing.ttf"
+  openmono() { HOME="$font_home" "$node_bin" bootstrap/darwin/install-openmono.ts "$@"; }
+  openmono
+  openmono --check
+  test "$(find "$fonts" -name 'OpenMonoNerd-*.ttf' | wc -l)" -eq 4
+  mv "$fonts/OpenMonoNerd-Regular.ttf" "$font_home/regular.ttf"
+  ln -s "$font_home/regular.ttf" "$fonts/OpenMonoNerd-Regular.ttf"
+  openmono --check
+  https_proxy=http://127.0.0.1:1 openmono
+  test -L "$fonts/OpenMonoNerd-Regular.ttf"
+  grep -qx keep "$fonts/existing.ttf"
+  echo edited > "$fonts/OpenMonoNerd-Bold.ttf"
+  if openmono --check || openmono; then exit 1; fi
+  grep -qx edited "$fonts/OpenMonoNerd-Bold.ttf"
+  rm "$fonts/OpenMonoNerd-Bold.ttf"
+  if openmono --check; then exit 1; fi
+  ln -s missing "$fonts/OpenMonoNerd-Bold.ttf"
+  if openmono --check 2>"$font_home/error"; then exit 1; fi
+  grep -q 'move it aside and repeat the original' "$font_home/error"
+  test -L "$fonts/OpenMonoNerd-Bold.ttf"
+  rm "$fonts/OpenMonoNerd-Bold.ttf"
+  openmono
+  openmono --check
+fi
 
 snapshot > ~/before
 ./dotfiles apply

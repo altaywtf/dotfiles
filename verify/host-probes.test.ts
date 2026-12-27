@@ -19,6 +19,7 @@ const personalTools = ["asc --version", ...sharedTools];
 const xcode = "bootstrap/darwin/xcode.ts";
 const power = "bootstrap/darwin/configure-power.ts";
 const browse = "bootstrap/darwin/install-browse.ts";
+const font = "bootstrap/darwin/install-openmono.ts";
 const desktop = "/Applications/OpenCode.app/Contents/Resources/opencode-cli --version";
 const none = { commands: [], scripts: [], ghosttyConfig: false, remotePrompt: false };
 
@@ -39,7 +40,7 @@ test("macOS profiles require the tools their role installs", () => {
     "devbox personal": {
       ...none,
       commands: [...personalTools, "opencode --version", tailscale, "xcodes version"],
-      scripts: [xcode, power],
+      scripts: [xcode, power, font],
       ghosttyConfig: true,
       remotePrompt: true,
     },
@@ -52,7 +53,7 @@ test("macOS profiles require the tools their role installs", () => {
     "workstation personal": {
       ...none,
       commands: [...personalTools, "op --version", desktop, tailscale],
-      scripts: [browse, xcode],
+      scripts: [browse, xcode, font],
       ghosttyConfig: true,
     },
   };

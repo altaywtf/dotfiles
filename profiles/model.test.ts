@@ -46,6 +46,11 @@ test("selection round-trips through role arguments, markers, layers and template
 
     assert.deepEqual(templateData(selection).profile, expected, selection);
     assert.deepEqual(profile.capabilities, expected, selection);
+    assert.equal(
+      profile.installSteps.some((step) => step === "install-openmono"),
+      process.platform === "darwin" && expected.personalHost,
+      selection,
+    );
     assert.deepEqual(profile.agentLayers, layers[selection], selection);
 
     for (const platform of ["darwin", "linux"] as const) {

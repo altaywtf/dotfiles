@@ -26,6 +26,7 @@ export function hostProbes(
       ...(darwin && devbox ? ["xcodes version"] : []),
     ],
     scripts: [
+      ...(darwin && personalHost ? ["bootstrap/darwin/install-openmono.ts"] : []),
       ...(workstation ? ["bootstrap/darwin/install-browse.ts"] : []),
       ...(darwin ? ["bootstrap/darwin/xcode.ts"] : []),
       ...(darwin && devbox ? ["bootstrap/darwin/configure-power.ts"] : []),

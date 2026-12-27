@@ -122,7 +122,11 @@ the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 
 ### Workstation Options
 
-- Install licensed Berkeley Mono Variable manually; Ghostty falls back to Menlo.
+- Personal Mac workstations and devboxes install [OpenMono Nerd](../bootstrap/openmono.ts)
+  in `~/Library/Fonts`. If a file differs, move it aside and repeat the
+  original apply command, including any `--switch-profile` flag.
+  Restart Ghostty after applying. Other Mac desktops
+  use Berkeley Mono Variable if installed. Both fall back to Menlo.
 - On `workstation --personal`, `./bootstrap/darwin/app-store/personal.ts`
   removes unused bundled App Store apps; it may prompt for a password.
 - Helium is the primary browser. Quit it, then run
@@ -140,7 +144,6 @@ the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 ### Devbox Options
 
 Mac devboxes share Helium and the Ghostty configuration with workstations.
-Ghostty falls back to Menlo without Berkeley Mono Variable.
 
 Follow [Devbox setup](devbox.md). On macOS, the logged-in owner may apply the
 optional desktop baseline, which sets [mise.desktop.toml](../mise.desktop.toml)
