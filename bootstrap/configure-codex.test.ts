@@ -17,7 +17,13 @@ import { join, resolve } from "node:path";
 import { test, type TestContext } from "vite-plus/test";
 import { codexProjectRoots } from "./configure-codex.ts";
 
-const script = resolve(import.meta.dirname, "configure-codex.ts");
+const native = process.env.DOTFILES_TEST_NATIVE === "1";
+
+const script = resolve(
+  import.meta.dirname,
+  native ? "native/target/release/dotfiles" : "configure-codex.ts",
+);
+
 const codexInstalled = spawnSync("codex", ["--version"], { stdio: "ignore" }).status === 0;
 
 function codexConfig(t: TestContext, contents = "") {
@@ -29,7 +35,7 @@ function codexConfig(t: TestContext, contents = "") {
   writeFileSync(config, contents);
 
   const run = () =>
-    spawnSync(script, [], {
+    spawnSync(script, native ? ["configure-codex"] : [], {
       encoding: "utf8",
       env: { ...process.env, CODEX_HOME: home, HOME: root, CODEX_CONFIG_PATH: undefined },
     });

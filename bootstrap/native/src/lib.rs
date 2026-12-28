@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod agent;
+mod codex;
 mod identity;
 mod plan;
 mod transaction;
@@ -135,6 +136,9 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if args == ["configure-codex"] {
+        return codex::configure(&home).map_err(|e| (1, e.to_string()));
+    }
     if args.first().is_some_and(|cmd| cmd == "files") {
         return transaction::files(&home, args);
     }

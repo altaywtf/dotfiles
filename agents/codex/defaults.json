@@ -1,0 +1,19 @@
+[
+  ["forced_login_method", null, "replace"],
+  ["model", "gpt-6.3-astra", "upsert"],
+  ["model_reasoning_effort", "medium", "upsert"],
+  ["service_tier", null, "replace"],
+  ["approval_policy", "on-request", "replace"],
+  ["approvals_reviewer", "auto_review", "replace"],
+  ["default_permissions", ":workspace", "replace"],
+  ["sandbox_mode", null, "replace"],
+  ["analytics.enabled", false, "upsert"],
+  ["feedback.enabled", false, "upsert"],
+  ["otel.metrics_exporter", "none", "upsert"],
+  ["features.fast_mode", null, "replace"],
+  ["features.context_management.experimental_mode", true, "upsert"],
+  ["features.multi_agent_v2.min_wait_timeout_ms", 120000, "upsert"],
+  ["features.multi_agent_v2.default_wait_timeout_ms", 120000, "upsert"],
+  ["features.goals", true, "upsert"],
+  ["features.memories", false, "upsert"]
+]
