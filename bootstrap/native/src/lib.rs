@@ -11,6 +11,7 @@ pub mod clients;
 mod codex;
 #[cfg(target_os = "macos")]
 mod darwin;
+mod doctor;
 mod hygiene;
 mod identity;
 pub mod ownership;
@@ -175,6 +176,11 @@ pub fn run() -> Result<String, (u8, String)> {
     if let [cmd, rest @ ..] = &args[..]
         && cmd == "agents"
     {
+        if let [action, options @ ..] = rest
+            && action == "doctor"
+        {
+            return doctor::run(&home, options);
+        }
         return transaction::sync::run(&home, rest);
     }
     if let [command, rest @ ..] = &args[..]
