@@ -7,7 +7,26 @@ case "$platform" in
   *) echo "Unsupported bootstrap platform: $platform" >&2; exit 1 ;;
 esac
 
-pin="$(dirname "$0")/$platform.pin"
+base=https://github.com/altaywtf/dotfiles/releases/download
+dir=$(dirname "$0")
+tmp=
+case "$base" in
+  file://*) pin="$dir/$platform.pin" ;;
+  *)
+    revision=$(git -C "$dir" rev-parse --verify HEAD)
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/releases/$revision"
+    pin="$cache/$platform.pin"
+    if [ ! -f "$pin" ]; then
+      tag=$(sh "$dir/release.sh")
+      mkdir -p "$cache"
+      tmp=$(mktemp "$cache/.pin.XXXXXXXX")
+      trap 'rm -f "$tmp"' EXIT
+      curl -qfsSL --proto '=https' --max-time 60 --max-filesize 256 \
+        "$base/$tag/$platform.pin" > "$tmp"
+      pin=$tmp
+    fi
+    ;;
+esac
 if ! fields=$(awk '
   NR == 1 && NF == 3 && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ &&
     length($2) == 64 && length($3) == 64 && $2 $3 ~ /^[a-f0-9]+$/ { valid = 1; print $1, $2, $3 }
@@ -20,8 +39,12 @@ read -r version archive binary <<EOF
 $fields
 EOF
 
-base=https://github.com/altaywtf/dotfiles/releases/download
-url="$base/native/v$version/dotfiles-$platform.tar.gz"
+if [ -n "${tmp:-}" ]; then
+  test "v$version" = "$tag"
+  mv "$tmp" "$cache/$platform.pin"
+  trap - EXIT
+fi
+url="$base/v$version/dotfiles-$platform.tar.gz"
 tool="http:dotfiles-native[url=$url,checksum=sha256:$archive]@$version"
 valid() {
   root=$(mise --no-config where "$tool" 2>/dev/null) || return 1
