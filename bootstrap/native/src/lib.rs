@@ -16,6 +16,7 @@ pub mod ownership;
 mod plan;
 pub mod supervisor;
 mod transaction;
+mod updates;
 pub use transaction::Transaction;
 pub use transaction::catalog;
 
@@ -144,6 +145,13 @@ pub fn run() -> Result<String, (u8, String)> {
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
     if args == ["converge"] {
         return transaction::converge::run(&home);
+    }
+    if let [job, separator, command, rest @ ..] = args.as_slice()
+        && job == "software-update"
+        && separator == "--"
+        && !command.is_empty()
+    {
+        return updates::run(&home, command, rest);
     }
     if matches!(
         args.first().map(String::as_str),

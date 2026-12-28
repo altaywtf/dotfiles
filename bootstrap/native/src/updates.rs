@@ -1,0 +1,282 @@
+use crate::{checked, supervisor, transaction::store};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Error, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+use time::{OffsetDateTime, macros::format_description};
+mod alerts;
+
+const JOB: &str = "software-update";
+fn stamp(time: OffsetDateTime) -> String {
+    time.format(format_description!(
+        "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+    ))
+    .expect("UTC timestamp")
+}
+
+fn directory(path: &Path) -> io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    if !checked(path, true)? {
+        return Err(Error::other("Missing update directory"));
+    }
+    Ok(())
+}
+
+struct Logs {
+    dir: PathBuf,
+    updates: PathBuf,
+}
+impl Logs {
+    fn new(home: &Path) -> Self {
+        let state = home.join(".local/state/dotfiles");
+        Self {
+            dir: if cfg!(target_os = "macos") {
+                home.join("Library/Logs/dotfiles")
+            } else {
+                state.join("logs")
+            },
+            updates: state.join("updates"),
+        }
+    }
+
+    fn rotate(&self, now: OffsetDateTime) -> io::Result<()> {
+        directory(&self.dir)?;
+        let live = self.dir.join("software-update.log");
+        if checked(&live, false)? {
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+                .open(&live)?;
+            let info = file.metadata()?;
+            if info.len() > 0 {
+                let timestamp = stamp(info.modified()?.into()).replace(':', "-");
+                let archive = self.dir.join(format!("{JOB}-{timestamp}.log"));
+                let mut copy = OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(archive)?;
+                io::copy(&mut file, &mut copy)?;
+                copy.sync_all()?;
+                file.set_len(0)?;
+            }
+        }
+        let cutoff = (now - time::Duration::days(6)).date().to_string();
+        for item in fs::read_dir(&self.dir)? {
+            let item = item?;
+            let name = item.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some(date) = [
+                "software-update-history-",
+                "software-update-",
+                "hygiene-history-",
+                "hygiene-",
+            ]
+            .iter()
+            .find_map(|p| name.strip_prefix(p))
+            .and_then(|s| s.strip_suffix(".log")) else {
+                continue;
+            };
+            let Some((day, suffix)) = date.split_at_checked(10) else {
+                continue;
+            };
+            if !suffix.is_empty()
+                && !suffix
+                    .strip_prefix('T')
+                    .and_then(|s| s.strip_suffix('Z'))
+                    .is_some_and(|s| {
+                        !s.is_empty()
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-')
+                    })
+            {
+                continue;
+            }
+            if day < cutoff.as_str()
+                && day.bytes().enumerate().all(|(i, b)| {
+                    if i == 4 || i == 7 {
+                        b == b'-'
+                    } else {
+                        b.is_ascii_digit()
+                    }
+                })
+                && item.file_type()?.is_file()
+            {
+                fs::remove_file(item.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn history(&self, record: &[u8]) -> io::Result<()> {
+        directory(&self.dir)?;
+        let file = self.dir.join(format!(
+            "{JOB}-history-{}.log",
+            OffsetDateTime::now_utc().date()
+        ));
+        checked(&file, false)?;
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .custom_flags(
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
+            )
+            .open(file)?
+            .write_all(record)
+    }
+
+    fn receipt(&self, data: &Value) {
+        let line = format!("{data}\n");
+        println!("Update receipt: {data}");
+        if let Err(e) = self.history(line.as_bytes()) {
+            eprintln!("Could not append update history: {e}");
+        }
+        if let Err(e) = directory(&self.updates)
+            .and_then(|_| store(&self.updates, "software-update.json", line.as_bytes()))
+        {
+            eprintln!("Could not write update receipt: {e}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn awake() -> bool {
+    let start = std::time::SystemTime::now();
+    await_wake(
+        || {
+            crate::clients::capture_for(
+                Command::new("/usr/sbin/ioreg").args(["-n", "IOPMrootDomain", "-r", "-d1"]),
+                "ioreg",
+                Duration::from_secs(2),
+            )
+            .ok()
+            .filter(|r| r.code == Some(0))
+            .and_then(|r| {
+                r.stdout
+                    .split_once("\"System Capabilities\" = ")?
+                    .1
+                    .split_whitespace()
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            })
+        },
+        || start.elapsed().unwrap_or(Duration::MAX),
+        std::thread::sleep,
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn await_wake(
+    mut probe: impl FnMut() -> Option<u64>,
+    elapsed: impl Fn() -> Duration,
+    mut wait: impl FnMut(Duration),
+) -> bool {
+    loop {
+        let state = probe();
+        if state.is_none_or(|n| n & 2 != 0) {
+            return true;
+        }
+        if elapsed() >= Duration::from_secs(19800) {
+            return false;
+        }
+        wait(Duration::from_secs(60));
+    }
+}
+
+pub(super) fn run(home: &Path, command: &str, args: &[String]) -> Result<String, (u8, String)> {
+    if !home.is_absolute() {
+        return Err((2, "Absolute HOME required".into()));
+    }
+    #[cfg(target_os = "macos")]
+    if !awake() {
+        return Ok("The Mac never fully woke; skipping this update slot.".into());
+    }
+    let logs = Logs::new(home);
+    let now = OffsetDateTime::now_utc();
+    if let Err(e) = logs.rotate(now) {
+        eprintln!("Could not rotate update logs: {e}");
+    }
+    let mut record = json!({"version":1,"job":JOB,"startedAt":stamp(now),"state":"running"});
+    let destination = alerts::config(home);
+    logs.receipt(&record);
+    let mut out = supervisor::run(
+        Command::new(command).args(args),
+        &logs.updates.join("diagnostics"),
+        Duration::from_secs(3600),
+        Duration::from_secs(10),
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("Update command failed to execute: {e}");
+        supervisor::Outcome {
+            status: 127,
+            reason: supervisor::Completion::Exited,
+            survivors: Some(0),
+            diagnostics: None,
+        }
+    });
+    if out.reason == supervisor::Completion::TimedOut {
+        eprintln!("Update exceeded its execution deadline.");
+        if let Some(path) = &out.diagnostics {
+            eprintln!("Timeout diagnostics: {}", path.display());
+        } else {
+            eprintln!("Timeout diagnostics could not be saved.");
+        }
+        record["timedOut"] = true.into();
+    }
+    match out.survivors {
+        None => eprintln!("Unable to verify child process cleanup"),
+        Some(0) => (),
+        Some(n) => {
+            eprintln!("{n} update processes could not be stopped");
+            record["survivors"] = n.into();
+            if out.status == 0 {
+                out.status = 1;
+            }
+        }
+    }
+    record["alert"] = alerts::notify(destination, &logs, &out).into();
+    record["exitCode"] = out.status.into();
+    record["state"] = "finished".into();
+    record["finishedAt"] = stamp(OffsetDateTime::now_utc()).into();
+    logs.receipt(&record);
+    if out.status == 0 {
+        Ok("Software update finished".into())
+    } else {
+        Err((out.status, String::new()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dark_wake_defers_only_the_current_slot() {
+        let mut probes = [Some(1), Some(3)].into_iter();
+        let mut waited = Duration::ZERO;
+        assert!(await_wake(
+            || probes.next().unwrap(),
+            || Duration::ZERO,
+            |d| waited += d
+        ));
+        assert_eq!(waited, Duration::from_secs(60));
+        assert!(!await_wake(
+            || Some(0),
+            || Duration::from_secs(19800),
+            |_| panic!()
+        ));
+        assert!(await_wake(|| None, || Duration::ZERO, |_| panic!()));
+    }
+}
