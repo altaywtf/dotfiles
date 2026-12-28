@@ -96,23 +96,6 @@
     },
     {
       "customType": "regex",
-      "description": "semantic-release action runtime and plugins",
-      "managerFilePatterns": ["/^\\.github/workflows/verify\\.yml$/"],
-      "matchStrings": ["semantic_version: (?<currentValue>[0-9.]+)"],
-      "depNameTemplate": "semantic-release",
-      "datasourceTemplate": "npm"
-    },
-    {
-      "customType": "regex",
-      "description": "Exact semantic-release plugin versions",
-      "managerFilePatterns": ["/^\\.github/workflows/verify\\.yml$/"],
-      "matchStrings": [
-        "\\n +(?<depName>@semantic-release/[a-z-]+|conventional-changelog-conventionalcommits)@(?<currentValue>[0-9.]+)"
-      ],
-      "datasourceTemplate": "npm"
-    },
-    {
-      "customType": "regex",
       "description": "Signed workstation app and its archive digest",
       "managerFilePatterns": ["/^bootstrap/darwin/slopwake\\.json$/"],
       "matchStrings": [

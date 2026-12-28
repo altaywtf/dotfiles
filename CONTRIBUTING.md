@@ -39,6 +39,19 @@ mise run package:native
 mise run verify:sandbox base --candidate "bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
 ```
 
+### Publish With Wax
+
+On a verified push to `main`, Wax plans the next `v*` from the latest
+immutable release. Breaking changes bump the major version, features bump
+the minor version and fixes, performance changes, reverts, chores, builds
+and refactors bump the patch version. Docs, tests and CI alone skip release.
+Both writers use the repository token in the `release` environment.
+Update the Wax version and Linux x64 archive digest together in both workflows.
+
+If publication stops, inspect the original run, tag and draft first. Keep
+the original release artifact. Re-run failed jobs for read-only inspection
+after a write attempt. Never move a tag or upload replacement assets.
+
 ### Publish a Native Bootstrap
 
 1. Bump the [CLI version](bootstrap/native/Cargo.toml) and refresh its lockfile.
@@ -49,9 +62,8 @@ mise run verify:sandbox base --candidate "bootstrap/native/target/dotfiles-Linux
    [signer pins](bootstrap/native/signer.jq) before dispatch.
 3. After signing and attestation pass, run `mise run publish:native <run-id>`
    from the signed revision. This checks the repository's immutable release
-   setting with your account before dispatch. The release app has no admin
-   access. Failed jobs can reuse successful platform builds.
-   Before retrying publication, check for a draft or tag for that version.
+   setting with your account before dispatch. Wax checks that `verified` and
+   `main` still match the signed revision and leaves the default release alone.
 4. Verify the immutable `native/v<version>` assets before proposing the three
    `.pin` files in a separate change. Keep the previous pins available for recovery.
 

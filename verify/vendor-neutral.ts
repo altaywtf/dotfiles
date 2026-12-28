@@ -46,17 +46,11 @@ function allowed(file: string, content: string): boolean {
         'gh api "repos/uinaf/.github/actions/runs/$usage_run/artifacts"',
       ]);
     case ".github/workflows/native.yml":
-      return [
-        "repo=uinaf/.github",
-        "client-id: ${{ vars.UINAF_CI_APP_CLIENT_ID }}",
-        "private-key: ${{ secrets.UINAF_CI_APP_PRIVATE_KEY }}",
-      ].includes(content.trim());
+      return content.trim() === "repo=uinaf/.github" || content.includes("uses: uinaf/wax/setup@");
     case ".github/workflows/verify.yml":
-      return containsAny(content, [
-        "uses: uinaf/.github/.github/actions/scan@",
-        "client-id: ${{ vars.UINAF_CI_APP_CLIENT_ID }}",
-        "private-key: ${{ secrets.UINAF_CI_APP_PRIVATE_KEY }}",
-      ]);
+      return content.includes("uses: uinaf/.github/.github/actions/scan@");
+    case ".github/workflows/release.yml":
+      return content.includes("uses: uinaf/wax/setup@");
     case "package.json":
     case "pnpm-lock.yaml":
       return content.includes("@uinaf/oxlint-");
