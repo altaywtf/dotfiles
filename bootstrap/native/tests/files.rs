@@ -1,5 +1,5 @@
 #![cfg(feature = "test-chezmoi")]
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::{env, fs, process::Command};
 
@@ -16,7 +16,15 @@ fn files_preview_and_apply_without_managed_runtimes() {
             .unwrap()
     };
     symlink(find("mise"), bin.join("mise")).unwrap();
-    symlink("/usr/bin/false", bin.join("systemctl")).unwrap();
+    for name in ["launchctl", "systemctl"] {
+        let path = bin.join(name);
+        fs::write(
+            &path,
+            "#!/bin/sh\necho \"$0 $*\" >> \"$HOME/service-calls\"\nexit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let root = Path::new("../..").canonicalize().unwrap();
     let template = fs::read_to_string(root.join("chezmoi/.chezmoitemplates/mise.toml")).unwrap();
     let tools: toml::Value = toml::from_str(&template).unwrap();
@@ -30,7 +38,7 @@ fn files_preview_and_apply_without_managed_runtimes() {
     let pending = marker.with_file_name("profile.pending");
     let profile = home.join(".zprofile");
     fs::write(&profile, "manual").unwrap();
-    let invoke = |args: &[&str], success: bool, files: bool| {
+    let invoke_in = |dest: &Path, args: &[&str], success: bool, files: bool| {
         let output = Command::new("/bin/sh")
             .args([
                 "-c",
@@ -40,7 +48,8 @@ fn files_preview_and_apply_without_managed_runtimes() {
             ])
             .current_dir(&root)
             .env_clear()
-            .env("HOME", &home)
+            .env("HOME", dest)
+            .env("MISE_DATA_DIR", home.join(".local/share/mise"))
             .env(
                 "PATH",
                 env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
@@ -66,6 +75,7 @@ fn files_preview_and_apply_without_managed_runtimes() {
         }
         String::from_utf8(output.stderr).unwrap()
     };
+    let invoke = |args: &[&str], success, files| invoke_in(&home, args, success, files);
     let run = |args: &[&str], success| invoke(args, success, true);
     invoke(&["diff", "base"], true, false);
     invoke(&["diff", "base", "--switch-profile"], false, false);
@@ -83,7 +93,6 @@ fn files_preview_and_apply_without_managed_runtimes() {
     assert_eq!(fs::read(&profile).unwrap(), b"manual");
     run(&["apply", "base"], true);
     run(&["apply", "--profile", "base"], true);
-    use std::os::unix::fs::PermissionsExt;
     assert_eq!(
         fs::metadata(home.join(".zshrc"))
             .unwrap()
@@ -128,4 +137,20 @@ fn files_preview_and_apply_without_managed_runtimes() {
     run(&["apply", "base", "--personal", "--switch-profile"], false);
     assert!(!pending.exists());
     assert_eq!(fs::read(&marker).unwrap(), b"base\n");
+    let devbox = tempfile::tempdir().unwrap();
+    invoke_in(devbox.path(), &["apply", "devbox"], true, true);
+    for dir in [home.as_path(), devbox.path()] {
+        assert!(
+            !dir.join("service-calls").exists(),
+            "file apply called a service manager"
+        );
+    }
+    #[cfg(target_os = "macos")]
+    if !rustix::process::getuid().is_root() {
+        let error = invoke_in(devbox.path(), &["apply", "devbox"], false, false);
+        assert!(error.contains("launchctl failed"), "{error}");
+        let calls = fs::read_to_string(devbox.path().join("service-calls")).unwrap();
+        assert!(calls.contains("launchctl disable gui/"));
+        assert!(calls.ends_with("/com.apple.photoanalysisd\n"));
+    }
 }
