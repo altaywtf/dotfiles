@@ -163,7 +163,10 @@ pub fn run() -> Result<String, (u8, String)> {
     if args == ["configure-codex"] {
         return codex::configure(&home).map_err(|e| (1, e.to_string()));
     }
-    if args.first().is_some_and(|cmd| cmd == "files") {
+    if args
+        .first()
+        .is_some_and(|cmd| matches!(cmd.as_str(), "files" | "diff"))
+    {
         return transaction::files(&home, args);
     }
     if let [cmd, rest @ ..] = &args[..]

@@ -244,6 +244,14 @@ pub fn run(home: &Path, action: &str) -> Result<String, (u8, String)> {
     } else {
         None
     };
+    let _preview_lock = if tx.is_none() {
+        Some(
+            crate::transaction::Lock::acquire(home, std::time::Duration::ZERO)
+                .map_err(|e| (3, e.to_string()))?,
+        )
+    } else {
+        None
+    };
     let state = inspect(home).map_err(fail)?;
     if state.pending.is_some()
         || state.recorded.is_some_and(|s| s != Selection::Agent)

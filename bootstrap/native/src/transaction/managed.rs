@@ -394,6 +394,10 @@ pub(super) fn renderer(source: &Path) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
+    let preview = args[0] == "diff";
+    if preview {
+        args.insert(0, "plan".into());
+    }
     if !matches!(
         args.get(1).map(String::as_str),
         Some("apply" | "diff" | "check")
@@ -406,8 +410,12 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     args[0] = "plan".into();
     let fail = |e: Error| (1, e.to_string());
     let request = super::Request::parse(&args)?;
-    let state = super::inspect(home).map_err(fail)?;
+    let conflict = |e: Error| (3, e.to_string());
+    let state = super::inspect(home).map_err(conflict)?;
     let target = request.decide(state)?.target;
+    if preview && target == Selection::Agent {
+        return crate::agent::run(home, "diff");
+    }
     if target == Selection::Agent || state.recorded == Some(Selection::Agent) {
         return Err((2, "use dotfiles agent for dedicated accounts".into()));
     }
@@ -417,8 +425,8 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     let source = Path::new("chezmoi").canonicalize().map_err(fail)?;
     let binary = renderer(&source).map_err(fail)?;
     if args[1] != "apply" {
-        let _lock = super::Lock::acquire(home, std::time::Duration::ZERO).map_err(fail)?;
-        if super::inspect(home).map_err(fail)? != state {
+        let _lock = super::Lock::acquire(home, std::time::Duration::ZERO).map_err(conflict)?;
+        if super::inspect(home).map_err(conflict)? != state {
             return Err((3, "profile changed during preview; retry".into()));
         }
         super::fragments::plan(home, None).map_err(fail)?;
@@ -436,6 +444,23 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
         if args[1] == "check" {
             context.drift(&scratch.path().join("state")).map_err(fail)?;
             return Ok(format!("Checked files for {}", target.name()));
+        }
+        if preview {
+            eprintln!(
+                "Preview excludes switch cleanup. Review docs/profiles.md before changing roles or options."
+            );
+            println!("Per-user convergence steps for {}:", target.name());
+            #[cfg(target_os = "macos")]
+            if target.facts().personal_host {
+                println!("install-openmono");
+            } else if target == Selection::Workstation {
+                println!("install-slopwake");
+            }
+            println!("apply-dotfiles\ninstall-runtimes\nconfigure-codex");
+            if target.facts().workstation {
+                println!("install-browse");
+            }
+            println!("sync-agents\n\nDotfile changes:");
         }
         let status = context
             .command()
