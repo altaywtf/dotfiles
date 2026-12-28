@@ -44,6 +44,7 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     let state = inspect(home).map_err(conflict)?;
     let target = request.decide(state)?.target;
     let check = args[1] == "check";
+    let maintenance = args[1] == "maintain";
     if check && state.recorded != Some(target) {
         return Err((3, "Expected a matching installed profile".into()));
     }
@@ -112,6 +113,10 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         ));
     }
     #[cfg(target_os = "macos")]
+    if maintenance {
+        crate::darwin::maintain_packages(home, &repo, target).map_err(fail)?;
+    }
+    #[cfg(target_os = "macos")]
     match target {
         Selection::WorkstationPersonal | Selection::DevboxPersonal => {
             crate::darwin::openmono(home, false).map_err(fail)?
@@ -131,7 +136,7 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     ) {
         crate::darwin::browse(home, false).map_err(fail)?;
     }
-    tx.sync_agents(&repo, false).map_err(fail)?;
+    tx.sync_agents(&repo, maintenance).map_err(fail)?;
     tx.render_settings(&source, temporary).map_err(fail)?;
     tx.finish().map_err(fail)?;
     Ok(format!("Applied {}", target.name()))

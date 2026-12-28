@@ -245,6 +245,56 @@ fn skips(
     Ok(result)
 }
 
+pub(crate) fn maintain_packages(home: &Path, repo: &Path, profile: Selection) -> io::Result<()> {
+    let files = files(repo, profile)?;
+    let external = skips(home, profile, &files)?;
+    let mut missing = false;
+    for file in &files {
+        let status = capture(
+            brew(profile)
+                .envs(&external)
+                .args(["check", "--no-upgrade", "--file"])
+                .arg(file),
+            "Homebrew bundle check",
+        )?;
+        missing |= status.code != Some(0);
+    }
+    if !missing {
+        return Ok(());
+    }
+    if capture(
+        Command::new("brew").args(["trust", "--help"]),
+        "Homebrew trust",
+    )?
+    .code
+        == Some(0)
+    {
+        for file in &files {
+            for line in fs::read_to_string(file)?.lines() {
+                if let Some(rest) = line.trim_start().strip_prefix("tap")
+                    && rest.starts_with(char::is_whitespace)
+                    && let Some((tap, _)) = rest
+                        .trim_start()
+                        .strip_prefix('"')
+                        .and_then(|s| s.split_once('"'))
+                    && !tap.is_empty()
+                {
+                    super::require(Command::new("brew").args(["trust", "--tap", tap]))?;
+                }
+            }
+        }
+    }
+    for file in files {
+        super::require(
+            brew(profile)
+                .envs(&external)
+                .args(["--no-upgrade", "--file"])
+                .arg(file),
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn check_packages(home: &Path, repo: &Path, profile: Selection) -> io::Result<()> {
     let files = files(repo, profile)?;
     let external = skips(home, profile, &files)?;

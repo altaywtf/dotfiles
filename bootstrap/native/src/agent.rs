@@ -229,14 +229,19 @@ impl Plan {
 }
 
 pub fn run(home: &Path, action: &str) -> Result<String, (u8, String)> {
-    if !matches!(action, "apply" | "diff" | "check") {
-        return Err((2, "Usage: dotfiles agent diff|apply|check".into()));
+    if !matches!(action, "apply" | "diff" | "check" | "maintain") {
+        return Err((2, "Usage: dotfiles agent diff|apply|check|maintain".into()));
     }
     if !cfg!(target_os = "linux") {
         return Err((2, "agent requires Linux".into()));
     }
     let fail = |e: Error| (1, e.to_string());
-    let mut tx = if action == "apply" {
+    let mut tx = if action == "maintain" {
+        Some(
+            Transaction::begin(home, &["plan", "maintain"].map(String::from))
+                .map_err(|e| (3, e.to_string()))?,
+        )
+    } else if action == "apply" {
         Some(
             Transaction::begin(home, &["plan", "apply", "agent"].map(String::from))
                 .map_err(fail)?,
