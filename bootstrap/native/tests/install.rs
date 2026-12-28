@@ -110,6 +110,8 @@ test ! -f "$HOME/fail""#,
     };
     let run = |args: &[&str], code| invoke("apply", args, code);
     invoke("maintain", &[], 2)?;
+    #[cfg(target_os = "linux")]
+    invoke("agent", &["maintain"], 2)?;
     assert!(!marker.exists());
     let lock = dotfiles::Transaction::begin(&home, &["plan", "apply"].map(String::from))?;
     run(&[], 3)?;

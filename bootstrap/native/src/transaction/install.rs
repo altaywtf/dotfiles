@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-fn environment(home: &Path, profile: Selection) -> io::Result<()> {
+fn environment(home: &Path, profile: Selection, held: &mut Option<Transaction>) -> io::Result<()> {
     let data = Transaction::mise_data(home)?;
     let shims = data.join("shims");
     let path = env::var_os("PATH").unwrap_or_default();
@@ -26,6 +26,7 @@ fn environment(home: &Path, profile: Selection) -> io::Result<()> {
             .chain(env::split_paths(&path).filter(|p| p != &shims && !p.as_os_str().is_empty())),
     )
     .map_err(Error::other)?;
+    drop(held.take());
     Err(Command::new(env::current_exe()?)
         .args(env::args_os().skip(1))
         .env("PATH", paths)
@@ -41,23 +42,36 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     args.insert(0, "plan".into());
     let request = Request::parse(&args)?;
     let conflict = |e: Error| (3, e.to_string());
-    let state = inspect(home).map_err(conflict)?;
+    let maintenance = args[1] == "maintain";
+    let mut held = if maintenance {
+        Some(Transaction::maintenance(home)?)
+    } else {
+        None
+    };
+    let state = match &held {
+        Some(tx) => tx.expected,
+        None => inspect(home).map_err(conflict)?,
+    };
     let target = request.decide(state)?.target;
     let check = args[1] == "check";
-    let maintenance = args[1] == "maintain";
     if check && state.recorded != Some(target) {
         return Err((3, "Expected a matching installed profile".into()));
     }
     if target == Selection::Agent {
+        if let Some(tx) = held {
+            return crate::agent::maintain(home, tx);
+        }
         return crate::agent::run(home, &args[1]);
     }
-    environment(home, target).map_err(fail)?;
+    environment(home, target, &mut held).map_err(fail)?;
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let repo = env::current_dir().map_err(fail)?;
     let source = repo.join("chezmoi").canonicalize().map_err(fail)?;
     let binary = managed::renderer(&source).map_err(fail)?;
     let temporary = super::services::omit_updater(&repo, target).map_err(fail)?;
-    let mut tx = if check {
+    let mut tx = if let Some(tx) = held {
+        Ok(tx)
+    } else if check {
         Transaction::begin(home, &["plan".into(), "apply".into()])
     } else {
         Transaction::begin(home, &args)
