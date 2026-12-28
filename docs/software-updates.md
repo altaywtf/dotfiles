@@ -59,7 +59,7 @@ On a native checkout (`bootstrap/native/active` exists), run
 
 Check that convergence reports the updated revision. If it skipped local
 changes, preserve your work and retry from a clean default branch. If the
-updated checkout still uses `maintenance/run.ts`, restore its dependencies
+updated checkout still uses the TypeScript launcher, restore its dependencies
 and refresh the schedule from that revision:
 
 ```sh
