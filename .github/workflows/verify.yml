@@ -166,6 +166,30 @@ jobs:
             test ! -e "$home/$path" && test ! -L "$home/$path" || exit 1
           done
 
+      - name: Install and repair a dedicated account through the native CLI
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          trap 'rm -rf "$home"' EXIT
+          native() {
+            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+              bootstrap/native/target/release/dotfiles agent "$@"
+          }
+          cold=$(native diff)
+          test "$cold" = '{"changes":["mise.config","tear.install","node.install","pnpm.install","summarize.install","mise.reshim","profile.record"]}'
+          test ! -e "$home/.config/dotfiles/profile"
+          test "$(native apply)" = "$cold"
+          native check | grep -Fx '{"changes":[]}'
+          native apply | grep -Fx '{"changes":[]}'
+          env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            mise --no-config uninstall "node@$(cat .node-version)"
+          if native check > "$home/drift"; then exit 1; fi
+          grep -F 'node.install' "$home/drift"
+          native apply | grep -F 'node.install'
+          native check | grep -Fx '{"changes":[]}'
+          env -i HOME="$home" CI=true PATH="$(dirname "$(node -p process.execPath)"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            ./dotfiles check agent | grep -Fx '{"changes":[]}'
+
       - name: Resolve the rendered Linux mise config
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
