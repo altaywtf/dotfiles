@@ -7,10 +7,9 @@ import { join } from "node:path";
 import { CommandRunner, runChecked } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
 
-const installer =
-  "https://raw.githubusercontent.com/uinaf/slopwake/5b186bb8305489590b0448e1f05e951872cf364d/scripts/install.sh";
-
-const digest = "e0818f4c1235d9d7b374177b1128ccfc636659fd6f0c7b55f512a7a79d4ba69b";
+const version = "1.4.0";
+const digest = "489a202b8f1cdc49ccfa3999068c62961b66c214b4062b50b180719a7fc017b7";
+const url = `https://github.com/uinaf/slopwake/releases/download/v${version}/slopwake-${version}-macos-universal.zip`;
 
 const requirement =
   'anchor apple generic and identifier "dev.uinaf.slopwake" and certificate leaf[subject.OU] = "54QY62678F"';
@@ -37,19 +36,36 @@ const main = Effect.gen(function* () {
     return yield* fail("slopwake is missing");
   }
 
-  const script = yield* fs.makeTempFileScoped();
-  yield* runChecked("/usr/bin/curl", ["-fsSL", "--max-time", "60", "-o", script, installer]);
-  const hash = yield* runChecked("/usr/bin/shasum", ["-a", "256", script]);
+  yield* fs.makeDirectory(directory, { recursive: true });
+  const stage = yield* fs.makeTempDirectoryScoped({ directory, prefix: ".slopwake-" });
+  const archive = join(stage, "slopwake.zip");
+  const app = join(stage, "slopwake.app");
+  yield* runChecked("/usr/bin/curl", ["-q", "-fsSL", "--max-time", "120", "-o", archive, url]);
+  const hash = yield* runChecked("/usr/bin/shasum", ["-a", "256", archive]);
 
   if (hash.stdout.split(" ")[0] !== digest) {
-    return yield* fail("slopwake installer checksum mismatch");
+    return yield* fail("slopwake archive checksum mismatch");
   }
 
-  yield* runChecked("/bin/bash", [script, "--install-dir", directory], {
-    env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
-    output: "inherit",
-    timeoutMs: 300_000,
-  });
+  yield* runChecked("/usr/bin/ditto", ["-x", "-k", archive, stage]);
+  const plist = join(app, "Contents/Info.plist");
+
+  for (const [key, expected] of [
+    ["CFBundleIdentifier", "dev.uinaf.slopwake"],
+    ["CFBundleShortVersionString", version],
+  ] as const) {
+    const field = yield* runChecked("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist]);
+
+    if (field.stdout.trim() !== expected) {
+      return yield* fail(`unexpected slopwake ${key}`);
+    }
+  }
+
+  yield* runChecked("/bin/chmod", ["-R", "u+rwX,go+rX,go-w", app]);
+  yield* verify(app);
+  yield* runChecked("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
+  yield* runChecked("/usr/sbin/spctl", ["--assess", "--type", "execute", app]);
+  yield* fs.rename(app, target);
 
   return yield* verify(target);
 }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(CommandRunner.layer, nodeServices)));

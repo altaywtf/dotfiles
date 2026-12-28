@@ -15,7 +15,10 @@ function containsAny(content: string, values: ReadonlyArray<string>): boolean {
 function allowed(file: string, content: string): boolean {
   switch (file) {
     case "bootstrap/darwin/install-slopwake.ts":
-      return containsAny(content, ["githubusercontent.com/uinaf/slopwake/", "dev.uinaf.slopwake"]);
+      return containsAny(content, [
+        "github.com/uinaf/slopwake/releases/download/",
+        "dev.uinaf.slopwake",
+      ]);
     case "homebrew/Brewfile.personal":
     case "homebrew/Brewfile.personal-workstation":
       return content.includes("uinaf/tap");
@@ -26,6 +29,7 @@ function allowed(file: string, content: string): boolean {
     case "renovate.json":
       return containsAny(content, [
         "uinaf/recall",
+        "uinaf/slopwake",
         '"github>uinaf/.github:renovate-vite-plus-versions"',
       ]);
     case "verify/profiles.test.ts":
