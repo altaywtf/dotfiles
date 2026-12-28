@@ -61,6 +61,25 @@ snapshot() {
 
 git clone -q "$SANDBOX_ORIGIN" ~/dotfiles
 cd ~/dotfiles
+
+apply_previous() (
+  # The verified revision may still request the retired ffss marketplace.
+  # Serve its last compatible snapshot only during the pre-upgrade install.
+  local source
+  source="$(sed -n 's|.*"marketplace": "\([^"]*/ffss\)".*|\1|p' agents/layers.json)"
+  if [[ -n "$source" && "$source" != altaywtf/ffss ]]; then
+    git init -q -b main "$HOME/previous-ffss"
+    git -C "$HOME/previous-ffss" fetch -q --depth=1 https://github.com/altaywtf/ffss.git 0e8f1d0a4dc8be3e81c0418dc78825daee3ce601
+    git -C "$HOME/previous-ffss" checkout -q -B main FETCH_HEAD
+    export GIT_CONFIG_COUNT=2
+    export GIT_CONFIG_KEY_0="url.file://$HOME/previous-ffss.insteadOf"
+    export GIT_CONFIG_KEY_1="$GIT_CONFIG_KEY_0"
+    export GIT_CONFIG_VALUE_0="https://github.com/$source.git"
+    export GIT_CONFIG_VALUE_1="https://github.com/$source"
+  fi
+  ./dotfiles apply "${profile[@]}"
+)
+
 if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   for tool in node pnpm; do
     if command -v "$tool"; then exit 1; fi
@@ -77,7 +96,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   if next="$(git rev-parse --quiet --verify origin/next)"; then
     mise trust
     ./dotfiles prepare
-    ./dotfiles apply "${profile[@]}"
+    apply_previous
     printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
     git worktree add -q --detach "$HOME/release" "$next"
     cat "$HOME/release/bootstrap/native/entry.sh" > "$HOME/release/dotfiles"
@@ -226,7 +245,7 @@ mise trust
 ./dotfiles prepare
 
 if next="$(git rev-parse --quiet --verify origin/next)"; then
-  ./dotfiles apply "${profile[@]}"
+  apply_previous
   export PATH="$HOME/.local/share/mise/shims:$PATH"
   printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
   git --git-dir="$SANDBOX_ORIGIN" update-ref refs/heads/verified "$next"
