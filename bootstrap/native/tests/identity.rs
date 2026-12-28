@@ -54,9 +54,17 @@ fn reject_unreportable_paths_before_saving() {
     use std::os::unix::ffi::OsStrExt;
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join(std::ffi::OsStr::from_bytes(b"test-\xff"));
-    fs::create_dir(&home).unwrap();
-    init(&home, HUMAN, false);
-    assert!(!home.join(".config").exists());
+    fs::write(tmp.path().join("input.toml"), HUMAN).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+        .env_clear()
+        .env("HOME", &home)
+        .current_dir(tmp.path())
+        .args(["identity", "init", "--from", "input.toml"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["error"], "Absolute UTF-8 HOME required");
     if !rustix::process::getuid().is_root() {
         let dir = tmp.path().join(".config/dotfiles");
         fs::create_dir_all(&dir).unwrap();
