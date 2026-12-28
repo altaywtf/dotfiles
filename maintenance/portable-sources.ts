@@ -9,7 +9,7 @@ import {
   writeSync,
   fstatSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { snapshotHistory, snapshotProjects } from "./transcript-history.ts";
@@ -155,7 +155,7 @@ export async function portableSources(home: string, target: string, env: NodeJS.
   ] as const) {
     const override = env[name];
 
-    if (override && (!isAbsolute(override) || resolve(override) !== resolve(home, path))) {
+    if (override && (!isAbsolute(override) || relative(join(home, path), override) !== "")) {
       throw new Error(`Portable sources require the default ${name} location`);
     }
   }
