@@ -20,7 +20,7 @@ test.runIf(process.env.DOTFILES_TEST_NATIVE === "1")(
     t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
     const home = join(root, "home");
     const bin = join(root, "bin");
-    mkdirSync(bin);
+    mkdirSync(bin, { mode: 0o700 });
     writeFileSync(join(bin, "systemctl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const template = readFileSync("chezmoi/.chezmoitemplates/mise.toml", "utf8");
     const version = /^chezmoi = "([^"]+)"$/m.exec(template)?.[1];
@@ -70,7 +70,7 @@ test.runIf(process.env.DOTFILES_TEST_NATIVE === "1")(
         ".config/dotfiles/claude-settings.json": '{"model":"local"}',
       })) {
         const path = join(home, file);
-        mkdirSync(dirname(path), { recursive: true });
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
         writeFileSync(path, text, { mode: 0o600 });
       }
 
