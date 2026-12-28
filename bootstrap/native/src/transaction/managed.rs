@@ -336,9 +336,14 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
         return Err((2, "use dotfiles agent for dedicated accounts".into()));
     }
     let temporary = std::env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let source = Path::new("chezmoi").canonicalize().map_err(fail)?;
     let binary = renderer(&source).map_err(fail)?;
     if args[1] == "diff" {
+        let _lock = super::Lock::acquire(home, std::time::Duration::ZERO).map_err(fail)?;
+        if super::inspect(home).map_err(fail)? != state {
+            return Err((3, "profile changed during preview; retry".into()));
+        }
         super::fragments::plan(home, None).map_err(fail)?;
         if temporary {
             super::services::temporary(home).map_err(fail)?;

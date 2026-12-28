@@ -31,7 +31,13 @@ fn files_preview_and_apply_without_managed_runtimes() {
     let profile = home.join(".zprofile");
     fs::write(&profile, "manual").unwrap();
     let run = |args: &[&str], success: bool| {
-        let output = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "umask 000; exec \"$@\"",
+                "test",
+                env!("CARGO_BIN_EXE_dotfiles"),
+            ])
             .current_dir(&root)
             .env_clear()
             .env("HOME", &home)
@@ -53,9 +59,22 @@ fn files_preview_and_apply_without_managed_runtimes() {
         );
     };
     run(&["diff", "base"], true);
+    let lock =
+        dotfiles::Transaction::begin(&home, &["plan", "apply", "base"].map(String::from)).unwrap();
+    run(&["diff", "base"], false);
+    drop(lock);
     assert!(!marker.exists());
     assert_eq!(fs::read(&profile).unwrap(), b"manual");
     run(&["apply", "base"], true);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        fs::metadata(home.join(".zshrc"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o022,
+        0
+    );
     let installed = fs::read(&profile).unwrap();
     assert_ne!(installed, b"manual");
     run(&["apply"], true);

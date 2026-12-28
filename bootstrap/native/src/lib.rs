@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod agent;
+mod identity;
 mod plan;
 mod transaction;
 pub use transaction::Transaction;
@@ -136,6 +137,11 @@ pub fn run() -> Result<String, (u8, String)> {
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
     if args.first().is_some_and(|cmd| cmd == "files") {
         return transaction::files(&home, args);
+    }
+    if let [cmd, rest @ ..] = &args[..]
+        && cmd == "identity"
+    {
+        return identity::run(&home, rest);
     }
     if let [command, action] = &args[..]
         && command == "agent"
