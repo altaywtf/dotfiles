@@ -1,0 +1,78 @@
+use crate::ownership::Harness;
+use std::io::{self, Error, Read, Seek};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+use wait_timeout::ChildExt;
+mod plugins;
+
+pub struct Clients {
+    pub claude: Option<PathBuf>,
+    pub codex: Option<PathBuf>,
+    pub opencode: bool,
+}
+
+struct Reply {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Clients {
+    fn available(&self) -> Vec<Harness> {
+        let mut result = Vec::new();
+        if self.claude.is_some() {
+            result.push(Harness::Claude);
+        }
+        if self.codex.is_some() {
+            result.push(Harness::Codex);
+        }
+        if self.opencode {
+            result.push(Harness::Opencode);
+        }
+        result
+    }
+
+    fn run(&self, h: Harness, args: &[&str]) -> io::Result<Reply> {
+        let binary = match h {
+            Harness::Claude => self.claude.as_ref(),
+            Harness::Codex => self.codex.as_ref(),
+            Harness::Opencode => None,
+        }
+        .ok_or_else(|| Error::other("Missing agent client"))?;
+        let mut stdout = tempfile::tempfile()?;
+        let mut stderr = tempfile::tempfile()?;
+        let mut child = Command::new(binary)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(stdout.try_clone()?)
+            .stderr(stderr.try_clone()?)
+            .spawn()?;
+        let status = match child.wait_timeout(Duration::from_secs(120)) {
+            Ok(Some(status)) => status,
+            result => {
+                let _ = child.kill();
+                child.wait()?;
+                result?;
+                return Err(Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("{h:?} command timed out"),
+                ));
+            }
+        };
+        let read = |f: &mut std::fs::File| -> io::Result<String> {
+            f.rewind()?;
+            let mut bytes = Vec::new();
+            f.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+            if bytes.len() > 4 * 1024 * 1024 {
+                return Err(Error::other("Agent output too large"));
+            }
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        Ok(Reply {
+            code: status.code(),
+            stdout: read(&mut stdout)?,
+            stderr: read(&mut stderr)?,
+        })
+    }
+}
