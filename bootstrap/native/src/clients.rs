@@ -59,6 +59,14 @@ fn execute(binary: &std::path::Path, args: &[&str], label: &str) -> io::Result<R
 }
 
 pub(crate) fn capture(command: &mut Command, label: &str) -> io::Result<Reply> {
+    capture_for(command, label, Duration::from_secs(120))
+}
+
+pub(crate) fn capture_for(
+    command: &mut Command,
+    label: &str,
+    timeout: Duration,
+) -> io::Result<Reply> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
     let mut child = command
@@ -66,7 +74,7 @@ pub(crate) fn capture(command: &mut Command, label: &str) -> io::Result<Reply> {
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
         .spawn()?;
-    let status = match child.wait_timeout(Duration::from_secs(120)) {
+    let status = match child.wait_timeout(timeout) {
         Ok(Some(status)) => status,
         result => {
             let _ = child.kill();

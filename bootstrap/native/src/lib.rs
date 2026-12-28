@@ -14,6 +14,7 @@ mod darwin;
 mod identity;
 pub mod ownership;
 mod plan;
+pub mod supervisor;
 mod transaction;
 pub use transaction::Transaction;
 pub use transaction::catalog;
