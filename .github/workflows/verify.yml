@@ -381,4 +381,4 @@ jobs:
       contents: write
       actions: read
       attestations: read
-    uses: ./.github/workflows/release.yml
+    uses: $/.github/workflows/release.yml

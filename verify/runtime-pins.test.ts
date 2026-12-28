@@ -38,7 +38,7 @@ test("main pushes queue before planning under the same lock as native publicatio
   const native = read(".github/workflows/native.yml").split("\n  publish:\n")[1];
 
   assert.ok(caller && native);
-  assert.match(caller, /uses: \.\/\.github\/workflows\/release\.yml/);
+  assert.ok(caller.includes("uses: $/.github/workflows/release.yml"));
 
   for (const job of [caller, native]) {
     assert.ok(job.includes("group: release-${{ github.repository }}-main"));
