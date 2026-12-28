@@ -259,3 +259,96 @@ pub(crate) fn run(home: &Path) -> Result<String, (u8, String)> {
     source.map_err(fail)?;
     Ok(format!("Dotfiles converged at {revision}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, fs};
+
+    #[test]
+    fn retry_preserves_the_checked_out_branch() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        let source = home.join("source");
+        let root = home.join("repo");
+        fs::create_dir(&source)?;
+        let git = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .env_clear()
+                .env("HOME", home)
+                .env("PATH", "/usr/bin:/bin")
+                .args([
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=test@example.org",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&source, &["init", "-b", "main"]);
+        git(&source, &["commit", "--allow-empty", "-m", "old"]);
+        git(home, &["clone", "source", "repo"]);
+        git(&source, &["commit", "--allow-empty", "-m", "new"]);
+        let checkout = Checkout { root: &root, home };
+        let before = checkout.head()?;
+        let delays = RefCell::new(Vec::new());
+        let sync = |f: &dyn Fn(Duration)| checkout.sync(Some("verified"), f);
+        assert!(sync(&|d| delays.borrow_mut().push(d.as_secs())).is_err());
+        assert_eq!(*delays.borrow(), [5, 20]);
+        assert_eq!(checkout.head()?, before);
+        let result = sync(&|_| {
+            git(&source, &["branch", "verified"]);
+            git(&root, &["switch", "-c", "local"]);
+        });
+        assert!(result.err().unwrap().to_string().contains("branch changed"));
+        assert_eq!(
+            checkout.head()?,
+            (before.0.clone(), "refs/heads/local".into())
+        );
+        git(&root, &["switch", "main"]);
+        let away = home.join("away");
+        fs::rename(&source, &away)?;
+        assert!(matches!(
+            sync(&|_| fs::rename(&away, &source).unwrap())?,
+            Update::Current(_)
+        ));
+        assert_ne!(checkout.head()?.0, before.0);
+        Ok(())
+    }
+
+    #[test]
+    fn checkout_lock_recovers_stale_owners_and_waits_for_live_updates() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("dotfiles-converge.lock");
+        fs::create_dir(&path)?;
+        fs::write(
+            path.join("owner.json"),
+            r#"{"pid":2147483647,"bootTime":0}"#,
+        )?;
+        let mut first = Some(Lock::at(path.clone(), Duration::ZERO, |_| panic!())?);
+        assert!(Lock::at(path.clone(), Duration::ZERO, |_| panic!()).is_err());
+        let mut delays = vec![];
+        let second = Lock::at(path.clone(), Duration::from_secs(900), |d| {
+            delays.push(d.as_secs());
+            if delays.len() == 3 {
+                drop(first.take());
+            }
+        })?;
+        assert_eq!(delays, [5, 10, 20]);
+        drop(second);
+        assert!(!path.exists());
+        Ok(())
+    }
+}
