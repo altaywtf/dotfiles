@@ -124,7 +124,7 @@ impl Clients {
         if self.codex.is_none() {
             return Ok(());
         }
-        if let Some(parts) = self.codex_parts(dir, entries)? {
+        if let Some(parts) = self.codex_parts(home, dir, entries)? {
             write_rules(home, dir, parts)?;
         }
         Ok(())
@@ -132,6 +132,7 @@ impl Clients {
 
     fn codex_parts(
         &self,
+        home: &Path,
         dir: &Path,
         entries: &[Entry<Plugin>],
     ) -> io::Result<Option<Vec<String>>> {
@@ -149,9 +150,19 @@ impl Clients {
         {
             let market = &plugin.marketplace_id;
             if seen.insert(market) {
-                let reply = self.run(
-                    Harness::Codex,
-                    &["plugin", "list", "--marketplace", market, "--json"],
+                let binary = self
+                    .codex
+                    .as_ref()
+                    .ok_or_else(|| Error::other("Missing Codex client"))?;
+                let reply = capture(
+                    Command::new(binary).current_dir(home).args([
+                        "plugin",
+                        "list",
+                        "--marketplace",
+                        market,
+                        "--json",
+                    ]),
+                    "Codex",
                 )?;
                 if reply.code != Some(0) {
                     return Err(Error::other("Cannot list Codex plugins"));
@@ -308,7 +319,7 @@ impl Clients {
         }
         if self.codex.is_some() {
             let parts = self
-                .codex_parts(codex, entries)?
+                .codex_parts(home, codex, entries)?
                 .ok_or_else(|| Error::other("Missing Codex plugin; run mise run agents:sync in the checkout that declares it, or remove it from that checkout’s explicit plugins list"))?;
             let path = codex.join("AGENTS.md");
             let receipts = home.join(".local/state/dotfiles/agents/rules");
