@@ -36,21 +36,19 @@ function allowed(file: string, content: string): boolean {
       return content.includes(String.raw`uinaf\/recall`);
     case "LICENSE":
       return content.includes("Copyright (c) 2026 uinaf");
-    case "CONTRIBUTING.md":
-      return content.includes(
-        "https://github.com/uinaf/.github/actions/workflows/sign-dotfiles.yml",
-      );
     case "mise.toml":
-      return containsAny(content, [
-        'identifier "dev.uinaf.dotfiles"',
-        'gh api "repos/uinaf/.github/actions/runs/$usage_run/artifacts"',
-      ]);
-    case ".github/workflows/native.yml":
-      return content.trim() === "repo=uinaf/.github" || content.includes("uses: uinaf/wax/setup@");
+      return content.includes('identifier "dev.uinaf.dotfiles"');
     case ".github/workflows/verify.yml":
-      return content.includes("uses: uinaf/.github/.github/actions/scan@");
+      return containsAny(content, [
+        "uses: uinaf/.github/.github/actions/scan@",
+        "uses: uinaf/wax/setup@",
+      ]);
     case ".github/workflows/release.yml":
-      return content.includes("uses: uinaf/wax/setup@");
+      return containsAny(content, [
+        "uses: uinaf/wax/setup@",
+        "uses: uinaf/.github/.github/actions/sign-macos@",
+        "identifier: dev.uinaf.dotfiles",
+      ]);
     case "package.json":
     case "pnpm-lock.yaml":
       return content.includes("@uinaf/oxlint-");

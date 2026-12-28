@@ -71,9 +71,9 @@ printf 'devbox personal\n' > "$home/.config/dotfiles/profile"
 platform="$(uname -s)-$(uname -m)"
 archive="$PWD/target/dotfiles-$platform.tar.gz"
 COPYFILE_DISABLE=1 tar -czf "$archive" -C target/release dotfiles
-mkdir -p "$home/native/v0.1.0" "$home/native/v0.2.0"
-cp "$archive" "$home/native/v0.1.0/"
-cp "$archive" "$home/native/v0.2.0/"
+mkdir -p "$home/v0.1.0" "$home/v0.2.0"
+cp "$archive" "$home/v0.1.0/"
+cp "$archive" "$home/v0.2.0/"
 digest=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
 binary=$(shasum -a 256 target/release/dotfiles | cut -d ' ' -f 1)
 sed 's|^base=.*|base=file://$HOME|' launch.sh > "$home/launch.sh"
@@ -106,7 +106,7 @@ cmp .config/dotfiles/profile actual
 rm "$installed/dotfiles"
 isolated prepare
 pin 0.2.0
-printf 'damaged\n' >> "native/v0.2.0/dotfiles-$platform.tar.gz"
+printf 'damaged\n' >> "v0.2.0/dotfiles-$platform.tar.gz"
 if isolated profile > actual 2> error; then exit 1; fi
 grep -qi 'checksum mismatch' error
 test ! -s actual
@@ -114,20 +114,20 @@ mkdir wrong
 cp "$installed/dotfiles" wrong/dotfiles
 printf '\377\377' | dd of=wrong/dotfiles bs=1 seek=4 conv=notrunc 2>/dev/null
 printf '\377\377' | dd of=wrong/dotfiles bs=1 seek=18 conv=notrunc 2>/dev/null
-bad="native/v0.2.0/dotfiles-$platform.tar.gz"
+bad="v0.2.0/dotfiles-$platform.tar.gz"
 COPYFILE_DISABLE=1 tar -czf "$bad" -C wrong dotfiles
 printf '0.2.0 %s %s\n' "$(shasum -a 256 "$bad" | cut -d ' ' -f 1)" \
   "$(shasum -a 256 wrong/dotfiles | cut -d ' ' -f 1)" > "$platform.pin"
 if isolated prepare 2> error; then exit 1; fi
 grep -q 'Invalid bootstrap executable' error
 pin 0.1.0
-rm -r native
+rm -r v0.1.0 v0.2.0
 isolated profile > actual
 cmp .config/dotfiles/profile actual
 '''
 
 [tasks."smoke:pinned"]
-description = "Install the checkout pin before testing an unpublished candidate"
+description = "Install the matching immutable release through mise"
 dir = "bootstrap/native"
 run = '''
 set -eu
@@ -137,39 +137,39 @@ trap 'rm -rf "$home"' EXIT
 mkdir "$home/bin"
 ln -s "$(command -v mise)" "$home/bin/mise"
 platform="$(uname -s)-$(uname -m)"
-cp launch.sh "$platform.pin" "$home/"
-cd "$home"
+launcher=$PWD/launch.sh
 isolated() {
   env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" "$@"
 }
-isolated sh launch.sh prepare
+isolated sh "$launcher" prepare
 if [ "$platform" = Darwin-arm64 ]; then
-  version=$(awk '{print $1}' "$platform.pin")
+  version=$(awk '{print $1}' "$home/.cache/dotfiles/releases/$(git rev-parse HEAD)/$platform.pin")
   installed=$(isolated mise --no-config where "http:dotfiles-native@$version")
   codesign --verify --strict --check-notarization \
     -R='notarized and identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate leaf[subject.OU] = "54QY62678F"' "$installed/dotfiles"
 fi
+cd "$home"
 mkdir -p .config/dotfiles
 printf 'devbox personal\n' > .config/dotfiles/profile
-isolated env MISE_OFFLINE=1 sh launch.sh profile > actual
+isolated env MISE_OFFLINE=1 sh "$launcher" profile > actual
 cmp .config/dotfiles/profile actual
 '''
 
 [tasks."smoke:native"]
-description = "Verify a final platform archive and emit its checkout pin"
+description = "Verify a final platform archive and emit its release checksums"
 dir = "bootstrap/native"
 run = '''
 set -eu
 umask 077
 platform="$(uname -s)-$(uname -m)"
-version=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' Cargo.toml)
-test -n "$version"
+version=${RELEASE_VERSION:?Wax release version required}
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 archive="dotfiles-$platform.tar.gz"
 test "$(tar -tzf "target/$archive")" = dotfiles
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
-mkdir -p "$home/native/v$version" "$home/bin" "$home/.config/dotfiles"
-cp "target/$archive" "$home/native/v$version/"
+mkdir -p "$home/v$version" "$home/bin" "$home/.config/dotfiles"
+cp "target/$archive" "$home/v$version/"
 tar -xzf "target/$archive" -C "$home"
 test -f "$home/dotfiles"
 test ! -L "$home/dotfiles"
@@ -187,24 +187,6 @@ env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" MISE_OFFLINE=1 sh "$home/laun
 cmp "$home/.config/dotfiles/profile" "$home/actual"
 mkdir -p target/tested
 cp "$home/$platform.pin" "target/$archive" target/tested/
-if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
-'''
-
-[tasks."publish:native"]
-description = "Check immutable releases and dispatch publication of a verified signing run"
-usage = 'arg "<run>" help="Sign dotfiles run ID"'
-run = '''
-set -eu
-repo=altaywtf/dotfiles
-revision=$(git rev-parse HEAD)
-test "$(gh api "repos/$repo/immutable-releases" --jq .enabled)" = true
-for branch in main verified; do
-  test "$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)" = "$revision"
-done
-case "$usage_run" in ''|*[!0-9]*) exit 2 ;; esac
-gh api "repos/uinaf/.github/actions/runs/$usage_run/artifacts" --jq '.artifacts[] | select(.expired == false) | .name' |
-  grep -Eq "^signed-dotfiles-$revision-[0-9]+$"
-gh workflow run native.yml -R "$repo" --ref main -f signing_run="$usage_run" -f verified_revision="$revision"
 '''
 
 [tasks."check:static"]

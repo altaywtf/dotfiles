@@ -19,8 +19,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      attestations: read
     outputs:
-      platforms: ${{ steps.changes.outputs.platforms }}
+      platforms: ${{ steps.changes.outputs.platforms == 'true' || steps.preview.outputs.version != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +45,20 @@ jobs:
             platforms=false
           fi
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+      # Even a workflow-only fix can require three fresh release archives.
+      # Publication replans under its lock after the selected checks pass.
+      - if: github.event_name == 'push' && steps.changes.outputs.platforms == 'false'
+        uses: uinaf/wax/setup@1b499761439356bb6def36d5d68c28c8c8d8f43d # v0.30.1
+        with:
+          version: "0.30.1"
+          sha256: b53379ff83dc9325f57e5ff7ec893ffeaa7b0ca8f5c4b551c838c5b6a25284f2
+      - id: preview
+        if: github.event_name == 'push' && steps.changes.outputs.platforms == 'false'
+        run: |
+          cd "$(mktemp -d)"
+          wax plan-track stable "$GITHUB_WORKSPACE"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   native:
     needs: scope
@@ -60,14 +75,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The last release may precede verified by several docs-only pushes.
+          fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         with:
           version: ${{ env.MISE_VERSION }}
           install: false
           cache: false
-      - name: Install the pinned release in a clean home
+      - name: Install the last verified release in a clean home
         run: |
+          git worktree add --detach "$RUNNER_TEMP/previous" refs/remotes/origin/verified
+          cd "$RUNNER_TEMP/previous"
           MISE_DATA_DIR="$(mktemp -d)"
           export MISE_DATA_DIR
           mise run smoke:pinned
@@ -439,8 +458,8 @@ jobs:
 
   promote:
     name: Move the verified branch
-    needs: eligible
-    if: ${{ !cancelled() && needs.eligible.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.ready == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -452,6 +471,11 @@ jobs:
         run: |
           set -euo pipefail
           refs="repos/$GITHUB_REPOSITORY/git/refs"
+          current=$(gh api "$refs/heads/main" --jq .object.sha)
+          if [ "$current" != "$GITHUB_SHA" ]; then
+            echo "::notice::main moved before promotion"
+            exit 0
+          fi
           if gh api -X PATCH "$refs/heads/verified" -f sha="$GITHUB_SHA" -F force=false --silent ||
             gh api "$refs" -f ref=refs/heads/verified -f sha="$GITHUB_SHA" --silent; then
             exit 0
@@ -472,5 +496,6 @@ jobs:
     permissions:
       contents: write
       actions: read
-      attestations: read
+      id-token: write
+      attestations: write
     uses: $/.github/workflows/release.yml

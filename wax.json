@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "tracks": [
+    {
+      "name": "stable",
+      "prefix": "v",
+      "preset": "conventionalcommits",
+      "patch": ["chore", "build", "refactor", "revert"],
+      "literalPatch": true,
+      "noteTypes": ["chore", "build", "refactor"],
+      "preOne": false,
+      "latest": true,
+      "title": "{tag}",
+      "notes": "commits",
+      "manifest": "SHA256SUMS",
+      "assets": [
+        "dotfiles-Darwin-arm64.tar.gz",
+        "dotfiles-Linux-aarch64.tar.gz",
+        "dotfiles-Linux-x86_64.tar.gz"
+      ],
+      "pins": [
+        { "file": "Darwin-arm64.pin", "archive": "dotfiles-Darwin-arm64.tar.gz" },
+        { "file": "Linux-aarch64.pin", "archive": "dotfiles-Linux-aarch64.tar.gz" },
+        { "file": "Linux-x86_64.pin", "archive": "dotfiles-Linux-x86_64.tar.gz" }
+      ],
+      "package": "",
+      "destination": ""
+    }
+  ]
+}

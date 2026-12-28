@@ -2,8 +2,14 @@ name: Release dotfiles
 
 on:
   workflow_call:
+    outputs:
+      ready:
+        value: ${{ jobs.check.outputs.ready }}
 
 permissions: {}
+
+env:
+  POLICY: sha256:120e017269f79d096072c106081f9514b4911e8a8b53cf511c01be4b47f49631
 
 jobs:
   plan:
@@ -14,6 +20,7 @@ jobs:
       attestations: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
+      binding: ${{ steps.plan.outputs.binding_digest }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,29 +34,148 @@ jobs:
           version: "0.30.1"
           sha256: b53379ff83dc9325f57e5ff7ec893ffeaa7b0ca8f5c4b551c838c5b6a25284f2
       - id: plan
-        run: wax plan cli project --reserved "$RETIRED"
+        run: wax plan-track stable project
         env:
           GH_TOKEN: ${{ github.token }}
-          RETIRED: &retired >-
-            {"repo":"altaywtf/dotfiles","previous":"v14.47.0","tag":"v14.48.0",
-            "sha":"542e174154d65e9a9aeb7aab0a827c3c28c732aa","id":500789699,
-            "run":"52286776042","plan":"sha256:dcb932672ce55f5fdb68394956564ef15008e156a56ab720240caee16d8e1e42"}
-      - if: steps.plan.outputs.version != ''
-        run: wax prepare-workflow "$GITHUB_REPOSITORY" "v$VERSION" "$GITHUB_SHA"
-        env:
-          VERSION: ${{ steps.plan.outputs.version }}
       - if: steps.plan.outputs.version != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binding
+          if-no-files-found: error
+          path: |
+            binding.json
+            notes.md
+
+  sign:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    environment: dotfiles-signing
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-macos-26
+      - name: Extract only the tested Apple Silicon executable
+        run: |
+          set -euo pipefail
+          archive=dotfiles-Darwin-arm64.tar.gz
+          test "$(tar -tzf "$archive")" = dotfiles
+          tar -xOzf "$archive" > dotfiles
+          test "$(od -An -tx1 -N16 dotfiles | tr -d '[:space:]')" = cffaedfe0c0000010000000002000000
+          chmod 755 dotfiles
+      - uses: uinaf/.github/.github/actions/sign-macos@f89458c79eb9485db2f36e3822fdb153c245a831 # v4.29.0
+        with:
+          path: dotfiles
+          identifier: dev.uinaf.dotfiles
+          certificate-p12-base64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
+          certificate-password: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          notary-key-p8-base64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
+          notary-key-id: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          notary-issuer-id: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+      - run: tar -czf dotfiles-Darwin-arm64.tar.gz dotfiles
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-macos-26
+          path: dotfiles-Darwin-arm64.tar.gz
+          if-no-files-found: error
+
+  smoke:
+    needs: [plan, sign]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      matrix:
+        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: v2026.12.19
+          install: false
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ runner.os == 'macOS' && 'signed-macos-26' || format('candidate-{0}', matrix.os) }}
+          path: bootstrap/native/target
+      - run: mise run smoke:native
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-${{ matrix.os }}
+          path: bootstrap/native/target/tested/
+          if-no-files-found: error
+
+  prepare:
+    needs: [plan, smoke]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      digest: ${{ steps.prepare.outputs.plan_digest }}
+    steps:
+      - *wax
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-binding
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tested-*
+          merge-multiple: true
+          path: input
+      - &authority
+        name: Supply the owner policy independently of the build
+        run: |
+          cat > authority.json <<'JSON'
+          {"version":1,"grants":[{"repo":"altaywtf/dotfiles","repositoryId":1235808393,"track":"stable","event":"push","workflow":"verify.yml","signer":"altaywtf/dotfiles/.github/workflows/release.yml","operation":"publish","package":"","destination":"","target":"","targetId":0,"path":""}]}
+          JSON
+      - run: sha256sum dotfiles-*.tar.gz > SHA256SUMS
+        working-directory: input
+      - id: prepare
+        run: wax prepare-track "$POLICY" "$BINDING"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BINDING: ${{ needs.plan.outputs.binding }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-plan
           if-no-files-found: error
           path: |
             verified.json
+            binding.json
             notes.md
+            input/
+
+  attest:
+    needs: prepare
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      attestations: write
+      id-token: write
+    steps:
+      - &plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-plan
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: "input/dotfiles-*.tar.gz"
+          create-storage-record: false
 
   publish:
-    needs: plan
-    if: needs.plan.outputs.version != ''
+    needs: [plan, prepare, attest]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -61,31 +187,61 @@ jobs:
       state: ${{ steps.write.outputs.state }}
     steps:
       - *wax
-      - &plan
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-plan
-      - name: Verify the reserved tag and private draft
-        run: wax check-retired "$RETIRED"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RETIRED: *retired
+      - *plan
+      - *authority
       - id: write
-        run: wax publish
-        env:
+        run: wax publish-track "$POLICY" "$BINDING" "$PLAN"
+        env: &inputs
           GH_TOKEN: ${{ github.token }}
+          BINDING: ${{ needs.plan.outputs.binding }}
+          PLAN: ${{ needs.prepare.outputs.digest }}
 
   inspect:
-    needs: publish
+    needs: [plan, prepare, publish]
     if: needs.publish.outputs.state == 'complete'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       attestations: read
     steps:
       - *wax
       - *plan
-      - run: wax inspect
+      - *authority
+      - run: wax inspect-track "$POLICY" "$BINDING" "$PLAN"
+        env: *inputs
+
+  check:
+    needs: [plan, publish, inspect]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.version == '' && needs.publish.result == 'skipped') ||
+      (needs.publish.outputs.state == 'complete' && needs.inspect.result == 'success'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        name: Require an immutable release matching the checkout before promotion
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
+          jq -e '.immutable and (.draft or .prerelease | not)' release.json
+          tag=$(jq -er .tag_name release.json)
+          if [ -n "$VERSION" ]; then test "$tag" = "v$VERSION"; fi
+          test "$(sh bootstrap/native/release.sh)" = "$tag"
+          for platform in Darwin-arm64 Linux-aarch64 Linux-x86_64; do
+            jq -e --arg p "$platform" '[.assets[].name] | contains(["dotfiles-"+$p+".tar.gz", $p+".pin", "SHA256SUMS"])' release.json
+          done
+          echo ready=true >> "$GITHUB_OUTPUT"

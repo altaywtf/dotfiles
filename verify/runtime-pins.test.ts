@@ -1,65 +1,95 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "vite-plus/test";
 import { Predicate, Schema } from "effect";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("both publishers use the same pinned Wax and isolate repository writes", () => {
-  const pins = new Set<string>();
-
-  for (const file of ["release", "native"]) {
-    const workflow = read(`.github/workflows/${file}.yml`);
-
-    const pin = workflow.match(
-      /\/wax\/setup@[a-f0-9]{40}.*\n +with:\n +version: "[\d.]+"\n +sha256: [a-f0-9]{64}\n/,
-    );
-
-    assert.ok(pin, `${file} needs an action revision, version and archive digest`);
-    pins.add(pin[0]);
-    const writer = workflow.split("\n  publish:\n")[1]?.split("\n  inspect:\n")[0];
-    assert.ok(writer);
-    assert.match(writer, /environment: release/);
-    assert.match(writer, /contents: write/);
-    assert.match(writer, /run: wax publish\n +env:\n +GH_TOKEN: \$\{\{ github.token \}\}/);
-    assert.doesNotMatch(writer, /checkout|secrets\.|create-github-app-token/);
-    const inspector = workflow.split("\n  inspect:\n")[1];
-    assert.ok(inspector);
-    assert.match(inspector, /run: wax inspect/);
-    assert.doesNotMatch(inspector, /: write|secrets\./);
-  }
-
-  assert.equal(pins.size, 1);
+test("one pinned Wax publisher isolates Apple signing, repository writes and inspection", () => {
+  const workflow = read(".github/workflows/release.yml");
+  assert.equal(existsSync(".github/workflows/native.yml"), false);
+  assert.match(
+    workflow,
+    /\/wax\/setup@[a-f0-9]{40}.*\n +with:\n +version: "[\d.]+"\n +sha256: [a-f0-9]{64}\n/,
+  );
+  const signer = workflow.split("\n  sign:\n")[1]?.split("\n  smoke:\n")[0];
+  assert.ok(signer);
+  assert.match(signer, /environment: dotfiles-signing/);
+  assert.match(signer, /\/sign-macos@[a-f0-9]{40}/);
+  assert.doesNotMatch(signer, /checkout|: write|mise run|\.\/dotfiles/);
+  assert.doesNotMatch(workflow.replace(signer, ""), /secrets\./);
+  const writer = workflow.split("\n  publish:\n")[1]?.split("\n  inspect:\n")[0];
+  assert.ok(writer);
+  assert.match(writer, /environment: release/);
+  assert.match(writer, /contents: write/);
+  assert.match(writer, /run: wax publish-track "\$POLICY" "\$BINDING" "\$PLAN"/);
+  assert.doesNotMatch(writer, /checkout|secrets\.|create-github-app-token/);
+  const inspector = workflow.split("\n  inspect:\n")[1];
+  assert.ok(inspector);
+  assert.match(inspector, /run: wax inspect-track "\$POLICY" "\$BINDING" "\$PLAN"/);
+  assert.doesNotMatch(inspector, /: write|secrets\./);
+  const policy = workflow.match(/^ +(\{"version":1,"grants":.*)$/m)?.[1];
+  assert.ok(policy);
+  assert.ok(
+    workflow.includes(`POLICY: sha256:${createHash("sha256").update(`${policy}\n`).digest("hex")}`),
+  );
 });
 
-test("only the protected writer reads the retired draft and checks it before publishing", () => {
+test("regular releases plan from the latest immutable release without retirement overrides", () => {
   const workflow = read(".github/workflows/release.yml");
-  const [planner, jobs] = workflow.split("\n  publish:\n");
+  const planner = workflow.split("\n  sign:\n")[0];
+  const jobs = workflow.split("\n  publish:\n")[1];
   const writer = jobs?.split("\n  inspect:\n")[0];
   assert.ok(planner && writer);
   assert.match(planner, /contents: read/);
-  assert.doesNotMatch(planner, /: write|check-retired/);
-  assert.ok(planner.includes('wax plan cli project --reserved "$RETIRED"'));
-  assert.ok(planner.includes("RETIRED: &retired"));
-  assert.match(
-    writer,
-    /wax check-retired "\$RETIRED"[\s\S]*RETIRED: \*retired[\s\S]*run: wax publish\n/,
-  );
+  assert.doesNotMatch(planner, /: write/);
+  assert.match(planner, /^ +run: wax plan-track stable project$/m);
+  assert.doesNotMatch(workflow, /--reserved|retired|500789699|v14\.48\.0/i);
+  assert.match(writer, /^ +run: wax publish-track /m);
   assert.doesNotMatch(writer, /continue-on-error|always\(\)/);
 });
 
-test("main pushes queue before planning under the same lock as native publication", () => {
-  const caller = read(".github/workflows/verify.yml").split("\n  publish:\n")[1];
-  const native = read(".github/workflows/native.yml").split("\n  publish:\n")[1];
+test("main previews platform skips with the publisher's pinned Wax and stable track", () => {
+  const workflow = read(".github/workflows/verify.yml");
+  const scope = workflow.split("\n  native:\n")[0];
+  assert.ok(scope);
+  const pin = /\/wax\/setup@[a-f0-9]{40}.*\n +with:\n +version: "[\d.]+"\n +sha256: [a-f0-9]{64}/;
+  const publisher = read(".github/workflows/release.yml").match(pin)?.[0];
+  assert.ok(publisher);
+  assert.equal(scope.match(pin)?.[0], publisher);
+  assert.match(
+    scope,
+    /steps.changes.outputs.platforms == 'true' \|\| steps.preview.outputs.version != ''/,
+  );
+  assert.match(
+    scope,
+    /id: preview\n +if: github.event_name == 'push' && steps.changes.outputs.platforms == 'false'/,
+  );
+  assert.match(scope, /wax plan-track stable "\$GITHUB_WORKSPACE"/);
+  assert.doesNotMatch(scope, /: write|secrets\./);
+});
 
-  assert.ok(caller && native);
+test("main pushes queue before planning and only promote after release checks", () => {
+  const workflow = read(".github/workflows/verify.yml");
+  const caller = workflow.split("\n  publish:\n")[1];
+  assert.ok(caller);
   assert.ok(caller.includes("uses: $/.github/workflows/release.yml"));
 
-  for (const job of [caller, native]) {
-    assert.ok(job.includes("group: release-${{ github.repository }}-main"));
-    assert.match(job, /cancel-in-progress: false\n +queue: max/);
-  }
+  assert.ok(caller.includes("group: release-${{ github.repository }}-main"));
+  assert.match(caller, /cancel-in-progress: false\n +queue: max/);
+  assert.match(
+    workflow,
+    /promote:\n +name: Move the verified branch\n +needs: publish\n +if: .*needs.publish.outputs.ready == 'true'/,
+  );
+  const release = read(".github/workflows/release.yml");
+  assert.match(
+    release,
+    /needs.publish.outputs.state == 'complete' && needs.inspect.result == 'success'/,
+  );
+  assert.match(release, /needs.plan.outputs.version == '' && needs.publish.result == 'skipped'/);
+  assert.match(release, /test "\$\(sh bootstrap\/native\/release.sh\)" = "\$tag"/);
 });
 
 const MiseSettings = Schema.fromJsonString(

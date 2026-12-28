@@ -518,6 +518,7 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     }
     let mut tx = Transaction::begin(home, &args).map_err(fail)?;
     tx.install_files(&source, binary, temporary).map_err(fail)?;
+    tx.publish().map_err(fail)?;
     let target = tx.target();
     tx.finish().map_err(fail)?;
     Ok(format!("Applied files for {}", target.name()))
@@ -563,9 +564,7 @@ impl Transaction {
         }
         self.prepare_fragments()?;
         self.cleanup_personal(source)?;
-        self.apply_managed(source, temporary)?;
-        self.converge_services()?;
-        self.publish()
+        self.apply_managed(source, temporary)
     }
 }
 

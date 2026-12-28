@@ -69,10 +69,42 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
         _ => return Ok(()),
     };
     let hash = hex::encode(Sha256::digest(fs::read(CLI)?));
+    let repo = home.join("repo");
     fs::write(
-        home.join(format!("repo/bootstrap/native/{platform}.pin")),
-        format!("0.0.1 {} {hash}\n", "0".repeat(64)),
+        repo.join("bootstrap/native/release.sh"),
+        include_str!("../release.sh"),
     )?;
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.org"]);
+    git(&[
+        "config",
+        &format!("url.file://{}.insteadOf", repo.display()),
+        "https://github.com/altaywtf/dotfiles.git",
+    ]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "release"]);
+    git(&["tag", "v1.2.3"]);
+    let curl = home.join("bin/curl");
+    fs::write(
+        &curl,
+        format!(
+            "#!/bin/sh\nfor url do :; done\ntest \"$url\" = https://github.com/altaywtf/dotfiles/releases/download/v1.2.3/{platform}.pin || exit 99\necho '1.2.3 {} {hash}'\n",
+            "0".repeat(64)
+        ),
+    )?;
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755))?;
     let mise = home.join("bin/mise");
     fs::write(
         &mise,
@@ -81,6 +113,19 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     fs::set_permissions(mise, fs::Permissions::from_mode(0o755))?;
     let out = run(&home, &["prepare"], 0);
     assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    fs::write(repo.join("README.md"), "documentation")?;
+    git(&["add", "."]);
+    git(&["commit", "-qm", "docs"]);
+    git(&["tag", "native/v9.9.9"]);
+    run(&home, &["prepare"], 0);
+    fs::remove_file(&curl)?;
+    symlink("forbidden", &curl)?;
+    run(&home, &["prepare"], 0);
+    fs::write(repo.join("bootstrap/native/Cargo.lock"), "changed")?;
+    git(&["add", "."]);
+    git(&["commit", "-qm", "unreleased"]);
+    let failure = run(&home, &["prepare"], 1);
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("Unreleased bootstrap inputs"));
     Ok(())
 }
 
