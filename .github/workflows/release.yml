@@ -2,6 +2,17 @@ name: Release dotfiles
 
 on:
   workflow_call:
+    secrets:
+      APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64:
+        required: true
+      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_NOTARY_API_KEY_P8_BASE64:
+        required: true
+      APPLE_NOTARY_API_KEY_ID:
+        required: true
+      APPLE_NOTARY_API_ISSUER_ID:
+        required: true
     outputs:
       ready:
         value: ${{ jobs.check.outputs.ready }}
