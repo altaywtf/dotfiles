@@ -9,9 +9,13 @@ if [ "$(id -u)" = 0 ]; then
   curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
   useradd --create-home --skel "$(mktemp -d)" --shell /usr/bin/zsh sandbox
   chown -R sandbox: origin.git
+  if [ -f candidate.tar.gz ]; then
+    chmod 644 candidate.tar.gz
+    export_candidate="$PWD/candidate.tar.gz"
+  fi
   exec setpriv --reuid sandbox --regid sandbox --init-groups env -i HOME=/home/sandbox USER=sandbox TERM=xterm \
     PATH=/usr/local/bin:/usr/bin:/bin GITHUB_TOKEN="${GITHUB_TOKEN:-}" SANDBOX_ORIGIN="$PWD/origin.git" \
-    bash "$PWD/sandbox.sh" "$@"
+    SANDBOX_CANDIDATE="${export_candidate:-}" bash "$PWD/sandbox.sh" "$@"
 fi
 
 : "${SANDBOX_ORIGIN:?this script changes the account that runs it; use mise run verify:sandbox}"
@@ -56,6 +60,66 @@ snapshot() {
 
 git clone -q "$SANDBOX_ORIGIN" ~/dotfiles
 cd ~/dotfiles
+if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
+  for tool in node pnpm; do
+    if command -v "$tool"; then exit 1; fi
+  done
+  if [ "$(uname)" != Darwin ] && command -v cargo; then exit 1; fi
+  test ! -e node_modules
+  platform="$(uname -s)-$(uname -m)"
+  mkdir -p "$HOME/native/v0.0.1"
+  archive="$HOME/native/v0.0.1/dotfiles-$platform.tar.gz"
+  cp "$SANDBOX_CANDIDATE" "$archive"
+  digest() { openssl dgst -sha256 | awk '{print $NF}'; }
+  printf '0.0.1 %s %s\n' "$(digest < "$archive")" "$(tar -xOf "$archive" dotfiles | digest)" > "$HOME/$platform.pin"
+  sed "s|^base=.*|base=file://\$HOME|" bootstrap/native/launch.sh > "$HOME/launch.sh"
+  candidate() { sh "$HOME/launch.sh" "$@"; }
+  candidate prepare
+  printf 'local login settings\n' > ~/.zprofile
+  candidate diff "${profile[@]}"
+  test ! -e ~/.config/dotfiles/profile
+  grep -Fxq 'local login settings' ~/.zprofile
+  if compgen -G "$HOME/.zprofile.backup.*"; then exit 1; fi
+  candidate apply "${profile[@]}"
+  printf 'local login settings\n' | cmp - ~/.zprofile.backup.*
+  cmp chezmoi/dot_zprofile ~/.zprofile
+  test -n "$(find ~/.ssh/config -type f -perm 0600)"
+  if [ "$(uname)" = Darwin ]; then
+    grep -q '"browse"' ~/.config/opencode/opencode.jsonc
+    candidate files check
+  else
+    candidate check
+  fi
+  snapshot > ~/before
+  if [ "$(uname)" != Darwin ]; then
+    node="$(mise -C "$HOME" which node)"
+    case "$node" in
+      "$HOME"/.local/share/mise/installs/node/*/bin/node) rm "$node" ;;
+      *) exit 1 ;;
+    esac
+    if candidate check > ~/check.log 2>&1; then exit 1; fi
+    grep -i node ~/check.log
+  fi
+  candidate apply
+  snapshot > ~/after
+  diff ~/before ~/after
+  if [ "$(uname)" != Darwin ]; then
+    test -x "$node"
+    candidate check
+    printf '\n# mine\n' >> ~/.gitconfig
+    candidate check > ~/check.log 2>&1
+    grep -F "warning: $HOME/.gitconfig differs" ~/check.log
+    : > ~/.gitconfig
+    if candidate check > ~/check.log 2>&1; then exit 1; fi
+    grep -F "empty $HOME/.gitconfig" ~/check.log
+    rm ~/.gitconfig
+    if candidate check > ~/check.log 2>&1; then exit 1; fi
+    grep -F "missing $HOME/.gitconfig" ~/check.log
+  fi
+  test ! -e node_modules
+  printf 'SANDBOX PASSED: candidate %s\n' "$*"
+  exit
+fi
 mise trust
 ./dotfiles prepare
 
