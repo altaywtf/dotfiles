@@ -86,6 +86,7 @@ and replaced links have the same backup and recovery behavior.
 ```zsh
 pnpm exec vp fmt              # format before committing
 pnpm exec vp test agents      # tests under one path
+mise run verify:portable      # source checks from the required PR job
 mise run verify:fast          # every check except the profile sandboxes
 mise run verify               # also scans Git history for secrets (needs trufflehog)
 ```
