@@ -14,6 +14,33 @@ env:
   MISE_VERSION: "v2026.12.19"
 
 jobs:
+  native:
+    name: Package CLI on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+          cache: false
+      - run: mise run package:native
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ matrix.os }}
+          path: bootstrap/native/target/dotfiles-*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
   verify:
     runs-on: macos-26
     timeout-minutes: 20
@@ -221,7 +248,7 @@ jobs:
 
   promote:
     name: Move the verified branch
-    needs: [verify, verify-linux, verify-windows, sandbox, sandbox-macos]
+    needs: [native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -246,7 +273,7 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [verify, verify-linux, verify-windows, sandbox, sandbox-macos]
+    needs: [native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 15
