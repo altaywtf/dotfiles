@@ -15,7 +15,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "vite-plus/test";
 
-test("installed launchd and systemd jobs retry a failed native download without checkout dependencies", (t) => {
+const jobs = process.platform === "darwin" ? ["user", "daemon"] : ["user"];
+
+test.for(jobs)("installed %s jobs retry downloads without checkout packages", (kind, t) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "scheduled home ")));
   t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const repo = join(home, "old checkout");
@@ -51,14 +53,19 @@ exec "$@"
     mode: 0o755,
   });
 
+  const daemon = kind === "daemon";
+
   const flags = [
     "--config",
     join(home, ".config/topgrade.toml"),
+    ...(daemon
+      ? ["--only", "brew_formula", "brew_cask", "github_cli_extensions", "custom_commands"]
+      : []),
     "--no-tmux",
     "--no-ask-retry",
     "--no-self-update",
     "--notify-end",
-    "on_failure",
+    daemon ? "never" : "on_failure",
     "--yes",
   ];
 
@@ -67,7 +74,13 @@ exec "$@"
   writeFileSync(join(home, ".config/topgrade.toml"), '[misc]\nonly = ["custom_commands"]\n');
   const current = [...flags];
   const brew = process.platform === "darwin" ? ["brew_formula", "brew_cask"] : [];
-  current.splice(4, 1, "--only", ...brew, "github_cli_extensions", "custom_commands");
+
+  if (daemon) {
+    current.splice(current.indexOf("--no-self-update"), 1);
+  } else {
+    current.splice(4, 1, "--only", ...brew, "github_cli_extensions", "custom_commands");
+  }
+
   const expected: Array<string> = [];
 
   function slot(status: number) {

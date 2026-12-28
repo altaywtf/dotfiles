@@ -21,7 +21,7 @@ pub(super) fn omit_updater(repo: &Path, target: Selection) -> io::Result<bool> {
         .all(|file| repo.join(file).is_file())
     {
         eprintln!(
-            "Scheduled updates omitted: run ./dotfiles prepare to restore the current updater dependencies"
+            "Scheduled updates omitted: restore updater dependencies with `mise exec -- pnpm install --frozen-lockfile`, then run `./dotfiles maintain`"
         );
         return Ok(true);
     }
@@ -50,18 +50,19 @@ fn inspect_updater(home: &Path, repair: Option<&Path>) -> io::Result<()> {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
         };
-        let (open, end) = if xml {
-            ("<string>", "</string>")
+        let (open, end, action) = if xml {
+            ("<string>", "</string>", "<string>software-update</string>")
         } else {
-            ("\"", "")
+            ("\"", "\"", "software-update")
         };
-        for part in content.split(open).skip(1) {
-            let arg = if xml {
-                part.split_once(end).map(|(arg, _)| arg)
-            } else {
-                Some(part)
+        for (index, _) in content.match_indices(open) {
+            let Some((arg, rest)) = content[index + open.len()..].split_once(end) else {
+                continue;
             };
-            let Some(raw) = arg.and_then(|s| s.strip_suffix("/maintenance/run.ts")) else {
+            let Some(raw) = arg.strip_suffix("/maintenance/run.ts").or_else(|| {
+                arg.strip_suffix("/dotfiles")
+                    .filter(|_| rest.trim_start().starts_with(action))
+            }) else {
                 continue;
             };
             let checkout = if xml {
@@ -76,7 +77,7 @@ fn inspect_updater(home: &Path, repair: Option<&Path>) -> io::Result<()> {
                     && Path::new(&checkout).canonicalize()? == repo
                 {
                     eprintln!(
-                        "Preserving {}; run ./dotfiles prepare before the next scheduled update",
+                        "Preserving {}; see docs/software-updates.md#recover-an-older-schedule before the next scheduled update",
                         path.display()
                     );
                     continue 'files;
@@ -177,6 +178,20 @@ mod tests {
         let checkout = home.join("my checkout & co's");
         std::fs::create_dir(&checkout).unwrap();
         for (name, body) in [
+            (
+                ".config/systemd/user/dotfiles-software-update.service",
+                format!(
+                    "ExecStart=\"{}/dotfiles\" software-update -- topgrade",
+                    checkout.display()
+                ),
+            ),
+            (
+                "Library/LaunchAgents/local.dotfiles.software-update.plist",
+                format!(
+                    "<string>{}/my checkout &amp; co&#39;s/dotfiles</string>\n<string>software-update</string>",
+                    home.display()
+                ),
+            ),
             (
                 ".config/systemd/user/dotfiles-software-update.service",
                 format!(

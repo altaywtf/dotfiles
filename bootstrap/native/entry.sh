@@ -14,23 +14,39 @@ if [ "$#" -eq 1 ]; then
   esac
 fi
 
+if ! command -v mise >/dev/null 2>&1; then
+  printf 'FAILED: mise is required; see docs/bootstrap.md\n' >&2
+  case "$#:${1:-}" in
+    1:prepare|1:maintain) exit 127 ;;
+  esac
+  exit 1
+fi
+
 entry=$(readlink -f "$0")
 root=$(dirname "$entry")
 case "${1:-}" in
-  identity) exec sh "$root/bootstrap/native/launch.sh" "$@" ;;
-  apply)
+  identity|software-update) exec sh "$root/bootstrap/native/launch.sh" "$@" ;;
+  apply|--personal|--managed|--switch-profile|--agent-source)
+    action=
     previous=
     for arg do
       shift
       if [ "$previous" = --agent-source ]; then
         case "$arg" in
           ''|--*|/*|\~|\~/*) ;;
-          *) arg="$PWD/$arg" ;;
+          *) arg="$(pwd -P)/$arg" ;;
+        esac
+      elif [ -z "$action" ]; then
+        case "$arg" in
+          apply|diff|check) action=$arg; continue ;;
+          --personal|--managed|--switch-profile|--agent-source) ;;
+          *) echo 'invalid operator arguments' >&2; exit 2 ;;
         esac
       fi
       set -- "$@" "$arg"
       previous=$arg
     done
+    set -- "$action" "$@"
     ;;
 esac
 cd "$root"

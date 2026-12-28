@@ -238,6 +238,12 @@ depends = ["check:native"]
 env.DOTFILES_TEST_NATIVE = "1"
 run = "pnpm exec vp test run identity/cli.test.ts"
 
+[tasks."check:writer-native"]
+description = "Compare both installers in the same disposable home"
+depends = ["check:native"]
+env.DOTFILES_TEST_NATIVE = "1"
+run = "pnpm exec vp test run bootstrap/writer.test.ts"
+
 [tasks."check:test"]
 description = "Run every test; pass paths to focus"
 run = "pnpm exec vp test run"

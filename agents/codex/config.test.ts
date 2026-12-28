@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { watch } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, test, vi } from "vite-plus/test";
+import { afterEach, onTestFinished, test, vi } from "vite-plus/test";
 
 import { writeConfigEdits } from "./config.ts";
 
@@ -119,15 +120,45 @@ test.each(["initialize", "config/batchWrite"])(
     if (request.method === "initialized") return;
     if (request.method !== "${stage}") return console.log(JSON.stringify({ id: 0, result: {} }));
     if (request.method === "config/batchWrite") console.log(JSON.stringify({ id: 1, result: {} }));
-    process.on("SIGTERM", () => {});
+    process.on("SIGTERM", () => fs.writeFileSync(process.env.CODEX_HOME + "/terminated", ""));
     fs.writeFileSync(process.env.CODEX_HOME + "/pid", String(process.pid));
-    setTimeout(() => process.exit(17), 3000);
+    setTimeout(() => process.exit(17), 15000);
   `);
 
-    await assert.rejects(writeConfigEdits([], 500), /timed out after 500ms/);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const cleanup = new AbortController();
+    onTestFinished(() => {
+      cleanup.abort();
+      vi.useRealTimers();
+    });
+
+    async function waitForFile(name: string) {
+      const signal = AbortSignal.any([cleanup.signal, AbortSignal.timeout(5000)]);
+
+      for await (const _event of watch(home, { signal })) {
+        if (existsSync(join(home, name))) {
+          return;
+        }
+      }
+    }
+
+    const ready = waitForFile("pid");
+    const result = assert.rejects(writeConfigEdits([], 500), /timed out after 500ms/);
+
+    const earlyExit = result.then(() => {
+      throw new Error("Codex fixture exited before escalation");
+    });
+
+    await Promise.race([ready, earlyExit]);
+    const terminated = waitForFile("terminated");
+    vi.advanceTimersByTime(500);
+    await Promise.race([terminated, earlyExit]);
+    vi.advanceTimersByTime(1000);
+    await result;
     const pid = Number(readFileSync(join(home, "pid"), "utf8"));
 
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
     assert.equal(statSync(config).mode & 0o777, 0o644);
   },
+  12_000,
 );
