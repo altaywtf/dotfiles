@@ -71,7 +71,7 @@ fn write_rules(home: &Path, dir: &Path, parts: Vec<String>) -> io::Result<()> {
         }
     };
     let previous = if checked(&receipts, true)? && checked(&receipt, false)? {
-        Some(fs::read_to_string(&receipt)?)
+        String::from_utf8(fs::read(&receipt)?).ok()
     } else {
         None
     };

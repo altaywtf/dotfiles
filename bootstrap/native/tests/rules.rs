@@ -43,6 +43,15 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
     clients.codex_rules(home, &codex, &selected)?;
     assert_eq!(fs::read_to_string(&target)?, "a\n\nb\n");
     fs::write(&target, "local")?;
+    let receipt = fs::read_dir(home.join(".local/state/dotfiles/agents/rules"))?
+        .next()
+        .unwrap()?
+        .path();
+    let hash = fs::read(&receipt)?;
+    fs::write(&receipt, [0xff])?;
+    clients.codex_rules(home, &codex, &selected)?;
+    assert_eq!(fs::read_to_string(&target)?, "local");
+    fs::write(&receipt, hash)?;
     clients.codex_rules(home, &codex, &selected)?;
     clients.codex_rules(home, &codex, &[])?;
     assert_eq!(fs::read_to_string(&target)?, "local");
