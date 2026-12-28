@@ -29,8 +29,10 @@ out of the checkout until the corresponding immutable release passes verificatio
 2. Dispatch [Sign dotfiles](https://github.com/uinaf/.github/actions/workflows/sign-dotfiles.yml)
    for that commit. Use the reviewed signer revision pinned in
    [Publish native bootstrap](.github/workflows/native.yml).
-3. After signing and attestation pass, dispatch the publisher from `main`
-   with the signing run ID. Failed jobs can reuse successful platform builds.
+3. After signing and attestation pass, run `mise run publish:native <run-id>`
+   from the signed revision. This checks the repository's immutable release
+   setting with your account before dispatch. The release app has no admin
+   access. Failed jobs can reuse successful platform builds.
    Before retrying publication, check for a draft or tag for that version.
 4. Verify the immutable `native/v<version>` assets before proposing the three
    `.pin` files in a separate change. Keep the previous pins available for recovery.

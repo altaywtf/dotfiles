@@ -41,7 +41,10 @@ function allowed(file: string, content: string): boolean {
         "https://github.com/uinaf/.github/actions/workflows/sign-dotfiles.yml",
       );
     case "mise.toml":
-      return content.includes('identifier "dev.uinaf.dotfiles"');
+      return containsAny(content, [
+        'identifier "dev.uinaf.dotfiles"',
+        'gh api "repos/uinaf/.github/actions/runs/$usage_run/artifacts"',
+      ]);
     case ".github/workflows/native.yml":
       return [
         "repo=uinaf/.github",
