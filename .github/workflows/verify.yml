@@ -17,7 +17,7 @@ jobs:
   native:
     name: Package CLI on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
     strategy:
@@ -42,6 +42,30 @@ jobs:
           path: bootstrap/native/target/dotfiles-*.tar.gz
           if-no-files-found: error
           retention-days: 3
+      - name: Apply the candidate archive in a clean Ubuntu account
+        if: runner.os == 'Linux'
+        env:
+          SANDBOX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          archive="bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
+          if [ "$(uname -m)" = aarch64 ]; then
+            mise run verify:sandbox devbox --managed --candidate "$archive"
+          else
+            mise run verify:sandbox base --candidate "$archive"
+          fi
+      - name: Apply the candidate archive on a macOS workstation
+        if: runner.os == 'macOS'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          brew install --cask opencode-desktop
+          mkdir "$RUNNER_TEMP/bootstrap-bin"
+          ln -s "$(command -v mise)" "$RUNNER_TEMP/bootstrap-bin/mise"
+          env -i HOME="$HOME" USER="$USER" CI=true TERM=xterm \
+            PATH="$RUNNER_TEMP/bootstrap-bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+            GITHUB_TOKEN="$GITHUB_TOKEN" SANDBOX_ORIGIN="$GITHUB_WORKSPACE" \
+            SANDBOX_CANDIDATE="$PWD/bootstrap/native/target/dotfiles-Darwin-arm64.tar.gz" \
+            bash verify/sandbox.sh workstation
 
   verify:
     runs-on: macos-26
