@@ -14,7 +14,11 @@ Use `bootstrap/native/target/release/dotfiles plan apply devbox --personal`
 to inspect a proposed operation without changing the account. `plan` also
 accepts `diff`, `check` and `maintain`. The JSON reports the target, the
 corresponding `MISE_ENV` list and any required profile transition. Only the
-existing installer writes profile state.
+existing installer writes profile state for `./dotfiles`.
+
+From the checkout root, test `bootstrap/native/target/release/dotfiles agent diff`
+in a disposable Linux account. `agent apply` reserves that account and installs
+the selected runtimes. `agent check` reports drift as JSON and exits 1.
 
 The candidate [launcher](bootstrap/native/launch.sh) reads `<OS>-<machine>.pin`
 beside itself. Each pin contains a version, archive SHA-256 and executable

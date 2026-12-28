@@ -6,6 +6,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+mod agent;
 mod plan;
 mod transaction;
 pub use transaction::Transaction;
@@ -109,8 +110,13 @@ pub fn run() -> Result<String, (u8, String)> {
                 .map_err(|_| (2, "invalid argument".to_owned()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let request = plan::Request::parse(&args)?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if let [command, action] = &args[..]
+        && command == "agent"
+    {
+        return agent::run(&home, action);
+    }
+    let request = plan::Request::parse(&args)?;
     let state = inspect(&home).map_err(|e| (3, e.to_string()))?;
     request.resolve(state)
 }

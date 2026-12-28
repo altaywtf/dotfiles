@@ -81,11 +81,10 @@
     },
     {
       "customType": "regex",
-      "description": "Annotated TypeScript dependency constants",
-      "managerFilePatterns": ["/^bootstrap/agent\\.ts$/"],
-      "matchStrings": [
-        "// renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)\\s+(?:export )?const [A-Z_]+ = \"(?<currentValue>[^\"]+)\";"
-      ]
+      "description": "Agent runtime packages",
+      "managerFilePatterns": ["/^bootstrap/agent\\.json$/"],
+      "matchStrings": ["\"(?<depName>@steipete/summarize)\":\\s*\"(?<currentValue>[0-9.]+)\""],
+      "datasourceTemplate": "npm"
     },
     {
       "customType": "regex",
