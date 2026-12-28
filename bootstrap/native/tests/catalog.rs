@@ -58,7 +58,17 @@ fn selected_layers_and_explicit_local_ownership() {
         load(home, home, Base).unwrap().mcps.overlay,
         Overlay::Replace(vec!["work".into()])
     );
+    for accepted in [
+        json!({"plugins":[{"name":"tool","marketplace":"constructor/kit"}]}),
+        json!({"plugins":[{"name":"tool","marketplace":"example/constructor","marketplaceId":"kit"}]}),
+        json!({"mcps":[{"name":"work","url":"https://example.org","note":"kept"}]}),
+    ] {
+        fs::write(&local, accepted.to_string()).unwrap();
+        load(home, home, Base).unwrap();
+    }
     for invalid in [
+        json!({"plugins":[{"name":"tool","marketplace":"example/constructor"}]}),
+        json!({"mcps":[{"name":"work","url":"https://example.org","oauth":{"clientId":"test","callbackPort":1234,"extra":true}}]}),
         json!({"plugins":null}),
         json!({"mcps":[{"name":"bad","url":"http://example.org"}]}),
         json!({"mcps":[{"name":"bad","url":"https://example.org","headersHelper":"/bin/helper"}]}),

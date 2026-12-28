@@ -30,7 +30,7 @@ pub struct OAuth {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Remote {
     pub url: String,
     pub headers_helper: Option<String>,
@@ -82,10 +82,12 @@ fn token(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
+fn component(s: &str) -> bool {
+    token(s) && s.as_bytes()[0].is_ascii_alphanumeric()
+}
+
 fn name(s: &str) -> bool {
-    token(s)
-        && s.as_bytes()[0].is_ascii_alphanumeric()
-        && !matches!(s, "constructor" | "prototype" | "__proto__")
+    component(s) && !matches!(s, "constructor" | "prototype" | "__proto__")
 }
 
 fn marketplace(s: &str) -> bool {
@@ -138,8 +140,8 @@ fn plugin(mut value: Value) -> io::Result<Entry<Plugin>> {
         .and_then(Value::as_str)
         .ok_or_else(invalid)?;
     if let Some((owner, repo)) = source.split_once('/')
-        && name(owner)
-        && name(repo)
+        && component(owner)
+        && component(repo)
     {
         let id = repo.to_owned();
         fields.entry("marketplaceId").or_insert(Value::String(id));
