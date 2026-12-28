@@ -114,6 +114,18 @@
     },
     {
       "customType": "regex",
+      "description": "Signed workstation app and its archive digest",
+      "managerFilePatterns": ["/^bootstrap/darwin/install-slopwake\\.ts$/"],
+      "matchStrings": [
+        "const version = \"(?<currentValue>[0-9.]+)\";\\nconst digest = \"(?<currentDigest>[0-9a-f]{64})\""
+      ],
+      "depNameTemplate": "uinaf/slopwake",
+      "extractVersionTemplate": "^v(?<version>.+)$",
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
       "description": "Pinned mise release binaries and SHA-256 digests in the Linux bootstrap guide",
       "managerFilePatterns": ["/^docs/bootstrap\\.md$/"],
       "matchStrings": [
