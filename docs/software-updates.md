@@ -68,8 +68,13 @@ mise exec -- pnpm install --frozen-lockfile
 mise run maintenance:status
 ```
 
-If the job is disabled, follow [Enable and Use](#enable-and-use). Avoid
-running Topgrade directly with the obsolete `no_self_update` setting:
+If macOS reports `Reload required`, wait for the job to finish. For a user
+agent, run `mise run maintenance:disable` then `mise run maintenance:enable`.
+For a system daemon, have the host administrator reload it through host
+provisioning. Run `mise run maintenance:status` again to confirm the loaded
+arguments match. If the job is disabled, follow [Enable and Use](#enable-and-use).
+
+Avoid running Topgrade directly with the obsolete `no_self_update` setting:
 Topgrade 18 can ignore the configured step list and run unrelated updates.
 
 ## Local Transcript Archives
