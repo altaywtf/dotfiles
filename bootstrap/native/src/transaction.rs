@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 
 mod cleanup;
+mod managed;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
