@@ -9,7 +9,7 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 test("both publishers use the same pinned Wax and isolate repository writes", () => {
   const pins = new Set<string>();
 
-  for (const file of ["verify", "native"]) {
+  for (const file of ["release", "native"]) {
     const workflow = read(`.github/workflows/${file}.yml`);
 
     const pin = workflow.match(
@@ -31,6 +31,19 @@ test("both publishers use the same pinned Wax and isolate repository writes", ()
   }
 
   assert.equal(pins.size, 1);
+});
+
+test("main pushes queue before planning under the same lock as native publication", () => {
+  const caller = read(".github/workflows/verify.yml").split("\n  publish:\n")[1];
+  const native = read(".github/workflows/native.yml").split("\n  publish:\n")[1];
+
+  assert.ok(caller && native);
+  assert.match(caller, /uses: \.\/\.github\/workflows\/release\.yml/);
+
+  for (const job of [caller, native]) {
+    assert.ok(job.includes("group: release-${{ github.repository }}-main"));
+    assert.match(job, /cancel-in-progress: false\n +queue: max/);
+  }
 });
 
 const MiseSettings = Schema.fromJsonString(

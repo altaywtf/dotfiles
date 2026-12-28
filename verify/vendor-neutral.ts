@@ -48,10 +48,9 @@ function allowed(file: string, content: string): boolean {
     case ".github/workflows/native.yml":
       return content.trim() === "repo=uinaf/.github" || content.includes("uses: uinaf/wax/setup@");
     case ".github/workflows/verify.yml":
-      return containsAny(content, [
-        "uses: uinaf/.github/.github/actions/scan@",
-        "uses: uinaf/wax/setup@",
-      ]);
+      return content.includes("uses: uinaf/.github/.github/actions/scan@");
+    case ".github/workflows/release.yml":
+      return content.includes("uses: uinaf/wax/setup@");
     case "package.json":
     case "pnpm-lock.yaml":
       return content.includes("@uinaf/oxlint-");
