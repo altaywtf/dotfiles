@@ -79,7 +79,7 @@ node bootstrap/windows/apply.ts my-terminal
 node bootstrap/windows/apply.ts my-terminal --check
 ```
 
-The [installer](../bootstrap/windows/apply.ts) registers [OpenMono Nerd](../bootstrap/openmono.ts)
+The [installer](../bootstrap/windows/apply.ts) registers [OpenMono Nerd](../bootstrap/openmono.json)
 for this user. Sign out and back in to load new fonts. Open `wt.exe -p my-terminal`
 and check the font and colors. To make it the default, select it in **Settings → Startup**.
 

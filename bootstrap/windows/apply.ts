@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { CommandRunner, runChecked } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
-import { openMono } from "../openmono.ts";
+import openMono from "../openmono.json" with { type: "json" };
 import { prepareTerminal } from "./terminal.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
