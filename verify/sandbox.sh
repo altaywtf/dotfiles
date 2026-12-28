@@ -105,6 +105,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   grep -Fxq 'local login settings' ~/.zprofile
   if compgen -G "$HOME/.zprofile.backup.*"; then exit 1; fi
   candidate apply "${profile[@]}"
+  printf '%s\n' "${profile[*]/--/}" | cmp - ~/.config/dotfiles/profile
   printf 'local login settings\n' | cmp - ~/.zprofile.backup.*
   cmp chezmoi/dot_zprofile ~/.zprofile
   test -n "$(find ~/.ssh/config -type f -perm 0600)"
