@@ -77,6 +77,29 @@ arguments match. If the job is disabled, follow [Enable and Use](#enable-and-use
 Avoid running Topgrade directly with the obsolete `no_self_update` setting:
 Topgrade 18 can ignore the configured step list and run unrelated updates.
 
+## Portable Windows Transcript Sources
+
+On Windows with Node 26, run `node maintenance/portable-sources.ts NEW_DIRECTORY`
+as the enrolled user. Choose a new directory inside private, encrypted storage.
+The command stages OpenCode sessions, messages and parts, Claude project JSONL,
+Codex rollouts (including archived sessions) and any Codex thread history
+databases with a project map. It excludes the OpenCode account and credential
+tables. Transcript text can itself be sensitive.
+
+Upload only a successful staging directory to encrypted restic with the
+`transcript-sources` tag. On failure, retry in a fresh directory. Check that
+the latest remote snapshot is recent and verify it from a separate restore:
+
+1. Restore a specific snapshot with `restic restore ID --verify --target NEW_DIRECTORY`.
+2. In the restored tree, locate the directory containing `.claude`, `.codex`
+   and `.local`. Never point a running agent at these files.
+3. In an isolated account on a machine with Recall installed, set `HOME` to
+   that directory, unset `XDG_DATA_HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`,
+   and set `RECALL_HOME` to a new private directory. Run `recall index`,
+   `recall export NEW_ARCHIVE_DIRECTORY` and `recall verify ARCHIVE_FILE`.
+   Compare counts by provider with the restored sources. OpenCode idle and
+   switch events are excluded. Check any native history files as described below.
+
 ## Local Transcript Archives
 
 After applying the profile, run a manual snapshot before enabling daily
