@@ -82,9 +82,83 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ARCH" = ARM64 ]; then
             mise run package:native
           else
-            if [ "$RUNNER_OS" = macOS ]; then brew install age; else sudo apt-get install -y -qq age; fi
+            if [ "$RUNNER_OS" = macOS ]; then
+              brew install age
+            else
+              sudo apt-get install -y -qq age zsh
+              mkdir -p "$RUNNER_TEMP/bin"
+              ln -s "$(command -v mise)" "$RUNNER_TEMP/bin/mise"
+            fi
             mise run package:native ::: check:codex-native ::: check:identity-native ::: check:writer-native
           fi
+      - name: Install and repair a dedicated account through the native CLI
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          trap 'rm -rf "$home"' EXIT
+          native() {
+            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" MISE_DATA_DIR="$data" \
+              bootstrap/native/target/release/dotfiles agent "$@"
+          }
+          data="$home/.local/share/mise"
+          cold=$(native diff)
+          test "$cold" = '{"changes":["mise.config","tear.install","node.install","pnpm.install","summarize.install","mise.reshim","profile.record"]}'
+          test ! -e "$home/.config/dotfiles/profile"
+          test "$(native apply)" = "$cold"
+          native check | grep -Fx '{"changes":[]}'
+          native apply | grep -Fx '{"changes":[]}'
+          env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            mise --no-config uninstall "node@$(cat .node-version)"
+          if native check > "$home/drift"; then exit 1; fi
+          grep -F 'node.install' "$home/drift"
+          native apply | grep -F 'node.install'
+          native check | grep -Fx '{"changes":[]}'
+          env -i HOME="$home" CI=true PATH="$(dirname "$(node -p process.execPath)"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            ./dotfiles check agent | grep -Fx '{"changes":[]}'
+          mv "$data" "$home/custom-mise"
+          data="$home/custom-mise"
+          native check | grep -Fx '{"changes":[]}'
+
+      - name: Repair a missing human profile runtime from a minimal shell
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          trap 'rm -rf "$home"' EXIT
+          version="$(cat .node-version)"
+          mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
+          printf 'base personal\n' > "$home/.config/dotfiles/profile"
+          bun=$(sed -nE 's/^bun = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          printf '[tools]\nnode = "%s"\nbun = "%s"\n' "$version" "$bun" > "$home/.config/mise/config.toml"
+          cat >> "$home/.config/mise/config.toml" <<'CONFIG'
+          [tasks."dotfiles:runtime-packages"]
+          run = 'test "$MISE_ENV" = "base,personal" && node --version > "$HOME/ran"'
+          CONFIG
+          native() {
+            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+              MISE_ENV=wrong MISE_DATA_DIR="$home/tools" XDG_DATA_HOME= \
+              bootstrap/native/target/release/dotfiles runtimes "$@"
+          }
+          if native check; then exit 1; fi
+          native apply
+          native check
+          grep -Fx "v$version" "$home/ran"
+          chmod 600 "$home/tools/installs/node/$version/bin/node"
+          if native check; then exit 1; fi
+          native apply
+          native check
+          rm "$home/tools/installs/node/$version/bin/node" "$home/ran"
+          if native check; then exit 1; fi
+          native apply
+          native check
+          grep -Fx "v$version" "$home/ran"
+          rm "$home/tools/installs/bun/$bun/bin/bun"
+          if native check; then exit 1; fi
+          native apply
+          native check
+          test -x "$home/tools/installs/bun/$bun/bin/bun"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ matrix.os }}
@@ -119,6 +193,8 @@ jobs:
             bash verify/sandbox.sh workstation
 
   verify:
+    needs: scope
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
@@ -148,7 +224,16 @@ jobs:
           printf '%s\n' "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
 
       - name: Verify repository
-        run: mise trust && mise run --continue-on-error verify:portable
+        env:
+          PLATFORMS: ${{ needs.scope.outputs.platforms }}
+        run: |
+          mise trust
+          if [ "$PLATFORMS" = false ]; then
+            mise run --continue-on-error verify:sources ::: check:test verify/runtime-pins.test.ts
+          else
+            mise run --continue-on-error verify:portable
+          fi
+          test "${{ needs.scope.result }}" = success
 
       - name: Scan
         if: ${{ !cancelled() }}
@@ -246,72 +331,6 @@ jobs:
           for path in .zshrc .zshenv .oh-my-zsh .gitconfig .ssh .agents .claude .codex .config/gh .config/opencode .local/state/dotfiles/agents; do
             test ! -e "$home/$path" && test ! -L "$home/$path" || exit 1
           done
-
-      - name: Install and repair a dedicated account through the native CLI
-        run: |
-          set -euo pipefail
-          home="$(mktemp -d)"
-          trap 'rm -rf "$home"' EXIT
-          native() {
-            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" MISE_DATA_DIR="$data" \
-              bootstrap/native/target/release/dotfiles agent "$@"
-          }
-          data="$home/.local/share/mise"
-          cold=$(native diff)
-          test "$cold" = '{"changes":["mise.config","tear.install","node.install","pnpm.install","summarize.install","mise.reshim","profile.record"]}'
-          test ! -e "$home/.config/dotfiles/profile"
-          test "$(native apply)" = "$cold"
-          native check | grep -Fx '{"changes":[]}'
-          native apply | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            mise --no-config uninstall "node@$(cat .node-version)"
-          if native check > "$home/drift"; then exit 1; fi
-          grep -F 'node.install' "$home/drift"
-          native apply | grep -F 'node.install'
-          native check | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" CI=true PATH="$(dirname "$(node -p process.execPath)"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            ./dotfiles check agent | grep -Fx '{"changes":[]}'
-          mv "$data" "$home/custom-mise"
-          data="$home/custom-mise"
-          native check | grep -Fx '{"changes":[]}'
-
-      - name: Repair a missing human profile runtime from a minimal shell
-        run: |
-          set -euo pipefail
-          home="$(mktemp -d)"
-          trap 'rm -rf "$home"' EXIT
-          version="$(cat .node-version)"
-          mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
-          printf 'base personal\n' > "$home/.config/dotfiles/profile"
-          bun=$(sed -nE 's/^bun = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
-          printf '[tools]\nnode = "%s"\nbun = "%s"\n' "$version" "$bun" > "$home/.config/mise/config.toml"
-          cat >> "$home/.config/mise/config.toml" <<'CONFIG'
-          [tasks."dotfiles:runtime-packages"]
-          run = 'test "$MISE_ENV" = "base,personal" && node --version > "$HOME/ran"'
-          CONFIG
-          native() {
-            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
-              MISE_ENV=wrong MISE_DATA_DIR="$home/tools" XDG_DATA_HOME= \
-              bootstrap/native/target/release/dotfiles runtimes "$@"
-          }
-          if native check; then exit 1; fi
-          native apply
-          native check
-          grep -Fx "v$version" "$home/ran"
-          chmod 600 "$home/tools/installs/node/$version/bin/node"
-          if native check; then exit 1; fi
-          native apply
-          native check
-          rm "$home/tools/installs/node/$version/bin/node" "$home/ran"
-          if native check; then exit 1; fi
-          native apply
-          native check
-          grep -Fx "v$version" "$home/ran"
-          rm "$home/tools/installs/bun/$bun/bin/bun"
-          if native check; then exit 1; fi
-          native apply
-          native check
-          test -x "$home/tools/installs/bun/$bun/bin/bun"
 
       - name: Resolve the rendered Linux mise config
         env:

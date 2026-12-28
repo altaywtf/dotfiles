@@ -19,10 +19,13 @@ depends = ["check:*"]
 
 [tasks."verify:portable"]
 description = "Check repository sources without compiling the native CLI"
+depends = ["verify:sources", "check:test"]
+
+[tasks."verify:sources"]
+description = "Check source files independently of the test suite"
 depends = [
   "check:code",
   "check:static",
-  "check:test",
   "check:unused",
   "check:names",
   "check:shell",
