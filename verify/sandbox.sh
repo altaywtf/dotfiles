@@ -72,11 +72,19 @@ if next="$(git rev-parse --quiet --verify origin/next)"; then
   exit
 fi
 
+printf 'local login settings\n' > ~/.zprofile
 ./dotfiles diff base --personal
 ./dotfiles diff "${profile[@]}"
 test ! -e ~/.config/dotfiles/profile
+grep -Fxq 'local login settings' ~/.zprofile
+if compgen -G "$HOME/.zprofile.backup.*"; then exit 1; fi
 ./dotfiles apply "${profile[@]}"
 export PATH="$HOME/.local/share/mise/shims:$PATH"
+backups=(~/.zprofile.backup.*)
+test "${#backups[@]}" -eq 1
+printf 'local login settings\n' | cmp - "${backups[0]}"
+cmp chezmoi/dot_zprofile ~/.zprofile
+test -n "$(find ~/.ssh/config -type f -perm 0600)"
 managed diff
 expect_clean
 if [ "$1" = workstation ]; then

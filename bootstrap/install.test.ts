@@ -5,6 +5,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readlinkSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -265,6 +267,34 @@ test("the installer delegates the held lock to a real agent sync during a switch
   if (process.platform === "darwin") {
     assert.match(result.stderr, /Photos analysis remains disabled/);
   }
+});
+
+test("apply preserves a replaced login symlink without writing through it", (t) => {
+  const { home, root, run, save } = recoveryFixture(t);
+  save("base");
+  const original = join(root, "original");
+  const target = join(home, ".zprofile");
+  writeFileSync(original, "local login settings\n");
+  symlinkSync(original, target);
+  const result = run(cli, ["apply"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read(original), "local login settings\n");
+  assert.equal(read(target), read(join(source, "chezmoi/dot_zprofile")));
+  const backups = readdirSync(home).filter((name) => name.startsWith(".zprofile.backup."));
+  assert.equal(backups.length, 1);
+  assert.equal(readlinkSync(join(home, backups[0])), original);
+});
+
+test("apply leaves the shell file intact when a foreign block is incomplete", (t) => {
+  const { home, run, save } = recoveryFixture(t);
+  save("base");
+  const target = join(home, ".zshrc");
+  const original = "# >>> mine (managed) >>>\nexport MINE=1\n";
+  writeFileSync(target, original);
+  const result = run(cli, ["apply"]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /without its .* end/);
+  assert.equal(read(target), original);
 });
 
 test("a guarded switch resumes only forward across apply, publication and agent sync", (t) => {
