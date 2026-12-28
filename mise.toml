@@ -24,7 +24,7 @@ description = "Check and exercise the native CLI without a runtime on PATH"
 dir = "bootstrap/native"
 run = """
 set -eu
-rust=$(sed -nE 's/^rust = "([^"]+)"$/rust@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
 test -n "$rust"
 mise --no-config x "$rust" -- cargo fmt --check
 mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
