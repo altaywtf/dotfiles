@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 
+pub mod catalog;
 mod cleanup;
 mod fragments;
 mod managed;

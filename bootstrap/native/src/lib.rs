@@ -13,6 +13,7 @@ pub mod ownership;
 mod plan;
 mod transaction;
 pub use transaction::Transaction;
+pub use transaction::catalog;
 
 fn pin(value: Option<&str>) -> io::Result<String> {
     let value = value.ok_or_else(|| io::Error::other("missing runtime pin"))?;
