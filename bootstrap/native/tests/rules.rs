@@ -80,6 +80,10 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
     assert!(!target.exists());
     clients.codex_rules(home, &codex, &selected)?;
     clients.check_rules(home, &codex, &selected)?;
+    fs::write(dir.join("new.md"), "new rule")?;
+    assert!(clients.check_rules(home, &codex, &selected).is_err());
+    assert_eq!(fs::read_to_string(&target)?, "a\n\nb\n");
+    fs::remove_file(dir.join("new.md"))?;
     fs::write(&target, "")?;
     assert!(clients.check_rules(home, &codex, &selected).is_err());
     fs::write(&target, "local")?;
@@ -88,6 +92,16 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
     fs::remove_file(&link)?;
     assert!(clients.check_rules(home, &codex, &selected).is_err());
     assert!(!link.is_symlink());
+    let absent = Clients {
+        claude: None,
+        codex: clients.codex.clone(),
+        opencode: false,
+    };
+    absent.check_rules(home, &codex, &selected)?;
+    fs::write(&link, "foreign")?;
+    assert!(clients.check_rules(home, &codex, &selected).is_err());
+    assert_eq!(fs::read_to_string(&link)?, "foreign");
+    fs::remove_file(&link)?;
     clients.claude_rules(home, &selected)?;
     fs::remove_file(&catalog)?;
     clients.claude_rules(home, &selected)?;
