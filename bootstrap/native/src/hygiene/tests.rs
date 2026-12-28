@@ -75,6 +75,7 @@ fn sandbox() {
     match case.as_str() {
         "receipts" => receipts(&runner),
         "cache" => caches(&runner),
+        "alias" => aliased_home(&runner),
         "git" => repositories(&runner),
         "squash" => squash(&runner),
         "signal" => {
@@ -93,6 +94,10 @@ fn cache_age_exclusions_and_timeout() {
     check("cache");
 }
 #[test]
+fn build_cleanup_accepts_home_aliases_but_rejects_links_below_home() {
+    check("alias");
+}
+#[test]
 fn merged_work_and_activity() {
     check("git");
 }
@@ -104,7 +109,7 @@ fn squash_requires_the_exact_patch_and_records_the_removed_head() {
 
 fn squash(runner: &Runner) {
     let home = runner.home;
-    let repo = home.join("projects/package");
+    let repo = home.join("projects/package:with space");
     fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-b", "main"]);
     git(&repo, &["commit", "--allow-empty", "-m", "base"]);
@@ -137,7 +142,14 @@ fn squash(runner: &Runner) {
             &repo,
             &["remote", "set-url", "origin", remote.to_str().unwrap()],
         );
+        let inventory = || git(&repo, &["cat-file", "--batch-all-objects", "--batch-check"]);
+        let before = inventory();
+        let (_, preview) =
+            repositories::clean(runner, &repo, &Candidates::new(), INTERVAL, false).unwrap();
+        assert_eq!(inventory(), before, "dry run left objects behind");
         let (_, first) = clean(&Candidates::new(), INTERVAL);
+        assert_eq!(inventory(), before, "apply left probe objects behind");
+        assert!(first.keys().eq(preview.keys()));
         if name == "different" {
             assert!(first.is_empty());
             git(&repo, &["reset", "--hard", "HEAD^"]);
@@ -252,6 +264,35 @@ fn age(path: &Path) {
         .unwrap()
         .set_modified(SystemTime::now() - Duration::from_secs(100 * 86400))
         .unwrap();
+}
+
+fn aliased_home(runner: &Runner) {
+    let root = runner.home;
+    symlink(root.join("real"), root.join("alias")).unwrap();
+    let home = root.join("alias/user");
+    fs::create_dir_all(root.join("real/user")).unwrap();
+    let build = |repo: PathBuf| {
+        let dir = repo.join("target");
+        fs::create_dir_all(&dir).unwrap();
+        git(&repo, &["init", "-b", "main"]);
+        fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+        let tag = dir.join("CACHEDIR.TAG");
+        fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+        age(&tag);
+        age(&dir);
+        dir
+    };
+    let allowed = build(home.join("projects/pkg"));
+    let outside = build(root.join("outside/worktrees/pkg"));
+    symlink(root.join("outside"), home.join(".claude")).unwrap();
+    let runner = Runner {
+        home: &home,
+        signal: Arc::default(),
+    };
+    let (log, errors) = cache::cleanup(&runner, true, Duration::from_secs(10)).unwrap();
+    assert!(errors.is_empty(), "{log}");
+    assert!(!allowed.exists(), "{log}");
+    assert!(outside.exists(), "{log}");
 }
 
 fn caches(runner: &Runner) {
@@ -382,6 +423,27 @@ fn repositories(runner: &Runner) {
     let (_, first) = clean(&Candidates::new(), now, true).unwrap();
     assert_eq!(first.len(), 1);
     let later = now + INTERVAL + 86400000;
+    let binary = home.join("bin/git");
+    fs::remove_file(&binary).unwrap();
+    script(
+        home,
+        "git",
+        r#"if [ "$1" = ls-files ]; then printf 'ignored-\377\000'; exit 0; fi
+exec /usr/bin/git "$@""#,
+    );
+    git(&repo, &["branch", "unrelated"]);
+    let (entries, next) = clean(&first, later, true).unwrap();
+    assert!(tree.exists());
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.target == tree && e.result == "ignored local files retained")
+    );
+    assert_eq!(next.len(), 1);
+    assert!(next.keys().any(|key| key.contains("refs/heads/unrelated")));
+    git(&repo, &["branch", "-d", "unrelated"]);
+    fs::remove_file(&binary).unwrap();
+    symlink("/usr/bin/git", binary).unwrap();
     fs::write(tree.join("new"), "local").unwrap();
     assert!(clean(&first, later, true).unwrap().1.is_empty());
     fs::remove_file(tree.join("new")).unwrap();

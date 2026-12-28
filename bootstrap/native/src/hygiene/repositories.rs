@@ -84,23 +84,22 @@ fn trees(text: &str) -> io::Result<Vec<Tree<'_>>> {
 struct Git<'a> {
     runner: &'a Runner<'a>,
     repo: &'a Path,
+    objects: Option<&'a Path>,
 }
 
 impl Git<'_> {
-    fn run(&self, args: &[&str]) -> io::Result<Reply> {
-        self.runner.execute(
-            self.repo,
-            "git",
-            args,
-            Instant::now() + Duration::from_secs(60),
-        )
+    fn run(&self, args: &[&str]) -> io::Result<Output> {
+        let mut command = self.runner.command(self.repo, "git", args);
+        if let Some(objects) = self.objects {
+            command.env("GIT_OBJECT_DIRECTORY", objects);
+        }
+        self.runner
+            .capture(command, Instant::now() + Duration::from_secs(60))
     }
 
-    fn get(&self, args: &[&str]) -> io::Result<String> {
+    fn bytes(&self, args: &[&str]) -> io::Result<Vec<u8>> {
         match self.run(args) {
-            Ok(reply) if reply.code == Some(0) => {
-                Ok(reply.stdout.trim_end_matches('\n').to_owned())
-            }
+            Ok(reply) if reply.status.success() => Ok(reply.stdout),
             _ => Err(Error::other(format!(
                 "git {} failed; retained local work",
                 args[0]
@@ -108,8 +107,16 @@ impl Git<'_> {
         }
     }
 
+    fn get(&self, args: &[&str]) -> io::Result<String> {
+        let mut bytes = self.bytes(args)?;
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+        }
+        String::from_utf8(bytes).map_err(Error::other)
+    }
+
     fn success(&self, args: &[&str]) -> bool {
-        self.run(args).is_ok_and(|r| r.code == Some(0))
+        self.run(args).is_ok_and(|r| r.status.success())
     }
 
     fn unfinished(&self) -> io::Result<bool> {
@@ -177,7 +184,28 @@ impl Git<'_> {
         if !hash(&base) {
             return Ok(None);
         }
-        let squash = self.get(&[
+        let source = self.get(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ])?;
+        if !Path::new(&source).is_absolute() || source.contains(['\n', '\r']) {
+            return Err(Error::other(
+                "invalid Git object directory; retained local work",
+            ));
+        }
+        let objects = tempfile::tempdir()?;
+        fs::create_dir(objects.path().join("info"))?;
+        fs::write(
+            objects.path().join("info/alternates"),
+            format!("{source}\n"),
+        )?;
+        let probe = Git {
+            objects: Some(objects.path()),
+            ..*self
+        };
+        let squash = probe.get(&[
             "commit-tree",
             &format!("{head}^{{tree}}"),
             "-p",
@@ -185,7 +213,7 @@ impl Git<'_> {
             "-m",
             "squash probe",
         ])?;
-        if !hash(&squash) || self.get(&["cherry", target, &squash])? != format!("- {squash}") {
+        if !hash(&squash) || probe.get(&["cherry", target, &squash])? != format!("- {squash}") {
             return Ok(None);
         }
         let names = self.get(&["diff", "--name-only", "--no-renames", "-z", &base, head])?;
@@ -196,7 +224,7 @@ impl Git<'_> {
         let range = format!("{base}..{target}");
         let mut revisions = vec![range.as_str(), "--"];
         revisions.extend(files.iter().map(String::as_str));
-        let patches = self.patches(&["-1", &squash]);
+        let patches = probe.patches(&["-1", &squash]);
         Ok(patches
             .first()
             .filter(|patch| !patch.is_empty() && self.patches(&revisions).contains(patch))
@@ -262,8 +290,8 @@ impl Git<'_> {
         }
         let mut result = Inventory::default();
         let policy = self.run(&["config", "--local", "--get", "dotfiles.hygiene"])?;
-        match policy.code {
-            Some(0) if policy.stdout.trim() == "skip" => {
+        match policy.status.code() {
+            Some(0) if str::from_utf8(&policy.stdout).map_err(Error::other)?.trim() == "skip" => {
                 result.kept.push(Entry::new(
                     self.repo,
                     "excluded by local dotfiles.hygiene=skip",
@@ -330,8 +358,8 @@ impl Git<'_> {
         for tree in trees.iter().skip(1) {
             let path = tree.path;
             let git = Git {
-                runner: self.runner,
                 repo: path,
+                ..*self
             };
             let reason = if path == self.repo || !inside(path) {
                 "outside cleanup roots"
@@ -353,7 +381,7 @@ impl Git<'_> {
             {
                 "dirty worktree"
             } else if git
-                .get(&[
+                .bytes(&[
                     "ls-files",
                     "--others",
                     "--ignored",
@@ -361,8 +389,13 @@ impl Git<'_> {
                     "--directory",
                     "-z",
                 ])?
-                .split_terminator('\0')
-                .any(|s| s != "node_modules/" && !s.ends_with("/node_modules/"))
+                .split(|&b| b == 0)
+                .filter(|s| !s.is_empty())
+                .any(|s| {
+                    !str::from_utf8(s).is_ok_and(|name| {
+                        name == "node_modules/" || name.ends_with("/node_modules/")
+                    })
+                })
             {
                 "ignored local files retained"
             } else if let Some(landed) = self.landing(tree.head, target)? {
@@ -462,7 +495,11 @@ pub(super) fn clean(
     now: i64,
     apply: bool,
 ) -> io::Result<(Vec<Entry>, Candidates)> {
-    let git = Git { runner, repo };
+    let git = Git {
+        runner,
+        repo,
+        objects: None,
+    };
     let Inventory { eligible, mut kept } = git.inspect()?;
     if apply && !eligible.is_empty() {
         git.get(&["remote", "prune", "origin"])?;
@@ -517,11 +554,7 @@ pub(super) fn clean(
         };
         let squash = fresh.landed == Landing::Squashed;
         let removed = if tree {
-            let dir = Git {
-                runner,
-                repo: &path,
-            }
-            .get(&["rev-parse", "--absolute-git-dir"])?;
+            let dir = Git { repo: &path, ..git }.get(&["rev-parse", "--absolute-git-dir"])?;
             let changed = last_changed(&path)?.max(last_changed(Path::new(&dir))?);
             if now.saturating_sub(changed) < INTERVAL {
                 next.insert(key, Observation { head, since: now });

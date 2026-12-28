@@ -181,10 +181,11 @@ impl Cache<'_> {
     }
 
     fn builds(&mut self) -> io::Result<()> {
+        let home = self.runner.home.canonicalize()?;
         let mut builds = Vec::new();
         for relative in ROOTS {
-            let root = self.runner.home.join(relative);
-            if !real_dir(&root) {
+            let root = home.join(relative);
+            if !real_dir(&root) || !root.canonicalize().is_ok_and(|p| p == root) {
                 continue;
             }
             let found = self.checked(

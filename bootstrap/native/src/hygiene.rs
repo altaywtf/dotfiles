@@ -15,7 +15,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -126,10 +126,15 @@ impl Runner<'_> {
         args: &[&str],
         deadline: Instant,
     ) -> io::Result<Reply> {
-        self.active()?;
-        if Instant::now() >= deadline {
-            return Err(ErrorKind::TimedOut.into());
-        }
+        let result = self.capture(self.command(cwd, name, args), deadline)?;
+        Ok(Reply {
+            code: result.status.code(),
+            stdout: String::from_utf8(result.stdout).map_err(Error::other)?,
+            stderr: String::from_utf8(result.stderr).map_err(Error::other)?,
+        })
+    }
+
+    fn command(&self, cwd: &Path, name: &str, args: &[&str]) -> Command {
         let mut command = Command::new(name);
         command
             .args(args)
@@ -149,6 +154,14 @@ impl Runner<'_> {
                 }
             }
         }
+        command
+    }
+
+    fn capture(&self, mut command: Command, deadline: Instant) -> io::Result<Output> {
+        self.active()?;
+        if Instant::now() >= deadline {
+            return Err(ErrorKind::TimedOut.into());
+        }
         let mut stdout = tempfile::tempfile()?;
         let mut stderr = tempfile::tempfile()?;
         let mut child = command
@@ -158,14 +171,14 @@ impl Runner<'_> {
             .stderr(stderr.try_clone()?)
             .spawn()?;
         let limit = 32 * 1024 * 1024;
-        let read = |f: &mut File| -> io::Result<String> {
+        let read = |f: &mut File| -> io::Result<Vec<u8>> {
             f.rewind()?;
-            let mut text = String::new();
-            Read::by_ref(f).take(limit + 1).read_to_string(&mut text)?;
-            if text.len() as u64 > limit {
+            let mut bytes = Vec::new();
+            Read::by_ref(f).take(limit + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > limit {
                 return Err(Error::other("command output too large"));
             }
-            Ok(text)
+            Ok(bytes)
         };
         let mut wait = || -> io::Result<_> {
             loop {
@@ -195,8 +208,8 @@ impl Runner<'_> {
                 return Err(e);
             }
         };
-        Ok(Reply {
-            code: status.code(),
+        Ok(Output {
+            status,
             stdout: read(&mut stdout)?,
             stderr: read(&mut stderr)?,
         })
