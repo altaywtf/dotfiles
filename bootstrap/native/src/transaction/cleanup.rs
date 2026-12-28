@@ -164,7 +164,7 @@ impl Transaction {
         if !present()? {
             return Ok(());
         }
-        let result = std::process::Command::new("chezmoi")
+        let result = std::process::Command::new(&self.renderer)
             .env("HOME", &self.home)
             .arg("--source")
             .arg(source)

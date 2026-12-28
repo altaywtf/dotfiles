@@ -20,6 +20,12 @@ From the checkout root, test `bootstrap/native/target/release/dotfiles agent dif
 in a disposable Linux account. `agent apply` reserves that account and installs
 the selected runtimes. `agent check` reports drift as JSON and exits 1.
 
+In a disposable human account, run `bootstrap/native/target/release/dotfiles files diff base`
+from the checkout root. This caches the pinned chezmoi and previews managed files.
+`files apply base` writes files and user service settings. Close editors first:
+an edit during chezmoi replacement can escape backup. Use the full installer to
+change profiles.
+
 The candidate [launcher](bootstrap/native/launch.sh) reads `<OS>-<machine>.pin`
 beside itself. Each pin contains a version, archive SHA-256 and executable
 SHA-256 separated by spaces. `prepare` checks the executable without running it.

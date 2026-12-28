@@ -3,7 +3,7 @@ use std::io::{self, Error, ErrorKind};
 use std::path::Path;
 use std::process::Command;
 
-fn temporary(home: &Path) -> io::Result<()> {
+pub(super) fn temporary(home: &Path) -> io::Result<()> {
     for (file, xml) in [
         (
             ".config/systemd/user/dotfiles-software-update.service",
