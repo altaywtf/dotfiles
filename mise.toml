@@ -5,6 +5,8 @@
 # on the caller's Node before a profile declares one globally.
 [settings]
 idiomatic_version_file_enable_tools = ["node", "pnpm"]
+# Native tasks must work before contributor setup installs Node and pnpm.
+task.run_auto_install = false
 
 [tasks.verify]
 description = "Run every repository check, then scan Git history for secrets"
