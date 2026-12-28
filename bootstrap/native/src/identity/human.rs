@@ -400,9 +400,6 @@ fn evaluate(
                 }),
         )?,
     };
-    if paths.authentication == paths.signing {
-        return Err("Use separate SSH authentication and signing paths");
-    }
     let mut steps = Steps {
         apply,
         planned: Vec::new(),

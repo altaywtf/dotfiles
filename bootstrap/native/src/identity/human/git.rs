@@ -143,7 +143,9 @@ fn signers(home: &Path, user: &Principal, paths: &Keys) -> Result<String> {
             return Err("Check directory identity email");
         }
         let path = resolve(home, &include, &key)?;
-        let public = if key.ends_with(".pub") && checked(&path, false).map_err(|_| IO)? {
+        let public = if let Some(inline) = key.strip_prefix("key::") {
+            inline.trim().to_owned()
+        } else if key.ends_with(".pub") && checked(&path, false).map_err(|_| IO)? {
             fs::read_to_string(path).map_err(|_| IO)?.trim().to_owned()
         } else if private(&path)? {
             run(home, "ssh-keygen", &["-y", "-P", "", "-f", string(&path)?])?
