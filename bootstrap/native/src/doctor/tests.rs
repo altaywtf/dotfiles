@@ -192,6 +192,158 @@ fn helper_must_be_executable_and_configured_before_probe() {
 }
 
 #[test]
+fn inaccessible_helper_and_config_keep_other_findings() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let rt = fixture(
+        home,
+        "base",
+        json!({"mcps":[
+            {"name":"blocked","url":"https://example.org","harnesses":["claude"],"headersHelper":"~/private-loop"},
+            {"name":"configured","url":"https://example.org","harnesses":["claude"],"headersHelper":"~/helper"},
+            {"name":"healthy","url":"https://example.org","harnesses":["claude"]}
+        ]}),
+    );
+    std::os::unix::fs::symlink("private-loop", home.join("private-loop")).unwrap();
+    fs::create_dir(home.join(".claude.json")).unwrap();
+    fake(home, "helper", "echo unexpected > unexpected");
+    fake(
+        home,
+        "claude",
+        r#"case "$*" in
+        'auth status --json') echo '{"loggedIn":true}' ;;
+        'mcp get healthy') echo 'Status: Connected' ;;
+        *) echo unexpected > unexpected; exit 1 ;;
+    esac"#,
+    );
+    fake(home, "codex", "echo 'Logged in'");
+    let report = diagnose(&rt, home, None).unwrap();
+    assert_eq!(report.failed, 2);
+    for (name, detail) in [
+        ("blocked", "cannot inspect headers helper"),
+        ("configured", "cannot read Claude configuration"),
+    ] {
+        let finding = report.findings.iter().find(|r| r.check == name).unwrap();
+        assert_eq!(finding.status, Status::Failed);
+        assert_eq!(finding.detail, detail);
+        assert!(finding.repair.as_deref().is_some_and(|s| !s.is_empty()));
+    }
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|r| r.check == "healthy" && r.status == Status::Ok)
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|r| r.harness == Harness::Codex && r.check == "login" && r.status == Status::Ok)
+    );
+    for output in [report.render(true), report.render(false)] {
+        assert!(!output.contains("private-loop"));
+        assert!(!output.contains(home.to_str().unwrap()));
+    }
+    fs::remove_dir(home.join(".claude.json")).unwrap();
+    fs::write(home.join(".claude.json"), "private malformed data").unwrap();
+    let malformed = diagnose(&rt, home, None).unwrap();
+    assert!(
+        malformed
+            .findings
+            .iter()
+            .any(|r| r.check == "configured" && r.detail == "invalid Claude configuration")
+    );
+    assert!(!malformed.render(true).contains("private malformed data"));
+    assert!(!home.join("unexpected").exists());
+}
+
+#[test]
+fn retained_plugin_settings_keep_managed_probes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let rt = fixture(&home, "base", json!({}));
+    fs::write(home.join("agents/local.json"), "{}").unwrap();
+    let state = home.join(".local/state/dotfiles/agents");
+    fs::create_dir_all(&state).unwrap();
+    let lock = state.join("plugins.lock.json");
+    let saved = json!({
+        "version":1,"overlays":{(home.to_str().unwrap()):["local@kit"]},
+        "plugins":[{"name":"local","marketplace":"example/kit","marketplaceId":"kit","harnesses":["opencode"]}]
+    }).to_string();
+    fs::write(&lock, &saved).unwrap();
+    let plugins = home.join(".claude/plugins");
+    let root = plugins.join("marketplaces/kit");
+    fs::create_dir_all(root.join(".claude-plugin")).unwrap();
+    fs::create_dir(root.join("skills")).unwrap();
+    fs::write(
+        plugins.join("known_marketplaces.json"),
+        json!({"kit":{"installLocation":root}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join(".claude-plugin/marketplace.json"),
+        r#"{"plugins":[{"name":"local","source":"./"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".mcp.json"),
+        r#"{"mcpServers":{"retained":{"type":"http","url":"https://example.org"}}}"#,
+    )
+    .unwrap();
+    let clients = Clients {
+        claude: None,
+        codex: None,
+        opencode: true,
+    };
+    let category = catalog::load(&home, &home, Selection::Base)
+        .unwrap()
+        .plugins;
+    assert!(category.entries.is_empty());
+    let entries = clients.selected_rules(&state, &home, &category).unwrap();
+    assert_eq!(entries.len(), 1);
+    clients
+        .opencode_config(
+            &home,
+            &rt.config.join("opencode"),
+            Selection::Base,
+            &entries,
+            false,
+        )
+        .unwrap();
+    fake(
+        &home,
+        "opencode",
+        r#"case "$*" in
+        'service status') echo 'http://localhost:4000' ;;
+        'api get /api/skill') echo '{"data":[]}' ;;
+        'api get /api/model') echo '{"data":[{"providerID":"example","enabled":true,"status":"active"}]}' ;;
+        'auth list --format json') echo '[]' ;;
+        'api get /api/mcp') echo '{"data":[{"name":"retained","status":{"status":"connected"}}]}' ;;
+        *) exit 1 ;;
+    esac"#,
+    );
+    let report = diagnose(&rt, &home, None).unwrap();
+    assert_eq!(report.failed, 0, "{}", report.render(false));
+    for check in ["configuration", "skills", "retained"] {
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|r| r.check == check && r.status == Status::Ok)
+        );
+    }
+    fs::write(home.join("agents/local.json"), r#"{"plugins":[]}"#).unwrap();
+    let retired = diagnose(&rt, &home, None).unwrap();
+    assert!(
+        retired
+            .findings
+            .iter()
+            .any(|r| r.check == "configuration" && r.status == Status::Failed)
+    );
+    assert_eq!(fs::read_to_string(lock).unwrap(), saved);
+}
+
+#[test]
 fn paper_only_initializes_the_managed_relay() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();

@@ -120,33 +120,42 @@ fn login(rt: &Runtime, h: Harness, cli: &Path) -> Finding {
     }
 }
 
-fn helper_failure(rt: &Runtime, name: &str, path: &Path) -> io::Result<Option<Finding>> {
-    let problem = match path.metadata() {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => "is missing",
-        Err(e) => return Err(e),
-        Ok(m) if !m.is_file() => "is not a regular file",
-        Ok(_) if !executable(path) => "is not executable",
-        Ok(_) => {
-            let config: Value = match fs::read(rt.claude_dir.join(".claude.json")) {
-                Ok(data) => serde_json::from_slice(&data).unwrap_or_default(),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    Value::Null
-                }
-                Err(e) => return Err(e),
+fn helper_failure(rt: &Runtime, name: &str, path: &Path) -> Option<Finding> {
+    let problem =
+        match path.metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => "is missing",
+            Err(_) => {
+                return Some(
+                    row(Claude, name, Failed, "cannot inspect headers helper")
+                        .repair("Check the helper path, symlinks and directory permissions"),
+                );
+            }
+            Ok(m) if !m.is_file() => "is not a regular file",
+            Ok(_) if !executable(path) => "is not executable",
+            Ok(_) => {
+                let config: Value = match fs::read(rt.claude_dir.join(".claude.json")) {
+                Ok(data) => match serde_json::from_slice(&data) {
+                    Ok(config) => config,
+                    Err(_) => return Some(row(Claude, name, Failed, "invalid Claude configuration")
+                        .repair("Check the JSON syntax in .claude.json")),
+                },
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Value::Null,
+                Err(_) => return Some(
+                    row(Claude, name, Failed, "cannot read Claude configuration").repair(
+                        "Check that .claude.json is a readable file in CLAUDE_CONFIG_DIR or HOME",
+                    ),
+                ),
             };
-            let entry = &config["mcpServers"][name];
-            return Ok((entry["headersHelper"].as_str() != path.to_str()
-                || entry.get("oauth").is_some())
-            .then(|| row(Claude, name, Failed, "headers helper is not configured").repair(SYNC)));
-        }
-    };
+                let entry = &config["mcpServers"][name];
+                return (entry["headersHelper"].as_str() != path.to_str()
+                    || entry.get("oauth").is_some())
+                .then(|| {
+                    row(Claude, name, Failed, "headers helper is not configured").repair(SYNC)
+                });
+            }
+        };
     let path = path.display();
-    Ok(Some(
+    Some(
         row(
             Claude,
             name,
@@ -156,10 +165,10 @@ fn helper_failure(rt: &Runtime, name: &str, path: &Path) -> io::Result<Option<Fi
         .repair(format!(
             "create an executable {path} that prints the headers as JSON"
         )),
-    ))
+    )
 }
 
-fn claude(rt: &Runtime, cli: &Path, server: &Server) -> io::Result<Finding> {
+fn claude(rt: &Runtime, cli: &Path, server: &Server) -> Finding {
     let name = &server.name;
     let helper = match &server.transport {
         Transport::Http(remote) => remote.headers_helper.as_deref().map(|s| {
@@ -170,13 +179,13 @@ fn claude(rt: &Runtime, cli: &Path, server: &Server) -> io::Result<Finding> {
         _ => None,
     };
     if let Some(path) = &helper
-        && let Some(failure) = helper_failure(rt, name, path)?
+        && let Some(failure) = helper_failure(rt, name, path)
     {
-        return Ok(failure);
+        return failure;
     }
     let result = rt.probe(cli, &["mcp", "get", name]);
     if result.code != Some(0) {
-        return Ok(row(Claude, name, Failed, "MCP probe failed").repair(SYNC));
+        return row(Claude, name, Failed, "MCP probe failed").repair(SYNC);
     }
     let output = text(&result);
     let line = output
@@ -185,7 +194,7 @@ fn claude(rt: &Runtime, cli: &Path, server: &Server) -> io::Result<Finding> {
         .find(|l| l.starts_with("Status:"))
         .unwrap_or_default();
     if line.contains("Connected") {
-        return Ok(row(
+        return row(
             Claude,
             name,
             Status::Ok,
@@ -194,7 +203,7 @@ fn claude(rt: &Runtime, cli: &Path, server: &Server) -> io::Result<Finding> {
             } else {
                 "connected"
             },
-        ));
+        );
     }
     let repair = helper.map_or_else(
         || format!("claude mcp login {name}"),
@@ -205,7 +214,7 @@ fn claude(rt: &Runtime, cli: &Path, server: &Server) -> io::Result<Finding> {
     } else {
         row(Claude, name, Unknown, "no recognized status")
     };
-    Ok(finding.repair(repair))
+    finding.repair(repair)
 }
 
 fn initialize(rt: &Runtime, path: &Path) -> io::Result<bool> {
@@ -280,11 +289,7 @@ fn codex(rt: &Runtime, server: &Server, entries: &[Value]) -> Finding {
     )
 }
 
-pub(super) fn collect(
-    rt: &Runtime,
-    servers: &[Entry<Server>],
-    rows: &mut Vec<Finding>,
-) -> io::Result<()> {
+pub(super) fn collect(rt: &Runtime, servers: &[Entry<Server>], rows: &mut Vec<Finding>) {
     for (h, binary) in [(Claude, "claude"), (Codex, "codex")] {
         let Some(cli) = rt.find(binary) else {
             rows.push(row(
@@ -304,7 +309,7 @@ pub(super) fn collect(
             .peekable();
         if h == Claude {
             for server in selected {
-                rows.push(claude(rt, &cli, server)?);
+                rows.push(claude(rt, &cli, server));
             }
         } else if selected.peek().is_some() {
             let result = rt.probe(&cli, &["mcp", "list", "--json"]);
@@ -323,5 +328,4 @@ pub(super) fn collect(
             }
         }
     }
-    Ok(())
 }

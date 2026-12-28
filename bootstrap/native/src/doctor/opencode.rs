@@ -5,7 +5,10 @@ use super::{
     Status::{self, Failed, NeedsLogin, Unknown},
     Value, fs, harness, json, row, service, skills,
 };
-use crate::{catalog::Plugin, clients::Clients, ownership::Entry};
+use crate::{
+    catalog::{Category, Plugin},
+    clients::Clients,
+};
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -40,14 +43,21 @@ struct Settings {
     buffer: u64,
 }
 
-fn settings(rt: &Runtime, profile: Selection, plugins: &[Entry<Plugin>]) -> io::Result<Settings> {
+fn settings(
+    rt: &Runtime,
+    repo: &Path,
+    profile: Selection,
+    plugins: &Category<Plugin>,
+) -> io::Result<Settings> {
     let dir = rt.config.join("opencode");
     let clients = Clients {
-        claude: None,
-        codex: None,
+        claude: rt.find("claude"),
+        codex: rt.find("codex"),
         opencode: true,
     };
-    clients.opencode_config(rt.home, &dir, profile, plugins, true)?;
+    let entries =
+        clients.selected_rules(&rt.home.join(".local/state/dotfiles/agents"), repo, plugins)?;
+    clients.opencode_config(rt.home, &dir, profile, &entries, true)?;
     let file = dir.join("opencode.jsonc");
     crate::checked(&file, false)?;
     let text = fs::read_to_string(file)?;
@@ -218,8 +228,9 @@ fn servers(rt: &Runtime, cli: &Path, desktop: bool, managed: &[String], rows: &m
 
 pub(super) fn findings(
     rt: &Runtime,
+    repo: &Path,
     profile: Selection,
-    plugins: &[Entry<Plugin>],
+    plugins: &Category<Plugin>,
 ) -> Vec<Finding> {
     let facts = profile.facts();
     let desktop = desktop(rt);
@@ -242,7 +253,7 @@ pub(super) fn findings(
         Status::Ok,
         if app { "OpenCode" } else { "CLI" },
     )];
-    let settings = match settings(rt, profile, plugins) {
+    let settings = match settings(rt, repo, profile, plugins) {
         Ok(settings) => {
             rows.push(row(
                 Opencode,

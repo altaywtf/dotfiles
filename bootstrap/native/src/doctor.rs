@@ -195,8 +195,8 @@ fn profile(home: &Path, expected: Option<&str>) -> Result<Selection, u8> {
 fn diagnose(rt: &Runtime, repo: &Path, expected: Option<&str>) -> Result<Report, u8> {
     let profile = profile(rt.home, expected)?;
     let catalog = catalog::load(repo, rt.home, profile).map_err(|_| 1)?;
-    let mut rows = opencode::findings(rt, profile, &catalog.plugins.entries);
-    harness::collect(rt, &catalog.mcps.entries, &mut rows).map_err(|_| 1)?;
+    let mut rows = opencode::findings(rt, repo, profile, &catalog.plugins);
+    harness::collect(rt, &catalog.mcps.entries, &mut rows);
     Ok(Report::new(profile, rows))
 }
 
