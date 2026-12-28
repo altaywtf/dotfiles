@@ -148,7 +148,11 @@ impl Manifest {
     }
 }
 
-fn initialize(home: &Path, args: &[String]) -> Result<String, &'static str> {
+fn initialize(
+    home: &Path,
+    args: &[String],
+    completed: &mut Vec<&'static str>,
+) -> Result<String, &'static str> {
     let args = if args.last().is_some_and(|s| s == "--json") {
         &args[..args.len() - 1]
     } else {
@@ -161,9 +165,10 @@ fn initialize(home: &Path, args: &[String]) -> Result<String, &'static str> {
     if action != "init" || flag != "--from" || input.is_empty() {
         return Err(usage);
     }
+    let text = home.to_str().ok_or("Absolute UTF-8 HOME required")?;
     if !home.is_absolute()
-        || home.to_string_lossy().contains(['%', '#', '"'])
-        || home.to_string_lossy().chars().any(char::is_whitespace)
+        || text.contains(['%', '#', '"'])
+        || text.chars().any(char::is_whitespace)
     {
         return Err("Absolute HOME required");
     }
@@ -179,35 +184,38 @@ fn initialize(home: &Path, args: &[String]) -> Result<String, &'static str> {
     let dir = home.join(".config/dotfiles");
     let path = dir.join("identity.toml");
     let data = Manifest::read(Path::new(input), false)?;
-    let mut completed = Vec::new();
-    if checked(&path, false).map_err(|_| IO)? {
-        if Manifest::read(&path, true)? != data {
-            return Err("Identity already initialized with another manifest");
-        }
-    } else {
+    if !checked(&path, false).map_err(|_| IO)? {
         let text = toml::to_string(&data).map_err(|_| INVALID)?;
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&dir)
             .map_err(|_| IO)?;
+        let parent = File::open(&dir).map_err(|_| IO)?;
         let mut file = NamedTempFile::new_in(&dir).map_err(|_| IO)?;
         file.write_all(text.as_bytes()).map_err(|_| IO)?;
         file.as_file().sync_all().map_err(|_| IO)?;
-        file.persist_noclobber(&path).map_err(|_| IO)?;
-        File::open(&dir)
-            .and_then(|f| f.sync_all())
-            .map_err(|_| IO)?;
-        completed.push("manifest.create");
+        match file.persist_noclobber(&path) {
+            Ok(_) => {
+                completed.push("manifest.create");
+                parent.sync_all().map_err(|_| IO)?;
+            }
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(_) => return Err(IO),
+        }
+    }
+    if Manifest::read(&path, true)? != data {
+        return Err("Identity already initialized with another manifest");
     }
     Ok(json!({"status":"initialized","completed":completed,"manifest":path}).to_string())
 }
 
 pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
-    initialize(home, args).map_err(|error| {
+    let mut completed = Vec::new();
+    initialize(home, args, &mut completed).map_err(|error| {
         println!(
             "{}",
-            json!({"status":"failed","completed":[],"error":error})
+            json!({"status":"failed","completed":completed,"error":error})
         );
         (1, String::new())
     })
