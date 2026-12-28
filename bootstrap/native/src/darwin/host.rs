@@ -71,7 +71,65 @@ fn output(command: &mut Command) -> io::Result<String> {
     Ok(result.stdout)
 }
 
-pub(crate) fn check_host(repo: &Path, profile: Selection) -> io::Result<()> {
+fn wallpaper(index: &Path) -> io::Result<bool> {
+    let extract = |field: &str| {
+        output(
+            Command::new("/usr/bin/plutil")
+                .arg("-extract")
+                .arg(format!(
+                    "AllSpacesAndDisplays.Linked.Content.Choices.0.{field}"
+                ))
+                .args(["raw", "-o", "-"])
+                .arg(index),
+        )
+    };
+    if !index.try_exists()? || extract("Provider")?.trim() != "com.apple.wallpaper.choice.color" {
+        return Ok(false);
+    }
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("encoded");
+    let plist = dir.path().join("configuration.plist");
+    fs::write(&input, extract("Configuration")?)?;
+    output(
+        Command::new("/usr/bin/base64")
+            .args(["-D", "-i"])
+            .arg(input)
+            .arg("-o")
+            .arg(&plist),
+    )?;
+    let config = output(
+        Command::new("/usr/bin/plutil")
+            .args(["-convert", "json", "-o", "-"])
+            .arg(plist),
+    )?;
+    let config: serde_json::Value = serde_json::from_str(&config)?;
+    Ok(config["systemColor"]["black"].is_object())
+}
+
+fn defaults(repo: &Path, baseline: &str) -> io::Result<()> {
+    if output(Command::new("mise").arg("-C").arg(repo).args([
+        "-E",
+        baseline,
+        "bootstrap",
+        "macos",
+        "defaults",
+        "status",
+        "--missing",
+    ]))?
+    .trim()
+    .is_empty()
+    {
+        return Err(Error::other(format!("mise loaded no {baseline} settings")));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_host(
+    repo: &Path,
+    home: &Path,
+    profile: Selection,
+    desktop: bool,
+) -> io::Result<()> {
     let path = env::var_os("DOTFILES_XCODE_FILE")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -105,19 +163,16 @@ pub(crate) fn check_host(repo: &Path, profile: Selection) -> io::Result<()> {
     }
     if env::var_os("DOTFILES_SKIP_SPOTLIGHT_CHECK").is_some_and(|v| v == "1") {
         eprintln!("skipped Spotlight check (DOTFILES_SKIP_SPOTLIGHT_CHECK=1)");
-    } else if output(Command::new("mise").arg("-C").arg(repo).args([
-        "-E",
-        "spotlight",
-        "bootstrap",
-        "macos",
-        "defaults",
-        "status",
-        "--missing",
-    ]))?
-    .trim()
-    .is_empty()
-    {
-        return Err(Error::other("mise loaded no Spotlight settings"));
+    } else {
+        defaults(repo, "spotlight")?;
+    }
+    if desktop {
+        defaults(repo, "desktop")?;
+        if !wallpaper(
+            &home.join("Library/Application Support/com.apple.wallpaper/Store/Index.plist"),
+        )? {
+            return Err(Error::other("desktop wallpaper is not black"));
+        }
     }
     Ok(())
 }
@@ -125,6 +180,29 @@ pub(crate) fn check_host(repo: &Path, profile: Selection) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_requires_the_black_color_provider() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Index.plist");
+        assert!(!wallpaper(&path)?);
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../darwin/assets/black-wallpaper.plist"),
+            &path,
+        )?;
+        assert!(wallpaper(&path)?);
+        output(
+            Command::new("/usr/bin/plutil")
+                .args([
+                    "-replace",
+                    "AllSpacesAndDisplays.Linked.Content.Choices.0.Provider",
+                    "-string",
+                    "other",
+                ])
+                .arg(&path),
+        )?;
+        assert!(!wallpaper(&path)?);
+        Ok(())
+    }
     #[test]
     fn require_selected_build_and_ac_policy() {
         let pin = Pin {

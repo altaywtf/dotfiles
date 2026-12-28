@@ -18,6 +18,7 @@ fn preserve_edited_rules_and_unmanaged_links() -> io::Result<()> {
     fs::write(
         &cli,
         r#"#!/bin/sh
+test ./codex -ef "$0" || exit 1
 echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","installed":true}]}'
 "#,
     )?;

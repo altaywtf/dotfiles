@@ -183,7 +183,7 @@ journalctl --user -u dotfiles-software-update   # Linux; other logs in ~/.local/
   `~/.local/state/dotfiles/updates/diagnostics/software-update-timeout.json`.
 
 For Telegram failure alerts on always-on hosts, provision an owner-only
-`~/.config/dotfiles/update-alerts.json` through the host's secret owner. `AlertConfig` in [run.ts](../maintenance/run.ts) owns
+`~/.config/dotfiles/update-alerts.json` through the host's secret owner. `AlertConfig` in [run-legacy.ts](../maintenance/run-legacy.ts) owns
 its fields. A scheduler that never starts, or a sleeping or powered-off host,
 sends nothing; check `maintenance:status` for freshness.
 

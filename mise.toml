@@ -282,6 +282,7 @@ arg "<profile>" help="Profile to apply: base or devbox"
 flag "--managed" help="Use the managed variant"
 flag "--from <revision>" help="Apply this older revision first, then update to the checkout"
 flag "--include-untracked" help="Also send untracked files to the container"
+flag "--candidate <archive>" help="Exercise a packaged Linux CLI instead of the installed launcher"
 '''
 run = '''
 #!/usr/bin/env bash
@@ -311,9 +312,15 @@ fi
 origin repack -adq
 rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
+inputs=(origin.git sandbox.sh)
 variant=()
 [ "${usage_managed:-false}" != true ] || variant=(--managed)
-tar -C "$work" -c origin.git sandbox.sh | GITHUB_TOKEN="${SANDBOX_GITHUB_TOKEN:-}" docker run --rm --interactive \
+if [ -n "${usage_candidate:-}" ]; then
+  test -z "${usage_from:-}" || exit 2
+  cp "$usage_candidate" "$work/candidate.tar.gz"
+  inputs+=(candidate.tar.gz)
+fi
+COPYFILE_DISABLE=1 tar -C "$work" -c "${inputs[@]}" | GITHUB_TOKEN="${SANDBOX_GITHUB_TOKEN:-}" docker run --rm --interactive \
   --env GITHUB_TOKEN --env MISE_VERSION ubuntu:26.04 \
   bash -c 'mkdir /source && cd /source && tar -x && exec bash sandbox.sh "$@"' sandbox "$usage_profile" ${variant[@]+"${variant[@]}"}
 '''

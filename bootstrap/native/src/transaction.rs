@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 
 pub mod catalog;
 mod cleanup;
+pub(super) mod converge;
 mod fragments;
 mod install;
 mod probes;
@@ -113,11 +114,15 @@ impl Lock {
             }
             let remaining = wait.saturating_sub(start.elapsed());
             if remaining.is_zero() {
-                return Err(io::Error::other(if path.ends_with("sync.lock") {
-                    "agent sync lock is held"
-                } else {
-                    "profile lock is held"
-                }));
+                return Err(io::Error::other(
+                    if path.ends_with("dotfiles-converge.lock") {
+                        "checkout update lock is held"
+                    } else if path.ends_with("sync.lock") {
+                        "agent sync lock is held"
+                    } else {
+                        "profile lock is held"
+                    },
+                ));
             }
             sleep(delay.min(remaining));
             delay = (delay * 2).min(Duration::from_secs(60));
