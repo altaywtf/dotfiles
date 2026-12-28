@@ -7,7 +7,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err((code, error)) => {
-            eprintln!("{error}");
+            if !error.is_empty() {
+                eprintln!("{error}");
+            }
             ExitCode::from(code)
         }
     }

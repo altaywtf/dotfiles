@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod agent;
+mod identity;
 mod plan;
 mod transaction;
 pub use transaction::Transaction;
@@ -111,6 +112,11 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if let [cmd, rest @ ..] = &args[..]
+        && cmd == "identity"
+    {
+        return identity::run(&home, rest);
+    }
     if let [command, action] = &args[..]
         && command == "agent"
     {
