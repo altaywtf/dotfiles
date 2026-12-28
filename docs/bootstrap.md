@@ -122,7 +122,7 @@ the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 
 ### Workstation Options
 
-- Personal Mac workstations and devboxes install [OpenMono Nerd](../bootstrap/openmono.ts)
+- Personal Mac workstations and devboxes install [OpenMono Nerd](../bootstrap/openmono.json)
   in `~/Library/Fonts`. If a file differs, move it aside and repeat the
   original apply command, including any `--switch-profile` flag.
   Restart Ghostty after applying. Other Mac desktops

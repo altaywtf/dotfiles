@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { CommandRunner, runChecked } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
 
-const version = "1.4.0";
-const digest = "489a202b8f1cdc49ccfa3999068c62961b66c214b4062b50b180719a7fc017b7";
-const url = `https://github.com/uinaf/slopwake/releases/download/v${version}/slopwake-${version}-macos-universal.zip`;
+import release from "./slopwake.json" with { type: "json" };
 
-const requirement =
-  'anchor apple generic and identifier "dev.uinaf.slopwake" and certificate leaf[subject.OU] = "54QY62678F"';
+const { version, digest, base, identifier, team } = release;
+const url = `${base}v${version}/slopwake-${version}-macos-universal.zip`;
+
+const requirement = `anchor apple generic and identifier "${identifier}" and certificate leaf[subject.OU] = "${team}"`;
 
 const verify = (app: string) =>
   runChecked("/usr/bin/codesign", ["--verify", "--strict", `-R=${requirement}`, app], {
@@ -51,7 +51,7 @@ const main = Effect.gen(function* () {
   const plist = join(app, "Contents/Info.plist");
 
   for (const [key, expected] of [
-    ["CFBundleIdentifier", "dev.uinaf.slopwake"],
+    ["CFBundleIdentifier", identifier],
     ["CFBundleShortVersionString", version],
   ] as const) {
     const field = yield* runChecked("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist]);

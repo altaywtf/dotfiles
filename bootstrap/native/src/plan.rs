@@ -28,6 +28,10 @@ pub(crate) struct Plan {
 }
 
 impl Selection {
+    pub(crate) fn mise_env(self) -> String {
+        self.name().replace(' ', ",")
+    }
+
     pub fn name(self) -> String {
         serde_json::to_value(self)
             .expect("string enum")
@@ -141,7 +145,7 @@ impl Request {
             return Ok(Plan {
                 target,
                 change: None,
-                mise_env: target.name().replace(' ', ","),
+                mise_env: target.mise_env(),
             });
         }
         if self.guarded && self.source.is_some() {
@@ -181,7 +185,7 @@ impl Request {
                 ),
             ));
         }
-        let mise_env = target.name().replace(' ', ",");
+        let mise_env = target.mise_env();
         Ok(Plan {
             target,
             change,

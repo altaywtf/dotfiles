@@ -14,7 +14,7 @@ function containsAny(content: string, values: ReadonlyArray<string>): boolean {
 
 function allowed(file: string, content: string): boolean {
   switch (file) {
-    case "bootstrap/darwin/install-slopwake.ts":
+    case "bootstrap/darwin/slopwake.json":
       return containsAny(content, [
         "github.com/uinaf/slopwake/releases/download/",
         "dev.uinaf.slopwake",
