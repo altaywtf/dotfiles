@@ -41,33 +41,58 @@ home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 mkdir -p "$home/.config/dotfiles"
 printf 'devbox personal\n' > "$home/.config/dotfiles/profile"
-archive="$PWD/target/dotfiles-$(uname -s)-$(uname -m).tar.gz"
+platform="$(uname -s)-$(uname -m)"
+archive="$PWD/target/dotfiles-$platform.tar.gz"
 COPYFILE_DISABLE=1 tar -czf "$archive" -C target/release dotfiles
-cp "$archive" "$home/candidate.tar.gz"
+mkdir -p "$home/native/v0.1.0" "$home/native/v0.2.0"
+cp "$archive" "$home/native/v0.1.0/"
+cp "$archive" "$home/native/v0.2.0/"
 digest=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
+binary=$(shasum -a 256 target/release/dotfiles | cut -d ' ' -f 1)
+sed 's|^base=.*|base=file://$HOME|' launch.sh > "$home/launch.sh"
 mise_bin=$(command -v mise)
 cd "$home"
-tool="http:dotfiles[url=file://$home/candidate.tar.gz,checksum=sha256:$digest]"
+mkdir bin
+ln -s "$mise_bin" bin/mise
 isolated() {
-  env -i HOME="$home" PATH=/usr/bin:/bin MISE_OFFLINE=1 "$mise_bin" --no-config "$@"
+  env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" MISE_OFFLINE=1 sh launch.sh "$@"
 }
-isolated x "$tool@0.1.0" -- dotfiles profile > actual
+pin() {
+  printf '%s %s %s\n' "$1" "$digest" "$binary" > "$platform.pin"
+}
+if isolated prepare 2> error; then exit 1; fi
+pin 0.1.0
+isolated prepare
+isolated profile > actual
 cmp .config/dotfiles/profile actual
-installed=$(isolated where "$tool@0.1.0")
+installed=$(env -i HOME="$home" PATH=/usr/bin:/bin "$mise_bin" --no-config where http:dotfiles-native@0.1.0)
 case "$(cd "$installed" && pwd -P)" in
   "$(pwd -P)"/*) ;;
   *) exit 1 ;;
 esac
-rm "$installed/dotfiles"
-isolated install --force "$tool@0.1.0"
-isolated x "$tool@0.1.0" -- dotfiles profile > actual
+printf 'damaged\n' >> "$installed/dotfiles"
+isolated profile > actual
 cmp .config/dotfiles/profile actual
-printf 'damaged\n' >> candidate.tar.gz
-if isolated x "$tool@0.2.0" -- dotfiles profile > actual 2> error; then exit 1; fi
+rm "$installed/dotfiles"
+isolated prepare
+pin 0.2.0
+printf 'damaged\n' >> "native/v0.2.0/dotfiles-$platform.tar.gz"
+if isolated profile > actual 2> error; then exit 1; fi
 grep -qi 'checksum mismatch' error
 test ! -s actual
-rm candidate.tar.gz
-isolated x "$tool@0.1.0" -- dotfiles profile > actual
+mkdir wrong
+cp "$installed/dotfiles" wrong/dotfiles
+printf '\377\377' | dd of=wrong/dotfiles bs=1 seek=4 conv=notrunc 2>/dev/null
+printf '\377\377' | dd of=wrong/dotfiles bs=1 seek=18 conv=notrunc 2>/dev/null
+bad="native/v0.2.0/dotfiles-$platform.tar.gz"
+COPYFILE_DISABLE=1 tar -czf "$bad" -C wrong dotfiles
+printf '0.2.0 %s %s\n' "$(shasum -a 256 "$bad" | cut -d ' ' -f 1)" \
+  "$(shasum -a 256 wrong/dotfiles | cut -d ' ' -f 1)" > "$platform.pin"
+if isolated prepare 2> error; then exit 1; fi
+grep -q 'Invalid bootstrap executable' error
+pin 0.1.0
+rm -r native
+isolated profile > actual
 cmp .config/dotfiles/profile actual
 '''
 
