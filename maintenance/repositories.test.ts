@@ -249,10 +249,10 @@ test("a recreated worktree cannot inherit an old HEAD's elapsed grace period", (
   const f = fixture();
 
   try {
-    const now = Date.now();
-    const first = clean(f, {}, now - 2 * gracePeriod);
+    const first = clean(f, {}, Date.now() - 2 * gracePeriod);
     f.git(f.repo, "worktree", "remove", f.tree);
     f.git(f.repo, "worktree", "add", f.tree, "finished");
+    const now = Date.now();
     const second = clean(f, first.candidates, now);
     assert.ok(existsSync(f.tree));
     assert.ok(
@@ -261,7 +261,7 @@ test("a recreated worktree cannot inherit an old HEAD's elapsed grace period", (
       ),
     );
     assert.equal(Object.values(second.candidates)[0]?.since, now);
-    clean(f, second.candidates, now + gracePeriod + 1000);
+    clean(f, second.candidates, Date.now() + gracePeriod + 1);
     assert.equal(existsSync(f.tree), false);
   } finally {
     f.cleanup();

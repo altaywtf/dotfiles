@@ -141,7 +141,10 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
-    if matches!(args.first().map(String::as_str), Some("apply" | "check")) {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("apply" | "check" | "maintain")
+    ) {
         return transaction::profile_command(&home, args);
     }
     if let [cmd, rest @ ..] = &args[..]
