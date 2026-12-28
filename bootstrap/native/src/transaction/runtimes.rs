@@ -67,8 +67,7 @@ impl Transaction {
         Ok(config)
     }
 
-    fn mise(&self, args: &[&str]) -> io::Result<Command> {
-        let config = self.runtime_config()?;
+    pub(super) fn mise_data(home: &Path) -> io::Result<PathBuf> {
         let data = env::var_os("MISE_DATA_DIR")
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
@@ -77,10 +76,16 @@ impl Transaction {
                     .filter(|s| !s.is_empty())
                     .map(|d| PathBuf::from(d).join("mise"))
             })
-            .unwrap_or_else(|| self.home.join(".local/share/mise"));
+            .unwrap_or_else(|| home.join(".local/share/mise"));
         if !data.is_absolute() {
             return Err(Error::other("Absolute mise data path required"));
         }
+        Ok(data)
+    }
+
+    fn mise(&self, args: &[&str]) -> io::Result<Command> {
+        let config = self.runtime_config()?;
+        let data = Self::mise_data(&self.home)?;
         let path = env::var_os("PATH").unwrap_or_default();
         let paths =
             env::join_paths(std::iter::once(data.join("shims")).chain(env::split_paths(&path)))

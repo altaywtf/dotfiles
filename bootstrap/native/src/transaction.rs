@@ -12,6 +12,8 @@ use tempfile::NamedTempFile;
 pub mod catalog;
 mod cleanup;
 mod fragments;
+mod install;
+pub(super) use install::apply;
 mod managed;
 mod runtimes;
 mod services;

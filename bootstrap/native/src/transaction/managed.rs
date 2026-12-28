@@ -345,7 +345,7 @@ impl Transaction {
     }
 }
 
-fn renderer(source: &Path) -> io::Result<PathBuf> {
+pub(super) fn renderer(source: &Path) -> io::Result<PathBuf> {
     let version = crate::tool_pin(source, "chezmoi")?;
     let tool = format!("chezmoi@{version}");
     let locate = || {
@@ -393,7 +393,8 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     if target == Selection::Agent || state.recorded == Some(Selection::Agent) {
         return Err((2, "use dotfiles agent for dedicated accounts".into()));
     }
-    let temporary = std::env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
+    let temporary = super::services::omit_updater(&std::env::current_dir().map_err(fail)?, target)
+        .map_err(fail)?;
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let source = Path::new("chezmoi").canonicalize().map_err(fail)?;
     let binary = renderer(&source).map_err(fail)?;
@@ -438,7 +439,35 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
 }
 
 impl Transaction {
-    fn install_files(&mut self, source: &Path, binary: PathBuf, temporary: bool) -> io::Result<()> {
+    pub(super) fn render_settings(&self, source: &Path, temporary: bool) -> io::Result<()> {
+        self.check()?;
+        let context = Source {
+            renderer: &self.renderer,
+            home: &self.home,
+            source,
+            target: self.target,
+            temporary,
+        };
+        if !context
+            .command()
+            .args(["--force", "apply", "--parent-dirs"])
+            .arg(self.home.join(".claude/settings.json"))
+            .status()?
+            .success()
+        {
+            return Err(Error::other(
+                "Cannot render Claude settings after plugin installation",
+            ));
+        }
+        self.check()
+    }
+
+    pub(super) fn install_files(
+        &mut self,
+        source: &Path,
+        binary: PathBuf,
+        temporary: bool,
+    ) -> io::Result<()> {
         self.renderer = binary;
         if temporary {
             self.check_temporary_source()?;

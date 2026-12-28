@@ -141,6 +141,9 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if args.first().is_some_and(|cmd| cmd == "apply") {
+        return transaction::apply(&home, args);
+    }
     if let [cmd, rest @ ..] = &args[..]
         && cmd == "agents"
     {
