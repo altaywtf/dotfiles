@@ -20,15 +20,15 @@ pub struct Request {
 }
 
 #[derive(Serialize)]
-struct Plan {
-    target: Selection,
+pub(crate) struct Plan {
+    pub target: Selection,
     #[serde(skip_serializing_if = "Option::is_none")]
-    change: Option<Pending>,
+    pub change: Option<Pending>,
     mise_env: String,
 }
 
 impl Selection {
-    fn name(self) -> String {
+    pub fn name(self) -> String {
         serde_json::to_value(self)
             .expect("string enum")
             .as_str()
@@ -110,7 +110,20 @@ impl Request {
         })
     }
 
-    pub fn resolve(self, State { recorded, pending }: State) -> Result<String, Failure> {
+    pub fn resolve(self, state: State) -> Result<String, Failure> {
+        let inspect = self.action == Action::Inspect;
+        let plan = self.decide(state)?;
+        if inspect {
+            return Ok(plan.target.name());
+        }
+        serde_json::to_string(&plan).map_err(|e| (3, e.to_string()))
+    }
+
+    pub fn writing(&self) -> bool {
+        matches!(self.action, Action::Apply | Action::Maintain)
+    }
+
+    pub fn decide(self, State { recorded, pending }: State) -> Result<Plan, Failure> {
         if let Some(change) = pending
             && (!self.guarded || self.requested != Some(change.to) || self.source)
         {
@@ -123,9 +136,12 @@ impl Request {
             ));
         }
         if self.action == Action::Inspect {
-            return recorded
-                .map(Selection::name)
-                .ok_or_else(|| (3, "no recorded profile".into()));
+            let target = recorded.ok_or_else(|| (3, "no recorded profile".to_owned()))?;
+            return Ok(Plan {
+                target,
+                change: None,
+                mise_env: target.name().replace(' ', ","),
+            });
         }
         if self.guarded && self.source {
             return Err((
@@ -165,11 +181,10 @@ impl Request {
             ));
         }
         let mise_env = target.name().replace(' ', ",");
-        serde_json::to_string(&Plan {
+        Ok(Plan {
             target,
             change,
             mise_env,
         })
-        .map_err(|e| (3, e.to_string()))
     }
 }
