@@ -3,7 +3,7 @@ import { Effect, FileSystem, Layer, Predicate, Schema } from "effect";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CommandRunner } from "../../lib/command.ts";
+import { type CommandResult, CommandRunner } from "../../lib/command.ts";
 import { configureExternalCapabilities } from "../external-capabilities.ts";
 import { requireProfile } from "../../profiles/model.ts";
 import { test } from "vite-plus/test";
@@ -87,11 +87,45 @@ const program = Effect.scoped(
     });
 
     const local = join(temporary, "Brewfile.local");
+    const listings = new Map<string, CommandResult>();
+
+    const runner = CommandRunner.of({
+      run: (executable, args, options) => {
+        const run = actual.run(executable, args, options);
+
+        if (
+          executable !== "brew" ||
+          args?.[0] !== "bundle" ||
+          args[1] !== "list" ||
+          !args.at(-1)?.startsWith(`${repoRoot}/`)
+        ) {
+          return run;
+        }
+
+        const key = JSON.stringify([args, options]);
+        const saved = listings.get(key);
+
+        if (saved) {
+          return Effect.succeed(saved);
+        }
+
+        return run.pipe(
+          Effect.map((result) => {
+            if (result.status === 0) {
+              listings.set(key, result);
+            }
+
+            return result;
+          }),
+        );
+      },
+    });
 
     const validate = Effect.fn("validateExternalHomebrewFixture")(function* (
       profile: string = "workstation",
       extra: Readonly<Record<string, string>> = {},
       model = requireProfile(profile),
+      commands = runner,
     ) {
       Object.assign(process.env, {
         DOTFILES_EXTERNAL_HOMEBREW_FILE: config,
@@ -111,7 +145,9 @@ const program = Effect.scoped(
         }
       }
 
-      return yield* configureExternalCapabilities(repoRoot, profile, model);
+      return yield* configureExternalCapabilities(repoRoot, profile, model).pipe(
+        Effect.provideService(CommandRunner, commands),
+      );
     });
 
     yield* write([
@@ -232,7 +268,7 @@ const program = Effect.scoped(
           });
         }
 
-        return actual.run(executable, args, options);
+        return runner.run(executable, args, options);
       },
     });
 
@@ -240,8 +276,8 @@ const program = Effect.scoped(
       Effect.gen(function* () {
         yield* write([capability]);
 
-        return yield* validate();
-      }).pipe(Effect.provideService(CommandRunner, fakeRunner));
+        return yield* validate("workstation", {}, requireProfile("workstation"), fakeRunner);
+      });
 
     const validBundle = bundle("google-chrome", app, "com.example.ManagedBrowser", "MANAGEDTEAM");
     assert.equal((yield* validateBundle(validBundle)).HOMEBREW_BUNDLE_CASK_SKIP, "google-chrome");
