@@ -269,7 +269,7 @@ export function converge(repo: string, options: LockOptions = {}, home = homedir
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+export function main() {
   try {
     if (process.argv.length !== 2 || process.getuid?.() === 0) {
       throw new UpdateFailure("run dotfiles convergence as the enrolled user, without arguments");

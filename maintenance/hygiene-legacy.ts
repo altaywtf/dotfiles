@@ -2,7 +2,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, relative } from "node:path";
 import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Layer, Predicate, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
@@ -174,7 +174,7 @@ export async function hygiene(
   }
 }
 
-if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
+export async function main() {
   const controller = new AbortController();
   let interrupted: "SIGINT" | "SIGTERM" | undefined;
 

@@ -1,4 +1,8 @@
 #!/usr/bin/env node
-import { runInstalledTask } from "./installed-task.ts";
+import { handOffIfActive } from "./installed-task.ts";
 
-runInstalledTask("hygiene");
+handOffIfActive("hygiene");
+
+const { main } = await import("./hygiene-legacy.ts");
+
+await main();

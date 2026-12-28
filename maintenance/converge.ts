@@ -1,4 +1,8 @@
 #!/usr/bin/env node
-import { runInstalledTask } from "./installed-task.ts";
+import { handOffIfActive } from "./installed-task.ts";
 
-runInstalledTask("converge");
+handOffIfActive("converge");
+
+const { main } = await import("./converge-legacy.ts");
+
+main();

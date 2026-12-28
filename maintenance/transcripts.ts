@@ -1,4 +1,6 @@
 #!/usr/bin/env node
-import { runInstalledTask } from "./installed-task.ts";
+import { handOffIfActive } from "./installed-task.ts";
 
-runInstalledTask("transcripts");
+handOffIfActive("transcripts");
+
+await import("./transcripts-legacy.ts");
