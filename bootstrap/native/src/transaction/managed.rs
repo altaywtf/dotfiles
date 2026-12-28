@@ -442,12 +442,17 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     let conflict = |e: Error| (3, e.to_string());
     let state = super::inspect(home).map_err(conflict)?;
     let target = request.decide(state)?.target;
-    if preview && target == Selection::Agent {
-        return crate::agent::run(home, "diff");
-    }
-    if target == Selection::Agent || state.recorded == Some(Selection::Agent) {
-        return Err((2, "use dotfiles agent for dedicated accounts".into()));
-    }
+    let steps = match target.installation() {
+        crate::plan::Installation::AgentRuntime if preview => {
+            return crate::agent::run(home, "diff");
+        }
+        crate::plan::Installation::Human(steps) if state.recorded != Some(Selection::Agent) => {
+            steps
+        }
+        _ => {
+            return Err((2, "use dotfiles agent for dedicated accounts".into()));
+        }
+    };
     let temporary = super::services::omit_updater(&std::env::current_dir().map_err(fail)?, target)
         .map_err(fail)?;
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
@@ -492,17 +497,10 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
                 "Preview excludes switch cleanup. Review docs/profiles.md before changing roles or options."
             );
             println!("Per-user convergence steps for {}:", target.name());
-            #[cfg(target_os = "macos")]
-            if target.facts().personal_host {
-                println!("install-openmono");
-            } else if target == Selection::Workstation {
-                println!("install-slopwake");
+            for step in steps {
+                println!("{}", step.name());
             }
-            println!("apply-dotfiles\ninstall-runtimes\nconfigure-codex");
-            if target.facts().workstation {
-                println!("install-browse");
-            }
-            println!("sync-agents\n\nDotfile changes:");
+            println!("\nDotfile changes:");
         }
         let status = context
             .command()

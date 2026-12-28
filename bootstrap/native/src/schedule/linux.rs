@@ -52,11 +52,13 @@ impl Scheduler<'_> {
                         )));
                     }
                 }
+                super::check_job(&self.home.join(".config/systemd/user").join(SERVICE), false)?;
                 if !self.lingering()? {
                     return Err(fail(
                         "unattended maintenance needs systemd lingering; have an administrator run: sudo loginctl enable-linger $(id -un)",
                     ));
                 }
+                self.begin(b"enable")?;
                 execute(&["daemon-reload"])?;
                 execute(&["enable", "--now", TIMER])?;
                 Ok(format!(
@@ -64,6 +66,7 @@ impl Scheduler<'_> {
                 ))
             }
             Action::Disable => {
+                self.begin(b"disable")?;
                 let failures: Vec<_> = [
                     execute(&["disable", "--now", TIMER]),
                     execute(&["stop", SERVICE]),
@@ -117,6 +120,8 @@ impl Scheduler<'_> {
         }
         lines.push(format!("log: {LOG}"));
         let report = lines.join("\n");
+        super::check_job(&self.home.join(".config/systemd/user").join(SERVICE), false)
+            .map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
         if enabled.code != Some(0) || active.code != Some(0) {
             return Err(fail(format!(
                 "{report}\n{TIMER} is {} and {}",

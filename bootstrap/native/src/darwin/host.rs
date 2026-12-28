@@ -1,37 +1,11 @@
 use crate::{Selection, clients::capture};
-use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     env, fs,
     io::{self, Error},
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
 };
-
-#[derive(Deserialize)]
-struct Pin {
-    version: u8,
-    release: String,
-    build: String,
-}
-
-fn selected(pin: &Pin, catalog: &str) -> bool {
-    if pin.version != 1 || pin.release.trim().is_empty() || pin.build.trim().is_empty() {
-        return false;
-    }
-    let expected = format!("{} ({}) ", pin.release, pin.build);
-    catalog
-        .lines()
-        .filter_map(|line| line.split('\t').next())
-        .map(str::trim)
-        .find(|line| line.contains("(Selected)"))
-        .and_then(|line| line.strip_prefix(&expected))
-        .is_some_and(|suffix| {
-            ["[Apple Silicon]", "[Intel]", "[Universal]"]
-                .iter()
-                .any(|arch| suffix.starts_with(arch))
-        })
-}
 
 fn power(text: &str) -> bool {
     let mut ac = false;
@@ -130,20 +104,7 @@ pub(crate) fn check_host(
     profile: Selection,
     desktop: bool,
 ) -> io::Result<()> {
-    let path = env::var_os("DOTFILES_XCODE_FILE")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo.join("chezmoi/.chezmoidata/xcode.json"));
-    let pin: Pin = serde_json::from_slice(&fs::read(path)?)?;
-    if !selected(
-        &pin,
-        &output(Command::new("xcodes").env("NO_COLOR", "1").arg("installed"))?,
-    ) {
-        return Err(Error::other(format!(
-            "Select Xcode {} ({})",
-            pin.release, pin.build
-        )));
-    }
+    super::xcode::run(repo, true).map_err(|(_, message)| Error::other(message))?;
     if profile.facts().devbox {
         if !power(&output(
             Command::new("/usr/bin/pmset").args(["-g", "custom"]),
@@ -204,18 +165,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn require_selected_build_and_ac_policy() {
-        let pin = Pin {
-            version: 1,
-            release: "27.3".into(),
-            build: "27C47".into(),
-        };
-        assert!(selected(
-            &pin,
-            "27.3 (27C47) [Apple Silicon] (Selected)\t/Applications/Xcode.app"
-        ));
-        assert!(!selected(&pin, "27.3 (27C48) [Universal] (Selected)"));
-        assert!(!selected(&pin, "27.3 (27C47) [Universal] (Installed)"));
+    fn require_ac_and_photos_policy() {
         assert!(power(
             "AC Power:\n sleep 0\n displaysleep 0\n disksleep 0\nBattery Power:\n sleep 5"
         ));

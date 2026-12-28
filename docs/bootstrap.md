@@ -229,6 +229,26 @@ An old updater can apply `main` by itself, so do the first update by hand:
    Read every warning.
 6. Enable updates again only where [this is allowed](software-updates.md#enable-and-use).
 
+### Repair an Obsolete Updater
+
+If the checkout advanced and the scheduled command disappeared, keep the
+checkout, logs and backups. Record whether updates were enabled. Wait for
+any running update to finish. For a [headless Mac](software-updates.md#headless-devbox-updates),
+have the administrator repair the daemon instead of enabling a second job.
+
+1. From the persistent checkout, run `./dotfiles --help`. If it lists
+   `schedule`, run `./dotfiles prepare`, then `./dotfiles schedule status`
+   and `./dotfiles schedule disable` as the job owner. Otherwise use the
+   [current maintenance tasks](software-updates.md#disable-reload-and-recover).
+   Stop if you cannot confirm the old job is inactive.
+2. Follow [After a Long Gap](#after-a-long-gap) from step 2 through the
+   profile check. On a native checkout use `./dotfiles agents doctor` for
+   diagnostics. Resolve failures before continuing.
+3. Leave disabled jobs off. If the owner wants updates restored, follow
+   [the enrollment instructions](software-updates.md#enable-and-use) using
+   the [commands for this checkout](managed-files.md#provisioning). Confirm
+   status and check the next run's logs.
+
 ## Troubleshooting
 
 | Failure                                                                    | Recovery                                                                                                                                                                                                                                                   |

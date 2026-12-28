@@ -17,6 +17,40 @@ type Outcome = Result<String, Failure>;
 const DISABLED: &str = "Software maintenance disabled; any running update was stopped.";
 const UPDATES: &str = ".local/state/dotfiles/updates";
 const MARKER: &str = "software-update.disabled";
+const PENDING: &str = "software-update.pending";
+const RECOVERY: &str = "Updater entrypoint maintenance/run.ts is missing; see docs/software-updates.md#recover-an-older-schedule";
+
+fn check_runner(argument: &str) -> Result<(), Failure> {
+    let path = Path::new(argument.trim());
+    if path.is_absolute() && path.ends_with("maintenance/run.ts") && !path.is_file() {
+        return Err(fail(RECOVERY));
+    }
+    Ok(())
+}
+
+fn check_job(path: &Path, mac: bool) -> Result<(), Failure> {
+    if !checked(path, false).map_err(fail)? {
+        return Ok(());
+    }
+    let job = fs::read_to_string(path).map_err(fail)?;
+    if mac {
+        for item in job.split("<string>").skip(1) {
+            if let Some((arg, _)) = item.split_once("</string>") {
+                check_runner(&quick_xml::escape::unescape(arg).map_err(fail)?)?;
+            }
+        }
+    } else {
+        for line in job
+            .lines()
+            .filter(|s| s.trim_start().starts_with("ExecStart="))
+        {
+            for arg in line.split('"').skip(1).step_by(2) {
+                check_runner(arg)?;
+            }
+        }
+    }
+    Ok(())
+}
 
 fn fail(message: impl ToString) -> Failure {
     (1, message.to_string())
@@ -76,6 +110,10 @@ impl Scheduler<'_> {
         Ok(None)
     }
 
+    fn begin(&self, intent: &[u8]) -> Result<(), Failure> {
+        store(&self.home.join(UPDATES), PENDING, intent).map_err(fail)
+    }
+
     fn record(&self, action: Action) -> io::Result<()> {
         let dir = self.home.join(UPDATES);
         let path = dir.join(MARKER);
@@ -102,13 +140,50 @@ impl Scheduler<'_> {
                 "An absolute user home is required; macOS requires a non-root user",
             ));
         }
-        let report = if mac {
+        let dir = self.home.join(UPDATES);
+        let pending = dir.join(PENDING);
+        let enrollment_lock = if matches!(action, Action::Enable | Action::Disable) {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&dir)
+                .map_err(fail)?;
+            checked(&dir, true).map_err(fail)?;
+            let lock = fs::File::open(&dir).map_err(fail)?;
+            lock.lock()
+                .map_err(|e| fail(format!("Cannot lock enrollment: {e}")))?;
+            checked(&pending, false).map_err(fail)?;
+            checked(&dir.join(MARKER), false).map_err(fail)?;
+            Some(lock)
+        } else {
+            None
+        };
+        let result = if mac {
             self.launchd(action)
         } else {
             self.systemd(action)
-        }?;
-        self.record(action)
-            .map_err(|e| fail(format!("{report}\nCould not record enrollment: {e}")))?;
+        };
+        if matches!(action, Action::Status)
+            && checked(&dir, true).map_err(fail)?
+            && checked(&pending, false).map_err(fail)?
+        {
+            let intent = match fs::read(&pending).map_err(fail)?.as_slice() {
+                b"enable" => "enable",
+                b"disable" => "disable",
+                _ => return Err(fail("Invalid pending enrollment")),
+            };
+            let report = result.unwrap_or_else(|(_, msg)| msg);
+            return Err(fail(format!(
+                "{report}\nIncomplete schedule {intent}; retry ./dotfiles schedule {intent} or run ./dotfiles schedule disable to leave updates off"
+            )));
+        }
+        let report = result?;
+        if let Some(lock) = enrollment_lock {
+            self.record(action)
+                .and_then(|()| fs::remove_file(pending))
+                .and_then(|()| lock.sync_all())
+                .map_err(|e| fail(format!("{report}\nCould not record enrollment: {e}")))?;
+        }
         Ok(report)
     }
 }

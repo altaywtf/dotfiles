@@ -45,6 +45,36 @@ mise trust, dependency preparation and independent Topgrade tasks can still run.
 
 ### Recover an Older Schedule
 
+If the checkout advanced and maintenance failed after `maintenance/run.ts`
+was removed, the old job cannot repair itself. From the persistent checkout
+as its owner, confirm that `./dotfiles` uses the native launcher. Run
+`./dotfiles prepare` and then `./dotfiles schedule status`. Note whether
+updates were enabled before the failure. Status can exit nonzero for a
+disabled, obsolete or interrupted job.
+
+For a user timer or LaunchAgent, wait for any active update to finish.
+Disable the old job before refreshing the managed files:
+
+```sh
+./dotfiles schedule disable
+./dotfiles maintain
+```
+
+Stop on any error. Check that `ExecStart` in
+`~/.config/systemd/user/dotfiles-software-update.service` or `ProgramArguments`
+in `~/Library/LaunchAgents/local.dotfiles.software-update.plist` now calls
+this checkout's `dotfiles software-update`. Leave disabled jobs off. Only
+if you want to resume updates, run `./dotfiles schedule enable` and then
+`./dotfiles schedule status`. Enabling can start an update immediately.
+For a system LaunchDaemon, ask the administrator to refresh and reload
+the job through host provisioning instead of enrolling a user agent.
+
+If status reports an incomplete change, the scheduler may already have
+acted. Retry the same command to finish recording the result, or run
+`./dotfiles schedule disable` to keep updates off. Check status again.
+
+#### Checkouts With the TypeScript Runner
+
 If Topgrade rejects `--no-self-update` or the runner cannot import checkout
 packages, work from the enrolled checkout as its owner. On a TypeScript
 checkout, run:
@@ -72,7 +102,8 @@ If macOS reports `Reload required`, wait for the job to finish. For a user
 agent, run `mise run maintenance:disable` then `mise run maintenance:enable`.
 For a system daemon, have the host administrator reload it through host
 provisioning. Run `mise run maintenance:status` again to confirm the loaded
-arguments match. If the job is disabled, follow [Enable and Use](#enable-and-use).
+arguments match. If the job was disabled, leave it off unless you want to
+[enable updates](#enable-and-use).
 
 Avoid running Topgrade directly with the obsolete `no_self_update` setting:
 Topgrade 18 can ignore the configured step list and run unrelated updates.

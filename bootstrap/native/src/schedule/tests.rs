@@ -80,6 +80,153 @@ fn timer_enrollment_requires_units_linger_and_reload() {
 }
 
 #[test]
+fn removed_runner_requires_manual_repair_before_reenrollment() {
+    for mac in [false, true] {
+        let tmp = tempdir().unwrap();
+        let h = tmp.path();
+        let s = fixture(h);
+        let marker = file(h, &format!("{UPDATES}/{MARKER}"), "");
+        file(h, ".config/dotfiles/profile", "workstation\n");
+        file(h, ".config/systemd/user/dotfiles-software-update.timer", "");
+        fake(h, "loginctl", "echo yes");
+        fake(h, "systemctl", "exit 0");
+        fake(h, "id", "echo fixture");
+        fake(h, "plutil", "exit 0");
+        fake(
+            h,
+            "launchctl",
+            r#"case "$1" in
+print) test -f "$HOME/loaded" ;;
+bootstrap) : > "$HOME/loaded" ;;
+esac"#,
+        );
+        let checkout = h.join("my checkout & co");
+        fs::create_dir(&checkout).unwrap();
+        let job = if mac {
+            file(
+                h,
+                AGENT,
+                &format!(
+                    "<string>node</string><string>{}/maintenance/run.ts</string><string>software-update</string>",
+                    quick_xml::escape::escape(checkout.to_str().unwrap())
+                ),
+            )
+        } else {
+            file(
+                h,
+                ".config/systemd/user/dotfiles-software-update.service",
+                &format!(
+                    "ExecStart=\"node\" \"{}/maintenance/run.ts\" software-update -- topgrade",
+                    checkout.display()
+                ),
+            )
+        };
+        let runner = file(&checkout, "maintenance/run.ts", "");
+        check_job(&job, mac).unwrap();
+        fs::remove_file(&runner).unwrap();
+        assert_eq!(s.manage(Enable, mac).unwrap_err().1, RECOVERY);
+        assert!(marker.exists());
+        assert!(!calls(h).contains("enable"));
+        assert!(!h.join(UPDATES).join(PENDING).exists());
+        let native = file(&checkout, "dotfiles", "");
+        let repaired = if mac {
+            format!(
+                "<string>{}</string><string>software-update</string>",
+                quick_xml::escape::escape(native.to_str().unwrap())
+            )
+        } else {
+            format!(
+                "ExecStart=\"{}\" software-update -- topgrade",
+                native.display()
+            )
+        };
+        fs::write(job, repaired).unwrap();
+        if mac {
+            fake(
+                h,
+                "launchctl",
+                r#"case "$1 $2" in
+"print system/"*) exit 1 ;;
+"print gui/"*)
+    if ! test -f "$HOME/unloaded"; then
+        echo "arguments = {
+node
+$HOME/my checkout & co/maintenance/run.ts
+software-update
+}"
+    else
+        test -f "$HOME/loaded"
+    fi ;;
+"bootout "*) : > "$HOME/unloaded" ;;
+"bootstrap "*) : > "$HOME/loaded" ;;
+esac"#,
+            );
+            assert!(s.manage(Status, true).unwrap_err().1.contains(RECOVERY));
+            assert_eq!(s.manage(Enable, true).unwrap_err().1, RECOVERY);
+        }
+        s.manage(Disable, mac).unwrap();
+        assert!(marker.exists());
+        s.manage(Enable, mac).unwrap();
+        assert!(!marker.exists());
+        assert!(!runner.exists());
+    }
+}
+
+#[test]
+fn interrupted_enrollment_keeps_disabled_marker_until_retry() {
+    for mac in [false, true] {
+        let tmp = tempdir().unwrap();
+        let h = tmp.path();
+        let s = fixture(h);
+        let marker = file(h, &format!("{UPDATES}/{MARKER}"), "");
+        let pending = h.join(UPDATES).join(PENDING);
+        file(h, ".config/dotfiles/profile", "workstation\n");
+        file(h, AGENT, "");
+        file(h, ".config/systemd/user/dotfiles-software-update.timer", "");
+        file(
+            h,
+            ".config/systemd/user/dotfiles-software-update.service",
+            "",
+        );
+        fake(h, "id", "echo fixture");
+        fake(h, "plutil", "exit 0");
+        fake(h, "loginctl", "echo yes");
+        fake(
+            h,
+            "systemctl",
+            r#"if test "$2" = enable && ! test -f "$HOME/loaded"; then
+    : > "$HOME/loaded"
+    exit 17
+fi"#,
+        );
+        fake(
+            h,
+            "launchctl",
+            r#"case "$1" in
+print) test -f "$HOME/loaded" ;;
+bootstrap) : > "$HOME/loaded"; exit 17 ;;
+esac"#,
+        );
+        assert!(s.manage(Enable, mac).unwrap_err().1.contains("exited 17"));
+        assert!(marker.exists());
+        assert_eq!(fs::read(&pending).unwrap(), b"enable");
+        assert!(
+            s.manage(Status, mac)
+                .unwrap_err()
+                .1
+                .contains("Incomplete schedule enable")
+        );
+        assert!(marker.exists());
+        s.manage(Enable, mac).unwrap();
+        assert!(!pending.exists());
+        assert!(!marker.exists());
+        if mac {
+            assert_eq!(calls(h).matches("launchctl bootstrap").count(), 1);
+        }
+    }
+}
+
+#[test]
 fn unsafe_marker_and_receipt_never_follow_links() {
     let tmp = tempdir().unwrap();
     let h = tmp.path();
@@ -87,6 +234,14 @@ fn unsafe_marker_and_receipt_never_follow_links() {
     let target = file(h, "target", "unchanged");
     let updates = h.join(UPDATES);
     fs::create_dir_all(&updates).unwrap();
+    symlink(&target, updates.join(PENDING)).unwrap();
+    assert!(
+        s.manage(Disable, false)
+            .unwrap_err()
+            .1
+            .contains("unsafe path")
+    );
+    assert!(calls(h).is_empty());
     for name in [MARKER, "software-update.json"] {
         symlink(&target, updates.join(name)).unwrap();
     }
@@ -117,12 +272,14 @@ fn timer_disable_collects_failures_and_run_never_enrolls() {
         "systemctl --user disable --now dotfiles-software-update.timer\nsystemctl --user stop dotfiles-software-update.service\n"
     );
     assert!(!marker.exists());
+    assert_eq!(fs::read(h.join(UPDATES).join(PENDING)).unwrap(), b"disable");
     fake(h, "systemctl", "exit 0");
     let _writer = fs::OpenOptions::new()
         .write(true)
         .open(h.join("systemctl"))
         .unwrap();
     s.manage(Disable, false).unwrap();
+    assert!(!h.join(UPDATES).join(PENDING).exists());
     assert_eq!(
         marker.metadata().unwrap().permissions().mode() & 0o777,
         0o600

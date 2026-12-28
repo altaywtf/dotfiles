@@ -44,6 +44,15 @@ jobs:
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
+      - name: Install age for identity tests
+        run: |
+          if ! command -v age-keygen >/dev/null; then
+            case "$RUNNER_OS" in
+              Linux) sudo apt-get install -y -qq age ;;
+              macOS) brew install age ;;
+            esac
+          fi
+          age-keygen --version
       - run: mise run package:native
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -133,6 +142,21 @@ jobs:
           node bootstrap/windows/apply.ts test-terminal
           node bootstrap/windows/apply.ts test-terminal
           node bootstrap/windows/apply.ts test-terminal --check
+      - name: Check the native installer against the existing Terminal profile
+        shell: pwsh
+        working-directory: bootstrap/windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pin = Select-String -Path ../../chezmoi/.chezmoitemplates/mise.toml -Pattern '^rust = "([^"]+)"$'
+          $version = $pin.Matches[0].Groups[1].Value
+          rustup toolchain install $version --profile minimal
+          $env:RUSTUP_TOOLCHAIN = $version
+          cargo test --locked
+          cargo build --release --locked
+          .\target\release\dotfiles-windows.exe test-terminal --check
+          .\target\release\dotfiles-windows.exe test-terminal
+          .\target\release\dotfiles-windows.exe test-terminal
+          node apply.ts test-terminal --check
 
   verify-linux:
     runs-on: ubuntu-26.04

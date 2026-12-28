@@ -81,12 +81,17 @@ impl Scheduler<'_> {
                     ));
                 }
                 let path = plist.to_str().ok_or_else(|| fail("invalid plist path"))?;
+                super::check_job(&plist, true)?;
+                if loaded {
+                    current.stdout.lines().try_for_each(super::check_runner)?;
+                }
                 self.require("plutil", &["-lint", path])?;
                 fs::DirBuilder::new()
                     .recursive(true)
                     .mode(0o700)
                     .create(logs)
                     .map_err(fail)?;
+                self.begin(b"enable")?;
                 self.require("launchctl", &["enable", &service])?;
                 if !loaded {
                     self.require("launchctl", &["bootstrap", &domain, path])?;
@@ -101,6 +106,7 @@ impl Scheduler<'_> {
                 Ok(report)
             }
             Action::Disable => {
+                self.begin(b"disable")?;
                 self.require("launchctl", &["disable", &service])?;
                 if loaded {
                     self.require("launchctl", &["bootout", &service])?;
@@ -126,7 +132,11 @@ impl Scheduler<'_> {
             }
             Action::Status => {
                 if loaded {
-                    self.job_status(&service, &plist, &log, Some(&current.stdout))
+                    let report = self.job_status(&service, &plist, &log, Some(&current.stdout))?;
+                    super::check_job(&plist, true)
+                        .and_then(|()| current.stdout.lines().try_for_each(super::check_runner))
+                        .map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
+                    Ok(report)
                 } else {
                     let (system, file) = self.daemon()?;
                     let reply = self.query("launchctl", &["print", &system])?;

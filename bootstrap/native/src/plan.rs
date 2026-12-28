@@ -2,6 +2,43 @@ use super::{Pending, Selection, State};
 use serde::{Deserialize, Serialize};
 
 type Failure = (u8, String);
+
+pub(crate) enum Installation {
+    AgentRuntime,
+    Human(Vec<Step>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    #[cfg(target_os = "macos")]
+    OpenMono,
+    #[cfg(target_os = "macos")]
+    Slopwake,
+    Files,
+    Runtimes,
+    Codex,
+    #[cfg(target_os = "macos")]
+    Browse,
+    Agents,
+}
+
+impl Step {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::OpenMono => "install-openmono",
+            #[cfg(target_os = "macos")]
+            Self::Slopwake => "install-slopwake",
+            Self::Files => "apply-dotfiles",
+            Self::Runtimes => "install-runtimes",
+            Self::Codex => "configure-codex",
+            #[cfg(target_os = "macos")]
+            Self::Browse => "install-browse",
+            Self::Agents => "sync-agents",
+        }
+    }
+}
+
 const USAGE: &str = "Usage: dotfiles profile | plan maintain | plan apply|diff|check [ROLE [--personal|--managed]] [--switch-profile] [--agent-source DIR]";
 
 #[derive(PartialEq)]
@@ -28,6 +65,26 @@ pub(crate) struct Plan {
 }
 
 impl Selection {
+    pub(crate) fn installation(self) -> Installation {
+        if self == Self::Agent {
+            return Installation::AgentRuntime;
+        }
+        let mut steps = Vec::new();
+        #[cfg(target_os = "macos")]
+        if self.facts().personal_host {
+            steps.push(Step::OpenMono);
+        } else if self == Self::Workstation {
+            steps.push(Step::Slopwake);
+        }
+        steps.extend([Step::Files, Step::Runtimes, Step::Codex]);
+        #[cfg(target_os = "macos")]
+        if self.facts().workstation {
+            steps.push(Step::Browse);
+        }
+        steps.push(Step::Agents);
+        Installation::Human(steps)
+    }
+
     pub(crate) fn mise_env(self) -> String {
         self.name().replace(' ', ",")
     }
