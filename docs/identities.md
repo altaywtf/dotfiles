@@ -88,7 +88,11 @@ ssh-keygen -y -f ~/.ssh/developer_ed25519 > ~/.ssh/developer_ed25519.pub
 chmod 0644 ~/.ssh/developer_ed25519.pub
 ```
 
-Configure authorship and signing with explicit operator values:
+Configure authorship and signing with explicit operator values. When testing
+the [native candidate](../CONTRIBUTING.md#test-a-native-candidate), replace
+the last line with `bootstrap/native/target/release/dotfiles identity configure-git`.
+The candidate requires a saved human profile and both unencrypted private
+keys directly under `~/.ssh`. For a managed identity, use `identity apply`.
 
 ```zsh
 profile=workstation
@@ -100,6 +104,10 @@ GIT_SSH_IDENTITY_FILE="$HOME/.ssh/developer_ed25519" \
 ```
 
 - Register public keys with GitHub separately for authentication and signing.
+- After switching away from a macOS devbox, review `safe.directory` in
+  `~/.gitconfig.local`. Native setup removes the `/opt/homebrew` entry it
+  marked `# dotfiles: devbox`. Older setup left no marker, so Git still
+  trusts that path. Remove the unmarked entry if you no longer need it.
 - Move aside conflicting `Host github.com` blocks or an unmanaged
   `~/.ssh/github.config` before setup. Other SSH directives go in
   `~/.ssh/config.local`.
