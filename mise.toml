@@ -232,6 +232,12 @@ compare
 dot status --missing
 '''
 
+[tasks."check:identity-native"]
+description = "Run the same identity lifecycle against the native candidate"
+depends = ["check:native"]
+env.DOTFILES_TEST_NATIVE = "1"
+run = "pnpm exec vp test run identity/cli.test.ts"
+
 [tasks."check:test"]
 description = "Run every test; pass paths to focus"
 run = "pnpm exec vp test run"
