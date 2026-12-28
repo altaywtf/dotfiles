@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -158,6 +159,37 @@ test(
     assert.match(root, /^model_reasoning_effort = "medium"$/m);
   },
 );
+
+test(
+  "installed Codex follows project roots but skips linked children",
+  { skip: !codexInstalled },
+  (t) => {
+    const { root, apply } = codexConfig(t);
+    const actual = join(root, "sources");
+    mkdirSync(join(actual, "repo/.git"), { recursive: true });
+    symlinkSync(actual, join(root, "projects"));
+    symlinkSync(join(actual, "repo"), join(actual, "alias"));
+    const contents = apply();
+    assert.ok(contents.includes(`${root}/projects/repo`));
+    assert.ok(!contents.includes(`${root}/projects/alias`));
+  },
+);
+
+test("installed Codex ignores a missing override target", { skip: !codexInstalled }, (t) => {
+  const { root, apply } = codexConfig(t);
+  mkdirSync(join(root, ".config/dotfiles"), { recursive: true });
+  symlinkSync("missing", join(root, ".config/dotfiles/codex.json"));
+  assertDefaults(apply());
+});
+
+test("installed Codex tightens group-writable state", { skip: !codexInstalled }, (t) => {
+  const { home, config, apply } = codexConfig(t);
+  chmodSync(home, 0o775);
+  chmodSync(config, 0o664);
+  assertDefaults(apply());
+  assert.equal(statSync(home).mode & 0o777, 0o700);
+  assert.equal(statSync(config).mode & 0o777, 0o600);
+});
 
 test("project roots follow CODEX_HOME", () => {
   assert.deepEqual(

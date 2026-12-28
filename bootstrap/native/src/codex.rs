@@ -40,7 +40,7 @@ fn edit(key: &str, value: Value, strategy: &str) -> Value {
 fn defaults(home: &Path) -> io::Result<Vec<Value>> {
     let local = home.join(".config/dotfiles/codex.json");
     let invalid = || Error::other("codex.json must be a JSON object of Codex key paths to values");
-    let overrides: Map<String, Value> = if local.try_exists()? || local.is_symlink() {
+    let overrides: Map<String, Value> = if local.try_exists()? {
         let target = local.canonicalize()?;
         if !crate::checked(&target, false)? {
             return Err(invalid());
@@ -214,15 +214,23 @@ pub(super) fn configure(home: &Path) -> io::Result<String> {
     {
         return Err(Error::other("Invalid Codex paths"));
     }
-    crate::checked(&root, true)?;
-    crate::checked(&file, false)?;
     let edits = defaults(home)?;
+    let mut restricted = String::new();
+    if root.try_exists()? || root.is_symlink() {
+        projects::restrict(&root, true, 0o700, &mut restricted)?;
+    }
+    if file.try_exists()? || file.is_symlink() {
+        projects::restrict(&file, false, 0o600, &mut String::new())?;
+    }
     DirBuilder::new().recursive(true).mode(0o700).create(
         file.parent()
             .ok_or_else(|| Error::other("Invalid config path"))?,
     )?;
     update(home, &root, &file, edits, Duration::from_secs(120))?;
-    let mut report = format!("configured Codex defaults in {}", file.display());
+    let mut report = format!(
+        "configured Codex defaults in {}{restricted}",
+        file.display()
+    );
     projects::restrict(&file, false, 0o600, &mut String::new())?;
     projects::protect(&root, &mut report)?;
     Ok(report)

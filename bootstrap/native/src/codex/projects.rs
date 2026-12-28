@@ -1,7 +1,7 @@
 use super::*;
 
 fn entries(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
-    match fs::symlink_metadata(dir) {
+    match fs::metadata(dir) {
         Ok(m) if m.is_dir() => fs::read_dir(dir)?.collect(),
         Ok(_) => Ok(Vec::new()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
