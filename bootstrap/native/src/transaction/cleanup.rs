@@ -5,10 +5,10 @@ use std::{fs, io, path::Path};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Facts {
-    pub(super) personal: bool,
-    pub(super) devbox: bool,
-    pub(super) workstation: bool,
+pub(crate) struct Facts {
+    pub(crate) personal: bool,
+    pub(crate) devbox: bool,
+    pub(crate) workstation: bool,
     managed: bool,
     personal_host: bool,
     tailscale: bool,
@@ -16,7 +16,7 @@ pub(super) struct Facts {
 }
 
 impl Selection {
-    pub(super) fn facts(self) -> Facts {
+    pub(crate) fn facts(self) -> Facts {
         use Selection::*;
         let personal = matches!(self, BasePersonal | DevboxPersonal | WorkstationPersonal);
         let devbox = matches!(self, Devbox | DevboxPersonal | DevboxManaged);

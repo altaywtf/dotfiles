@@ -14,7 +14,7 @@ use std::{
     path::{Component, Path},
 };
 
-fn private(dir: &Path) -> io::Result<()> {
+pub(super) fn private(dir: &Path) -> io::Result<()> {
     if !checked(dir, true)? {
         fs::DirBuilder::new()
             .mode(0o700)
@@ -25,7 +25,7 @@ fn private(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn fragments(root: &Path, dir: &Path) -> io::Result<Vec<String>> {
+pub(super) fn fragments(root: &Path, dir: &Path) -> io::Result<Vec<String>> {
     if !dir.try_exists()? {
         return Ok(vec![]);
     }
@@ -52,7 +52,7 @@ fn fragments(root: &Path, dir: &Path) -> io::Result<Vec<String>> {
     Ok(bodies)
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 

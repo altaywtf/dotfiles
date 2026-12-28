@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 use wait_timeout::ChildExt;
 mod mcps;
+mod opencode;
 mod plugins;
 mod rules;
 
