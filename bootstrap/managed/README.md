@@ -23,7 +23,7 @@ control confirms the unrelated file that `dot apply` leaves alone can be written
 
 ## Results and Limits
 
-On Linux x86-64 with mise 2026.12.19:
+On Linux x86-64, mise 2026.12.19 and 2026.12.20 produced the same results:
 
 - **Preview:** `dot status --json` listed the four fixtures. A dry run left
   content, permissions and a redirected link alone. Read-only inspection is a
