@@ -1,0 +1,265 @@
+use super::{Selection, State, checked, inspect, plan::Request};
+use rustix::process::{Pid, test_kill_process};
+use rustix::time::{ClockId, clock_gettime};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, DirBuilder, File};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use tempfile::NamedTempFile;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Owner {
+    pid: i32,
+    boot_time: f64,
+}
+
+fn boot_time() -> f64 {
+    #[cfg(target_os = "linux")]
+    let clock = ClockId::Boottime;
+    #[cfg(not(target_os = "linux"))]
+    let clock = ClockId::Monotonic;
+    let now = clock_gettime(ClockId::Realtime);
+    let uptime = clock_gettime(clock);
+    (now.tv_sec - uptime.tv_sec) as f64 * 1000.0
+}
+
+fn stale(path: &Path) -> io::Result<bool> {
+    if !checked(path, false)? {
+        return Ok(false);
+    }
+    let owner: Owner = serde_json::from_slice(&fs::read(path)?)?;
+    if owner.pid <= 0 {
+        return Err(io::Error::other("invalid lock owner"));
+    }
+    let pid = Pid::from_raw(owner.pid).ok_or_else(|| io::Error::other("invalid pid"))?;
+    Ok(owner.boot_time < boot_time() - 300_000.0
+        || test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
+}
+
+fn reclaim(path: &Path) -> io::Result<bool> {
+    let owner = path.join("owner.json");
+    if !checked(path, true)? || !stale(&owner)? {
+        return Ok(false);
+    }
+    let claimed = path.join(format!("owner.json.reclaim.{}", std::process::id()));
+    fs::rename(&owner, &claimed)?;
+    let result = stale(&claimed);
+    if !matches!(result, Ok(true)) {
+        fs::hard_link(&claimed, &owner)?;
+    }
+    fs::remove_file(claimed)?;
+    result
+}
+
+fn store(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let mut file = NamedTempFile::new_in(dir)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(dir.join(name))?;
+    File::open(dir)?.sync_all()
+}
+
+struct Lock {
+    path: PathBuf,
+    owner: Vec<u8>,
+}
+
+impl Lock {
+    fn acquire(home: &Path, wait: Duration) -> io::Result<Self> {
+        Self::acquire_with_wait(home, wait, std::thread::sleep)
+    }
+
+    fn acquire_with_wait(
+        home: &Path,
+        wait: Duration,
+        mut sleep: impl FnMut(Duration),
+    ) -> io::Result<Self> {
+        if !home.is_absolute() {
+            return Err(io::Error::other("absolute HOME required"));
+        }
+        let path = home.join(".dotfiles-profile.lock");
+        let start = Instant::now();
+        let mut delay = Duration::from_secs(5);
+        loop {
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => break,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e),
+            }
+            match reclaim(&path) {
+                Ok(true) => break,
+                Ok(false) => (),
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                Err(e) => return Err(e),
+            }
+            let remaining = wait.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return Err(io::Error::other("profile lock is held"));
+            }
+            sleep(delay.min(remaining));
+            delay = (delay * 2).min(Duration::from_secs(60));
+        }
+        let owner = serde_json::to_vec(&Owner {
+            pid: std::process::id() as i32,
+            boot_time: boot_time(),
+        })?;
+        let lock = Self { path, owner };
+        if let Err(error) = store(&lock.path, "owner.json", &lock.owner) {
+            let _ = fs::remove_dir(&lock.path);
+            return Err(error);
+        }
+        Ok(lock)
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let path = self.path.join("owner.json");
+        if checked(&self.path, true).is_ok_and(|present| present)
+            && fs::read(&path).is_ok_and(|bytes| bytes == self.owner)
+            && let Err(error) = fs::remove_dir_all(&self.path)
+        {
+            eprintln!("cannot release profile lock: {error}");
+        }
+    }
+}
+
+pub struct Transaction {
+    lock: Lock,
+    home: PathBuf,
+    expected: State,
+    target: Selection,
+}
+
+impl Transaction {
+    pub fn begin(home: &Path, args: &[String]) -> io::Result<Self> {
+        let request = Request::parse(args).map_err(|(_, message)| io::Error::other(message))?;
+        if !request.writing() {
+            return Err(io::Error::other("expected apply or maintain"));
+        }
+        let wait = if args[1] == "maintain" {
+            Duration::from_secs(900)
+        } else {
+            Duration::ZERO
+        };
+        let lock = Lock::acquire(home, wait)?;
+        let mut expected = inspect(home)?;
+        let plan = request
+            .decide(expected)
+            .map_err(|(_, message)| io::Error::other(message))?;
+        if let Some(change) = plan.change
+            && expected.pending.is_none()
+        {
+            store(
+                &home.join(".config/dotfiles"),
+                "profile.pending",
+                &serde_json::to_vec(&change)?,
+            )?;
+            expected.pending = Some(change);
+        }
+        Ok(Self {
+            lock,
+            home: home.into(),
+            expected,
+            target: plan.target,
+        })
+    }
+
+    pub fn target(&self) -> Selection {
+        self.target
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if !checked(&self.lock.path, true)?
+            || fs::read(self.lock.path.join("owner.json"))? != self.lock.owner
+            || inspect(&self.home)? != self.expected
+        {
+            return Err(io::Error::other("profile changed during installation"));
+        }
+        Ok(())
+    }
+
+    pub fn select_initial(&mut self) -> io::Result<()> {
+        if self.expected.recorded.is_none() {
+            self.publish()?;
+        }
+        Ok(())
+    }
+
+    pub fn delegate(&self, step: &str) -> io::Result<String> {
+        self.check()?;
+        if self.expected.recorded.is_none()
+            || !(step == "apply" || (step == "sync" && self.expected.recorded == Some(self.target)))
+        {
+            return Err(io::Error::other("invalid profile delegation"));
+        }
+        let nonce = tempfile::Builder::new()
+            .rand_bytes(32)
+            .tempfile_in(&self.lock.path)?;
+        let id = nonce
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        store(
+            &self.lock.path,
+            "step",
+            format!("{id}:{step}:{}", self.target.name()).as_bytes(),
+        )?;
+        Ok(id)
+    }
+
+    pub fn publish(&mut self) -> io::Result<()> {
+        self.check()?;
+        if self.expected.recorded != Some(self.target) {
+            let dir = self.home.join(".config/dotfiles");
+            DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+            self.check()?;
+            store(
+                &dir,
+                "profile",
+                format!("{}\n", self.target.name()).as_bytes(),
+            )?;
+            self.expected.recorded = Some(self.target);
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> io::Result<()> {
+        self.check()?;
+        if self.expected.recorded != Some(self.target) {
+            return Err(io::Error::other("profile not published"));
+        }
+        if self.expected.pending.is_some() {
+            let dir = self.home.join(".config/dotfiles");
+            fs::remove_file(dir.join("profile.pending"))?;
+            File::open(dir)?.sync_all()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maintenance_waits_while_another_process_reclaims_the_owner() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join(".dotfiles-profile.lock");
+        DirBuilder::new().mode(0o700).create(&lock).unwrap();
+        let moved = lock.join("owner.json.reclaim.1");
+        fs::write(&moved, b"{}").unwrap();
+        let mut waits = Vec::new();
+        let _held = Lock::acquire_with_wait(home.path(), Duration::from_secs(900), |delay| {
+            waits.push(delay.as_secs());
+            fs::remove_dir_all(&lock).unwrap();
+        })
+        .unwrap();
+        assert_eq!(waits, [5]);
+    }
+}
