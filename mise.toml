@@ -39,6 +39,7 @@ run = '''
 set -eu
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
+umask 077
 mkdir -p "$home/.config/dotfiles"
 printf 'devbox personal\n' > "$home/.config/dotfiles/profile"
 platform="$(uname -s)-$(uname -m)"
