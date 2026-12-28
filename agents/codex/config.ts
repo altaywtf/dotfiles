@@ -81,37 +81,13 @@ function userLayer(result: typeof ConfigRead.Type, configPath: string) {
 }
 
 function managedEdits(): Array<ConfigEdit> {
-  return [
-    { keyPath: "forced_login_method", value: null, mergeStrategy: "replace" },
-    { keyPath: "model", value: "gpt-6.3-astra", mergeStrategy: "upsert" },
-    { keyPath: "model_reasoning_effort", value: "medium", mergeStrategy: "upsert" },
-    { keyPath: "service_tier", value: null, mergeStrategy: "replace" },
-    { keyPath: "approval_policy", value: "on-request", mergeStrategy: "replace" },
-    { keyPath: "approvals_reviewer", value: "auto_review", mergeStrategy: "replace" },
-    { keyPath: "default_permissions", value: ":workspace", mergeStrategy: "replace" },
-    { keyPath: "sandbox_mode", value: null, mergeStrategy: "replace" },
-    { keyPath: "analytics.enabled", value: false, mergeStrategy: "upsert" },
-    { keyPath: "feedback.enabled", value: false, mergeStrategy: "upsert" },
-    { keyPath: "otel.metrics_exporter", value: "none", mergeStrategy: "upsert" },
-    { keyPath: "features.fast_mode", value: null, mergeStrategy: "replace" },
-    {
-      keyPath: "features.context_management.experimental_mode",
-      value: true,
-      mergeStrategy: "upsert",
-    },
-    {
-      keyPath: "features.multi_agent_v2.min_wait_timeout_ms",
-      value: 120_000,
-      mergeStrategy: "upsert",
-    },
-    {
-      keyPath: "features.multi_agent_v2.default_wait_timeout_ms",
-      value: 120_000,
-      mergeStrategy: "upsert",
-    },
-    { keyPath: "features.goals", value: true, mergeStrategy: "upsert" },
-    { keyPath: "features.memories", value: false, mergeStrategy: "upsert" },
-  ];
+  const row = Schema.Tuple([Schema.String, Scalar, Schema.Literals(["replace", "upsert"])]);
+
+  const defaults = Schema.decodeSync(Schema.fromJsonString(Schema.Array(row)))(
+    readFileSync(join(import.meta.dirname, "defaults.json"), "utf8"),
+  );
+
+  return defaults.map(([keyPath, value, mergeStrategy]) => ({ keyPath, value, mergeStrategy }));
 }
 
 function localEdits(path: string): Array<ConfigEdit> {
