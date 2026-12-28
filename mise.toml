@@ -316,7 +316,6 @@ inputs=(origin.git sandbox.sh)
 variant=()
 [ "${usage_managed:-false}" != true ] || variant=(--managed)
 if [ -n "${usage_candidate:-}" ]; then
-  test -z "${usage_from:-}" || exit 2
   cp "$usage_candidate" "$work/candidate.tar.gz"
   inputs+=(candidate.tar.gz)
 fi

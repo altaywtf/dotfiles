@@ -74,6 +74,47 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   printf '0.0.1 %s %s\n' "$(digest < "$archive")" "$(tar -xOf "$archive" dotfiles | digest)" > "$HOME/$platform.pin"
   sed "s|^base=.*|base=file://\$HOME|" bootstrap/native/launch.sh > "$HOME/launch.sh"
   candidate() { sh "$HOME/launch.sh" "$@"; }
+  if next="$(git rev-parse --quiet --verify origin/next)"; then
+    mise trust
+    ./dotfiles prepare
+    ./dotfiles apply "${profile[@]}"
+    printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
+    git worktree add -q --detach "$HOME/release" "$next"
+    sed "s|^base=.*|base=file://\$HOME|" "$HOME/release/bootstrap/native/launch.sh" > "$HOME/release/dotfiles"
+    cp "$HOME/$platform.pin" "$HOME/release/"
+    git -C "$HOME/release" add -f dotfiles "$platform.pin"
+    git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm candidate
+    revision="$(git -C "$HOME/release" rev-parse HEAD)"
+    git -C "$HOME/release" push -q origin HEAD:verified
+    git worktree remove "$HOME/release"
+    mv "$archive" "$archive.offline"
+    if mise -C "$HOME" exec -- node "$HOME/dotfiles/maintenance/converge.ts" > ~/upgrade.log 2>&1; then exit 1; fi
+    cat ~/upgrade.log
+    test "$(git rev-parse HEAD)" = "$revision"
+    grep -F "dotfiles-$platform.tar.gz" ~/upgrade.log
+    test ! -e .git/dotfiles-converge.lock
+    mv "$archive.offline" "$archive"
+    mv node_modules "$HOME/old-dependencies"
+    glab_config="$HOME/.config/glab-cli/config.yml"
+    if [ -f "$glab_config" ]; then cp "$glab_config" "$HOME/glab.before"; fi
+    ./dotfiles converge
+    ./dotfiles check
+    grep -qx 'export MINE=1' ~/.zshrc
+    snapshot > ~/before
+    mv "$archive" "$archive.offline"
+    ./dotfiles converge
+    ./dotfiles check
+    snapshot > ~/after
+    diff -u ~/before ~/after
+    if [ -f "$HOME/glab.before" ]; then
+      cmp "$HOME/glab.before" "$glab_config"
+    else
+      test ! -e "$glab_config"
+    fi
+    test ! -e node_modules
+    printf 'SANDBOX PASSED: candidate upgrade %s\n' "$*"
+    exit
+  fi
   candidate prepare
   printf 'local login settings\n' > ~/.zprofile
   candidate diff "${profile[@]}"
