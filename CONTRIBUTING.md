@@ -103,6 +103,8 @@ live line `trufflehog:ignore`.
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
 - Every PR needs the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
   It runs `mise run verify:portable` and the secret scan independently of platform builds.
+  When platform jobs are skipped, it keeps all source checks and focuses the
+  test suite on `verify/runtime-pins.test.ts`, which reads the guides and workflows.
 - Run `mise run verify` before a direct push. CI compares the proposed merge with
   its base on PRs and the whole outstanding change since `verified` on main.
   Only root Markdown, Markdown under `docs/`, workflow YAML and the runtime pin
