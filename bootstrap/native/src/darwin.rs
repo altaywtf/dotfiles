@@ -11,7 +11,9 @@ use std::{
 };
 use wait_timeout::ChildExt;
 
+mod brew;
 mod host;
+pub(crate) use brew::check_packages;
 pub(crate) use host::check_host;
 
 fn require(command: &mut Command) -> io::Result<()> {

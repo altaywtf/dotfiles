@@ -104,6 +104,8 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         tx.check_shell().map_err(fail)?;
         #[cfg(target_os = "macos")]
         crate::darwin::check_host(&repo, target).map_err(fail)?;
+        #[cfg(target_os = "macos")]
+        crate::darwin::check_packages(home, &repo, target).map_err(fail)?;
         return Ok(format!(
             "Checked {} files, agents, runtimes and shell",
             target.name()
