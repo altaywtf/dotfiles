@@ -8,12 +8,17 @@ case "$platform" in
 esac
 
 pin="$(dirname "$0")/$platform.pin"
-if ! IFS=' ' read -r version archive binary < "$pin" ||
-  ! printf '%s %s %s\n' "$version" "$archive" "$binary" |
-    grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+ [a-f0-9]{64} [a-f0-9]{64}$'; then
+if ! fields=$(awk '
+  NR == 1 && NF == 3 && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ &&
+    length($2) == 64 && length($3) == 64 && $2 $3 ~ /^[a-f0-9]+$/ { valid = 1; print $1, $2, $3 }
+  END { exit !(NR == 1 && valid) }
+' "$pin"); then
   echo "Missing or invalid bootstrap pin: $pin" >&2
   exit 1
 fi
+read -r version archive binary <<EOF
+$fields
+EOF
 
 base=https://github.com/altaywtf/dotfiles/releases/download
 url="$base/native/v$version/dotfiles-$platform.tar.gz"
