@@ -138,21 +138,21 @@ impl Request {
         }
         let target = self.requested.or(recorded).unwrap_or(Selection::Base);
         let mut change = pending;
-        if self.action == Action::Apply {
-            if let Some(from) = recorded
-                && from != target
-            {
-                if [from, target].contains(&Selection::Agent) {
-                    return Err((2,"agent requires a separate account; cannot switch between agent and human profiles".into()));
-                }
+        if let Some(from) = recorded
+            && from != target
+        {
+            if ![from, target].contains(&Selection::Agent) {
                 change = Some(Pending { from, to: target });
+            } else if self.action == Action::Apply {
+                return Err((2, "agent requires a separate account; cannot switch between agent and human profiles".into()));
             }
-            if target == Selection::Agent && self.source {
-                return Err((2, "agent does not install personal sources".into()));
-            }
+        }
+        if target == Selection::Agent && self.source {
+            return Err((2, "agent does not install personal sources".into()));
         }
         target.validate()?;
         if let Some(change) = change
+            && self.action == Action::Apply
             && !self.guarded
         {
             return Err((

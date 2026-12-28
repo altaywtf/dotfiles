@@ -152,7 +152,15 @@ fn preview_and_apply_plan_without_writing() {
         invoke(home, &["plan", "apply", "agent", "--switch-profile"], 2)
             .contains("separate account")
     );
-    assert!(invoke(home, &["plan", "diff", "devbox"], 0).contains("\"target\":\"devbox\""));
+    for action in ["diff", "check"] {
+        let plan = invoke(home, &["plan", action, "devbox", "--personal"], 0);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&plan).unwrap(),
+            serde_json::json!({
+                "target":"devbox personal","mise_env":"devbox,personal","change":{"from":"base","to":"devbox personal"}
+            })
+        );
+    }
     invoke(
         home,
         &["plan", "check", "workstation"],
