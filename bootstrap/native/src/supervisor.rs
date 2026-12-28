@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::sleep,
@@ -165,15 +165,31 @@ impl Family {
 
 #[cfg(target_os = "macos")]
 fn stacks(rows: &[Process]) -> Vec<serde_json::Value> {
-    rows.iter().rev().take(3).filter_map(|p|{
-        let reply=capture_for(Command::new("/usr/bin/sample").args([&p.pid.to_string(),"1","1","-file","/dev/stdout"]),"sample",Duration::from_secs(2)).ok()?;
-        let graph=reply.stdout.split("Binary Images:").next()?;
-        let graph=graph.get(graph.find("Call graph:")?..)?;
-        Some(serde_json::json!({"pid":p.pid,"callGraph":graph.chars().take(65536).collect::<String>()}))
-    }).collect()
+    let sample = |p: &Process| {
+        let mut command = Command::new("/usr/bin/sample");
+        command.args([&p.pid.to_string(), "1", "1", "-file", "/dev/stdout"]);
+        let reply = capture_for(&mut command, "sample", Duration::from_secs(2)).ok()?;
+        let graph = reply.stdout.split("Binary Images:").next()?;
+        let graph = graph.get(graph.find("Call graph:")?..)?;
+        let text = graph.chars().take(65536).collect::<String>();
+        Some(serde_json::json!({"pid":p.pid,"callGraph":text}))
+    };
+    rows.iter().rev().take(3).filter_map(sample).collect()
 }
 
-fn diagnose(dir: &Path, timeout: Duration, rows: &[Process]) -> io::Result<PathBuf> {
+fn diagnostic(timeout: Duration, rows: &[Process]) -> io::Result<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    let stacks = stacks(rows);
+    #[cfg(not(target_os = "macos"))]
+    let stacks: Vec<serde_json::Value> = vec![];
+    let time = OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .map_err(Error::other)?;
+    let record = serde_json::json!({"version":1,"capturedAt":time,"timeoutMs":timeout.as_millis(),"processes":&rows[..rows.len().min(256)],"stacks":stacks});
+    Ok(serde_json::to_vec(&record)?)
+}
+
+fn save(dir: &Path, record: &[u8]) -> io::Result<PathBuf> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -181,16 +197,8 @@ fn diagnose(dir: &Path, timeout: Duration, rows: &[Process]) -> io::Result<PathB
     if !checked(dir, true)? || dir.metadata()?.permissions().mode() & 0o077 != 0 {
         return Err(Error::other("Unsafe diagnostic directory"));
     }
-    #[cfg(target_os = "macos")]
-    let stacks = stacks(rows);
-    #[cfg(not(target_os = "macos"))]
-    let stacks: Vec<serde_json::Value> = vec![];
     let name = "software-update-timeout.json";
-    let time = OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .map_err(Error::other)?;
-    let record = serde_json::json!({"version":1,"capturedAt":time,"timeoutMs":timeout.as_millis(),"processes":&rows[..rows.len().min(256)],"stacks":stacks});
-    store(dir, name, &serde_json::to_vec(&record)?)?;
+    store(dir, name, record)?;
     Ok(dir.join(name))
 }
 
@@ -208,12 +216,26 @@ pub fn run(
     timeout: Duration,
     grace: Duration,
 ) -> io::Result<Outcome> {
+    static IDLE: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+    let mut guard = IDLE
+        .lock()
+        .map_err(|_| Error::other("Supervisor interrupted"))?;
+    let signals = [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM];
+    if guard.is_none() {
+        let idle = Arc::new(AtomicBool::new(true));
+        for signal in signals {
+            signal_hook::flag::register_conditional_default(signal, idle.clone())?;
+        }
+        *guard = Some(idle);
+    }
+    let idle = guard.as_ref().expect("registered default handlers");
     let cancelled = Arc::new(AtomicBool::new(false));
     let mut handlers = Vec::new();
     let result = (|| {
-        for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+        for signal in signals {
             handlers.push(signal_hook::flag::register(signal, cancelled.clone())?);
         }
+        idle.store(false, Ordering::SeqCst);
         let mut child = command.stdin(Stdio::null()).process_group(0).spawn()?;
         let group = Pid::from_raw(child.id() as i32)
             .ok_or_else(|| Error::other("Invalid process group"))?;
@@ -222,6 +244,7 @@ pub fn run(
             known: HashSet::new(),
         };
         let deadline = Instant::now() + timeout;
+        let mut next_inventory = Instant::now();
         let result = loop {
             if cancelled.load(Ordering::Relaxed) {
                 break Ok((130, false));
@@ -231,7 +254,14 @@ pub fn run(
                 break Ok((124, true));
             }
             match child.wait_timeout(remaining.min(Duration::from_millis(100))) {
-                Ok(None) => continue,
+                Ok(None) => {
+                    if Instant::now() >= next_inventory {
+                        if let Ok(rows) = snapshot() {
+                            family.members(rows);
+                        }
+                        next_inventory = Instant::now() + Duration::from_secs(1);
+                    }
+                }
                 Ok(Some(status)) => {
                     break Ok((
                         status
@@ -244,10 +274,10 @@ pub fn run(
                 Err(e) => break Err(e),
             }
         };
-        let diagnostics = if matches!(result, Ok((_, true))) {
+        let report = if matches!(result, Ok((_, true))) {
             snapshot()
                 .ok()
-                .and_then(|rows| diagnose(dir, timeout, &family.members(rows)).ok())
+                .and_then(|rows| diagnostic(timeout, &family.members(rows)).ok())
         } else {
             None
         };
@@ -262,6 +292,7 @@ pub fn run(
             child.wait_timeout(Duration::from_secs(1))?;
         }
         let (status, timed_out) = result?;
+        let diagnostics = report.and_then(|bytes| save(dir, &bytes).ok());
         Ok(Outcome {
             status,
             timed_out,
@@ -269,6 +300,7 @@ pub fn run(
             diagnostics,
         })
     })();
+    idle.store(true, Ordering::SeqCst);
     for id in handlers {
         signal_hook::low_level::unregister(id);
     }
