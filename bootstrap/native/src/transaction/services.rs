@@ -3,8 +3,38 @@ use std::io::{self, Error, ErrorKind};
 use std::path::Path;
 use std::process::Command;
 
+fn detached() -> bool {
+    std::env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1")
+}
+
+pub(super) fn omit_updater(repo: &Path, target: Selection) -> io::Result<bool> {
+    if detached() {
+        return Ok(true);
+    }
+    if target != Selection::DevboxManaged
+        && repo.join("maintenance/run.ts").try_exists()?
+        && ![
+            "node_modules/effect/package.json",
+            "node_modules/@effect/platform-node/package.json",
+        ]
+        .iter()
+        .all(|file| repo.join(file).is_file())
+    {
+        eprintln!(
+            "Scheduled updates omitted: run ./dotfiles prepare to restore the current updater dependencies"
+        );
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub(super) fn temporary(home: &Path) -> io::Result<()> {
-    for (file, xml) in [
+    let here = std::env::current_dir()?;
+    inspect_updater(home, if detached() { None } else { Some(&here) })
+}
+
+fn inspect_updater(home: &Path, repair: Option<&Path>) -> io::Result<()> {
+    'files: for (file, xml) in [
         (
             ".config/systemd/user/dotfiles-software-update.service",
             false,
@@ -42,6 +72,15 @@ pub(super) fn temporary(home: &Path) -> io::Result<()> {
                 raw.to_owned()
             };
             if Path::new(&checkout).try_exists()? {
+                if let Some(repo) = repair
+                    && Path::new(&checkout).canonicalize()? == repo
+                {
+                    eprintln!(
+                        "Preserving {}; run ./dotfiles prepare before the next scheduled update",
+                        path.display()
+                    );
+                    continue 'files;
+                }
                 return Err(Error::other(format!(
                     "{} runs updates from {checkout}; apply from that checkout",
                     path.display()
@@ -157,6 +196,8 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, body).unwrap();
             assert!(temporary(home).is_err());
+            inspect_updater(home, Some(&checkout.canonicalize().unwrap())).unwrap();
+            assert!(inspect_updater(home, None).is_err());
             std::fs::remove_dir(&checkout).unwrap();
             temporary(home).unwrap();
             assert!(path.exists());

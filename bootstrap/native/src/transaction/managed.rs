@@ -341,7 +341,8 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     if target == Selection::Agent || state.recorded == Some(Selection::Agent) {
         return Err((2, "use dotfiles agent for dedicated accounts".into()));
     }
-    let temporary = std::env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
+    let temporary = super::services::omit_updater(&std::env::current_dir().map_err(fail)?, target)
+        .map_err(fail)?;
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let source = Path::new("chezmoi").canonicalize().map_err(fail)?;
     let binary = renderer(&source).map_err(fail)?;
