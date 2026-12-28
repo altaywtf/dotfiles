@@ -16,6 +16,7 @@ pub mod ownership;
 mod plan;
 pub mod supervisor;
 mod transaction;
+mod transcripts;
 mod updates;
 pub use transaction::Transaction;
 pub use transaction::catalog;
@@ -174,6 +175,11 @@ pub fn run() -> Result<String, (u8, String)> {
         && cmd == "darwin"
     {
         return darwin::run(&home, rest);
+    }
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "transcripts"
+    {
+        return transcripts::run(&home, rest);
     }
     if args == ["configure-codex"] {
         return codex::configure(&home).map_err(|e| (1, e.to_string()));

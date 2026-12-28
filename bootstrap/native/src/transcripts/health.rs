@@ -1,0 +1,131 @@
+use super::*;
+use time::{
+    OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339, macros::format_description,
+};
+
+#[derive(Deserialize)]
+struct Snapshot {
+    hostname: String,
+    time: String,
+    short_id: String,
+    tags: Vec<String>,
+    paths: Vec<PathBuf>,
+    summary: Option<Summary>,
+}
+
+#[derive(Deserialize)]
+struct Summary {
+    data_added_packed: Option<serde_json::Number>,
+}
+
+fn iso(date: OffsetDateTime) -> io::Result<String> {
+    date.to_offset(UtcOffset::UTC)
+        .format(format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+        ))
+        .map_err(Error::other)
+}
+
+impl Job {
+    fn snapshots(&self) -> io::Result<Vec<(OffsetDateTime, Snapshot)>> {
+        let host =
+            String::from_utf8(output(&mut Command::new("/bin/hostname"))?).map_err(Error::other)?;
+        let host = host.trim();
+        let all: Vec<Snapshot> = serde_json::from_slice(&output(self.restic().args([
+            "snapshots",
+            "--no-lock",
+            "--no-cache",
+            "--json",
+            "--host",
+            host,
+        ]))?)?;
+        let mut snapshots = vec![];
+        for snapshot in all {
+            if snapshot.short_id.is_empty() {
+                return Err(Error::other("Missing restic snapshot ID."));
+            }
+            let date = OffsetDateTime::parse(&snapshot.time, &Rfc3339).map_err(Error::other)?;
+            if snapshot.hostname == host {
+                snapshots.push((date, snapshot));
+            }
+        }
+        snapshots.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+        Ok(snapshots)
+    }
+
+    pub(super) fn health(&mut self) -> io::Result<()> {
+        let mut problems = vec![];
+        let now = OffsetDateTime::now_utc();
+        let stale = |date: OffsetDateTime| now - date > time::Duration::hours(48);
+        let files = self.exported()?;
+        let local = files
+            .last()
+            .map(|p| modified(p).map(OffsetDateTime::from))
+            .transpose()?;
+        if !self.dir.join("enabled").try_exists()? {
+            problems.push("schedule disabled".to_owned());
+        }
+        if !self.config.try_exists()? {
+            problems.push("remote not configured".into());
+        } else {
+            let snapshots = self.snapshots()?;
+            for tag in ["transcripts", "codex-history", "transcript-recovery"] {
+                let mut matches = snapshots
+                    .iter()
+                    .filter(|(_, s)| s.tags.iter().any(|t| t == tag));
+                let last = matches.next();
+                if let Some((date, snapshot)) = last {
+                    let added = snapshot
+                        .summary
+                        .as_ref()
+                        .and_then(|s| s.data_added_packed.as_ref())
+                        .map_or_else(|| "unknown".into(), ToString::to_string);
+                    self.report.push_str(&format!(
+                        "{tag}: {} snapshots; latest {} {}; added {added} bytes\n",
+                        matches.count() + 1,
+                        snapshot.short_id,
+                        iso(*date)?
+                    ));
+                }
+                if tag == "transcript-recovery" {
+                    continue;
+                }
+                if tag == "codex-history" && !self.dir.join(tag).try_exists()? {
+                    if last.is_some() {
+                        problems.push("Codex history disabled".into());
+                    }
+                    continue;
+                }
+                match last {
+                    Some((date, snapshot)) if !stale(*date) => {
+                        if tag == "transcripts"
+                            && (!snapshot.paths.contains(&self.archives)
+                                || local.is_some_and(|mtime| *date < mtime))
+                        {
+                            problems.push("latest archive not backed up".into());
+                        }
+                    }
+                    _ => problems.push(format!("{tag} missing or stale")),
+                }
+            }
+        }
+        if local.is_none_or(stale) {
+            problems.push("local archive missing or stale".into());
+        }
+        if let (Some(latest), Some(date)) = (files.last(), local) {
+            let Counts { session, message } = verify(latest)?;
+            self.report.push_str(&format!(
+                "Local {}: {session} conversations, {message} messages.\n",
+                iso(date)?
+            ));
+            if files.len() > 2 {
+                problems.push("an older archive has more than the latest one".into());
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::other(problems.join("; ")))
+        }
+    }
+}
