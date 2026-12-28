@@ -11,6 +11,7 @@ pub mod clients;
 mod codex;
 #[cfg(target_os = "macos")]
 mod darwin;
+mod doctor;
 mod hygiene;
 mod identity;
 pub mod ownership;
@@ -18,6 +19,7 @@ mod plan;
 mod schedule;
 pub mod supervisor;
 mod transaction;
+mod transcripts;
 mod updates;
 pub use transaction::Transaction;
 pub use transaction::catalog;
@@ -174,6 +176,11 @@ pub fn run() -> Result<String, (u8, String)> {
     if let [cmd, rest @ ..] = &args[..]
         && cmd == "agents"
     {
+        if let [action, options @ ..] = rest
+            && action == "doctor"
+        {
+            return doctor::run(&home, options);
+        }
         return transaction::sync::run(&home, rest);
     }
     if let [command, rest @ ..] = &args[..]
@@ -186,6 +193,11 @@ pub fn run() -> Result<String, (u8, String)> {
         && cmd == "darwin"
     {
         return darwin::run(&home, rest);
+    }
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "transcripts"
+    {
+        return transcripts::run(&home, rest);
     }
     if args == ["configure-codex"] {
         return codex::configure(&home).map_err(|e| (1, e.to_string()));

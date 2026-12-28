@@ -139,9 +139,7 @@ desired selection. [Recovery](../agents/recovery.ts) can remove new installs
 that you dropped from the selection. Check each `Unconfirmed install` warning
 in the named client. Remove the item manually only if you know it is unwanted.
 
-- Ship global skills in a plugin. Keep stack-specific skills in the consuming repository. The `slopskills`
-  skill from the [workflow plugin](../agents/layers.json) installs
-  them.
+- Ship global skills in a plugin. Keep stack-specific skills in the consuming repository.
 - Put machine-specific MCPs and plugins in a gitignored
   `agents/local.json` ([local.ts](../agents/local.ts)). Keep credentials out
   of it. Omit a category to preserve its local ownership. Set it to `[]`
