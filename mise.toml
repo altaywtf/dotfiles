@@ -106,6 +106,35 @@ isolated profile > actual
 cmp .config/dotfiles/profile actual
 '''
 
+[tasks."smoke:pinned"]
+description = "Install the checkout pin before testing an unpublished candidate"
+dir = "bootstrap/native"
+run = '''
+set -eu
+umask 077
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+mkdir "$home/bin"
+ln -s "$(command -v mise)" "$home/bin/mise"
+platform="$(uname -s)-$(uname -m)"
+cp launch.sh "$platform.pin" "$home/"
+cd "$home"
+isolated() {
+  env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" "$@"
+}
+isolated sh launch.sh prepare
+if [ "$platform" = Darwin-arm64 ]; then
+  version=$(awk '{print $1}' "$platform.pin")
+  installed=$(isolated mise --no-config where "http:dotfiles-native@$version")
+  codesign --verify --strict --check-notarization \
+    -R='notarized and identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate leaf[subject.OU] = "54QY62678F"' "$installed/dotfiles"
+fi
+mkdir -p .config/dotfiles
+printf 'devbox personal\n' > .config/dotfiles/profile
+isolated env MISE_OFFLINE=1 sh launch.sh profile > actual
+cmp .config/dotfiles/profile actual
+'''
+
 [tasks."smoke:native"]
 description = "Verify a final platform archive and emit its checkout pin"
 dir = "bootstrap/native"
