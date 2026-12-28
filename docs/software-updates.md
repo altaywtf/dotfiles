@@ -84,7 +84,10 @@ as the enrolled user. Choose a new directory inside private, encrypted storage.
 The command stages OpenCode sessions, messages and parts, Claude project JSONL,
 Codex rollouts (including archived sessions) and any Codex thread history
 databases with a project map. It excludes the OpenCode account and credential
-tables. Transcript text can itself be sensitive.
+tables. Transcript text can itself be sensitive. This job requires all three
+clients at their default locations so a missing source cannot silently pass.
+Review `unavailable` (unreadable Codex state databases) and `unmapped`
+(threads without a unique project) before relying on project associations.
 
 Upload only a successful staging directory to encrypted restic with the
 `transcript-sources` tag. On failure, retry in a fresh directory. Check that

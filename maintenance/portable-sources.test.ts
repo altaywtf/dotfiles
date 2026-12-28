@@ -36,6 +36,8 @@ test("portable sources include committed WAL messages and exclude unrelated data
       claude: 1,
       codex: 1,
       histories: 0,
+      unavailable: 0,
+      unmapped: 0,
     });
     assert.equal(readFileSync(join(target, db)).includes("excluded"), false);
     const copy = new DatabaseSync(join(target, db), { readOnly: true });
@@ -52,6 +54,19 @@ test("portable sources include committed WAL messages and exclude unrelated data
     }
 
     await assert.rejects(portableSources(home, target), /EEXIST/);
+    await assert.rejects(
+      portableSources(home, join(home, "custom"), { CODEX_HOME: join(home, "other") }),
+      /default CODEX_HOME/,
+    );
+    const history = new DatabaseSync(join(home, ".codex/thread_history_1.sqlite"));
+    history.exec("CREATE TABLE thread_items(thread_id); INSERT INTO thread_items VALUES('a')");
+    history.close();
+    writeFileSync(join(home, ".codex/state_5.sqlite"), "invalid");
+    const report = await portableSources(home, join(home, "history"));
+    assert.equal(report.unmapped, 1);
+    assert.equal(report.unavailable, 1);
+    rmSync(join(home, ".claude/projects/p/one.jsonl"));
+    await assert.rejects(portableSources(home, join(home, "missing")), /Missing transcript/);
     writeFileSync(join(home, ".codex/archived_sessions/one.jsonl"), "{");
     await assert.rejects(portableSources(home, join(home, "partial")), /Incomplete transcript/);
     symlinkSync(join(home, ".codex"), join(home, ".claude/projects/link"), "junction");

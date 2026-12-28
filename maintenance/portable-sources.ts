@@ -9,7 +9,7 @@ import {
   writeSync,
   fstatSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { snapshotHistory, snapshotProjects } from "./transcript-history.ts";
@@ -147,7 +147,19 @@ function validateLine(bytes: Buffer) {
   }
 }
 
-export async function portableSources(home: string, target: string) {
+export async function portableSources(home: string, target: string, env: NodeJS.ProcessEnv = {}) {
+  for (const [name, path] of [
+    ["CODEX_HOME", ".codex"],
+    ["CLAUDE_CONFIG_DIR", ".claude"],
+    ["XDG_DATA_HOME", ".local/share"],
+  ] as const) {
+    const override = env[name];
+
+    if (override && (!isAbsolute(override) || resolve(override) !== resolve(home, path))) {
+      throw new Error(`Portable sources require the default ${name} location`);
+    }
+  }
+
   mkdirSync(target, { mode: 0o700 });
   const db = ".local/share/opencode/opencode.db";
 
@@ -186,15 +198,15 @@ export async function portableSources(home: string, target: string) {
     histories.push(output);
   }
 
-  if (histories.length) {
-    snapshotProjects(histories, states, join(target, ".codex", "thread_projects.sqlite"));
-  }
+  const projects = histories.length
+    ? snapshotProjects(histories, states, join(target, ".codex", "thread_projects.sqlite"))
+    : { unavailable: 0, unmapped: 0 };
 
   if (!claude || (!codex && !histories.length)) {
     throw new Error("Missing transcript sources");
   }
 
-  return { messages, claude, codex, histories: histories.length };
+  return { messages, claude, codex, histories: histories.length, ...projects };
 }
 
 if (import.meta.main) {
@@ -204,5 +216,5 @@ if (import.meta.main) {
     throw new Error("Supply a new private staging directory");
   }
 
-  console.log(JSON.stringify(await portableSources(homedir(), target)));
+  console.log(JSON.stringify(await portableSources(homedir(), target, process.env)));
 }
