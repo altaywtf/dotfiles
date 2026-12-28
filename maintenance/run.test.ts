@@ -101,6 +101,10 @@ test("installed schedules switch to the checkout launcher without node_modules",
   await mkdir(dirname(runner), { recursive: true });
   await mkdir(dirname(marker), { recursive: true });
   await copyFile(join(import.meta.dirname, "run.ts"), runner);
+  await copyFile(
+    join(import.meta.dirname, "topgrade-config.ts"),
+    join(dirname(runner), "topgrade-config.ts"),
+  );
   await writeFile(
     launcher,
     `#!/bin/sh

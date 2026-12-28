@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { needsRepair } from "./topgrade-config.ts";
 
 const checkout = join(import.meta.dirname, "..");
 const native = existsSync(join(checkout, "bootstrap/native/active"));
@@ -24,7 +25,7 @@ if (
   args[10] === "--yes" &&
   args.length === 11
 ) {
-  if (!existsSync(args[4]) || /^\s*no_self_update\s*=/m.test(readFileSync(args[4], "utf8"))) {
+  if (needsRepair(args[4])) {
     args.splice(
       2,
       args.length - 2,

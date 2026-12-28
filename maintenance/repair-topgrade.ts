@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { needsRepair } from "./topgrade-config.ts";
 
 const home = process.env.HOME;
 
@@ -25,9 +26,7 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1);
 }
 
-const config = readFileSync(join(home, ".config/topgrade.toml"), "utf8");
-
-if (!config.trim() || /^\s*no_self_update\s*=/m.test(config)) {
+if (needsRepair(join(home, ".config/topgrade.toml"))) {
   console.error(
     "Topgrade configuration still needs repair. Check local changes and run ./dotfiles apply.",
   );

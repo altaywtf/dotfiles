@@ -30,6 +30,10 @@ test("installed launchd and systemd jobs retry a failed native download without 
 
   symlinkSync(process.execPath, node);
   copyFileSync(join(import.meta.dirname, "run.ts"), runner);
+  copyFileSync(
+    join(import.meta.dirname, "topgrade-config.ts"),
+    join(dirname(runner), "topgrade-config.ts"),
+  );
   copyFileSync(join(import.meta.dirname, "../package.json"), join(repo, "package.json"));
   writeFileSync(marker, "");
   writeFileSync(
@@ -123,6 +127,12 @@ echo converge
   const converge = join(repo, "maintenance/converge.ts");
   writeFileSync(converge, "process.exit(0)");
   assert.equal(run().status, 1);
+  rmSync(join(home, ".config/topgrade.toml"));
+
+  const missing = run();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /still needs repair.*\.\/dotfiles apply/);
+  assert.doesNotMatch(missing.stderr, /at readFileSync/);
   writeFileSync(converge, "process.exit(37)");
   assert.equal(run().status, 37);
   writeFileSync(
