@@ -230,6 +230,9 @@ jobs:
           grep -Fx "v$version" "$home/ran"
           rm "$home/tools/installs/bun/$bun/bin/bun"
           if native check; then exit 1; fi
+          native apply
+          native check
+          test -x "$home/tools/installs/bun/$bun/bin/bun"
 
       - name: Resolve the rendered Linux mise config
         env:

@@ -143,23 +143,28 @@ impl Transaction {
         let config = std::fs::read_to_string(self.runtime_config()?)?;
         let config: toml::Value =
             toml::from_str(&config).map_err(|_| Error::other("Invalid mise configuration"))?;
-        let version = crate::pin(
-            config
-                .get("tools")
-                .and_then(|t| t.get("node"))
-                .and_then(toml::Value::as_str),
-        )?;
+        let tools = config
+            .get("tools")
+            .and_then(toml::Value::as_table)
+            .ok_or_else(|| Error::other("Missing mise tools"))?;
+        let version = crate::pin(tools.get("node").and_then(toml::Value::as_str))?;
         if apply {
-            let spec = format!("node@{version}");
-            let location = self.mise(&["where", &spec])?.output()?;
-            if location.status.success() {
-                let root = PathBuf::from(
-                    String::from_utf8(location.stdout)
-                        .map_err(Error::other)?
-                        .trim(),
-                );
-                if root.is_absolute() && root.is_dir() && !executable(&root.join("bin/node")) {
-                    self.run_mise(&["install", "--force", &spec])?;
+            for tool in ["node", "bun"] {
+                let Some(pin) = tools.get(tool) else { continue };
+                let spec = format!("{tool}@{}", crate::pin(pin.as_str())?);
+                let location = self.mise(&["where", &spec])?.output()?;
+                if location.status.success() {
+                    let root = PathBuf::from(
+                        String::from_utf8(location.stdout)
+                            .map_err(Error::other)?
+                            .trim(),
+                    );
+                    if root.is_absolute()
+                        && root.is_dir()
+                        && !executable(&root.join("bin").join(tool))
+                    {
+                        self.run_mise(&["install", "--force", &spec])?;
+                    }
                 }
             }
             self.run_mise(&["install"])?;
@@ -173,10 +178,6 @@ impl Transaction {
             )));
         }
         self.verify_node(&version)?;
-        let tools = config
-            .get("tools")
-            .and_then(toml::Value::as_table)
-            .ok_or_else(|| Error::other("Missing mise tools"))?;
         for (tool, command) in [
             ("bun", "bun"),
             ("pnpm", "pnpm"),
