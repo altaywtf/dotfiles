@@ -52,6 +52,9 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     for flag in ["-h", "--help"] {
         let out = run(&home, &[flag], 0);
         assert!(out.stdout.starts_with(b"Usage: ./dotfiles"));
+        for name in ["agents doctor", "schedule", "transcripts", "hygiene"] {
+            assert!(String::from_utf8_lossy(&out.stdout).contains(name));
+        }
         assert!(out.stderr.is_empty());
     }
     for (command, code) in [("prepare", 127), ("maintain", 127), ("check", 1)] {
@@ -129,12 +132,54 @@ fn profile_flags_and_identity_json_survive_dispatch() -> io::Result<()> {
 }
 
 #[test]
-fn only_profile_commands_change_directory_and_resolve_source_arguments() -> io::Result<()> {
+fn maintenance_dispatch_needs_no_checkout_packages() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    checkout(&home, "exec \"$CLI\" \"$@\"\n")?;
+    symlink("forbidden", home.join("bin/mise"))?;
+    for args in [
+        &["transcripts", "--scheduled"][..],
+        &["transcripts", "--scheduled", "--history"],
+    ] {
+        assert!(run(&home, args, 0).stderr.is_empty());
+    }
+    assert!(!home.join(".local/state/dotfiles/transcripts").exists());
+    assert!(
+        run(&home, &["schedule", "invalid"], 2)
+            .stderr
+            .starts_with(b"Usage:")
+    );
+    let report = run(&home, &["agents", "doctor", "--json"], 3);
+    assert!(report.stderr.is_empty());
+    let error: Value = serde_json::from_slice(&report.stdout)?;
+    assert_eq!(error["failed"], 1);
+    fs::create_dir_all(home.join(".config/dotfiles"))?;
+    fs::write(home.join(".config/dotfiles/profile"), "base\n")?;
+    fs::create_dir(home.join("repo/agents"))?;
+    fs::write(
+        home.join("repo/agents/layers.json"),
+        r#"{"base":{},"workstation":{},"devbox":{},"personal":{}}"#,
+    )?;
+    let report = run(&home, &["agents", "doctor", "--json"], 0);
+    let result: Value = serde_json::from_slice(&report.stdout)?;
+    assert_eq!(result["profile"], "base");
+    assert_eq!(result["failed"], 0);
+    assert_eq!(result["unverified"], 2);
+    Ok(())
+}
+
+#[test]
+fn checkout_commands_resolve_source_arguments_and_preserve_supervised_cwd() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().canonicalize()?;
     checkout(&home, "pwd -P\nprintf '%s\\n' \"$@\"\nexit 41\n")?;
     symlink("forbidden", home.join("bin/mise"))?;
     let cwd = home.display();
+    let schedule = run(&home, &["schedule", "run"], 41);
+    assert_eq!(
+        schedule.stdout,
+        format!("{cwd}/repo\nschedule\nrun\n").as_bytes()
+    );
     for source in ["private files", "apply", "~/private", "~", "/absolute"] {
         let expected = if source.starts_with(['~', '/']) {
             source.to_owned()
