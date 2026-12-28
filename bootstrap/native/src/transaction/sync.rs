@@ -67,8 +67,10 @@ impl Transaction {
             return Err(Error::other("Expected a saved human profile"));
         }
         let home = &self.home;
-        let entries = catalog::load(repo, home, self.target)?.plugins.entries;
+        let plugins = catalog::load(repo, home, self.target)?.plugins;
         let clients = Clients::discover(home);
+        let entries =
+            clients.selected_rules(&home.join(".local/state/dotfiles/agents"), repo, &plugins)?;
         let codex = config("CODEX_HOME", home.join(".codex"))?;
         let opencode = config("XDG_CONFIG_HOME", home.join(".config"))?.join("opencode");
         combine([
