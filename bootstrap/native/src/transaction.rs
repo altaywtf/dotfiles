@@ -13,8 +13,10 @@ pub mod catalog;
 mod cleanup;
 mod fragments;
 mod managed;
+mod runtimes;
 mod services;
 pub(super) use managed::files;
+pub(super) use runtimes::runtimes;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

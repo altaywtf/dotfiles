@@ -28,6 +28,9 @@ set -eu
 echo "${0##*/} $*" >> calls
 case "${0##*/} $*" in
   'claude mcp get work') echo '  URL: https://example.org/mcp' ;;
+  'claude mcp remove -s user work') rm -f .claude.json ;;
+  'claude mcp add-json -s user work -') cat > restored ;;
+  'claude mcp add-json '*) if [ -f reject ]; then exit 1; fi ;;
   'codex mcp get work')
     if [ ! -e added ]; then echo "Error: No MCP server named 'work' found." >&2; exit 1; fi
     echo '  url: https://example.org/mcp' ;;
@@ -68,6 +71,10 @@ esac
         "[mcp_servers.work.oauth]\nclient_id='client'\ncallback_url='http://localhost:8080/callback/xyz'\n",
     )?;
     let run = || clients.mcps(&dir, &dir, &dir, &category);
+    fs::write(
+        ".claude.json",
+        r#"{"mcpServers":{"work":{"url":"https://example.org/old"}}}"#,
+    )?;
     run()?;
     let calls = fs::read_to_string("calls")?;
     assert!(calls.contains("claude mcp remove -s user work\nclaude mcp add-json -s user work "));
@@ -90,5 +97,27 @@ esac
     )?;
     assert!(run().is_err());
     assert_eq!(fs::read("mcps.lock.json")?, before);
+    fs::write("reject", "")?;
+    fs::write(
+        ".claude.json",
+        r#"{"mcpServers":{"work":{"url":"https://example.org/old"}}}"#,
+    )?;
+    assert!(run().is_err());
+    assert_eq!(
+        fs::read_to_string("restored")?,
+        r#"{"url":"https://example.org/old"}"#
+    );
+    let mut plain = category;
+    plain.entries[0].harnesses = vec![Codex];
+    if let Transport::Http(remote) = &mut plain.entries[0].item.transport {
+        remote.oauth = None;
+    }
+    fs::write(
+        ".codex/config.toml",
+        "[mcp_servers.work.oauth]\ncallback_url='http://localhost:8080/callback'\n",
+    )?;
+    fs::write("calls", "")?;
+    assert!(clients.mcps(&dir, &dir, &dir, &plain).is_err());
+    assert!(fs::read_to_string("calls")?.contains("codex mcp add work --url"));
     Ok(())
 }

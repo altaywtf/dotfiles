@@ -6,8 +6,24 @@ use crate::ownership::{
     ledger::{Ledger, Mcp},
 };
 use serde_json::{Value, json};
+use std::io::Write;
 use std::{env, fs, path::Path};
 use url::Url;
+use wait_timeout::ChildExt;
+
+fn claude_entry(home: &Path, name: &str) -> io::Result<Option<Value>> {
+    let path = env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.into())
+        .join(".claude.json");
+    let Some(text) = contents(path)? else {
+        return Ok(None);
+    };
+    let doc: Value =
+        serde_json::from_str(&text).map_err(|_| Error::other("Invalid Claude configuration"))?;
+    Ok(doc["mcpServers"].get(name).cloned())
+}
 
 fn helper(home: &Path, value: &str) -> io::Result<String> {
     let Some(relative) = value.strip_prefix("~/") else {
@@ -77,11 +93,7 @@ fn matches(home: &Path, h: Harness, server: &Server, reply: &Reply) -> io::Resul
             .unwrap_or(default)
     };
     if claude {
-        let path = config("CLAUDE_CONFIG_DIR", home.into()).join(".claude.json");
-        let doc: Value = contents(path)?
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        let entry = &doc["mcpServers"][&server.name];
+        let entry = claude_entry(home, &server.name)?.unwrap_or_default();
         return Ok(
             entry.get("headersHelper").and_then(Value::as_str) == headers.as_deref()
                 && entry.get("oauth")
@@ -99,7 +111,7 @@ fn matches(home: &Path, h: Harness, server: &Server, reply: &Reply) -> io::Resul
         .and_then(|m| m.get("oauth"));
     let client = saved.and_then(|o| o.get("client_id"));
     let Some(o) = oauth else {
-        return Ok(client.is_none());
+        return Ok(client.is_none() && saved.and_then(|o| o.get("callback_url")).is_none());
     };
     let callback = saved
         .and_then(|o| o.get("callback_url"))
@@ -128,6 +140,34 @@ fn presence(reply: &Reply, name: &str) -> Presence {
 }
 
 impl Clients {
+    fn restore_claude(&self, name: &str, previous: Value) -> io::Result<()> {
+        let binary = self
+            .claude
+            .as_ref()
+            .ok_or_else(|| Error::other("Missing Claude"))?;
+        let mut child = Command::new(binary)
+            .args(["mcp", "add-json", "-s", "user", name, "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::other("Missing Claude input"))?;
+        let writer = std::thread::spawn(move || stdin.write_all(previous.to_string().as_bytes()));
+        match child.wait_timeout(Duration::from_secs(120)) {
+            Ok(Some(status)) if status.success() => writer
+                .join()
+                .map_err(|_| Error::other("Claude input failed"))?,
+            result => {
+                let _ = child.kill();
+                child.wait()?;
+                result?;
+                Err(Error::other("Claude could not restore the previous server"))
+            }
+        }
+    }
     fn remove_server(&self, h: Harness, name: &str) -> io::Result<()> {
         let reply = if h == Harness::Claude {
             self.run(h, &["mcp", "remove", "-s", "user", name])?
@@ -205,14 +245,24 @@ impl Clients {
         if matches(home, h, server, &existing)? {
             return Ok(());
         }
-        if existing.code == Some(0) && h == Harness::Claude {
-            self.remove_server(h, name)?;
-        }
         ledger.install(
             Mcp { name: name.clone() },
             h,
             presence(&existing, name),
             || {
+                if existing.code==Some(0) && h==Harness::Claude{
+                    let previous=claude_entry(home,name)?.filter(Value::is_object).ok_or_else(||Error::other("Cannot safely replace a Claude server without its user configuration"))?;
+                    self.remove_server(h,name)?;
+                    let failure=match self.add_server(h,home,server){
+                        Ok(reply) if reply.code==Some(0)=>return Ok(()),
+                        Ok(_)=>Error::other(format!("Claude failed to replace {name}")),
+                        Err(e)=>e,
+                    };
+                    if claude_entry(home,name)?.is_none(){
+                        self.restore_claude(name,previous).map_err(|e|Error::other(format!("{failure}; {e}")))?;
+                    }
+                    return Err(failure);
+                }
                 if self.add_server(h, home, server)?.code == Some(0) {
                     return Ok(());
                 }
