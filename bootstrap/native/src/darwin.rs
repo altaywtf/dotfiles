@@ -293,21 +293,25 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
     let usage = || {
         (
             2,
-            "Usage: dotfiles darwin check|apply openmono|slopwake|browse".to_string(),
+            "Usage: dotfiles darwin check|apply openmono|slopwake|browse\n       dotfiles darwin check|apply packages --profile PROFILE".to_string(),
         )
     };
-    let [action, name] = args else {
+    let [action, name, rest @ ..] = args else {
         return Err(usage());
     };
     if !home.is_absolute() || !matches!(action.as_str(), "check" | "apply") {
         return Err(usage());
     }
-    let task = match name.as_str() {
-        "openmono" => openmono,
-        "slopwake" => slopwake,
-        "browse" => browse,
+    let check = action == "check";
+    match (name.as_str(), rest) {
+        ("packages", [flag, profile]) if flag == "--profile" => {
+            return brew::packages(home, profile, check);
+        }
+        ("openmono", []) => openmono(home, check),
+        ("slopwake", []) => slopwake(home, check),
+        ("browse", []) => browse(home, check),
         _ => return Err(usage()),
-    };
-    task(home, action == "check").map_err(|e| (1, e.to_string()))?;
+    }
+    .map_err(|e| (1, e.to_string()))?;
     Ok(format!("{name} ready"))
 }

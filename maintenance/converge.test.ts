@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, vi } from "vite-plus/test";
 import type { TestContext } from "vite-plus/test";
-import { acquireCheckoutLock, converge, syncCheckout } from "./converge.ts";
+import { acquireCheckoutLock, converge, syncCheckout } from "./converge-legacy.ts";
 
 const source = resolve(import.meta.dirname, "..");
 
@@ -264,7 +264,14 @@ test("the updater starts without dependencies, propagates bootstrap failure and 
   const f = fixture(t);
   const { repo, root } = f;
   const entry = "maintenance/converge.ts";
-  const files = [entry, "lib", "package.json"];
+
+  const files = [
+    entry,
+    "maintenance/installed-task.ts",
+    "maintenance/converge-legacy.ts",
+    "lib",
+    "package.json",
+  ];
 
   for (const path of files) {
     cpSync(join(source, path), join(repo, path), { recursive: true });

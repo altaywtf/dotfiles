@@ -97,7 +97,11 @@ impl Lock {
         Self::at(home.join(".dotfiles-profile.lock"), wait, sleep)
     }
 
-    fn at(path: PathBuf, wait: Duration, mut sleep: impl FnMut(Duration)) -> io::Result<Self> {
+    pub(crate) fn at(
+        path: PathBuf,
+        wait: Duration,
+        mut sleep: impl FnMut(Duration),
+    ) -> io::Result<Self> {
         let start = Instant::now();
         let mut delay = Duration::from_secs(5);
         loop {

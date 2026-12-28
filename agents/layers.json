@@ -2,8 +2,8 @@
   "base": {
     "plugins": [
       {
-        "marketplace": "uinaf/ffss",
-        "marketplaceId": "uinaf",
+        "marketplace": "altaywtf/ffss",
+        "marketplaceId": "altaywtf-ffss",
         "name": "ffss",
         "harnesses": ["claude", "codex", "opencode"]
       }
@@ -14,14 +14,8 @@
   "personal": {
     "plugins": [
       {
-        "marketplace": "altaywtf/taste",
-        "marketplaceId": "altaywtf",
-        "name": "taste",
-        "harnesses": ["claude", "codex", "opencode"]
-      },
-      {
         "marketplace": "altaywtf/ops",
-        "marketplaceId": "altay",
+        "marketplaceId": "altay-personal",
         "name": "ops",
         "harnesses": ["claude", "codex", "opencode"]
       },

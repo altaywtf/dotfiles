@@ -168,11 +168,16 @@ fn files(repo: &Path, profile: Selection) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn brew(profile: Selection) -> Command {
+fn bundle(profile: Selection) -> Command {
     let mut cmd = Command::new("brew");
     cmd.arg("bundle")
-        .env("HOMEBREW_NO_AUTO_UPDATE", "1")
         .env("HOMEBREW_BUNDLE_DOTFILES_PROFILE", profile.name());
+    cmd
+}
+
+fn bundle_no_update(profile: Selection) -> Command {
+    let mut cmd = bundle(profile);
+    cmd.env("HOMEBREW_NO_AUTO_UPDATE", "1");
     cmd
 }
 
@@ -219,7 +224,9 @@ fn skips(
         };
         let mut found = false;
         for file in files {
-            let list = run(brew(profile).args(["list", flag, "--file"]).arg(file))?;
+            let list = run(bundle_no_update(profile)
+                .args(["list", flag, "--file"])
+                .arg(file))?;
             if list.lines().any(|s| s == name)
                 || (name.contains('/')
                     && list.lines().any(|s| Some(s) == name.rsplit('/').next())
@@ -245,13 +252,59 @@ fn skips(
     Ok(result)
 }
 
+pub(super) fn packages(home: &Path, name: &str, check: bool) -> Result<String, (u8, String)> {
+    let profile: Selection = serde_json::from_value(name.into())
+        .map_err(|_| (2, "Invalid Homebrew profile".to_string()))?;
+    if matches!(profile, Selection::Agent | Selection::DevboxManaged) {
+        return Err((2, "Homebrew requires a macOS profile".into()));
+    }
+    let conflict = |e: Error| (3, e.to_string());
+    let _lock =
+        crate::transaction::Lock::acquire(home, std::time::Duration::ZERO).map_err(conflict)?;
+    let state = crate::inspect(home).map_err(conflict)?;
+    if state.pending.is_some() || state.recorded == Some(Selection::Agent) {
+        return Err((
+            3,
+            "Homebrew requires a human account without a pending switch".into(),
+        ));
+    }
+    let fail = |e: Error| (1, e.to_string());
+    let repo = env::current_dir().map_err(fail)?;
+    if check {
+        check_packages(home, &repo, profile).map_err(fail)?;
+    } else {
+        let files = files(&repo, profile).map_err(fail)?;
+        let external = skips(home, profile, &files).map_err(fail)?;
+        trust_taps(&files).map_err(fail)?;
+        for file in files {
+            println!("\n## brew bundle --file {}", file.display());
+            let status = bundle(profile)
+                .envs(&external)
+                .arg("--file")
+                .arg(file)
+                .status()
+                .map_err(fail)?;
+            if !status.success() {
+                return Err((
+                    status
+                        .code()
+                        .and_then(|code| u8::try_from(code).ok())
+                        .unwrap_or(1),
+                    format!("brew bundle exited with {status}"),
+                ));
+            }
+        }
+    }
+    Ok(format!("Homebrew packages ready for {name}"))
+}
+
 pub(crate) fn maintain_packages(home: &Path, repo: &Path, profile: Selection) -> io::Result<()> {
     let files = files(repo, profile)?;
     let external = skips(home, profile, &files)?;
     let mut missing = false;
     for file in &files {
         let status = capture(
-            brew(profile)
+            bundle_no_update(profile)
                 .envs(&external)
                 .args(["check", "--no-upgrade", "--file"])
                 .arg(file),
@@ -262,6 +315,19 @@ pub(crate) fn maintain_packages(home: &Path, repo: &Path, profile: Selection) ->
     if !missing {
         return Ok(());
     }
+    trust_taps(&files)?;
+    for file in files {
+        super::require(
+            bundle_no_update(profile)
+                .envs(&external)
+                .args(["--no-upgrade", "--file"])
+                .arg(file),
+        )?;
+    }
+    Ok(())
+}
+
+fn trust_taps(files: &[PathBuf]) -> io::Result<()> {
     if capture(
         Command::new("brew").args(["trust", "--help"]),
         "Homebrew trust",
@@ -269,7 +335,7 @@ pub(crate) fn maintain_packages(home: &Path, repo: &Path, profile: Selection) ->
     .code
         == Some(0)
     {
-        for file in &files {
+        for file in files {
             for line in fs::read_to_string(file)?.lines() {
                 if let Some(rest) = line.trim_start().strip_prefix("tap")
                     && rest.starts_with(char::is_whitespace)
@@ -279,18 +345,11 @@ pub(crate) fn maintain_packages(home: &Path, repo: &Path, profile: Selection) ->
                         .and_then(|s| s.split_once('"'))
                     && !tap.is_empty()
                 {
-                    super::require(Command::new("brew").args(["trust", "--tap", tap]))?;
+                    super::require(Command::new("brew").args(["trust", "--tap", tap]))
+                        .map_err(|e| Error::other(format!("Failed to trust tap {tap}: {e}")))?;
                 }
             }
         }
-    }
-    for file in files {
-        super::require(
-            brew(profile)
-                .envs(&external)
-                .args(["--no-upgrade", "--file"])
-                .arg(file),
-        )?;
     }
     Ok(())
 }
@@ -304,7 +363,7 @@ pub(crate) fn check_packages(home: &Path, repo: &Path, profile: Selection) -> io
     for file in &files {
         let contents = fs::read_to_string(file)?;
         let check = capture(
-            brew(profile)
+            bundle_no_update(profile)
                 .envs(&external)
                 .args(["check", "--no-upgrade", "--file"])
                 .arg(file)
@@ -326,7 +385,7 @@ pub(crate) fn check_packages(home: &Path, repo: &Path, profile: Selection) -> io
         writeln!(composed, "{contents}")?;
     }
     let reply = capture(
-        brew(profile)
+        bundle_no_update(profile)
             .args(["cleanup", "--file"])
             .arg(composed.path()),
         "Homebrew drift",
@@ -350,6 +409,202 @@ pub(crate) fn check_packages(home: &Path, repo: &Path, profile: Selection) -> io
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn packages_require_one_explicit_mac_profile() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        fs::create_dir(home.path().join(".dotfiles-profile.lock"))?;
+        for args in [
+            vec!["apply", "packages"],
+            vec!["apply", "packages", "--profile", "agent"],
+            vec!["apply", "packages", "--profile", "devbox managed"],
+            vec!["check", "packages", "--profile", "base --switch-profile"],
+            vec!["apply", "packages", "--profile", "base", "--cleanup"],
+            vec![
+                "check",
+                "packages",
+                "--profile",
+                "base",
+                "--profile",
+                "base",
+            ],
+        ] {
+            let args = args.into_iter().map(String::from).collect::<Vec<_>>();
+            assert_eq!(super::super::run(home.path(), &args).unwrap_err().0, 2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn package_commands() -> io::Result<()> {
+        if let Ok(action) = env::var("FAKE_PACKAGE_ACTION") {
+            let home = env::current_dir()?;
+            assert_eq!(env::var_os("PATH").unwrap(), home.as_os_str());
+            let result = if action == "maintain" {
+                maintain_packages(&home, &home, Selection::Base).map_err(|e| (1, e.to_string()))
+            } else {
+                super::super::run(
+                    &home,
+                    &[
+                        action,
+                        "packages".into(),
+                        "--profile".into(),
+                        "devbox personal".into(),
+                    ],
+                )
+                .map(drop)
+            };
+            assert_eq!(
+                result.map_err(|(code, message)| {
+                    eprintln!("{message}");
+                    code
+                }),
+                env::var("FAIL_CODE")
+                    .ok()
+                    .map_or(Ok(()), |s| Err(s.parse().unwrap()))
+            );
+            return Ok(());
+        }
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let fake = root.join("brew");
+        fs::write(
+            &fake,
+            r#"#!/bin/sh
+printf '%s|%s|%s|%s\n' "$*" "$HOMEBREW_BUNDLE_DOTFILES_PROFILE" "$HOMEBREW_NO_AUTO_UPDATE" "$HOMEBREW_BUNDLE_BREW_SKIP" >> calls
+case "$1 $2" in
+  'trust --tap') exit "${TRUST_EXIT:-0}" ;;
+  'bundle check') exit "${CHECK_EXIT:-0}" ;;
+  'bundle list') echo git ;;
+  'bundle cleanup') echo "$DRIFT" ;;
+  'bundle --file') read -r answer && [ "$answer" = yes ] || exit 19
+                   exit "${INSTALL_EXIT:-0}" ;;
+esac
+"#,
+        )?;
+        fs::set_permissions(fake, fs::Permissions::from_mode(0o755))?;
+        fs::create_dir(root.join("homebrew"))?;
+        let files = [
+            "homebrew/Brewfile",
+            "homebrew/Brewfile.desktop",
+            "homebrew/Brewfile.devbox",
+            "homebrew/Brewfile.personal",
+            "Brewfile.local",
+        ];
+        for file in files {
+            fs::write(root.join(file), "")?;
+        }
+        fs::write(
+            root.join(files[0]),
+            "tap \"example/tools\", trusted: true\nbrew \"git\"\n",
+        )?;
+        fs::write(root.join("input"), "yes\n".repeat(files.len()))?;
+        let run = |action: &str, vars: &[(&str, &str)]| -> io::Result<String> {
+            fs::write(root.join("calls"), "")?;
+            let output = Command::new(env::current_exe()?)
+                .args([
+                    "--exact",
+                    "darwin::brew::tests::package_commands",
+                    "--nocapture",
+                ])
+                .current_dir(&root)
+                .env_clear()
+                .env("HOME", &root)
+                .env("PATH", &root)
+                .env("FAKE_PACKAGE_ACTION", action)
+                .envs(vars.iter().copied())
+                .stdin(fs::File::open(root.join("input"))?)
+                .output()?;
+            assert!(output.status.success(), "{output:?}");
+            Ok(fs::read_to_string(root.join("calls"))?.replace(root.to_str().unwrap(), "ROOT"))
+        };
+        let calls = run("apply", &[])?;
+        let mut expected = "trust --help|||\ntrust --tap example/tools|||\n".to_owned();
+        for file in files {
+            expected.push_str(&format!("bundle --file ROOT/{file}|devbox personal||\n"));
+        }
+        assert_eq!(calls, expected);
+        assert!(!root.join(".config/dotfiles/profile").exists());
+        let failed = run("apply", &[("INSTALL_EXIT", "19"), ("FAIL_CODE", "19")])?;
+        assert_eq!(failed.matches("bundle --file").count(), 1);
+        let check = run("check", &[])?;
+        assert_eq!(
+            check.matches("bundle check --no-upgrade").count(),
+            files.len()
+        );
+        assert_eq!(
+            check.matches("|devbox personal|1|").count(),
+            files.len() + 1
+        );
+        assert!(check.contains("bundle cleanup --file ROOT/Brewfile.composed."));
+        assert!(!check.contains("--force"));
+        run(
+            "check",
+            &[("DRIFT", "Would uninstall git"), ("FAIL_CODE", "1")],
+        )?;
+        let maintained = run("maintain", &[])?;
+        assert_eq!(maintained.matches("bundle check --no-upgrade").count(), 2);
+        assert!(!maintained.contains("trust"));
+        let missing = run("maintain", &[("CHECK_EXIT", "1")])?;
+        assert_eq!(missing.matches("bundle --no-upgrade --file").count(), 2);
+        assert!(!run("apply", &[("TRUST_EXIT", "1"), ("FAIL_CODE", "1")])?.contains("bundle"));
+        assert!(
+            run(
+                "apply",
+                &[("HOMEBREW_BUNDLE_BREW_SKIP", "git"), ("FAIL_CODE", "1")]
+            )?
+            .is_empty()
+        );
+        let config = root.join(".config/dotfiles");
+        fs::create_dir_all(&config)?;
+        let validator = root.join("validator");
+        fs::write(&validator, "#!/bin/sh\n[ \"$1\" = --version ]\n")?;
+        fs::set_permissions(&validator, fs::Permissions::from_mode(0o755))?;
+        fs::write(
+            config.join("external-homebrew.plist"),
+            format!(
+                r#"<?xml version="1.0"?>
+<plist version="1.0"><dict>
+<key>version</key><integer>1</integer>
+<key>capabilities</key><array><dict>
+<key>validator</key><string>command</string>
+<key>packageType</key><string>brew</string>
+<key>name</key><string>git</string>
+<key>path</key><string>{}</string>
+<key>arguments</key><array><string>--version</string></array>
+</dict></array></dict></plist>"#,
+                validator.display()
+            ),
+        )?;
+        let external = run("apply", &[("HOMEBREW_NO_AUTO_UPDATE", "1")])?;
+        assert_eq!(
+            external.matches("|devbox personal|1|git").count(),
+            files.len()
+        );
+        assert!(
+            external
+                .contains("bundle list --formula --file ROOT/homebrew/Brewfile|devbox personal|1|")
+        );
+        fs::remove_file(validator)?;
+        assert!(!run("apply", &[("FAIL_CODE", "1")])?.contains("trust"));
+        fs::remove_file(config.join("external-homebrew.plist"))?;
+        fs::write(config.join("profile"), "base\n")?;
+        assert!(run("apply", &[])?.contains("bundle --file ROOT/homebrew/Brewfile.devbox"));
+        assert_eq!(fs::read_to_string(config.join("profile"))?, "base\n");
+        assert!(!config.join("profile.pending").exists());
+        fs::write(
+            config.join("profile.pending"),
+            r#"{"from":"base","to":"devbox personal"}"#,
+        )?;
+        assert!(run("check", &[("FAIL_CODE", "3")])?.is_empty());
+        assert!(run("apply", &[("FAIL_CODE", "3")])?.is_empty());
+        fs::remove_file(config.join("profile.pending"))?;
+        fs::write(config.join("profile"), "agent\n")?;
+        assert!(run("apply", &[("FAIL_CODE", "3")])?.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn reject_unknown_fields_and_unsafe_commands() -> io::Result<()> {
         let mut data = serde_json::json!({"validator":"command","packageType":"brew","name":"git","path":"/usr/bin/true","arguments":[]});

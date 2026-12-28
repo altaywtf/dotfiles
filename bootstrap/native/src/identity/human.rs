@@ -142,6 +142,26 @@ fn github_config(key: &str) -> String {
     )
 }
 
+fn github_settings(home: &Path, managed: bool) -> Result<String> {
+    let github = home.join(".ssh/github.config");
+    if !checked(&github, false).map_err(|_| IO)? {
+        return Ok(String::new());
+    }
+    let config = fs::read_to_string(github).map_err(|_| IO)?;
+    let auth = authentication(&config);
+    if managed && !config.is_empty() && (auth.is_empty() || config != github_config(auth)) {
+        return Err("Review unmanaged SSH directives in ~/.ssh/github.config");
+    }
+    Ok(config)
+}
+
+fn authentication(config: &str) -> &str {
+    config
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("IdentityFile "))
+        .unwrap_or("")
+}
+
 fn git_value(home: &Path, file: &Path, key: &str) -> Result<String> {
     run(
         home,
@@ -185,6 +205,21 @@ fn create(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+fn key_pair(home: &Path, path: &str, public: &Path) -> Result<(String, Option<String>)> {
+    let text = run(home, "ssh-keygen", &["-y", "-P", "", "-f", path])?;
+    let temp = tempfile::tempdir().map_err(|_| IO)?;
+    let derived = temp.path().join("derived.pub");
+    fs::write(&derived, format!("{text}\n")).map_err(|_| IO)?;
+    let id = fingerprint(home, &derived)?;
+    if !checked(public, false).map_err(|_| IO)? {
+        return Ok((id, Some(text)));
+    }
+    if fingerprint(home, public)? != id {
+        return Err("SSH public key mismatch");
+    }
+    Ok((id, None))
+}
+
 fn ssh(
     home: &Path,
     paths: &Keys,
@@ -221,11 +256,7 @@ fn ssh(
                 continue;
             }
         }
-        let text = run(home, "ssh-keygen", &["-y", "-P", "", "-f", path])?;
-        let temp = tempfile::tempdir().map_err(|_| IO)?;
-        let derived = temp.path().join("derived.pub");
-        fs::write(&derived, format!("{text}\n")).map_err(|_| IO)?;
-        let id = fingerprint(home, &derived)?;
+        let (id, missing) = key_pair(home, path, &public)?;
         let auth = role == "authentication";
         if let Some(receipt) = pins {
             let expected = if auth {
@@ -237,10 +268,8 @@ fn ssh(
                 return Err("SSH fingerprint changed");
             }
         }
-        if !checked(&public, false).map_err(|_| IO)? {
+        if let Some(text) = missing {
             steps.step(public_step, || create(&public, &format!("{text}\n")))?;
-        } else if fingerprint(home, &public)? != id {
-            return Err("SSH public key mismatch");
         }
         if auth {
             keys.authentication = id;
@@ -278,6 +307,8 @@ fn ssh(
 }
 
 mod git;
+mod setup;
+pub(super) use setup::configure_git;
 
 pub(super) fn inspect(
     home: &Path,
@@ -344,19 +375,8 @@ fn evaluate(
         None
     };
     let principal = principal.or(fallback.as_ref());
-    let github = home.join(".ssh/github.config");
-    let config = if checked(&github, false).map_err(|_| IO)? {
-        fs::read_to_string(&github).map_err(|_| IO)?
-    } else {
-        String::new()
-    };
-    let auth = config
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("IdentityFile "))
-        .unwrap_or("");
-    if configured && !config.is_empty() && (auth.is_empty() || config != github_config(auth)) {
-        return Err("Review unmanaged SSH directives in ~/.ssh/github.config");
-    }
+    let config = github_settings(home, configured)?;
+    let auth = authentication(&config);
     let signing = if has_git {
         git_value(home, &git, "user.signingkey")?
     } else {
@@ -420,7 +440,7 @@ fn evaluate(
             steps.step("identity.record",||create(&receipt,&format!("{}\n",json!({"authentication":keys.authentication,"signing":keys.signing,"age":keys.age,"pending":pending,"paths":paths}))))?;
         }
         if !ready {
-            steps.step("git.configure", || git::configure(home, user, &paths))?;
+            steps.step("git.configure", || git::configure(home, user, &paths, None))?;
         }
     }
     let status = if !configured {

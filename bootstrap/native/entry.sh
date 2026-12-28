@@ -7,7 +7,12 @@ if [ "$#" -eq 1 ]; then
       printf '%s\n' 'Usage: ./dotfiles prepare | maintain | converge | profile' \
         './dotfiles diff|check [ROLE [--personal|--managed]]' \
         './dotfiles apply [ROLE [--personal|--managed] [--switch-profile]] [--agent-source DIR]' \
+        './dotfiles agents doctor [--profile PROFILE] [--json]' \
+        './dotfiles schedule enable|disable|run|status' \
+        './dotfiles transcripts [--scheduled] [--history | --health]' \
+        './dotfiles hygiene [--apply] [--scheduled] [--dry-run]' \
         './dotfiles identity init --from FILE | plan | apply | doctor | show [--json]' \
+        './dotfiles darwin apply|check packages --profile PROFILE' \
         'prepare installs and verifies the pinned CLI; maintain converges the stored profile.'
       exit 0
       ;;
