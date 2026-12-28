@@ -246,6 +246,78 @@ impl Markets {
 }
 
 impl Clients {
+    pub fn check_rules(
+        &self,
+        home: &Path,
+        codex: &Path,
+        entries: &[Entry<Plugin>],
+    ) -> io::Result<()> {
+        let mut markets = Markets::read(home)?;
+        let mut changed = BTreeSet::new();
+        let mut needs_codex = false;
+        for entry in entries {
+            let id = &entry.item.marketplace_id;
+            let location = markets.0.entry(id.clone()).or_insert_with(|| Location {
+                root: home.join(".claude/plugins/marketplaces").join(id),
+            });
+            let manifest = location.root.join(".claude-plugin/marketplace.json");
+            let Some(root) = markets.root(&entry.item)? else {
+                return Err(Error::other(format!(
+                    "Missing plugin {} from {}; run mise run agents:sync",
+                    entry.item.key(),
+                    manifest.display()
+                )));
+            };
+            let rules = root.join("rules");
+            if fragments(&root, &rules)?.is_empty() {
+                continue;
+            }
+            needs_codex |= entry.harnesses.contains(&Harness::Codex);
+            if entry.harnesses.contains(&Harness::Claude) {
+                let link = home.join(".claude/rules").join(entry.item.key());
+                if fs::read_link(&link).ok().as_ref() != Some(&rules) {
+                    changed.insert(link);
+                }
+            }
+        }
+        if needs_codex && self.codex.is_some() {
+            let path = codex.join("AGENTS.md");
+            let receipts = home.join(".local/state/dotfiles/agents/rules");
+            let receipt = receipts.join(digest(path.as_os_str().as_encoded_bytes()));
+            if !checked(&path, false)?
+                || !checked(&receipts, true)?
+                || !checked(&receipt, false)?
+                || fs::read(receipt)? != digest(&fs::read(&path)?).as_bytes()
+            {
+                changed.insert(path);
+            }
+        }
+        let mut broken = vec![];
+        for path in changed {
+            let reason = match fs::metadata(&path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => "missing",
+                Err(e) => return Err(e),
+                Ok(info) if info.is_file() && info.len() == 0 => "empty",
+                Ok(_) => {
+                    eprintln!(
+                        "warning: {} differs; review it, then run mise run agents:sync",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            broken.push(format!(
+                "{reason} {}; run mise run agents:sync",
+                path.display()
+            ));
+        }
+        if broken.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::other(broken.join("\n")))
+        }
+    }
+
     pub fn claude_rules(&self, home: &Path, entries: &[Entry<Plugin>]) -> io::Result<()> {
         if self.claude.is_none() {
             return Ok(());

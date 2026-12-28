@@ -76,5 +76,22 @@ esac
             && log.contains("recall skill codex --install")
     );
     assert!(home.join(".config/opencode/opencode.jsonc").exists());
+    let check = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", &bin)
+            .current_dir(home)
+            .args(["agents", "check"])
+            .args(args)
+            .output()
+    };
+    assert_eq!(check(&["--update"])?.status.code(), Some(2));
+    assert!(check(&[])?.status.success());
+    let settings = home.join(".config/opencode/opencode.jsonc");
+    fs::write(&settings, "local")?;
+    assert_eq!(check(&[])?.status.code(), Some(1));
+    assert_eq!(fs::read_to_string(&settings)?, "local");
+    assert_eq!(fs::read_to_string(home.join("log"))?, log);
     Ok(())
 }

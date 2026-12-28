@@ -61,6 +61,23 @@ fn combine(results: impl IntoIterator<Item = io::Result<()>>) -> io::Result<()> 
 }
 
 impl Transaction {
+    pub fn check_agents(&self, repo: &Path) -> io::Result<()> {
+        self.check()?;
+        if self.expected.recorded != Some(self.target) || self.target == Selection::Agent {
+            return Err(Error::other("Expected a saved human profile"));
+        }
+        let home = &self.home;
+        let entries = catalog::load(repo, home, self.target)?.plugins.entries;
+        let clients = Clients::discover(home);
+        let codex = config("CODEX_HOME", home.join(".codex"))?;
+        let opencode = config("XDG_CONFIG_HOME", home.join(".config"))?.join("opencode");
+        combine([
+            clients.check_rules(home, &codex, &entries),
+            clients.opencode_config(home, &opencode, self.target, &entries, true),
+            self.check(),
+        ])
+    }
+
     pub fn sync_agents(&self, repo: &Path, update: bool) -> io::Result<()> {
         self.check()?;
         if self.expected.recorded != Some(self.target) || self.target == Selection::Agent {
@@ -80,11 +97,7 @@ impl Transaction {
         let catalog = catalog::load(repo, home, self.target)?;
         let codex = config("CODEX_HOME", home.join(".codex"))?;
         let opencode = config("XDG_CONFIG_HOME", home.join(".config"))?.join("opencode");
-        let clients = Clients {
-            claude: client("claude"),
-            codex: client("codex"),
-            opencode: client("opencode").is_some() || desktop(home),
-        };
+        let clients = Clients::discover(home);
         println!("Profile: {}", self.target.name());
         let skills = if let Some(path) = client("recall") {
             combine(
@@ -114,20 +127,31 @@ impl Transaction {
     }
 }
 
-const USAGE: &str = "Usage: dotfiles agents sync [--profile PROFILE] [--update]";
+impl Clients {
+    fn discover(home: &Path) -> Self {
+        Self {
+            claude: client("claude"),
+            codex: client("codex"),
+            opencode: client("opencode").is_some() || desktop(home),
+        }
+    }
+}
+
+const USAGE: &str = "Usage: dotfiles agents check|sync [--profile PROFILE] [--update (sync only)]";
 pub(crate) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
     let usage = || (2, USAGE.to_string());
     let mut args = args.iter().map(String::as_str);
-    match args.next() {
-        Some("sync") => (),
+    let check = match args.next() {
+        Some("sync") => false,
+        Some("check") => true,
         Some("-h" | "--help") => return Ok(USAGE.into()),
         _ => return Err(usage()),
-    }
+    };
     let mut expected = None;
     let mut update = false;
     while let Some(arg) = args.next() {
         match arg {
-            "--update" => update = true,
+            "--update" if !check => update = true,
             "--profile" if expected.is_none() => {
                 let name = args.next().ok_or_else(usage)?;
                 expected =
@@ -148,6 +172,11 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
             3,
             "Agent sync requires a matching saved human profile".into(),
         ));
+    }
+    if check {
+        tx.check_agents(Path::new("."))
+            .map_err(|e| (1, e.to_string()))?;
+        return Ok("Checked agent rules and OpenCode settings".into());
     }
     tx.sync_agents(Path::new("."), update)
         .map_err(|e| (1, format!("Sync failed: {e}")))?;
