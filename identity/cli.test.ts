@@ -16,6 +16,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "vite-plus/test";
 
+const cli = resolve(
+  process.env.DOTFILES_TEST_NATIVE === "1"
+    ? "bootstrap/native/target/release/dotfiles"
+    : "dotfiles",
+);
+
 test("agent identity lifecycle preserves keys and reports drift without leaking secrets", (t) => {
   const home = mkdtempSync(join(tmpdir(), "identity-test-"));
   t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
@@ -28,7 +34,7 @@ test("agent identity lifecycle preserves keys and reports drift without leaking 
   };
 
   const run = (args: Array<string>, code = 0) => {
-    const result = spawnSync(resolve("dotfiles"), ["identity", ...args, "--json"], {
+    const result = spawnSync(cli, ["identity", ...args, "--json"], {
       env,
       cwd: home,
       encoding: "utf8",
@@ -121,7 +127,7 @@ test("application identity isolates multiple installations and rejects human con
 
   const call = (action: string, status = 0) => {
     const result = spawnSync(
-      resolve("dotfiles"),
+      cli,
       ["identity", action, ...(action === "init" ? ["--from", file] : []), "--json"],
       { env, cwd: home, encoding: "utf8" },
     );
