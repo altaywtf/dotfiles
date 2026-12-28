@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 mod agent;
 mod codex;
+#[cfg(target_os = "macos")]
+mod darwin;
 mod identity;
 pub mod ownership;
 mod plan;
@@ -142,6 +144,12 @@ pub fn run() -> Result<String, (u8, String)> {
         && command == "runtimes"
     {
         return transaction::runtimes(&home, rest);
+    }
+    #[cfg(target_os = "macos")]
+    if let [cmd, rest @ ..] = &args[..]
+        && cmd == "darwin"
+    {
+        return darwin::run(&home, rest);
     }
     if args == ["configure-codex"] {
         return codex::configure(&home).map_err(|e| (1, e.to_string()));
