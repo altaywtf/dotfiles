@@ -135,6 +135,49 @@ cp "$home/$platform.pin" "target/$archive" target/tested/
 if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
 '''
 
+[tasks."check:static"]
+description = "Compare static mise entries with chezmoi in separate temporary homes"
+run = '''
+set -eu
+umask 022
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+repo=$PWD
+mise_bin=$(command -v mise)
+chezmoi_bin=$(mise which chezmoi 2>/dev/null || command -v chezmoi)
+jq_tool=$(sed -nE 's/^jq = "([^"]+)"$/jq@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+test -n "$jq_tool"
+mkdir -p "$tmp/old" "$tmp/new" "$tmp/source/bootstrap/managed"
+cp -R chezmoi "$tmp/source/"
+cp bootstrap/managed/static.toml "$tmp/source/bootstrap/managed/mise.toml"
+cd "$tmp/source/bootstrap/managed"
+env -i PATH=/usr/bin:/bin HOME="$tmp/old" "$chezmoi_bin" \
+  --source "$repo/chezmoi" --destination "$tmp/old" \
+  --override-data '{"profile":{"agent":false,"personal":false,"devbox":false,"managed":false,"workstation":false,"personalHost":false,"tailscale":false},"temporarySource":false}' \
+  --force apply
+dot() {
+  env -i PATH=/usr/bin:/bin HOME="$tmp/new" MISE_TRUSTED_CONFIG_PATHS="$tmp/source" MISE_OFFLINE=1 "$mise_bin" dot "$@"
+}
+dot status --json > "$tmp/status"
+mise --no-config x "$jq_tool" -- jq -er '.files | select(length == 12) | .[].target | ltrimstr("~/")' "$tmp/status" > "$tmp/targets"
+compare() {
+  while IFS= read -r name; do
+    old="$tmp/old/$name"
+    new="$tmp/new/$name"
+    test ! -L "$new"
+    test "$(ls -ld "$old" | cut -c1-10)" = "$(ls -ld "$new" | cut -c1-10)"
+    if test -f "$old"; then cmp "$old" "$new"; fi
+  done < "$tmp/targets"
+}
+dot apply
+compare
+chmod 755 "$tmp/new/.ssh"
+if dot status --missing; then exit 1; fi
+dot apply
+compare
+dot status --missing
+'''
+
 [tasks."check:test"]
 description = "Run every test; pass paths to focus"
 run = "pnpm exec vp test run"

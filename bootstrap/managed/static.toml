@@ -1,0 +1,37 @@
+[dotfiles]
+"~/.ssh" = { permissions = "0700" }
+"~/.config" = { permissions = "0700" }
+"~/.config/dotfiles" = { permissions = "0700" }
+"~/.local" = { permissions = "0700" }
+"~/.local/libexec" = { permissions = "0700" }
+"~/.local/libexec/dotfiles" = { permissions = "0700" }
+
+[dotfiles."~/.zprofile"]
+source = "../../chezmoi/dot_zprofile"
+mode = "copy"
+permissions = "0644"
+
+[dotfiles."~/.ssh/config"]
+source = "../../chezmoi/private_dot_ssh/private_config.tmpl"
+mode = "copy"
+permissions = "0600"
+
+[dotfiles."~/.config/git/allowed_signers"]
+source = "../../chezmoi/private_dot_config/git/allowed_signers"
+mode = "copy"
+permissions = "0644"
+
+[dotfiles."~/.config/dotfiles/audit.env"]
+source = "../../chezmoi/private_dot_config/private_dotfiles/private_audit.env"
+mode = "copy"
+permissions = "0600"
+
+[dotfiles."~/.local/libexec/dotfiles/git-ssh-sign-agentless"]
+source = "../../chezmoi/private_dot_local/private_libexec/private_dotfiles/private_executable_git-ssh-sign-agentless"
+mode = "copy"
+permissions = "0700"
+
+[dotfiles."~/.local/libexec/dotfiles/mise-github-token"]
+source = "../../chezmoi/private_dot_local/private_libexec/private_dotfiles/private_executable_mise-github-token"
+mode = "copy"
+permissions = "0700"
