@@ -45,29 +45,33 @@ On a verified push to `main`, Wax plans the next `v*` from the latest
 immutable release. Breaking changes bump the major version, features bump
 the minor version and fixes, performance changes, reverts, chores, builds
 and refactors bump the patch version. Docs, tests and CI alone skip release.
-Both writers use the repository token in the `release` environment.
+The [stable track](wax.json) owns the version of all three binaries. The
+Cargo package version is internal. No manual signer dispatch or checkout
+pin update is needed.
+
+The [publisher](.github/workflows/release.yml) uses the archives tested
+on this push. Only the `dotfiles-signing` job receives Apple credentials.
+It signs and notarizes the macOS binary without checking out or executing
+repository code. Each platform installs its final archive in a clean home.
+The workflow attests the archives and publishes them with checksums using
+the repository token in the `release` environment.
+
+After Wax inspects the immutable release, CI checks the platform files
+before moving `verified`. On a skipped release, the [resolver](bootstrap/native/release.sh)
+requires unchanged bootstrap inputs since the last stable tag on this
+checkout's first-parent history. Use a full Git checkout. The first native
+launch needs GitHub access to find the tag and cache that platform's
+checksums by commit. Later runs verify the cached executable offline.
+If a skipped change altered build inputs, publish a release-worthy change
+before promotion. To recover an older checkout, use its original tag.
 
 `v14.48.0` is permanently reserved. Never reuse its tag.
-Update the Wax version and Linux x64 archive digest together in both workflows.
+Update the Wax version and Linux x64 archive digest together. Review
+the signing action and its installer before changing their pinned revision.
 
 If publication stops, inspect the original run, tag and draft first. Keep
 the original release artifact. Re-run failed jobs for read-only inspection
 after a write attempt. Never move a tag or upload replacement assets.
-
-### Publish a Native Bootstrap
-
-1. Bump the [CLI version](bootstrap/native/Cargo.toml) and refresh its lockfile.
-   Wait until `main` and `verified` point to the same commit.
-2. Dispatch [Sign dotfiles](https://github.com/uinaf/.github/actions/workflows/sign-dotfiles.yml)
-   on its `main` branch for that commit. If the workflow, signing action or
-   Quill installer changes, review its dependencies and update the
-   [signer pins](bootstrap/native/signer.jq) before dispatch.
-3. After signing and attestation pass, run `mise run publish:native <run-id>`
-   from the signed revision. This checks the repository's immutable release
-   setting with your account before dispatch. Wax checks that `verified` and
-   `main` still match the signed revision and leaves the default release alone.
-4. Verify the immutable `native/v<version>` assets before proposing the three
-   `.pin` files in a separate change. Keep the previous pins available for recovery.
 
 ## Verify
 

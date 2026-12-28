@@ -87,8 +87,8 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   if [ "$(uname)" != Darwin ] && command -v cargo; then exit 1; fi
   test ! -e node_modules
   platform="$(uname -s)-$(uname -m)"
-  mkdir -p "$HOME/native/v0.0.1"
-  archive="$HOME/native/v0.0.1/dotfiles-$platform.tar.gz"
+  mkdir -p "$HOME/v0.0.1"
+  archive="$HOME/v0.0.1/dotfiles-$platform.tar.gz"
   cp "$SANDBOX_CANDIDATE" "$archive"
   digest() { openssl dgst -sha256 | awk '{print $NF}'; }
   printf '0.0.1 %s %s\n' "$(digest < "$archive")" "$(tar -xOf "$archive" dotfiles | digest)" > "$HOME/$platform.pin"

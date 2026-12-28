@@ -33,8 +33,11 @@ jobs:
           version: ${{ env.MISE_VERSION }}
           install: false
           cache: false
-      - name: Install the pinned release in a clean home
+      - name: Install the last verified release in a clean home
         run: |
+          git fetch --quiet --no-tags origin refs/heads/verified
+          git worktree add --detach "$RUNNER_TEMP/previous" FETCH_HEAD
+          cd "$RUNNER_TEMP/previous"
           MISE_DATA_DIR="$(mktemp -d)"
           export MISE_DATA_DIR
           mise run smoke:pinned
@@ -347,8 +350,8 @@ jobs:
 
   promote:
     name: Move the verified branch
-    needs: [native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: publish
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.ready == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -360,6 +363,11 @@ jobs:
         run: |
           set -euo pipefail
           refs="repos/$GITHUB_REPOSITORY/git/refs"
+          current=$(gh api "$refs/heads/main" --jq .object.sha)
+          if [ "$current" != "$GITHUB_SHA" ]; then
+            echo "::notice::main moved before promotion"
+            exit 0
+          fi
           if gh api -X PATCH "$refs/heads/verified" -f sha="$GITHUB_SHA" -F force=false --silent ||
             gh api "$refs" -f ref=refs/heads/verified -f sha="$GITHUB_SHA" --silent; then
             exit 0
@@ -380,5 +388,6 @@ jobs:
     permissions:
       contents: write
       actions: read
-      attestations: read
+      id-token: write
+      attestations: write
     uses: $/.github/workflows/release.yml
