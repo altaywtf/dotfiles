@@ -8,6 +8,7 @@ publish = false
 test-chezmoi = []
 
 [dependencies]
+quick-xml = "0.43"
 rustix = { version = "1", features = ["process", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

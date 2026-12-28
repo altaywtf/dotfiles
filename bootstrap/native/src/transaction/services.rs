@@ -1,0 +1,185 @@
+use super::{Selection, Transaction};
+use std::io::{self, Error, ErrorKind};
+use std::path::Path;
+use std::process::Command;
+
+fn temporary(home: &Path) -> io::Result<()> {
+    for (file, xml) in [
+        (
+            ".config/systemd/user/dotfiles-software-update.service",
+            false,
+        ),
+        (
+            "Library/LaunchAgents/local.dotfiles.software-update.plist",
+            true,
+        ),
+    ] {
+        let path = home.join(file);
+        let content = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let (open, end) = if xml {
+            ("<string>", "</string>")
+        } else {
+            ("\"", "")
+        };
+        for part in content.split(open).skip(1) {
+            let arg = if xml {
+                part.split_once(end).map(|(arg, _)| arg)
+            } else {
+                Some(part)
+            };
+            let Some(raw) = arg.and_then(|s| s.strip_suffix("/maintenance/run.ts")) else {
+                continue;
+            };
+            let checkout = if xml {
+                quick_xml::escape::unescape(raw)
+                    .map_err(Error::other)?
+                    .into_owned()
+            } else {
+                raw.to_owned()
+            };
+            if Path::new(&checkout).try_exists()? {
+                return Err(Error::other(format!(
+                    "{} runs updates from {checkout}; apply from that checkout",
+                    path.display()
+                )));
+            }
+        }
+        eprintln!("Review the stale updater at {}", path.display());
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn manager_path(home: &Path, environment: &str) -> io::Result<std::ffi::OsString> {
+    let current = environment
+        .lines()
+        .find_map(|s| s.strip_prefix("PATH="))
+        .unwrap_or("/usr/local/bin:/usr/bin:/bin");
+    let front = [
+        ".local/share/mise/shims",
+        ".local/libexec/dotfiles/bin",
+        ".local/bin",
+    ]
+    .map(|name| home.join(name));
+    let tail =
+        std::env::split_paths(current).filter(|p| !p.as_os_str().is_empty() && !front.contains(p));
+    std::env::join_paths(front.iter().cloned().chain(tail)).map_err(Error::other)
+}
+
+fn require(cmd: &mut Command) -> io::Result<()> {
+    let status = cmd.status()?;
+    if !status.success() {
+        return Err(Error::other(format!(
+            "{} failed: {status}",
+            cmd.get_program().to_string_lossy()
+        )));
+    }
+    Ok(())
+}
+
+impl Transaction {
+    pub fn check_temporary_source(&self) -> io::Result<()> {
+        self.check()?;
+        temporary(&self.home)
+    }
+
+    pub fn converge_services(&self) -> io::Result<()> {
+        self.check()?;
+        if self.target == Selection::Agent || self.expected.recorded.is_none() {
+            return Err(Error::other("services require a reserved human account"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let uid = rustix::process::getuid().as_raw();
+            if uid != 0 && matches!(self.target, Selection::Devbox | Selection::DevboxPersonal) {
+                require(
+                    Command::new("launchctl")
+                        .args(["disable", &format!("gui/{uid}/com.apple.photoanalysisd")]),
+                )?;
+                eprintln!("Photos analysis disabled; an existing process may remain until logout");
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let systemctl = |action: &str| {
+                let mut cmd = Command::new("systemctl");
+                cmd.args(["--user", action]);
+                cmd
+            };
+            if let Ok(output) = systemctl("show-environment").output()
+                && output.status.success()
+            {
+                let mut arg = std::ffi::OsString::from("PATH=");
+                arg.push(manager_path(
+                    &self.home,
+                    &String::from_utf8(output.stdout)
+                        .map_err(|_| Error::other("invalid manager environment"))?,
+                )?);
+                require(&mut systemctl("daemon-reload"))?;
+                require(systemctl("set-environment").arg(arg))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporary_source_respects_both_updaters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let checkout = home.join("my checkout & co's");
+        std::fs::create_dir(&checkout).unwrap();
+        for (name, body) in [
+            (
+                ".config/systemd/user/dotfiles-software-update.service",
+                format!(
+                    "ExecStart=\"node\" \"{}/maintenance/run.ts\" software-update",
+                    checkout.display()
+                ),
+            ),
+            (
+                "Library/LaunchAgents/local.dotfiles.software-update.plist",
+                format!(
+                    "<string>{}/my checkout &amp; co&#39;s/maintenance/run.ts</string>",
+                    home.display()
+                ),
+            ),
+        ] {
+            let path = home.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, body).unwrap();
+            assert!(temporary(home).is_err());
+            std::fs::remove_dir(&checkout).unwrap();
+            temporary(home).unwrap();
+            assert!(path.exists());
+            std::fs::remove_file(path).unwrap();
+            std::fs::create_dir(&checkout).unwrap();
+        }
+    }
+
+    #[test]
+    fn manager_path_is_stable_and_keeps_other_entries() {
+        let home = Path::new("/home/test");
+        let once = manager_path(
+            home,
+            "FOO=bar\nPATH=/custom:/home/test/.local/bin::/usr/bin",
+        )
+        .unwrap();
+        assert_eq!(
+            once,
+            "/home/test/.local/share/mise/shims:/home/test/.local/libexec/dotfiles/bin:/home/test/.local/bin:/custom:/usr/bin"
+        );
+        assert_eq!(
+            once,
+            manager_path(home, &format!("PATH={}", once.to_string_lossy())).unwrap()
+        );
+    }
+}
