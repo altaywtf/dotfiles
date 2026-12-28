@@ -36,6 +36,18 @@ function allowed(file: string, content: string): boolean {
       return content.includes(String.raw`uinaf\/recall`);
     case "LICENSE":
       return content.includes("Copyright (c) 2026 uinaf");
+    case "CONTRIBUTING.md":
+      return content.includes(
+        "https://github.com/uinaf/.github/actions/workflows/sign-dotfiles.yml",
+      );
+    case "mise.toml":
+      return content.includes('identifier "dev.uinaf.dotfiles"');
+    case ".github/workflows/native.yml":
+      return [
+        "repo=uinaf/.github",
+        "client-id: ${{ vars.UINAF_CI_APP_CLIENT_ID }}",
+        "private-key: ${{ secrets.UINAF_CI_APP_PRIVATE_KEY }}",
+      ].includes(content.trim());
     case ".github/workflows/verify.yml":
       return containsAny(content, [
         "uses: uinaf/.github/.github/actions/scan@",
