@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 mod agent;
 mod identity;
+pub mod ownership;
 mod plan;
 mod transaction;
 pub use transaction::Transaction;
