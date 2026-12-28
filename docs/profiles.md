@@ -29,8 +29,8 @@ name it in [selection.ts](../profiles/selection.ts) and [agents/layers.json](../
 Both devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
 Both workstation profiles install [OpenCode](https://opencode.ai/download)
 through Homebrew. OpenCode handles updates after installation.
-Standard workstations install slopwake in `~/Applications` with its standalone
-installer. Personal workstations use Homebrew. Open slopwake once to configure it.
+Standard workstations install the [pinned slopwake archive](../bootstrap/darwin/install-slopwake.ts)
+in `~/Applications` on first use. Personal workstations use Homebrew. Open slopwake once to configure it.
 
 If `./dotfiles check` reports an extra slopwake cask on a standard workstation,
 run `./dotfiles apply` and `bootstrap/darwin/install-slopwake.ts --check` before
