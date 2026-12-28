@@ -1,0 +1,162 @@
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::process::{Command, Output};
+use std::{fs, io};
+
+const CLI: &str = env!("CARGO_BIN_EXE_dotfiles");
+
+fn checkout(home: &Path, launch: &str) -> io::Result<()> {
+    fs::create_dir_all(home.join("repo/bootstrap/native"))?;
+    fs::write(home.join("repo/dotfiles"), include_str!("../entry.sh"))?;
+    fs::write(home.join("repo/bootstrap/native/launch.sh"), launch)?;
+    fs::create_dir(home.join("bin"))?;
+    for name in ["node", "pnpm", "cargo"] {
+        symlink("forbidden", home.join("bin").join(name))?;
+    }
+    let trap = home.join("bin/forbidden");
+    fs::write(
+        &trap,
+        "#!/bin/sh\necho \"$0\" >> \"$HOME/calls\"\nexit 99\n",
+    )?;
+    fs::set_permissions(trap, fs::Permissions::from_mode(0o755))
+}
+
+fn run(home: &Path, args: &[&str], code: i32) -> Output {
+    let path = if home.join("bin/mise").exists() {
+        format!("{}/bin:/usr/bin:/bin", home.display())
+    } else {
+        home.join("bin").display().to_string()
+    };
+    let out = Command::new("/bin/sh")
+        .arg("repo/dotfiles")
+        .args(args)
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("CLI", CLI)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
+    assert!(!home.join("calls").exists());
+    out
+}
+
+#[test]
+fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    checkout(&home, include_str!("../launch.sh"))?;
+    for flag in ["-h", "--help"] {
+        let out = run(&home, &[flag], 0);
+        assert!(out.stdout.starts_with(b"Usage: ./dotfiles"));
+        assert!(out.stderr.is_empty());
+    }
+    for (command, code) in [("prepare", 127), ("maintain", 127), ("check", 1)] {
+        let failure = run(&home, &[command], code);
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("mise is required"));
+    }
+
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "Darwin-arm64",
+        ("linux", "aarch64") => "Linux-aarch64",
+        ("linux", "x86_64") => "Linux-x86_64",
+        _ => return Ok(()),
+    };
+    let hash = hex::encode(Sha256::digest(fs::read(CLI)?));
+    fs::write(
+        home.join(format!("repo/bootstrap/native/{platform}.pin")),
+        format!("0.0.1 {} {hash}\n", "0".repeat(64)),
+    )?;
+    let mise = home.join("bin/mise");
+    fs::write(
+        &mise,
+        "#!/bin/sh\ncase \"$*\" in\n  '--no-config where http:dotfiles-native['*) dirname \"$CLI\";;\n  *) exit 99;;\nesac\n",
+    )?;
+    fs::set_permissions(mise, fs::Permissions::from_mode(0o755))?;
+    let out = run(&home, &["prepare"], 0);
+    assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    Ok(())
+}
+
+#[test]
+fn profile_flags_and_identity_json_survive_dispatch() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    checkout(&home, "exec \"$CLI\" \"$@\"\n")?;
+    symlink("forbidden", home.join("bin/mise"))?;
+    for args in [
+        &["prepare", "base"][..],
+        &["maintain", "--personal"],
+        &["diff", "base", "--switch-profile"],
+        &["check", "--agent-source", "dir"],
+        &["apply", "--agent-source", ""],
+        &["apply", "--agent-source", "--personal"],
+        &["--personal", "apply", "base", "--personal"],
+        &["--managed", "check", "devbox", "--personal"],
+        &["--agent-source", "apply", "base"],
+    ] {
+        assert!(run(&home, args, 2).stdout.is_empty());
+    }
+    let check = run(&home, &["check", "base", "--personal"], 3);
+    assert_eq!(run(&home, &["--personal", "check", "base"], 3), check);
+    fs::write(
+        home.join("my input.toml"),
+        "[principal]\nname='Example'\nemail='example@example.org'\n",
+    )?;
+    for (file, code, status) in [
+        ("missing", 1, "failed"),
+        ("my input.toml", 0, "initialized"),
+    ] {
+        let out = run(&home, &["identity", "init", "--from", file, "--json"], code);
+        assert!(out.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(report["status"], status);
+        if code == 0 {
+            assert_eq!(
+                report["manifest"],
+                json!(home.join(".config/dotfiles/identity.toml"))
+            );
+            assert_eq!(report["completed"], json!(["manifest.create"]));
+        } else {
+            assert_eq!(report["completed"], json!([]));
+            assert!(report["error"].is_string());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn only_profile_commands_change_directory_and_resolve_source_arguments() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    checkout(&home, "pwd -P\nprintf '%s\\n' \"$@\"\nexit 41\n")?;
+    symlink("forbidden", home.join("bin/mise"))?;
+    let cwd = home.display();
+    for source in ["private files", "apply", "~/private", "~", "/absolute"] {
+        let expected = if source.starts_with(['~', '/']) {
+            source.to_owned()
+        } else {
+            format!("{cwd}/{source}")
+        };
+        for args in [
+            ["--agent-source", source, "--personal", "apply", "base"],
+            ["apply", "--agent-source", source, "--personal", "base"],
+        ] {
+            let out = run(&home, &args, 41);
+            assert_eq!(
+                out.stdout,
+                format!("{cwd}/repo\napply\n--agent-source\n{expected}\n--personal\nbase\n")
+                    .as_bytes()
+            );
+        }
+    }
+    let out = run(&home, &["software-update", "--", "./task", "one two"], 41);
+    assert_eq!(
+        out.stdout,
+        format!("{cwd}\nsoftware-update\n--\n./task\none two\n").as_bytes()
+    );
+    Ok(())
+}

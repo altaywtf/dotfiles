@@ -43,6 +43,40 @@ An interrupted switch pauses managed profile changes.
 Follow [Switch or Recover](profiles.md#switch-or-recover). Checkout updates,
 mise trust, dependency preparation and independent Topgrade tasks can still run.
 
+### Recover an Older Schedule
+
+If Topgrade rejects `--no-self-update` or the runner cannot import checkout
+packages, work from the enrolled checkout as its owner. On a TypeScript
+checkout, run:
+
+```sh
+./dotfiles prepare
+node maintenance/converge.ts
+```
+
+On a native checkout (`bootstrap/native/active` exists), run
+`./dotfiles converge` instead. Native `prepare` only verifies the CLI.
+
+Check that convergence reports the updated revision. If it skipped local
+changes, preserve your work and retry from a clean default branch. If the
+updated checkout still uses `maintenance/run.ts`, restore its dependencies
+and refresh the schedule from that revision:
+
+```sh
+mise exec -- pnpm install --frozen-lockfile
+./dotfiles maintain
+mise run maintenance:status
+```
+
+If macOS reports `Reload required`, wait for the job to finish. For a user
+agent, run `mise run maintenance:disable` then `mise run maintenance:enable`.
+For a system daemon, have the host administrator reload it through host
+provisioning. Run `mise run maintenance:status` again to confirm the loaded
+arguments match. If the job is disabled, follow [Enable and Use](#enable-and-use).
+
+Avoid running Topgrade directly with the obsolete `no_self_update` setting:
+Topgrade 18 can ignore the configured step list and run unrelated updates.
+
 ## Local Transcript Archives
 
 After applying the profile, run a manual snapshot before enabling daily

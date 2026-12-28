@@ -21,7 +21,7 @@ pub(super) fn omit_updater(repo: &Path, target: Selection) -> io::Result<bool> {
         .all(|file| repo.join(file).is_file())
     {
         eprintln!(
-            "Scheduled updates omitted: run ./dotfiles prepare to restore the current updater dependencies"
+            "Scheduled updates omitted: restore updater dependencies with `mise exec -- pnpm install --frozen-lockfile`, then run `./dotfiles maintain`"
         );
         return Ok(true);
     }
@@ -76,7 +76,7 @@ fn inspect_updater(home: &Path, repair: Option<&Path>) -> io::Result<()> {
                     && Path::new(&checkout).canonicalize()? == repo
                 {
                     eprintln!(
-                        "Preserving {}; run ./dotfiles prepare before the next scheduled update",
+                        "Preserving {}; see docs/software-updates.md#recover-an-older-schedule before the next scheduled update",
                         path.display()
                     );
                     continue 'files;
