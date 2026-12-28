@@ -319,6 +319,14 @@ esac"#,
     assert!(error.contains("stops at logout"));
     fake(h, "loginctl", "echo yes");
     s.manage(Status, false).unwrap();
+    fake(
+        h,
+        "systemctl",
+        r#"case "$*" in *"show "*"NeedDaemonReload"*) echo NeedDaemonReload=yes ;; esac"#,
+    );
+    let error = s.manage(Status, false).unwrap_err().1;
+    assert!(error.contains("systemctl --user daemon-reload"));
+    assert!(error.contains("receipt:"));
     fake(h, "systemctl", "echo inactive\nexit 3");
     assert!(
         s.manage(Status, false)
@@ -631,6 +639,18 @@ topgrade
     assert!(report.contains("no update receipt exists"));
     assert!(report.contains("ProgramArguments differ"));
     assert!(report.contains("host's provisioning"));
+    fake(
+        h,
+        "launchctl",
+        r#"case "$2" in gui/*) exit 1 ;; esac
+echo "arguments = {
+node
+$HOME/old checkout/maintenance/run.ts
+}""#,
+    );
+    let error = s.manage(Status, true).unwrap_err().1;
+    assert!(error.contains(RECOVERY));
+    assert!(error.contains("Failed step: new"));
     fake(h, "launchctl", "exit 1");
     assert!(s.manage(Status, true).unwrap_err().1.contains("not loaded"));
 }

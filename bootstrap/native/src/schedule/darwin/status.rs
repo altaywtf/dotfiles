@@ -209,7 +209,12 @@ impl Scheduler<'_> {
                 }
             }
         }
-        Ok(lines.join("\n"))
+        let report = lines.join("\n");
+        loaded
+            .lines()
+            .try_for_each(super::super::check_runner)
+            .map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
+        Ok(report)
     }
 }
 

@@ -134,7 +134,6 @@ impl Scheduler<'_> {
                 if loaded {
                     let report = self.job_status(&service, &plist, &log, Some(&current.stdout))?;
                     super::check_job(&plist, true)
-                        .and_then(|()| current.stdout.lines().try_for_each(super::check_runner))
                         .map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
                     Ok(report)
                 } else {

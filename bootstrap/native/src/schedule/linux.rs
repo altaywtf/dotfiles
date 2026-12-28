@@ -100,6 +100,8 @@ impl Scheduler<'_> {
             "ExecMainStatus",
             "-p",
             "ExecMainExitTimestamp",
+            "-p",
+            "NeedDaemonReload",
             SERVICE,
         ])?;
         let state = |reply: &Reply, fallback: &str| {
@@ -114,7 +116,14 @@ impl Scheduler<'_> {
         if !next.stdout.trim().is_empty() {
             lines.push(format!("next: {}", next.stdout.trim()));
         }
-        lines.extend(last.stdout.trim().lines().map(|s| format!("last {s}")));
+        let mut stale = false;
+        for line in last.stdout.trim().lines() {
+            if let Some(value) = line.strip_prefix("NeedDaemonReload=") {
+                stale = value == "yes";
+            } else {
+                lines.push(format!("last {line}"));
+            }
+        }
         if let Some(receipt) = self.receipt()? {
             lines.push(format!("receipt: {}", receipt.trim()));
         }
@@ -122,6 +131,11 @@ impl Scheduler<'_> {
         let report = lines.join("\n");
         super::check_job(&self.home.join(".config/systemd/user").join(SERVICE), false)
             .map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
+        if stale {
+            return Err(fail(format!(
+                "{report}\n{SERVICE} changed on disk; run systemctl --user daemon-reload and check status again"
+            )));
+        }
         if enabled.code != Some(0) || active.code != Some(0) {
             return Err(fail(format!(
                 "{report}\n{TIMER} is {} and {}",
