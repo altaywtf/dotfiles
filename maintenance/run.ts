@@ -25,11 +25,12 @@ if (
   args.length === 11
 ) {
   if (!existsSync(args[4]) || /^\s*no_self_update\s*=/m.test(readFileSync(args[4], "utf8"))) {
-    const repair = native
-      ? [launcher, "converge"]
-      : [process.execPath, join(checkout, "maintenance/converge.ts")];
-
-    args.splice(2, args.length - 2, ...repair);
+    args.splice(
+      2,
+      args.length - 2,
+      process.execPath,
+      join(checkout, "maintenance/repair-topgrade.ts"),
+    );
   } else {
     const brew = process.platform === "darwin" ? ["brew_formula", "brew_cask"] : [];
     args.splice(7, 1, "--only", ...brew, "github_cli_extensions", "custom_commands");

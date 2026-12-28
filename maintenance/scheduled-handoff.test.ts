@@ -92,7 +92,16 @@ exec "$@"
   slot(0);
   writeFileSync(join(home, ".config/topgrade.toml"), "[misc]\nno_self_update = true\n");
   const launcher = join(repo, "dotfiles");
-  writeFileSync(launcher, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+  const repair = join(repo, "maintenance/repair-topgrade.ts");
+  copyFileSync(join(import.meta.dirname, "repair-topgrade.ts"), repair);
+  writeFileSync(
+    launcher,
+    `#!/bin/sh
+if [ "$1" = software-update ]; then shift 2; exec "$@"; fi
+test "$1" = converge || exit 91
+echo converge
+`,
+  );
 
   const run = () =>
     spawnSync(node, [runner, ...args], {
@@ -102,14 +111,24 @@ exec "$@"
       timeout: 5000,
     });
 
-  assert.equal(run().stdout, `software-update\n--\n${launcher}\nconverge\n`);
+  const skipped = run();
+  assert.equal(skipped.status, 1);
+  assert.equal(skipped.stdout, "converge\n");
+  assert.match(skipped.stderr, /still needs repair/);
   rmSync(marker);
   writeFileSync(
     join(repo, "maintenance/run-legacy.ts"),
-    String.raw`export function main(args) { console.log(args.join("\n")); }`,
+    "export function main(args) { process.execve(args[2], args.slice(2), process.env); }",
   );
-  assert.equal(
-    run().stdout,
-    `software-update\n--\n${process.execPath}\n${join(repo, "maintenance/converge.ts")}\n`,
+  const converge = join(repo, "maintenance/converge.ts");
+  writeFileSync(converge, "process.exit(0)");
+  assert.equal(run().status, 1);
+  writeFileSync(converge, "process.exit(37)");
+  assert.equal(run().status, 37);
+  writeFileSync(
+    converge,
+    `import {writeFileSync} from "node:fs";
+writeFileSync(process.env.HOME + "/.config/topgrade.toml", '[misc]\\nonly = ["custom_commands"]\\n');`,
   );
+  assert.equal(run().status, 0);
 });
