@@ -49,8 +49,10 @@ Both writers use the repository token in the `release` environment.
 
 `v14.48.0` is permanently reserved. Leave its tag and unpublished draft
 untouched. The next release includes changes since `v14.47.0` and bumps
-from `v14.48.0` only for a later release-worthy change. Remove `--retired`
-and its record after verifying the successor.
+from `v14.48.0` only for a later release-worthy change. The planner checks
+public history. The protected writer must verify the private draft before
+publishing. Remove `--reserved`, its record and `check-retired` together
+after verifying the successor.
 Update the Wax version and Linux x64 archive digest together in both workflows.
 
 If publication stops, inspect the original run, tag and draft first. Keep

@@ -130,10 +130,10 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/verified" --jq .object.sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
       - &wax
-        uses: uinaf/wax/setup@ee7086b7f5eaacb1c0edfce1226e8acb0875a242 # v0.29.0
+        uses: uinaf/wax/setup@1b499761439356bb6def36d5d68c28c8c8d8f43d # v0.30.1
         with:
-          version: "0.29.0"
-          sha256: 8462ee1384ddf48cbce3beccbbdabc3aa9cb8afbcd11e6bb9e88d97616299d03
+          version: "0.30.1"
+          sha256: b53379ff83dc9325f57e5ff7ec893ffeaa7b0ca8f5c4b551c838c5b6a25284f2
       - name: Check the tested archives and pins
         env:
           VERSION: ${{ needs.package.outputs.version }}
