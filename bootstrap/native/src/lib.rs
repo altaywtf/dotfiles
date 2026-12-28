@@ -14,6 +14,7 @@ mod darwin;
 mod identity;
 pub mod ownership;
 mod plan;
+mod schedule;
 pub mod supervisor;
 mod transaction;
 mod updates;
@@ -145,6 +146,11 @@ pub fn run() -> Result<String, (u8, String)> {
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
     if args == ["converge"] {
         return transaction::converge::run(&home);
+    }
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "schedule"
+    {
+        return schedule::run(&home, rest);
     }
     if let [job, separator, command, rest @ ..] = args.as_slice()
         && job == "software-update"
