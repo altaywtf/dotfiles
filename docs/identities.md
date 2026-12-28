@@ -104,6 +104,10 @@ GIT_SSH_IDENTITY_FILE="$HOME/.ssh/developer_ed25519" \
 ```
 
 - Register public keys with GitHub separately for authentication and signing.
+- After switching away from a macOS devbox, review `safe.directory` in
+  `~/.gitconfig.local`. Native setup removes the `/opt/homebrew` entry it
+  marked `# dotfiles: devbox`. Older setup left no marker, so Git still
+  trusts that path. Remove the unmarked entry if you no longer need it.
 - Move aside conflicting `Host github.com` blocks or an unmanaged
   `~/.ssh/github.config` before setup. Other SSH directives go in
   `~/.ssh/config.local`.
