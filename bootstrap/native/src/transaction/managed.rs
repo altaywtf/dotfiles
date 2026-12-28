@@ -12,6 +12,7 @@ use tempfile::NamedTempFile;
 use time::{OffsetDateTime, macros::format_description};
 
 struct Source<'a> {
+    renderer: &'a Path,
     home: &'a Path,
     source: &'a Path,
     target: Selection,
@@ -86,7 +87,7 @@ impl History {
 
 impl Source<'_> {
     fn command(&self) -> Command {
-        let mut cmd = Command::new("chezmoi");
+        let mut cmd = Command::new(self.renderer);
         if std::env::var_os("HOME").as_deref() != Some(self.home.as_os_str()) {
             cmd.env("XDG_CONFIG_HOME", self.home.join(".config"))
                 .env("XDG_CACHE_HOME", self.home.join(".cache"))
@@ -250,6 +251,7 @@ impl Transaction {
             ));
         }
         let context = Source {
+            renderer: &self.renderer,
             home: &self.home,
             source,
             target: self.target,
@@ -290,6 +292,106 @@ impl Transaction {
         }
         self.check()?;
         prune(previous)
+    }
+}
+
+fn renderer(source: &Path) -> io::Result<PathBuf> {
+    let version = crate::tool_pin(source, "chezmoi")?;
+    let tool = format!("chezmoi@{version}");
+    let locate = || {
+        Command::new("mise")
+            .args(["--no-config", "which", "chezmoi", "--tool", &tool])
+            .output()
+    };
+    let mut output = locate()?;
+    if !output.status.success() {
+        if !Command::new("mise")
+            .args(["--no-config", "install", &tool])
+            .status()?
+            .success()
+        {
+            return Err(Error::other(format!("cannot install {tool}")));
+        }
+        output = locate()?;
+    }
+    let path = PathBuf::from(
+        String::from_utf8(output.stdout)
+            .map_err(Error::other)?
+            .trim_end(),
+    );
+    if !output.status.success() || !path.is_absolute() || !path.is_file() {
+        return Err(Error::other(format!("cannot locate {tool}")));
+    }
+    Ok(path)
+}
+
+pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
+    if !matches!(args.get(1).map(String::as_str), Some("apply" | "diff"))
+        || args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--switch-profile" | "--agent-source"))
+    {
+        return Err((2, "Usage: dotfiles files apply|diff [ROLE]".into()));
+    }
+    args[0] = "plan".into();
+    let fail = |e: Error| (1, e.to_string());
+    let request = super::Request::parse(&args)?;
+    let state = super::inspect(home).map_err(fail)?;
+    let target = request.decide(state)?.target;
+    if target == Selection::Agent || state.recorded == Some(Selection::Agent) {
+        return Err((2, "use dotfiles agent for dedicated accounts".into()));
+    }
+    let temporary = std::env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+    let source = Path::new("chezmoi").canonicalize().map_err(fail)?;
+    let binary = renderer(&source).map_err(fail)?;
+    if args[1] == "diff" {
+        let _lock = super::Lock::acquire(home, std::time::Duration::ZERO).map_err(fail)?;
+        if super::inspect(home).map_err(fail)? != state {
+            return Err((3, "profile changed during preview; retry".into()));
+        }
+        super::fragments::plan(home, None).map_err(fail)?;
+        if temporary {
+            super::services::temporary(home).map_err(fail)?;
+        }
+        let context = Source {
+            home,
+            source: &source,
+            target,
+            temporary,
+            renderer: &binary,
+        };
+        let scratch = tempfile::tempdir().map_err(fail)?;
+        let status = context
+            .command()
+            .arg("--persistent-state")
+            .arg(scratch.path().join("state"))
+            .args(["--force", "apply", "--dry-run", "--verbose"])
+            .status()
+            .map_err(fail)?;
+        if !status.success() {
+            return Err((1, "chezmoi preview failed".into()));
+        }
+        return Ok(format!("Previewed {}", target.name()));
+    }
+    let mut tx = Transaction::begin(home, &args).map_err(fail)?;
+    tx.install_files(&source, binary, temporary).map_err(fail)?;
+    let target = tx.target();
+    tx.finish().map_err(fail)?;
+    Ok(format!("Applied files for {}", target.name()))
+}
+
+impl Transaction {
+    fn install_files(&mut self, source: &Path, binary: PathBuf, temporary: bool) -> io::Result<()> {
+        self.renderer = binary;
+        if temporary {
+            self.check_temporary_source()?;
+        }
+        self.prepare_fragments()?;
+        self.cleanup_personal(source)?;
+        self.apply_managed(source, temporary)?;
+        self.converge_services()?;
+        self.publish()
     }
 }
 

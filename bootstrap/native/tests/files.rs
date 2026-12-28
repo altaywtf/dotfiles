@@ -1,0 +1,102 @@
+#![cfg(feature = "test-chezmoi")]
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::{env, fs, process::Command};
+
+#[test]
+fn files_preview_and_apply_without_managed_runtimes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let find = |name: &str| {
+        env::split_paths(&env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+            .unwrap()
+    };
+    symlink(find("mise"), bin.join("mise")).unwrap();
+    symlink("/usr/bin/false", bin.join("systemctl")).unwrap();
+    let root = Path::new("../..").canonicalize().unwrap();
+    let template = fs::read_to_string(root.join("chezmoi/.chezmoitemplates/mise.toml")).unwrap();
+    let tools: toml::Value = toml::from_str(&template).unwrap();
+    let version = tools["tools"]["chezmoi"].as_str().unwrap();
+    let cache = home
+        .join(".local/share/mise/installs/chezmoi")
+        .join(version);
+    fs::create_dir_all(&cache).unwrap();
+    symlink(find("chezmoi"), cache.join("chezmoi")).unwrap();
+    let marker = home.join(".config/dotfiles/profile");
+    let pending = marker.with_file_name("profile.pending");
+    let profile = home.join(".zprofile");
+    fs::write(&profile, "manual").unwrap();
+    let run = |args: &[&str], success: bool| {
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "umask 000; exec \"$@\"",
+                "test",
+                env!("CARGO_BIN_EXE_dotfiles"),
+            ])
+            .current_dir(&root)
+            .env_clear()
+            .env("HOME", &home)
+            .env(
+                "PATH",
+                env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+            )
+            .env("MISE_OFFLINE", "1")
+            .env("DOTFILES_TEMPORARY_SOURCE", "1")
+            .arg("files")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            success,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(&["diff", "base"], true);
+    let lock =
+        dotfiles::Transaction::begin(&home, &["plan", "apply", "base"].map(String::from)).unwrap();
+    run(&["diff", "base"], false);
+    drop(lock);
+    assert!(!marker.exists());
+    assert_eq!(fs::read(&profile).unwrap(), b"manual");
+    run(&["apply", "base"], true);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        fs::metadata(home.join(".zshrc"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o022,
+        0
+    );
+    let installed = fs::read(&profile).unwrap();
+    assert_ne!(installed, b"manual");
+    run(&["apply"], true);
+    assert_eq!(fs::read(&profile).unwrap(), installed);
+    let backups: Vec<_> = fs::read_dir(&home)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(".zprofile.backup.")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(fs::read(backups[0].path()).unwrap(), b"manual");
+    let bad = marker.with_file_name("codex.json");
+    symlink("missing", &bad).unwrap();
+    run(&["diff"], false);
+    run(&["apply"], false);
+    assert_eq!(fs::read(&marker).unwrap(), b"base\n");
+    fs::remove_file(bad).unwrap();
+    run(&["apply", "base", "--personal", "--switch-profile"], false);
+    assert!(!pending.exists());
+    assert_eq!(fs::read(&marker).unwrap(), b"base\n");
+}

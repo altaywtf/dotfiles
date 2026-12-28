@@ -1,4 +1,4 @@
-use super::{Selection, Transaction, checked, inspect, transaction::store};
+use super::{Selection, Transaction, checked, inspect, pin, tool_pin, transaction::store};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, DirBuilder};
 use std::io::{self, Error};
@@ -36,32 +36,13 @@ struct Pins {
     summarize: String,
 }
 
-fn pin(value: Option<&str>) -> io::Result<String> {
-    let value = value.ok_or_else(|| Error::other("missing agent runtime pin"))?;
-    if value.split('.').count() != 3
-        || !value
-            .split('.')
-            .all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return Err(Error::other("invalid runtime version"));
-    }
-    Ok(value.to_owned())
-}
-
 fn pins(root: &Path) -> io::Result<Pins> {
-    let tools: toml::Value = toml::from_str(&fs::read_to_string(
-        root.join("chezmoi/.chezmoitemplates/mise.toml"),
-    )?)
-    .map_err(Error::other)?;
     let package: serde_json::Value = serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
     let agent: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("bootstrap/agent.json"))?)?;
     Ok(Pins {
         node: pin(Some(fs::read_to_string(root.join(".node-version"))?.trim()))?,
-        tear: pin(tools
-            .get("tools")
-            .and_then(|v| v.get("github:anomalyco/tear"))
-            .and_then(toml::Value::as_str))?,
+        tear: tool_pin(&root.join("chezmoi"), "github:anomalyco/tear")?,
         pnpm: pin(package["packageManager"]
             .as_str()
             .and_then(|s| s.strip_prefix("pnpm@")))?,

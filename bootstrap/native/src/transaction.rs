@@ -13,6 +13,7 @@ mod cleanup;
 mod fragments;
 mod managed;
 mod services;
+pub(super) use managed::files;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -138,6 +139,7 @@ pub struct Transaction {
     expected: State,
     target: Selection,
     source: Option<String>,
+    renderer: PathBuf,
 }
 
 impl Transaction {
@@ -173,6 +175,7 @@ impl Transaction {
             expected,
             target: plan.target,
             source,
+            renderer: "chezmoi".into(),
         })
     }
 
