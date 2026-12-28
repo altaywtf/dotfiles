@@ -97,6 +97,41 @@ isolated profile > actual
 cmp .config/dotfiles/profile actual
 '''
 
+[tasks."smoke:native"]
+description = "Verify a final platform archive and emit its checkout pin"
+dir = "bootstrap/native"
+run = '''
+set -eu
+umask 077
+platform="$(uname -s)-$(uname -m)"
+version=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' Cargo.toml)
+test -n "$version"
+archive="dotfiles-$platform.tar.gz"
+test "$(tar -tzf "target/$archive")" = dotfiles
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+mkdir -p "$home/native/v$version" "$home/bin" "$home/.config/dotfiles"
+cp "target/$archive" "$home/native/v$version/"
+tar -xzf "target/$archive" -C "$home"
+test -f "$home/dotfiles"
+test ! -L "$home/dotfiles"
+test -x "$home/dotfiles"
+if [ "$platform" = Darwin-arm64 ]; then
+  codesign --verify --strict --check-notarization \
+    -R='notarized and identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate leaf[subject.OU] = "54QY62678F"' "$home/dotfiles"
+fi
+printf '%s %s %s\n' "$version" "$(shasum -a 256 "target/$archive" | cut -d ' ' -f 1)" \
+  "$(shasum -a 256 "$home/dotfiles" | cut -d ' ' -f 1)" > "$home/$platform.pin"
+sed 's|^base=.*|base=file://$HOME|' launch.sh > "$home/launch.sh"
+ln -s "$(command -v mise)" "$home/bin/mise"
+printf 'devbox personal\n' > "$home/.config/dotfiles/profile"
+env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" MISE_OFFLINE=1 sh "$home/launch.sh" profile > "$home/actual"
+cmp "$home/.config/dotfiles/profile" "$home/actual"
+mkdir -p target/tested
+cp "$home/$platform.pin" "target/$archive" target/tested/
+if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
+'''
+
 [tasks."check:test"]
 description = "Run every test; pass paths to focus"
 run = "pnpm exec vp test run"

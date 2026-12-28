@@ -16,6 +16,19 @@ SHA-256 separated by spaces. `prepare` checks the executable without running it.
 The archive test uses temporary pins and a local mirror. Keep production pins
 out of the checkout until the corresponding immutable release passes verification.
 
+### Publish a Native Bootstrap
+
+1. Bump the [CLI version](bootstrap/native/Cargo.toml) and refresh its lockfile.
+   Wait until `main` and `verified` point to the same commit.
+2. Dispatch [Sign dotfiles](https://github.com/uinaf/.github/actions/workflows/sign-dotfiles.yml)
+   for that commit. Use the reviewed signer revision pinned in
+   [Publish native bootstrap](.github/workflows/native.yml).
+3. After signing and attestation pass, dispatch the publisher from `main`
+   with the signing run ID. A partial retry can mix attempts. Start a new
+   run only after checking that no draft or tag exists for that version.
+4. Verify the immutable `native/v<version>` assets before proposing the three
+   `.pin` files in a separate change. Keep the previous pins available for recovery.
+
 Install the [platform prerequisites](docs/bootstrap.md) (`git` and `mise`) and
 clone the repo. In each new checkout or worktree, install the verification
 tools at the template pins and the repository dependencies, without applying a
