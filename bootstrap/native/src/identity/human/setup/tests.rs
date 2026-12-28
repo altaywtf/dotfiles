@@ -121,6 +121,23 @@ fn requires_settled_matching_human_profile_and_explicit_input() {
 
 #[test]
 #[cfg(target_os = "macos")]
+fn manual_homebrew_exception_survives_profile_changes() {
+    let dir = fixture();
+    let home = dir.path();
+    let git = home.join(".gitconfig.local");
+    fs::write(&git, "[safe]\ndirectory = /opt/homebrew\n").unwrap();
+    for role in ["workstation", "devbox", "workstation"] {
+        fs::write(home.join(".config/dotfiles/profile"), role).unwrap();
+        setup(home, &[], None).unwrap();
+        assert_eq!(
+            git_value(home, &git, "safe.directory").unwrap(),
+            "/opt/homebrew"
+        );
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
 fn workstation_removes_the_previous_devbox_homebrew_exception() {
     let dir = fixture();
     let home = dir.path();

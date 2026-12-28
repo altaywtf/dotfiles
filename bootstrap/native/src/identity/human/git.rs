@@ -180,6 +180,8 @@ fn signers(home: &Path, user: &Principal, paths: &Keys) -> Result<String> {
     Ok(entries)
 }
 
+const DEVBOX_TRUST: &str = "[safe]\n\tdirectory = /opt/homebrew # dotfiles: devbox\n";
+
 fn homebrew(selection: crate::Selection) -> bool {
     cfg!(target_os = "macos")
         && matches!(
@@ -201,6 +203,7 @@ pub(super) fn configure(
     check_local(home)?;
     let contents = signers(home, user, paths)?;
     let mut settings = fields(home, user, paths)?;
+    let mut manual_trust = false;
     if profile.is_some() {
         if profile != state.recorded {
             return Err("Profile changed during Git setup");
@@ -209,9 +212,14 @@ pub(super) fn configure(
         let git = home.join(".gitconfig.local");
         if checked(&git, false).map_err(|_| IO)? {
             check_settings(home, &git, &settings, profile)?;
+            manual_trust = cfg!(target_os = "macos")
+                && git_value(home, &git, "safe.directory")? == "/opt/homebrew"
+                && !fs::read_to_string(&git)
+                    .map_err(|_| IO)?
+                    .contains(DEVBOX_TRUST);
         }
     }
-    if state.recorded.is_some_and(homebrew) {
+    if manual_trust {
         settings.push(("safe.directory", "/opt/homebrew".into()));
     }
     let scratch = tempfile::tempdir().map_err(|_| IO)?;
@@ -222,6 +230,10 @@ pub(super) fn configure(
             "git",
             &["config", "--file", string(&file)?, name, &value],
         )?;
+    }
+    let mut config = fs::read(file).map_err(|_| IO)?;
+    if !manual_trust && state.recorded.is_some_and(homebrew) {
+        config.extend_from_slice(DEVBOX_TRUST.as_bytes());
     }
     let dir = home.join(".config/git");
     DirBuilder::new()
@@ -238,5 +250,5 @@ pub(super) fn configure(
     )
     .map_err(|_| IO)?;
     store(&dir, "allowed_signers.local", contents.as_bytes()).map_err(|_| IO)?;
-    store(home, ".gitconfig.local", &fs::read(file).map_err(|_| IO)?).map_err(|_| IO)
+    store(home, ".gitconfig.local", &config).map_err(|_| IO)
 }
