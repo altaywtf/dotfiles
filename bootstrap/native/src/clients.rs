@@ -15,10 +15,10 @@ pub struct Clients {
     pub opencode: bool,
 }
 
-struct Reply {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
+pub(crate) struct Reply {
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 impl Clients {
@@ -55,10 +55,13 @@ pub(crate) fn recall(binary: &std::path::Path, target: &str) -> io::Result<()> {
 }
 
 fn execute(binary: &std::path::Path, args: &[&str], label: &str) -> io::Result<Reply> {
+    capture(Command::new(binary).args(args), label)
+}
+
+pub(crate) fn capture(command: &mut Command, label: &str) -> io::Result<Reply> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
-    let mut child = Command::new(binary)
-        .args(args)
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
@@ -80,7 +83,7 @@ fn execute(binary: &std::path::Path, args: &[&str], label: &str) -> io::Result<R
         let mut bytes = Vec::new();
         f.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
         if bytes.len() > 4 * 1024 * 1024 {
-            return Err(Error::other("Agent output too large"));
+            return Err(Error::other(format!("{label} output too large")));
         }
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     };

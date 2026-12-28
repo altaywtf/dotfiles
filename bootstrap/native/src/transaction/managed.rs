@@ -293,6 +293,24 @@ fn prune(previous: Vec<PathBuf>) -> io::Result<()> {
 }
 
 impl Transaction {
+    pub(super) fn check_files(&self, source: &Path, temporary: bool) -> io::Result<()> {
+        self.check()?;
+        super::fragments::plan(&self.home, None)?;
+        if temporary {
+            self.check_temporary_source()?;
+        }
+        let scratch = tempfile::tempdir()?;
+        Source {
+            home: &self.home,
+            source,
+            target: self.target,
+            temporary,
+            renderer: &self.renderer,
+        }
+        .drift(&scratch.path().join("state"))?;
+        self.check()
+    }
+
     pub fn apply_managed(&self, source: &Path, temporary: bool) -> io::Result<()> {
         self.check()?;
         if self.expected.recorded.is_none() || self.target == Selection::Agent {

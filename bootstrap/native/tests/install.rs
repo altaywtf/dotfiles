@@ -121,5 +121,45 @@ test ! -f "$HOME/fail""#,
         fs::read_to_string(home.join("runs"))?,
         "base\nbase,personal\nbase,personal\nbase,personal\n"
     );
+    fs::create_dir_all(home.join("android"))?;
+    script(
+        "zsh",
+        r#"
+test "$MISE_ENV" = base,personal
+test -z "${UNRELATED:-}"
+case "$2" in
+    'mise doctor') if [ -e "$HOME/bad-path" ]; then echo 'tool paths are not first in PATH' >&2; fi;;
+    'mise where node'|'npm config get prefix') echo "$HOME/runtime";;
+    'mise which node'|'npm exec '*) echo "$HOME/runtime/bin/node";;
+    'npm root --global') echo "$HOME/runtime/lib/node_modules";;
+    'gh auth status '*) echo 0;;
+    'printf %s "$ANDROID_HOME"') echo "$HOME/android";;
+    'command -v adb') echo "$HOME/android/platform-tools/adb";;
+    'command -v emulator') echo "$HOME/android/emulator/emulator";;
+    'command -v sdkmanager') echo "$HOME/android/cmdline-tools/latest/bin/sdkmanager";;
+esac"#,
+    )?;
+    let check = || {
+        Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .current_dir(&repo)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &bin)
+            .env("DOTFILES_ZSH_BIN", bin.join("zsh"))
+            .env("UNRELATED", "private")
+            .arg("check")
+            .output()
+    };
+    let result = check()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::write(home.join("bad-path"), "")?;
+    let result = check()?;
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("tool paths are not first"));
+    assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 4);
     Ok(())
 }

@@ -36,13 +36,18 @@ fn environment(home: &Path, profile: Selection) -> io::Result<()> {
         .exec())
 }
 
-pub(crate) fn apply(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
+pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
     let fail = |e: Error| (1, e.to_string());
     args.insert(0, "plan".into());
     let request = Request::parse(&args)?;
-    let target = request.decide(inspect(home).map_err(fail)?)?.target;
+    let state = inspect(home).map_err(fail)?;
+    let target = request.decide(state)?.target;
+    let check = args[1] == "check";
+    if check && state.recorded != Some(target) {
+        return Err((3, "Expected a matching installed profile".into()));
+    }
     if target == Selection::Agent {
-        return crate::agent::run(home, "apply");
+        return crate::agent::run(home, &args[1]);
     }
     environment(home, target).map_err(fail)?;
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
@@ -50,9 +55,56 @@ pub(crate) fn apply(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     let source = repo.join("chezmoi").canonicalize().map_err(fail)?;
     let binary = managed::renderer(&source).map_err(fail)?;
     let temporary = env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
-    let mut tx = Transaction::begin(home, &args).map_err(fail)?;
+    let mut tx = if check {
+        Transaction::begin(home, &["plan".into(), "apply".into()])
+    } else {
+        Transaction::begin(home, &args)
+    }
+    .map_err(fail)?;
     if tx.target() != target {
         return Err((3, "Profile changed during setup; retry".into()));
+    }
+    if check {
+        if tx.expected != state {
+            return Err((3, "Profile changed during check; retry".into()));
+        }
+        tx.renderer = binary;
+        tx.check_files(&source, temporary).map_err(fail)?;
+        tx.converge_runtimes(false).map_err(fail)?;
+        tx.check_agents(&repo).map_err(fail)?;
+        let config = std::fs::read_to_string(home.join(".codex/config.toml")).map_err(fail)?;
+        let config: toml::Value =
+            toml::from_str(&config).map_err(|_| (1, "Invalid Codex configuration".into()))?;
+        if config.get("forced_login_method").is_some() {
+            return Err((1, "Codex forced_login_method must be absent".into()));
+        }
+        if home
+            .join(".config/dotfiles/identity.toml")
+            .try_exists()
+            .map_err(fail)?
+        {
+            crate::identity::run(home, &["doctor".into(), "--json".into()])?;
+        }
+        if !home.join(".gitconfig.local").try_exists().map_err(fail)? {
+            eprintln!("to do: Git identity: run ./identity/configure-git.ts");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if target.facts().personal_host {
+                crate::darwin::openmono(home, true).map_err(fail)?;
+            }
+            if target == Selection::Workstation {
+                crate::darwin::slopwake(home, true).map_err(fail)?;
+            }
+            if target.facts().workstation {
+                crate::darwin::browse(home, true).map_err(fail)?;
+            }
+        }
+        tx.check_shell().map_err(fail)?;
+        return Ok(format!(
+            "Checked {} files, agents, runtimes and shell",
+            target.name()
+        ));
     }
     #[cfg(target_os = "macos")]
     match target {
