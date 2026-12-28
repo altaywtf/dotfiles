@@ -51,8 +51,10 @@ Both writers use the repository token in the `release` environment.
 untouched. The next release includes changes since `v14.47.0` and bumps
 from `v14.48.0` only for a later release-worthy change. The planner checks
 public history. The protected writer must verify the private draft before
-publishing. Remove `--reserved`, its record and `check-retired` together
-after verifying the successor.
+publishing. After verifying the successor, remove `--reserved`, its record
+and `check-retired` together. In the same change, update the retired-draft
+test in [runtime pins](verify/runtime-pins.test.ts) to require plain
+`wax plan cli project` and reject leftover retirement settings.
 Update the Wax version and Linux x64 archive digest together in both workflows.
 
 If publication stops, inspect the original run, tag and draft first. Keep
