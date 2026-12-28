@@ -82,7 +82,7 @@ test -f "$HOME/.dotfiles-profile.lock/owner.json"
 echo 'plugin' > "$HOME/.claude/settings.json"
 test ! -f "$HOME/fail""#,
     )?;
-    let run = |args: &[&str], code| -> io::Result<()> {
+    let invoke = |command: &str, args: &[&str], code| -> io::Result<()> {
         let owner = home.join(".dotfiles-profile.lock/owner.json");
         let before = fs::read(&owner).ok();
         let result = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
@@ -92,7 +92,7 @@ test ! -f "$HOME/fail""#,
             .env("PATH", &bin)
             .env("MISE_ENV", "wrong")
             .env("CODEX_HOME", home.join("custom-codex"))
-            .arg("apply")
+            .arg(command)
             .args(args)
             .output()?;
         assert_eq!(
@@ -108,6 +108,11 @@ test ! -f "$HOME/fail""#,
         );
         Ok(())
     };
+    let run = |args: &[&str], code| invoke("apply", args, code);
+    invoke("maintain", &[], 2)?;
+    #[cfg(target_os = "linux")]
+    invoke("agent", &["maintain"], 2)?;
+    assert!(!marker.exists());
     let lock = dotfiles::Transaction::begin(&home, &["plan", "apply"].map(String::from))?;
     run(&[], 3)?;
     drop(lock);
@@ -123,6 +128,8 @@ test ! -f "$HOME/fail""#,
     let switch = ["base", "--personal", "--switch-profile"];
     fs::write(home.join("fail"), "")?;
     run(&switch, 1)?;
+    assert!(pending.exists());
+    invoke("maintain", &[], 3)?;
     assert!(pending.exists());
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base personal");
     run(&[], 3)?;
@@ -152,9 +159,14 @@ test ! -f "$HOME/fail""#,
         script(
             "brew",
             r#"
+case "$*" in
+    'trust --help') exit 0;;
+    'trust --tap example/tools') echo trust >> "$HOME/packages"; exit 0;;
+esac
 test "$HOMEBREW_BUNDLE_DOTFILES_PROFILE" = 'base personal'
 test "$HOMEBREW_NO_AUTO_UPDATE" = 1
 case "$*" in
+    'bundle --no-upgrade --file '*) test -f "$4"; echo install >> "$HOME/packages";;
     'bundle check --no-upgrade --file '*)
         test -f "$5"
         if [ -e "$HOME/missing-brew" ]; then
@@ -230,5 +242,23 @@ esac"#,
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("tool paths are not first"));
     assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 4);
+    invoke("maintain", &["base"], 2)?;
+    invoke("maintain", &[], 0)?;
+    assert!(!home.join("packages").exists());
+    assert_eq!(fs::read_to_string(&marker)?.trim(), "base personal");
+    assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 5);
+    #[cfg(target_os = "macos")]
+    {
+        fs::write(
+            repo.join("homebrew/Brewfile"),
+            "tap \"example/tools\"\nbrew \"git\"\n",
+        )?;
+        fs::write(home.join("missing-brew"), "")?;
+        invoke("maintain", &[], 0)?;
+        assert_eq!(
+            fs::read_to_string(home.join("packages"))?,
+            "trust\ninstall\n"
+        );
+    }
     Ok(())
 }

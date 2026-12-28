@@ -229,21 +229,31 @@ impl Plan {
 }
 
 pub fn run(home: &Path, action: &str) -> Result<String, (u8, String)> {
-    if !matches!(action, "apply" | "diff" | "check") {
-        return Err((2, "Usage: dotfiles agent diff|apply|check".into()));
+    if !matches!(action, "apply" | "diff" | "check" | "maintain") {
+        return Err((2, "Usage: dotfiles agent diff|apply|check|maintain".into()));
     }
     if !cfg!(target_os = "linux") {
         return Err((2, "agent requires Linux".into()));
     }
-    let fail = |e: Error| (1, e.to_string());
-    let mut tx = if action == "apply" {
+    let tx = if action == "maintain" {
+        Some(Transaction::maintenance(home)?)
+    } else if action == "apply" {
         Some(
             Transaction::begin(home, &["plan", "apply", "agent"].map(String::from))
-                .map_err(fail)?,
+                .map_err(|e| (1, e.to_string()))?,
         )
     } else {
         None
     };
+    execute(home, action, tx)
+}
+
+pub(crate) fn maintain(home: &Path, tx: Transaction) -> Result<String, (u8, String)> {
+    execute(home, "maintain", Some(tx))
+}
+
+fn execute(home: &Path, action: &str, mut tx: Option<Transaction>) -> Result<String, (u8, String)> {
+    let fail = |e: Error| (1, e.to_string());
     let _preview_lock = if tx.is_none() {
         Some(
             crate::transaction::Lock::acquire(home, std::time::Duration::ZERO)
