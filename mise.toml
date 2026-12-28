@@ -62,8 +62,11 @@ pin() {
   printf '%s %s %s\n' "$1" "$digest" "$binary" > "$platform.pin"
 }
 if isolated prepare 2> error; then exit 1; fi
-pin 0.1.0
+printf '0.1.0 %s %s\nextra\n' "$digest" "$binary" > "$platform.pin"
+if isolated prepare 2> error; then exit 1; fi
+printf '0.1.0 %s %s' "$digest" "$binary" > "$platform.pin"
 isolated prepare
+pin 0.1.0
 isolated profile > actual
 cmp .config/dotfiles/profile actual
 installed=$(env -i HOME="$home" PATH=/usr/bin:/bin "$mise_bin" --no-config where http:dotfiles-native@0.1.0)
