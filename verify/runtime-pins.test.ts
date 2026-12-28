@@ -33,6 +33,22 @@ test("both publishers use the same pinned Wax and isolate repository writes", ()
   assert.equal(pins.size, 1);
 });
 
+test("only the protected writer reads the retired draft and checks it before publishing", () => {
+  const workflow = read(".github/workflows/release.yml");
+  const [planner, jobs] = workflow.split("\n  publish:\n");
+  const writer = jobs?.split("\n  inspect:\n")[0];
+  assert.ok(planner && writer);
+  assert.match(planner, /contents: read/);
+  assert.doesNotMatch(planner, /: write|check-retired/);
+  assert.ok(planner.includes('wax plan cli project --reserved "$RETIRED"'));
+  assert.ok(planner.includes("RETIRED: &retired"));
+  assert.match(
+    writer,
+    /wax check-retired "\$RETIRED"[\s\S]*RETIRED: \*retired[\s\S]*run: wax publish\n/,
+  );
+  assert.doesNotMatch(writer, /continue-on-error|always\(\)/);
+});
+
 test("main pushes queue before planning under the same lock as native publication", () => {
   const caller = read(".github/workflows/verify.yml").split("\n  publish:\n")[1];
   const native = read(".github/workflows/native.yml").split("\n  publish:\n")[1];
