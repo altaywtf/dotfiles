@@ -73,7 +73,8 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         tx.check_files(&source, temporary).map_err(fail)?;
         tx.converge_runtimes(false).map_err(fail)?;
         tx.check_agents(&repo).map_err(fail)?;
-        let config = std::fs::read_to_string(home.join(".codex/config.toml")).map_err(fail)?;
+        let (_, file) = crate::codex::paths(home, home).map_err(fail)?;
+        let config = std::fs::read_to_string(file).map_err(fail)?;
         let config: toml::Value =
             toml::from_str(&config).map_err(|_| (1, "Invalid Codex configuration".into()))?;
         if config.get("forced_login_method").is_some() {
