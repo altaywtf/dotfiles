@@ -1,0 +1,108 @@
+use dotfiles::{
+    catalog::Overlay,
+    ownership::{
+        Entry,
+        Harness::*,
+        journal::Presence,
+        ledger::{Ledger, Mcp},
+    },
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, Error},
+};
+
+fn server() -> Mcp {
+    Mcp {
+        name: "work".into(),
+    }
+}
+
+#[test]
+fn failed_apply_and_cross_checkout_recovery() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let a = tempfile::tempdir()?;
+    let b = tempfile::tempdir()?;
+    let path = dir.path().join("mcps.lock.json");
+    let journal = dir.path().join("mcps.lock.json.installs");
+    let selected = [Entry {
+        item: server(),
+        harnesses: vec![Claude, Codex],
+    }];
+    let local = Overlay::Replace(vec!["work".into()]);
+    let start = Ledger::open(dir.path(), a.path(), &selected, &local, &[Claude, Codex])?;
+    let failed = start.reconcile(
+        |l| {
+            l.install(server(), Claude, Presence::Absent, || Ok(()))?;
+            l.install(server(), Codex, Presence::Absent, || {
+                Err(Error::other("interrupted"))
+            })
+        },
+        |_, _| panic!(),
+    );
+    assert!(failed.is_err());
+    assert!(!path.exists() && journal.exists());
+    let retry = Ledger::<Mcp>::open(
+        dir.path(),
+        b.path(),
+        &[],
+        &Overlay::Absent,
+        &[Claude, Codex],
+    )?;
+    assert_eq!(retry.retained()[0].harnesses, [Claude]);
+    retry.reconcile(|_| Ok(()), |_, _| panic!())?;
+    assert!(!journal.exists());
+    let saved: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    assert_eq!(
+        saved["overlays"][a.path().canonicalize()?.to_str().unwrap()],
+        json!(["work"])
+    );
+    assert_eq!(
+        saved["mcps"],
+        json!([{"name":"work","harnesses":["claude"]}])
+    );
+    let open =
+        |overlay, clients: &[_]| Ledger::<Mcp>::open(dir.path(), a.path(), &[], &overlay, clients);
+    open(Overlay::Preserve, &[Claude])?.reconcile(|_| Ok(()), |_, _| panic!())?;
+    open(Overlay::Replace(vec![]), &[Codex])?.reconcile(|_| Ok(()), |_, _| panic!())?;
+    let before = fs::read(&path)?;
+    assert!(
+        open(Overlay::Absent, &[Claude])?
+            .reconcile(|_| Ok(()), |_, _| Err(Error::other("busy")))
+            .is_err()
+    );
+    assert_eq!(fs::read(&path)?, before);
+    let mut removed = vec![];
+    open(Overlay::Absent, &[Claude, Codex])?.reconcile(
+        |_| Ok(()),
+        |item, h| {
+            removed.push((item.name.clone(), h));
+            Ok(())
+        },
+    )?;
+    assert_eq!(removed, [("work".to_string(), Claude)]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(path)?)?,
+        json!({"version":1,"mcps":[]})
+    );
+    Ok(())
+}
+
+#[test]
+fn unavailable_clients_do_not_initialize_and_invalid_locks_stop_cleanup() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("mcps.lock.json");
+    let open = || Ledger::<Mcp>::open(dir.path(), dir.path(), &[], &Overlay::Absent, &[Opencode]);
+    open()?.reconcile(|_| Ok(()), |_, _| panic!())?;
+    assert!(!path.exists());
+    for bad in [
+        json!({"version":2,"mcps":[]}),
+        json!({"version":1,"mcps":[{"name":"--bad","harnesses":["claude"]}]}),
+        json!({"version":1,"mcps":[],"overlays":{"relative":[]}}),
+    ] {
+        fs::write(&path, bad.to_string())?;
+        assert!(open().is_err());
+    }
+    Ok(())
+}

@@ -86,7 +86,7 @@ fn component(s: &str) -> bool {
     token(s) && s.as_bytes()[0].is_ascii_alphanumeric()
 }
 
-fn name(s: &str) -> bool {
+pub(crate) fn name(s: &str) -> bool {
     component(s) && !matches!(s, "constructor" | "prototype" | "__proto__")
 }
 
@@ -132,7 +132,7 @@ fn harnesses(value: Option<Value>, plugins: bool) -> io::Result<Vec<Harness>> {
     Ok(list)
 }
 
-fn plugin(mut value: Value) -> io::Result<Entry<Plugin>> {
+pub(crate) fn plugin(mut value: Value) -> io::Result<Entry<Plugin>> {
     let fields = value.as_object_mut().ok_or_else(invalid)?;
     let harnesses = harnesses(fields.remove("harnesses"), true)?;
     let source = fields
