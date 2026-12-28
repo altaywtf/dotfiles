@@ -17,6 +17,19 @@ run = "node ./audit/repo.ts --skip-mscp"
 description = "Run every repository check"
 depends = ["check:*"]
 
+[tasks."verify:portable"]
+description = "Check repository sources without compiling the native CLI"
+depends = [
+  "check:code",
+  "check:static",
+  "check:test",
+  "check:unused",
+  "check:names",
+  "check:shell",
+  "check:workflows",
+  "check:files",
+]
+
 [tasks."check:codex-native"]
 description = "Exercise native configuration against the installed Codex app-server"
 depends = ["check:native"]

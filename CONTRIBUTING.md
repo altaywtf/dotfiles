@@ -101,6 +101,14 @@ live line `trufflehog:ignore`.
 ## Deliver
 
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
-- PRs need the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
-- Run `mise run verify` before a direct push. CI runs the same checks on `main` and moves the `verified` branch only when macOS, Linux, Windows and the profile sandboxes pass.
+- Every PR needs the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
+  It runs `mise run verify:portable` and the secret scan independently of platform builds.
+- Run `mise run verify` before a direct push. CI compares the proposed merge with
+  its base on PRs and the whole outstanding change since `verified` on main.
+  Only root Markdown, Markdown under `docs/`, workflow YAML and the runtime pin
+  test qualify for skipping platform jobs. Unknown ranges run all jobs.
+- Other changes exercise Windows, Linux, profile sandboxes and native archives
+  on Apple Silicon and both Linux architectures. macOS and Linux x64 reuse the
+  package build for native parity tests. Promotion and publication require every
+  selected job to pass on main.
 - A new workflow blocks merges only after you add it to the ruleset.

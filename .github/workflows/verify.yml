@@ -14,7 +14,40 @@ env:
   MISE_VERSION: "v2026.12.19"
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      platforms: ${{ steps.changes.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          platforms=true
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base="$PR_BASE" ;;
+            push) base=refs/remotes/origin/verified ;;
+            *) base="" ;;
+          esac
+          if [ -n "$base" ] && git merge-base --is-ancestor "$base" HEAD &&
+             git diff --quiet --no-renames "$base" HEAD -- . \
+               ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' \
+               ':(exclude,glob).github/workflows/*.yml' \
+               ':(exclude)verify/runtime-pins.test.ts'; then
+            platforms=false
+          fi
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+
   native:
+    needs: scope
+    if: needs.scope.outputs.platforms == 'true'
     name: Package CLI on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -40,7 +73,18 @@ jobs:
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
-      - run: mise run package:native
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
+        if: runner.arch != 'ARM64' || runner.os == 'macOS'
+        with:
+          node-version-file: ".node-version"
+      - name: Package and compare the tested binary
+        run: |
+          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ARCH" = ARM64 ]; then
+            mise run package:native
+          else
+            if [ "$RUNNER_OS" = macOS ]; then brew install age; else sudo apt-get install -y -qq age; fi
+            mise run package:native ::: check:codex-native ::: check:identity-native ::: check:writer-native
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ matrix.os }}
@@ -104,13 +148,15 @@ jobs:
           printf '%s\n' "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
 
       - name: Verify repository
-        run: mise trust && mise run --continue-on-error verify:fast
+        run: mise trust && mise run --continue-on-error verify:portable
 
       - name: Scan
         if: ${{ !cancelled() }}
         uses: uinaf/.github/.github/actions/scan@f89458c79eb9485db2f36e3822fdb153c245a831 # v4.29.0
 
   verify-windows:
+    needs: scope
+    if: needs.scope.outputs.platforms == 'true'
     runs-on: windows-2025
     timeout-minutes: 10
     permissions:
@@ -131,6 +177,8 @@ jobs:
           node bootstrap/windows/apply.ts test-terminal --check
 
   verify-linux:
+    needs: scope
+    if: needs.scope.outputs.platforms == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -167,7 +215,7 @@ jobs:
           sudo apt-get install -y -qq age zsh >/dev/null
 
       - name: Verify repository
-        run: mise trust && mise run --continue-on-error verify:fast
+        run: mise trust && mise run --continue-on-error verify:portable
 
       - name: Converge an isolated unattended account twice
         run: |
@@ -292,6 +340,8 @@ jobs:
           systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
 
   sandbox:
+    needs: scope
+    if: needs.scope.outputs.platforms == 'true'
     name: Apply ${{ matrix.profile }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -321,6 +371,8 @@ jobs:
           "$RUNNER_TEMP/mise" run verify:sandbox ${{ matrix.profile }}
 
   sandbox-macos:
+    needs: scope
+    if: needs.scope.outputs.platforms == 'true'
     name: Apply workstation
     runs-on: macos-26
     timeout-minutes: 20
@@ -345,10 +397,31 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" bash verify/sandbox.sh workstation
 
+  eligible:
+    needs: [scope, native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require exactly the planned checks
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          VERIFY: ${{ needs.verify.result }}
+          PLATFORMS: ${{ needs.scope.outputs.platforms }}
+          RESULTS: ${{ needs.native.result }} ${{ needs.verify-linux.result }} ${{ needs.verify-windows.result }} ${{ needs.sandbox.result }} ${{ needs.sandbox-macos.result }}
+        run: |
+          test "$SCOPE" = success
+          test "$VERIFY" = success
+          case "$PLATFORMS" in
+            true) test "$RESULTS" = "success success success success success" ;;
+            false) test "$RESULTS" = "skipped skipped skipped skipped skipped" ;;
+            *) exit 1 ;;
+          esac
+
   promote:
     name: Move the verified branch
-    needs: [native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: eligible
+    if: ${{ !cancelled() && needs.eligible.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -371,8 +444,8 @@ jobs:
           echo "::notice::main moved to $main during this run; its own run moves verified"
 
   publish:
-    needs: [native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    needs: eligible
+    if: ${{ !cancelled() && needs.eligible.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     concurrency:
       group: release-${{ github.repository }}-main
       cancel-in-progress: false
