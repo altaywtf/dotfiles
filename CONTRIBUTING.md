@@ -24,8 +24,8 @@ out of the checkout until the corresponding immutable release passes verificatio
    for that commit. Use the reviewed signer revision pinned in
    [Publish native bootstrap](.github/workflows/native.yml).
 3. After signing and attestation pass, dispatch the publisher from `main`
-   with the signing run ID. A partial retry can mix attempts. Start a new
-   run only after checking that no draft or tag exists for that version.
+   with the signing run ID. Failed jobs can reuse successful platform builds.
+   Before retrying publication, check for a draft or tag for that version.
 4. Verify the immutable `native/v<version>` assets before proposing the three
    `.pin` files in a separate change. Keep the previous pins available for recovery.
 
