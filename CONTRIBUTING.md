@@ -10,6 +10,12 @@ Keep the installed `./dotfiles` launcher working independently of this build.
 Use `mise run package:native` to try the archive with an isolated mise cache.
 CI candidates are unsigned test artifacts. Do not install them on live accounts.
 
+The candidate [launcher](bootstrap/native/launch.sh) reads `<OS>-<machine>.pin`
+beside itself. Each pin contains a version, archive SHA-256 and executable
+SHA-256 separated by spaces. `prepare` checks the executable without running it.
+The archive test uses temporary pins and a local mirror. Keep production pins
+out of the checkout until the corresponding immutable release passes verification.
+
 Install the [platform prerequisites](docs/bootstrap.md) (`git` and `mise`) and
 clone the repo. In each new checkout or worktree, install the verification
 tools at the template pins and the repository dependencies, without applying a
