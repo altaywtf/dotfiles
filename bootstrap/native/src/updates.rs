@@ -222,12 +222,12 @@ pub(super) fn run(home: &Path, command: &str, args: &[String]) -> Result<String,
         eprintln!("Update command failed to execute: {e}");
         supervisor::Outcome {
             status: 127,
-            timed_out: false,
+            reason: supervisor::Completion::Exited,
             survivors: Some(0),
             diagnostics: None,
         }
     });
-    if out.timed_out {
+    if out.reason == supervisor::Completion::TimedOut {
         eprintln!("Update exceeded its execution deadline.");
         if let Some(path) = &out.diagnostics {
             eprintln!("Timeout diagnostics: {}", path.display());

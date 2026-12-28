@@ -1,5 +1,9 @@
 use super::{JOB, Logs};
-use crate::{checked, supervisor::Outcome, transaction::store};
+use crate::{
+    checked,
+    supervisor::{Completion, Outcome},
+    transaction::store,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -120,7 +124,11 @@ fn body(dest: &Destination, logs: &Logs, out: &Outcome) -> io::Result<Value> {
         lines.push(format!(
             "user {user} · exit code {}{}",
             out.status,
-            if out.timed_out { " · timed out" } else { "" }
+            if out.reason == Completion::TimedOut {
+                " · timed out"
+            } else {
+                ""
+            }
         ));
         lines.extend(failures(&log.unwrap_or_default()));
         if let Some(n) = out.survivors
@@ -197,6 +205,9 @@ fn transition(
     out: &Outcome,
     deliver: impl FnOnce(&Destination, Value) -> io::Result<()>,
 ) -> io::Result<&'static str> {
+    if out.reason == Completion::Cancelled && out.survivors == Some(0) {
+        return Ok("not-needed");
+    }
     let name = "software-update-alert.json";
     let path = logs.updates.join(name);
     let failing = out.status != 0;
@@ -254,7 +265,7 @@ mod tests {
         };
         let mut out = Outcome {
             status: 0,
-            timed_out: false,
+            reason: Completion::Exited,
             survivors: Some(0),
             diagnostics: None,
         };
@@ -264,7 +275,11 @@ mod tests {
             Ok(())
         };
         assert_eq!(transition(&dest, &logs, &out, deliver)?, "not-needed");
-        out.status = 23;
+        out.status = 130;
+        out.reason = Completion::Cancelled;
+        assert_eq!(transition(&dest, &logs, &out, deliver)?, "not-needed");
+        assert!(!logs.updates.join("software-update-alert.json").exists());
+        out.reason = Completion::Exited;
         assert!(transition(&dest, &logs, &out, |_, _| Err(Error::other("rejected"))).is_err());
         assert_eq!(transition(&dest, &logs, &out, deliver)?, "sent");
         assert_eq!(transition(&dest, &logs, &out, deliver)?, "not-needed");
