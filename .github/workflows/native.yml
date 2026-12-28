@@ -52,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.signing_run }}
-          SIGNER: 7fd262214dd2bd4de4083fade98066cfeec6af93
+          SIGNER: 6d8fb244840f47a4d028283b96ec22b9c96b6bdf
         run: |
           set -euo pipefail
           [[ "$RUN" =~ ^[1-9][0-9]*$ ]]
