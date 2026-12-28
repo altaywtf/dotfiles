@@ -150,16 +150,27 @@ impl Manifest {
     }
 }
 
+fn init_input(options: &[String]) -> Option<&str> {
+    let options = match options {
+        [first, rest @ ..] if first == "--json" => rest,
+        [rest @ .., last] if last == "--json" => rest,
+        _ => options,
+    };
+    let input = match options {
+        [flag, value] if flag == "--from" && (value == "-" || !value.starts_with('-')) => {
+            value.as_str()
+        }
+        [flag] => flag.strip_prefix("--from=")?,
+        _ => return None,
+    };
+    (!input.is_empty()).then_some(input)
+}
+
 fn inspect(
     home: &Path,
     args: &[String],
     completed: &mut Vec<&'static str>,
 ) -> Result<serde_json::Value, &'static str> {
-    let args = if args.last().is_some_and(|s| s == "--json") {
-        &args[..args.len() - 1]
-    } else {
-        args
-    };
     let text = home.to_str().ok_or("Absolute UTF-8 HOME required")?;
     if !home.is_absolute()
         || text.contains(['%', '#', '"'])
@@ -178,9 +189,13 @@ fn inspect(
     }
     let dir = home.join(".config/dotfiles");
     let path = dir.join("identity.toml");
+    let usage = "identity init --from FILE | plan | apply | doctor | show [--json]";
     let input = match args {
-        [action, flag, input] if action == "init" && flag == "--from" && !input.is_empty() => input,
-        [action] if matches!(action.as_str(), "show" | "plan" | "doctor" | "apply") => {
+        [action, options @ ..] if action == "init" => init_input(options).ok_or(usage)?,
+        [action, options @ ..]
+            if matches!(action.as_str(), "show" | "plan" | "doctor" | "apply")
+                && (options.is_empty() || matches!(options, [flag] if flag == "--json")) =>
+        {
             if !checked(&path, false).map_err(|_| IO)? {
                 if action != "show" {
                     return Err("Run identity init --from FILE first");
@@ -196,7 +211,7 @@ fn inspect(
                 }
             };
         }
-        _ => return Err("identity init --from FILE | plan | apply | doctor | show [--json]"),
+        _ => return Err(usage),
     };
     let data = Manifest::read(Path::new(input), false)?;
     if !checked(&path, false).map_err(|_| IO)? {
