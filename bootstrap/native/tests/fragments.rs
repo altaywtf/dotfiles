@@ -12,6 +12,43 @@ fn begin(home: &Path, args: &[&str]) -> Transaction {
 }
 
 #[test]
+fn preserve_unrelated_links_and_reject_shared_files() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let config = home.join(".config/dotfiles");
+    let source = home.join("external/settings");
+    fs::create_dir_all(&source).unwrap();
+    let args = ["plan", "apply", "base", "--agent-source", "~/external"];
+    let original = home.join("private");
+    fs::write(&original, "{}").unwrap();
+    fs::set_permissions(&original, fs::Permissions::from_mode(0o644)).unwrap();
+    let fragment = source.join("codex.json");
+    fs::hard_link(&original, &fragment).unwrap();
+    assert!(begin(home, &args).prepare_fragments().is_err());
+    assert_eq!(
+        fs::metadata(&original).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    assert!(!config.exists());
+    fs::remove_file(&fragment).unwrap();
+    fs::create_dir_all(&config).unwrap();
+    let local = config.join("codex.json");
+    symlink(&original, &local).unwrap();
+    begin(home, &args).prepare_fragments().unwrap();
+    assert_eq!(fs::read_link(&local).unwrap(), original);
+    fs::write(&fragment, "{}").unwrap();
+    assert!(begin(home, &args).prepare_fragments().is_err());
+    assert_eq!(fs::read_link(&local).unwrap(), original);
+    fs::remove_file(&local).unwrap();
+    begin(home, &args).prepare_fragments().unwrap();
+    fs::remove_file(&fragment).unwrap();
+    symlink("missing", &fragment).unwrap();
+    begin(home, &args).prepare_fragments().unwrap();
+    assert!(!local.is_symlink());
+}
+
+#[test]
 fn source_validation_precedes_reservation_and_links_preserve_overrides() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();

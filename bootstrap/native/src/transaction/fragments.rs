@@ -13,7 +13,11 @@ pub(super) fn validate(path: &Path, restrict: bool) -> io::Result<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound && !path.is_symlink() => return Ok(false),
         Err(e) => return Err(e),
     };
-    if !info.is_file() || info.uid() != getuid().as_raw() || info.mode() & 0o022 != 0 {
+    if !info.is_file()
+        || info.nlink() != 1
+        || info.uid() != getuid().as_raw()
+        || info.mode() & 0o022 != 0
+    {
         return Err(Error::other(format!(
             "unsafe local agent fragment: {}",
             path.display()
@@ -34,8 +38,7 @@ fn directory(home: &Path, input: Option<&str>) -> io::Result<Option<PathBuf>> {
         None if checked(&setting, false)? => PathBuf::from(fs::read_to_string(setting)?.trim()),
         None => return Ok(None),
     };
-    if !source.is_absolute() || !source.is_dir() || source.to_string_lossy().contains(['\r', '\n'])
-    {
+    if !source.is_absolute() || source.to_string_lossy().contains(['\r', '\n']) {
         return Err(Error::other("agent source must be an existing directory"));
     }
     Ok(Some(source))
@@ -53,27 +56,46 @@ impl Transaction {
             return Err(Error::other("agent does not install personal sources"));
         }
         let config = self.home.join(".config/dotfiles");
-        let source = directory(&self.home, self.source.as_deref())?;
+        let previous = directory(&self.home, None)?;
+        let source = if self.source.is_some() {
+            directory(&self.home, self.source.as_deref())?
+        } else {
+            previous.clone()
+        };
+        if source.as_ref().is_some_and(|root| !root.is_dir()) {
+            return Err(Error::other("agent source must be an existing directory"));
+        }
         let mut changes = Vec::new();
         let mut files = Vec::new();
         for name in FRAGMENTS {
             let dest = config.join(name);
             if let Some(root) = &source {
                 let target = root.join("settings").join(name);
-                if validate(&target, false)? {
-                    if !dest.is_symlink() && dest.try_exists()? {
+                let link = if dest.is_symlink() {
+                    Some(fs::read_link(&dest)?)
+                } else {
+                    None
+                };
+                let managed = link.as_ref().is_some_and(|path| {
+                    path == &target
+                        || previous
+                            .as_ref()
+                            .is_some_and(|old| *path == old.join("settings").join(name))
+                });
+                if target.try_exists()? && validate(&target, false)? {
+                    if !managed && (link.is_some() || dest.try_exists()?) {
                         return Err(Error::other(format!(
                             "refusing to replace local file {}",
                             dest.display()
                         )));
                     }
                     files.push(target.clone());
-                    if fs::read_link(&dest).ok().as_ref() != Some(&target) {
+                    if link.as_ref() != Some(&target) {
                         changes.push(Change::Link(dest, target));
                     }
                     continue;
                 }
-                if dest.is_symlink() {
+                if managed {
                     changes.push(Change::Remove(dest));
                     continue;
                 }
@@ -82,22 +104,13 @@ impl Transaction {
                 files.push(dest);
             }
         }
-        self.select_initial()?;
-        self.check()?;
-        if self.source.is_some()
-            && let Some(root) = source
-        {
-            store(
-                &config,
-                "agent-source",
-                format!("{}\n", root.display()).as_bytes(),
-            )?;
-        }
         for file in files {
             if !validate(&file, true)? {
                 return Err(Error::other("fragment disappeared during apply"));
             }
         }
+        self.select_initial()?;
+        self.check()?;
         for change in changes {
             match change {
                 Change::Remove(path) if path.is_symlink() => fs::remove_file(path)?,
@@ -109,6 +122,15 @@ impl Transaction {
                     symlink(target, path)?;
                 }
             }
+        }
+        if self.source.is_some()
+            && let Some(root) = source
+        {
+            store(
+                &config,
+                "agent-source",
+                format!("{}\n", root.display()).as_bytes(),
+            )?;
         }
         Ok(())
     }
