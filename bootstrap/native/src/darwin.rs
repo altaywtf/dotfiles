@@ -11,6 +11,9 @@ use std::{
 };
 use wait_timeout::ChildExt;
 
+mod host;
+pub(crate) use host::check_host;
+
 fn require(command: &mut Command) -> io::Result<()> {
     let mut child = command.stdin(Stdio::null()).spawn()?;
     match child.wait_timeout(Duration::from_secs(330)) {

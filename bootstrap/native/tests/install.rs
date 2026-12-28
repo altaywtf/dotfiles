@@ -122,6 +122,15 @@ test ! -f "$HOME/fail""#,
         "base\nbase,personal\nbase,personal\nbase,personal\n"
     );
     fs::create_dir_all(home.join("android"))?;
+    #[cfg(target_os = "macos")]
+    {
+        fs::create_dir_all(repo.join("chezmoi/.chezmoidata"))?;
+        fs::write(
+            repo.join("chezmoi/.chezmoidata/xcode.json"),
+            r#"{"version":1,"release":"27.3","build":"27C47"}"#,
+        )?;
+        script("xcodes", "echo '27.3 (27C47) [Universal] (Selected)'")?;
+    }
     script(
         "zsh",
         r#"
@@ -147,6 +156,7 @@ esac"#,
             .env("PATH", &bin)
             .env("DOTFILES_ZSH_BIN", bin.join("zsh"))
             .env("UNRELATED", "private")
+            .env("DOTFILES_SKIP_SPOTLIGHT_CHECK", "1")
             .arg("check")
             .output()
     };
