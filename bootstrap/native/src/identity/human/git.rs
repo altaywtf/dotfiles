@@ -40,7 +40,17 @@ pub(super) fn ready(
         return Ok(false);
     }
     let git = home.join(".gitconfig.local");
-    check_settings(home, &git, &expected, None)?;
+    let trust = check_settings(home, &git, &expected, false)?;
+    let devbox = crate::inspect(home)
+        .map_err(|_| IO)?
+        .recorded
+        .is_some_and(homebrew);
+    if matches!(
+        (trust, devbox),
+        (Trust::Devbox, false) | (Trust::Absent, true)
+    ) {
+        return Ok(false);
+    }
     if !present
         || config != github_config(&paths.authentication)
         || !private(Path::new(&paths.signing))?
@@ -60,12 +70,19 @@ pub(super) fn ready(
         .any(|s| s == line))
 }
 
+#[derive(PartialEq)]
+enum Trust {
+    Absent,
+    Manual,
+    Devbox,
+}
+
 fn check_settings(
     home: &Path,
     git: &Path,
     expected: &[(&str, String)],
-    profile: Option<crate::Selection>,
-) -> Result<()> {
+    writing: bool,
+) -> Result<Trust> {
     let keys = run(
         home,
         "git",
@@ -74,22 +91,28 @@ fn check_settings(
     let mut seen = std::collections::HashSet::new();
     for line in keys.lines() {
         let known = if line == "safe.directory" {
-            match profile {
-                None => true,
-                Some(_) => {
-                    cfg!(target_os = "macos") && git_value(home, git, line)? == "/opt/homebrew"
-                }
-            }
+            !writing
+                || (cfg!(target_os = "macos") && git_value(home, git, line)? == "/opt/homebrew")
         } else {
             expected
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case(line))
         };
-        if !known || (profile.is_some() && !seen.insert(line.to_ascii_lowercase())) {
+        if !known || (!seen.insert(line.to_ascii_lowercase()) && writing) {
             return Err("Move custom settings out of ~/.gitconfig.local before managing it");
         }
     }
-    Ok(())
+    if !seen.contains("safe.directory") {
+        return Ok(Trust::Absent);
+    }
+    if fs::read_to_string(git)
+        .map_err(|_| IO)?
+        .contains(DEVBOX_TRUST)
+    {
+        Ok(Trust::Devbox)
+    } else {
+        Ok(Trust::Manual)
+    }
 }
 
 fn check_local(home: &Path) -> Result<()> {
@@ -203,22 +226,13 @@ pub(super) fn configure(
     check_local(home)?;
     let contents = signers(home, user, paths)?;
     let mut settings = fields(home, user, paths)?;
-    let mut manual_trust = false;
-    if profile.is_some() {
-        if profile != state.recorded {
-            return Err("Profile changed during Git setup");
-        }
-        checked(&home.join(".config/git/allowed_signers.local"), false).map_err(|_| IO)?;
-        let git = home.join(".gitconfig.local");
-        if checked(&git, false).map_err(|_| IO)? {
-            check_settings(home, &git, &settings, profile)?;
-            manual_trust = cfg!(target_os = "macos")
-                && git_value(home, &git, "safe.directory")? == "/opt/homebrew"
-                && !fs::read_to_string(&git)
-                    .map_err(|_| IO)?
-                    .contains(DEVBOX_TRUST);
-        }
+    if profile.is_some() && profile != state.recorded {
+        return Err("Profile changed during Git setup");
     }
+    checked(&home.join(".config/git/allowed_signers.local"), false).map_err(|_| IO)?;
+    let git = home.join(".gitconfig.local");
+    let manual_trust = checked(&git, false).map_err(|_| IO)?
+        && check_settings(home, &git, &settings, true)? == Trust::Manual;
     if manual_trust {
         settings.push(("safe.directory", "/opt/homebrew".into()));
     }

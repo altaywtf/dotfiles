@@ -121,6 +121,64 @@ fn requires_settled_matching_human_profile_and_explicit_input() {
 
 #[test]
 #[cfg(target_os = "macos")]
+fn managed_git_detects_profile_changes_without_claiming_manual_trust() {
+    let dir = fixture();
+    let home = dir.path();
+    let profile = home.join(".config/dotfiles/profile");
+    let git = home.join(".gitconfig.local");
+    let user = Principal {
+        name: "Example User".into(),
+        email: "user@example.com".into(),
+    };
+    let keys = Keys {
+        signing: string(&home.join(".ssh/sign")).unwrap().into(),
+        authentication: string(&home.join(".ssh/auth")).unwrap().into(),
+    };
+    let ready = || {
+        git::ready(
+            home,
+            &user,
+            &keys,
+            &github_config(&keys.authentication),
+            true,
+        )
+        .unwrap()
+    };
+    let apply = || git::configure(home, &user, &keys, None).unwrap();
+    apply();
+    assert!(ready());
+    fs::write(&profile, "workstation\n").unwrap();
+    assert!(!ready());
+    apply();
+    assert!(ready());
+    assert_eq!(git_value(home, &git, "safe.directory").unwrap(), "");
+    fs::write(&profile, "devbox\n").unwrap();
+    assert!(!ready());
+    run(
+        home,
+        "git",
+        &[
+            "config",
+            "--file",
+            string(&git).unwrap(),
+            "safe.directory",
+            "/opt/homebrew",
+        ],
+    )
+    .unwrap();
+    assert!(ready());
+    apply();
+    fs::write(&profile, "workstation\n").unwrap();
+    assert!(ready());
+    apply();
+    assert_eq!(
+        git_value(home, &git, "safe.directory").unwrap(),
+        "/opt/homebrew"
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
 fn manual_homebrew_exception_survives_profile_changes() {
     let dir = fixture();
     let home = dir.path();
