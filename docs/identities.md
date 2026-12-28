@@ -88,7 +88,11 @@ ssh-keygen -y -f ~/.ssh/developer_ed25519 > ~/.ssh/developer_ed25519.pub
 chmod 0644 ~/.ssh/developer_ed25519.pub
 ```
 
-Configure authorship and signing with explicit operator values:
+Configure authorship and signing with explicit operator values. When testing
+the [native candidate](../CONTRIBUTING.md#test-a-native-candidate), replace
+the last line with `bootstrap/native/target/release/dotfiles identity configure-git`.
+The candidate requires a saved human profile and both unencrypted private
+keys directly under `~/.ssh`. For a managed identity, use `identity apply`.
 
 ```zsh
 profile=workstation

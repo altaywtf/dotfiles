@@ -76,8 +76,8 @@ fn check_settings(
         let known = if line == "safe.directory" {
             match profile {
                 None => true,
-                Some(selection) => {
-                    homebrew(selection) && git_value(home, git, line)? == "/opt/homebrew"
+                Some(_) => {
+                    cfg!(target_os = "macos") && git_value(home, git, line)? == "/opt/homebrew"
                 }
             }
         } else {

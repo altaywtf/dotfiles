@@ -120,6 +120,22 @@ fn requires_settled_matching_human_profile_and_explicit_input() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn workstation_removes_the_previous_devbox_homebrew_exception() {
+    let dir = fixture();
+    let home = dir.path();
+    let git = home.join(".gitconfig.local");
+    setup(home, &[], None).unwrap();
+    assert_eq!(
+        git_value(home, &git, "safe.directory").unwrap(),
+        "/opt/homebrew"
+    );
+    fs::write(home.join(".config/dotfiles/profile"), "workstation\n").unwrap();
+    setup(home, &[], None).unwrap();
+    assert!(!fs::read_to_string(git).unwrap().contains("/opt/homebrew"));
+}
+
+#[test]
 fn conflicts_leave_files_untouched() {
     let dir = fixture();
     let home = dir.path();
@@ -136,6 +152,10 @@ fn conflicts_leave_files_untouched() {
         (".ssh/github.config", "Host elsewhere"),
         (".gitconfig.local", "[alias]\ncustom = status"),
         (".gitconfig.local", "[safe]\ndirectory = /custom"),
+        (
+            ".gitconfig.local",
+            "[safe]\ndirectory = /opt/homebrew\ndirectory = /opt/homebrew",
+        ),
         (".config/dotfiles/identity.json", "{}"),
         (".config/dotfiles/identity.toml", ""),
         (".ssh/sign.pub", &public),
