@@ -372,6 +372,49 @@ test("does not prune or advance ownership when an install or refresh fails", () 
   }
 });
 
+test.each(HARNESSES)(
+  "recovers a personal marketplace rename without removing shared installs: %s",
+  (harness) => {
+    const { repoDir, home, runtime } = createFixture();
+    runtime.profile = "devbox personal";
+    const old = { marketplace: "fixture/old", name: "private-plugin", harnesses: [harness] };
+    writePluginLock(home, [...fixtureSharedPlugins, old, retired]);
+    writeManifest(repoDir, "personal", [{ ...old, marketplaceId: "new" }]);
+    const install = `${harness} plugin ${harness === "claude" ? "install" : "add"} private-plugin@new`;
+    runtime.allow(`${harness} plugin marketplace add fixture/old`);
+    runtime.fail(install, "marketplace not found");
+    runtime.replies.set("codex plugin list --marketplace new --json", {
+      stdout: '{"installed":[],"available":[]}',
+    });
+    const before = readFileSync(pluginLockPath(home), "utf8");
+    assert.equal(main([], runtime), 1);
+    assert.match(runtime.stderr.value, /marketplace ID changed from old to new/);
+    assert.equal(readFileSync(pluginLockPath(home), "utf8"), before);
+    assert.ok(!runtime.calls.some((call) => call.includes("marketplace remove")));
+
+    runtime.allow(install, uninstallRetired, "codex plugin remove retired-plugin@retired-market");
+    const remove = `${harness} plugin ${harness === "claude" ? "uninstall -y" : "remove"} private-plugin@old`;
+    runtime.allow(remove);
+
+    if (harness === "codex") {
+      runtime.replies.set("codex plugin list --marketplace new --json", {
+        stdout: JSON.stringify({
+          installed: [
+            { name: old.name, marketplaceName: "new", version: "1.0.0", installed: true },
+          ],
+          available: [],
+        }),
+      });
+    }
+
+    assert.equal(main([], runtime), 0, runtime.stderr.value);
+    assert.equal(main([], runtime), 0, runtime.stderr.value);
+    assert.equal(runtime.calls.filter((call) => call === remove).length, 1);
+    assert.ok(!runtime.calls.some((call) => call.includes("marketplace remove")));
+    assert.ok(!runtime.calls.some((call) => /(?:uninstall|remove).*@shared-market/.test(call)));
+  },
+);
+
 test("adds the personal layer only for personal profiles", () => {
   const { runtime } = createFixture();
   runtime.profile = "devbox personal";

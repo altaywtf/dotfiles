@@ -115,6 +115,22 @@ Keep private settings outside the generated files:
   ([agent-source.ts](../agents/agent-source.ts)). Ship that checkout's skills
   and MCPs as a plugin in the [personal layer](../agents/layers.json).
 
+## Marketplace Renames
+
+A client can remember the old marketplace ID for a repository even after
+you uninstall its plugin. Sync owns individual plugins. Removing a whole
+marketplace can erase other plugins, settings and saved data.
+
+1. Check `claude plugin marketplace list` and `claude plugin list`, or
+   `codex plugin marketplace list` and `codex plugin list`. Compare the old
+   ID and source with the new entry in [the catalog](../agents/layers.json).
+2. Only if the old ID belongs to that source and no unrelated installs use
+   it, remove the retired registration with `claude plugin marketplace remove OLD_ID`
+   or `codex plugin marketplace remove OLD_ID`. Stop if ownership is unclear.
+3. Run `mise run agents:sync` from the current checkout. Confirm the new ID
+   and rule paths, then sync again to check that unrelated installs remain.
+   Run `opencode reload` and `mise run agents:doctor` to verify the live catalog.
+
 ## Plugin and MCP Sync
 
 On personal profiles, launch Paper Desktop once to install
