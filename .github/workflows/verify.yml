@@ -142,6 +142,12 @@ jobs:
           node bootstrap/windows/apply.ts test-terminal
           node bootstrap/windows/apply.ts test-terminal
           node bootstrap/windows/apply.ts test-terminal --check
+          $fonts = Get-Item 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+          foreach ($style in 'Regular', 'Bold', 'Italic', 'Bold Italic') {
+            if ($null -eq $fonts.GetValue("OpenMono Nerd $style (TrueType)")) {
+              throw "TypeScript installer left $style unregistered"
+            }
+          }
       - name: Check the native installer against the existing Terminal profile
         shell: pwsh
         working-directory: bootstrap/windows

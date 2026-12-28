@@ -193,9 +193,10 @@ impl Windows for Desktop {
             $key = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
             if (!(Test-Path $key)) { exit 3 }
             $fonts = Get-Item $key
-            if ($fonts.GetValueNames() -notcontains $env:FONT_NAME) { exit 3 }
+            $value = $fonts.GetValue($env:FONT_NAME)
+            if ($null -eq $value) { exit 3 }
             if ($fonts.GetValueKind($env:FONT_NAME) -ne 'String' -or
-                $fonts.GetValue($env:FONT_NAME) -ne $env:FONT_PATH) { exit 2 }
+                $value -ne $env:FONT_PATH) { exit 2 }
         ",
         )
         .env("FONT_NAME", name)
