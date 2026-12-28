@@ -44,8 +44,9 @@ mise run verify:sandbox base --candidate "bootstrap/native/target/dotfiles-Linux
 1. Bump the [CLI version](bootstrap/native/Cargo.toml) and refresh its lockfile.
    Wait until `main` and `verified` point to the same commit.
 2. Dispatch [Sign dotfiles](https://github.com/uinaf/.github/actions/workflows/sign-dotfiles.yml)
-   for that commit. Use the reviewed signer revision pinned in
-   [Publish native bootstrap](.github/workflows/native.yml).
+   on its `main` branch for that commit. If the workflow, signing action or
+   Quill installer changes, review its dependencies and update the
+   [signer pins](bootstrap/native/signer.jq) before dispatch.
 3. After signing and attestation pass, run `mise run publish:native <run-id>`
    from the signed revision. This checks the repository's immutable release
    setting with your account before dispatch. The release app has no admin
