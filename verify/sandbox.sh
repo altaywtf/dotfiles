@@ -61,6 +61,25 @@ snapshot() {
 
 git clone -q "$SANDBOX_ORIGIN" ~/dotfiles
 cd ~/dotfiles
+
+apply_previous() (
+  # The verified revision may still request the retired ffss marketplace.
+  # Serve its last compatible snapshot only during the pre-upgrade install.
+  local source
+  source="$(sed -n 's|.*"marketplace": "\([^"]*/ffss\)".*|\1|p' agents/layers.json)"
+  if [[ -n "$source" && "$source" != altaywtf/ffss ]]; then
+    git init -q -b main "$HOME/previous-ffss"
+    git -C "$HOME/previous-ffss" fetch -q --depth=1 https://github.com/altaywtf/ffss.git 0e8f1d0a4dc8be3e81c0418dc78825daee3ce601
+    git -C "$HOME/previous-ffss" checkout -q -B main FETCH_HEAD
+    export GIT_CONFIG_COUNT=2
+    export GIT_CONFIG_KEY_0="url.file://$HOME/previous-ffss.insteadOf"
+    export GIT_CONFIG_KEY_1="$GIT_CONFIG_KEY_0"
+    export GIT_CONFIG_VALUE_0="https://github.com/$source.git"
+    export GIT_CONFIG_VALUE_1="https://github.com/$source"
+  fi
+  ./dotfiles apply "${profile[@]}"
+)
+
 if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   for tool in node pnpm; do
     if command -v "$tool"; then exit 1; fi
@@ -77,7 +96,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   if next="$(git rev-parse --quiet --verify origin/next)"; then
     mise trust
     ./dotfiles prepare
-    ./dotfiles apply "${profile[@]}"
+    apply_previous
     printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
     git worktree add -q --detach "$HOME/release" "$next"
     cat "$HOME/release/bootstrap/native/entry.sh" > "$HOME/release/dotfiles"
@@ -87,7 +106,10 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     touch "$HOME/release/bootstrap/native/active"
     config=chezmoi/private_dot_config/topgrade.toml.tmpl
     printf '%s\n' '[misc]' 'only = ["custom_commands"]' '[commands]' \
-      '"Managed dotfiles" = "'"$HOME"'/update converge"' > "$HOME/release/$config"
+      '"Managed dotfiles" = "'"$HOME"'/update converge"' \
+      '"Codex history" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --history --scheduled"' \
+      '"Transcript archive" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --scheduled"' \
+      '"Host hygiene" = "node '"$HOME"'/dotfiles/maintenance/hygiene.ts --apply --scheduled"' > "$HOME/release/$config"
     git -C "$HOME/release" add -f dotfiles bootstrap/native/active bootstrap/native/launch.sh "bootstrap/native/$platform.pin" "$config"
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm candidate
     revision="$(git -C "$HOME/release" rev-parse HEAD)"
@@ -129,11 +151,21 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     ./dotfiles check
     grep -qx 'export MINE=1' ~/.zshrc
     snapshot > ~/before
+    state="$HOME/.local/state/dotfiles"
+    logs="$state/logs"
+    if [ "$(uname)" = Darwin ]; then logs="$HOME/Library/Logs/dotfiles"; fi
+    printf '{"lastRun":0,"lastCache":%s000,"candidates":{}}\n' "$(date +%s)" > "$state/hygiene.json"
     mv "$archive" "$archive.offline"
     (
       cd "$HOME"
       slot 2>&1 | tee ~/cached-slot.log
       grep -F "Dotfiles converged at $revision" ~/cached-slot.log
+      for task in 'Codex history' 'Transcript archive' 'Host hygiene'; do
+        grep -F "$task: OK" ~/cached-slot.log
+      done
+      test ! -e "$state/transcripts"
+      grep -F '"apply": true' "$logs"/hygiene-*.log
+      ./update hygiene --apply --scheduled | grep -F 'next run is not due'
       ./dotfiles/dotfiles check
     )
     awk '/"exitCode":0,/ { successes++ } END { exit successes != 2 }' \
@@ -226,7 +258,7 @@ mise trust
 ./dotfiles prepare
 
 if next="$(git rev-parse --quiet --verify origin/next)"; then
-  ./dotfiles apply "${profile[@]}"
+  apply_previous
   export PATH="$HOME/.local/share/mise/shims:$PATH"
   printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
   git --git-dir="$SANDBOX_ORIGIN" update-ref refs/heads/verified "$next"
@@ -297,7 +329,7 @@ if [ "$(uname)" != Darwin ]; then
   printf '\nmine\n' >> ~/.codex/AGENTS.md
   ./dotfiles apply
   expect pass "warning: $HOME/.codex/AGENTS.md differs"
-  for path in ~/.codex/AGENTS.md ~/.claude/rules/* ~/.claude/plugins/marketplaces/uinaf/.claude-plugin/marketplace.json; do
+  for path in ~/.codex/AGENTS.md ~/.claude/rules/* ~/.claude/plugins/marketplaces/altaywtf-ffss/.claude-plugin/marketplace.json; do
     mv "$path" ~/kept
     expect fail "missing $path"
     mv ~/kept "$path"

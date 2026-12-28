@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { logDirectory } from "./logs.ts";
-import { hygiene } from "./hygiene.ts";
+import { hygiene } from "./hygiene-legacy.ts";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
 import {

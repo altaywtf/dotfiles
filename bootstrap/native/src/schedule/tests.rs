@@ -118,6 +118,10 @@ fn timer_disable_collects_failures_and_run_never_enrolls() {
     );
     assert!(!marker.exists());
     fake(h, "systemctl", "exit 0");
+    let _writer = fs::OpenOptions::new()
+        .write(true)
+        .open(h.join("systemctl"))
+        .unwrap();
     s.manage(Disable, false).unwrap();
     assert_eq!(
         marker.metadata().unwrap().permissions().mode() & 0o777,
