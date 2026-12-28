@@ -22,10 +22,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - &wax
-        uses: uinaf/wax/setup@a5a6c16951cc1a32ef7ceb74c12fedfb9eab61d9 # v0.20.0
+        uses: uinaf/wax/setup@1ef38d2ef3c01ffefe153d3fcf5533a6502bc5e1 # v0.20.1
         with:
-          version: "0.20.0"
-          sha256: c2308a2014335c900336c0be32037f3735bf0d830433730cc355b32f6ea62e95
+          version: "0.20.1"
+          sha256: 0ece998ef8e24786be4aa883d9dfb20ba3451e07c5f9cca4d59c4f0764c9ca90
       - id: plan
         run: wax plan cli project
         env:
