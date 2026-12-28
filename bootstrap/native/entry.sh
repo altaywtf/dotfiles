@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+    -h|--help)
+      printf '%s\n' 'Usage: ./dotfiles prepare | maintain | converge | profile' \
+        './dotfiles diff|check [ROLE [--personal|--managed]]' \
+        './dotfiles apply [ROLE [--personal|--managed] [--switch-profile]] [--agent-source DIR]' \
+        './dotfiles identity init --from FILE | plan | apply | doctor | show [--json]' \
+        'prepare installs and verifies the pinned CLI; maintain converges the stored profile.'
+      exit 0
+      ;;
+  esac
+fi
+
+if ! command -v mise >/dev/null 2>&1; then
+  printf 'FAILED: mise is required; see docs/bootstrap.md\n' >&2
+  case "$#:${1:-}" in
+    1:prepare|1:maintain) exit 127 ;;
+  esac
+  exit 1
+fi
+
+entry=$(readlink -f "$0")
+root=$(dirname "$entry")
+case "${1:-}" in
+  identity|software-update) exec sh "$root/bootstrap/native/launch.sh" "$@" ;;
+  apply|--personal|--managed|--switch-profile|--agent-source)
+    action=
+    previous=
+    for arg do
+      shift
+      if [ "$previous" = --agent-source ]; then
+        case "$arg" in
+          ''|--*|/*|\~|\~/*) ;;
+          *) arg="$(pwd -P)/$arg" ;;
+        esac
+      elif [ -z "$action" ]; then
+        case "$arg" in
+          apply|diff|check) action=$arg; continue ;;
+          --personal|--managed|--switch-profile|--agent-source) ;;
+          *) echo 'invalid operator arguments' >&2; exit 2 ;;
+        esac
+      fi
+      set -- "$@" "$arg"
+      previous=$arg
+    done
+    set -- "$action" "$@"
+    ;;
+esac
+cd "$root"
+exec sh bootstrap/native/launch.sh "$@"

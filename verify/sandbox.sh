@@ -80,9 +80,15 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     ./dotfiles apply "${profile[@]}"
     printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
     git worktree add -q --detach "$HOME/release" "$next"
-    sed "s|^base=.*|base=file://\$HOME|" "$HOME/release/bootstrap/native/launch.sh" > "$HOME/release/dotfiles"
-    cp "$HOME/$platform.pin" "$HOME/release/"
-    git -C "$HOME/release" add -f dotfiles "$platform.pin"
+    cat "$HOME/release/bootstrap/native/entry.sh" > "$HOME/release/dotfiles"
+    sed "s|^base=.*|base=file://\$HOME|" "$HOME/release/bootstrap/native/launch.sh" > "$HOME/local-launch.sh"
+    cat "$HOME/local-launch.sh" > "$HOME/release/bootstrap/native/launch.sh"
+    cp "$HOME/$platform.pin" "$HOME/release/bootstrap/native/"
+    touch "$HOME/release/bootstrap/native/active"
+    config=chezmoi/private_dot_config/topgrade.toml.tmpl
+    printf '%s\n' '[misc]' 'only = ["custom_commands"]' '[commands]' \
+      '"Managed dotfiles" = "'"$HOME"'/update converge"' > "$HOME/release/$config"
+    git -C "$HOME/release" add -f dotfiles bootstrap/native/active bootstrap/native/launch.sh "bootstrap/native/$platform.pin" "$config"
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm candidate
     revision="$(git -C "$HOME/release" rev-parse HEAD)"
     git -C "$HOME/release" push -q origin HEAD:verified
@@ -93,17 +99,45 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     test "$(git rev-parse HEAD)" = "$revision"
     grep -F "dotfiles-$platform.tar.gz" ~/upgrade.log
     test ! -e .git/dotfiles-converge.lock
-    mv "$archive.offline" "$archive"
     mv node_modules "$HOME/old-dependencies"
     glab_config="$HOME/.config/glab-cli/config.yml"
     if [ -f "$glab_config" ]; then cp "$glab_config" "$HOME/glab.before"; fi
-    ./dotfiles converge
+    receipt="$HOME/.local/state/dotfiles/updates/software-update.json"
+    scheduled() (
+      cd "$HOME"
+      env PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+        "$HOME/.local/share/mise/installs/node/latest/bin/node" "$HOME/dotfiles/maintenance/run.ts" software-update -- "$@"
+    )
+    slot() {
+      scheduled "$HOME/.local/share/mise/shims/topgrade" --config "$HOME/.config/topgrade.toml" \
+        --no-tmux --no-ask-retry --no-self-update --notify-end on_failure --yes
+    }
+    ln -s "$HOME/dotfiles/dotfiles" "$HOME/update"
+    grep -F 'no_self_update = true' "$HOME/.config/topgrade.toml"
+    if slot > ~/retry.log 2>&1; then exit 1; fi
+    grep -F "dotfiles-$platform.tar.gz" ~/retry.log
+    mv "$archive.offline" "$archive"
+    status=0
+    scheduled sh -c 'exit 23' || status=$?
+    test "$status" -eq 23
+    grep -F '"exitCode":23,' "$receipt"
+    slot 2>&1 | tee ~/first-slot.log
+    grep -F "Dotfiles converged at $revision" ~/first-slot.log
+    cmp "$config" "$HOME/.config/topgrade.toml"
+    grep -F '"exitCode":0,' "$receipt"
+    test "$(stat -c %a "$receipt")" = 600
     ./dotfiles check
     grep -qx 'export MINE=1' ~/.zshrc
     snapshot > ~/before
     mv "$archive" "$archive.offline"
-    ./dotfiles converge
-    ./dotfiles check
+    (
+      cd "$HOME"
+      slot 2>&1 | tee ~/cached-slot.log
+      grep -F "Dotfiles converged at $revision" ~/cached-slot.log
+      ./dotfiles/dotfiles check
+    )
+    awk '/"exitCode":0,/ { successes++ } END { exit successes != 2 }' \
+      "$HOME"/.local/state/dotfiles/logs/software-update-history-*.log
     snapshot > ~/after
     diff -u ~/before ~/after
     if [ -f "$HOME/glab.before" ]; then

@@ -43,6 +43,21 @@ An interrupted switch pauses managed profile changes.
 Follow [Switch or Recover](profiles.md#switch-or-recover). Checkout updates,
 mise trust, dependency preparation and independent Topgrade tasks can still run.
 
+### Recover an Older Schedule
+
+If Topgrade rejects `--no-self-update` or the runner cannot import checkout
+packages, run these commands once from the enrolled checkout as its owner:
+
+```sh
+./dotfiles prepare
+node maintenance/converge.ts
+```
+
+Check that convergence reports the updated revision. If it skipped local
+changes, preserve your work and retry from a clean default branch. Avoid
+running Topgrade directly with the obsolete `no_self_update` setting:
+Topgrade 18 can ignore the configured step list and run unrelated updates.
+
 ## Local Transcript Archives
 
 After applying the profile, run a manual snapshot before enabling daily
