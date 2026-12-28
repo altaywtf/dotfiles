@@ -1,6 +1,7 @@
 use super::*;
 use rusqlite::{Connection, MAIN_DB, OpenFlags, backup::NO_PROGRESS};
 use std::env;
+use tempfile::TempPath;
 use url::Url;
 
 fn database_error(error: rusqlite::Error) -> Error {
@@ -191,20 +192,21 @@ impl Job {
             .collect::<io::Result<Vec<_>>>()?;
         let (unmapped, unavailable) = projects(work.path(), &files, &states)?;
         files.push(work.path().join("thread_projects.sqlite"));
-        for file in &mut files {
+        let mut staged = Vec::new();
+        for file in files {
             let target = staging.join(file.file_name().unwrap());
-            fs::rename(&*file, &target)?;
-            *file = target;
+            TempPath::try_from_path(file)?.persist_noclobber(&target)?;
+            staged.push(TempPath::try_from_path(target)?);
         }
         work.close()?;
         output(
             self.restic()
                 .args(["backup", "--tag", "codex-history"])
-                .args(&files),
+                .args(&staged),
         )?;
         store(&self.dir, "history-uploaded", b"")?;
-        for file in files {
-            fs::remove_file(file)?;
+        for file in staged {
+            file.close()?;
         }
         self.report.push_str(&format!(
             "Uploaded verified Codex history: {unmapped} unmapped threads, {unavailable} unreadable state databases.\n"

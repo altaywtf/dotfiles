@@ -54,10 +54,19 @@ impl Job {
     }
 
     pub(super) fn health(&mut self) -> io::Result<()> {
+        let lock = if checked(&self.dir, true)? {
+            Some(archive_lock(&self.dir, std::thread::sleep)?)
+        } else {
+            None
+        };
         let mut problems = vec![];
         let now = OffsetDateTime::now_utc();
         let stale = |date: OffsetDateTime| now - date > time::Duration::hours(48);
-        let files = self.exported()?;
+        let files = if lock.is_some() {
+            self.exported()?
+        } else {
+            Vec::new()
+        };
         let local = files
             .last()
             .map(|p| modified(p).map(OffsetDateTime::from))

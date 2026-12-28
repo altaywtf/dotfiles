@@ -73,6 +73,11 @@ fn private_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn archive_lock(dir: &Path, sleep: impl FnMut(Duration)) -> io::Result<Lock> {
+    Lock::at(dir.join("lock"), Duration::from_secs(60), sleep)
+        .map_err(|e| Error::other(format!("Cannot acquire transcript archive lock: {e}")))
+}
+
 fn verify(path: &Path) -> io::Result<Counts> {
     #[derive(Deserialize)]
     struct Receipt {
@@ -135,7 +140,7 @@ impl Job {
 
     fn archive(&mut self) -> io::Result<()> {
         private_dir(&self.dir)?;
-        let _lock = Lock::at(self.dir.join("lock"), Duration::ZERO, std::thread::sleep)?;
+        let _lock = archive_lock(&self.dir, std::thread::sleep)?;
         let pending = self.dir.join("verification-pending");
         if let Some(latest) = self.exported()?.last()
             && self.scheduled

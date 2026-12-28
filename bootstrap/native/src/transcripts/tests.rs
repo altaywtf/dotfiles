@@ -69,10 +69,16 @@ test "$1 $2 $3 $4 $5" = "-c $HOME/.config/fnox/transcripts.toml exec -- restic"
 shift 5
 if test "$1" = snapshots; then
   test "$*" = "snapshots --no-lock --no-cache --json --host $(/bin/hostname)"
+  if test -e check-owner; then
+    /bin/cp .local/state/dotfiles/transcripts/lock/owner.json observed-owner
+  fi
   exec /bin/cat snapshots
 fi
 test "$1 $2" = "backup --tag"
 echo "$3" >> calls
+if test "$3" = codex-history; then
+  printf '%s\n' "$4" "$5" > paths
+fi
 test ! -e fail-upload
 shift 3
 for item in "$@"; do /bin/cp -R "$item" .; done"#,
@@ -271,6 +277,60 @@ fn history_includes_only_committed_wal_rows() {
 }
 
 #[test]
+fn history_cleans_staging_after_failed_upload_and_receipt() {
+    let f = Fixture::new();
+    f.enable("codex-history");
+    sql(
+        &f.root.join("thread_history_1.sqlite"),
+        "CREATE TABLE thread_items(thread_id TEXT); INSERT INTO thread_items VALUES ('test');",
+    );
+    let staging = f.dir.join("history-staging");
+    fs::create_dir(&staging).unwrap();
+    let foreign = staging.join("foreign.sqlite");
+    fs::write(&foreign, "preserve").unwrap();
+    let failed = f.home.join("fail-upload");
+    fs::write(&failed, "").unwrap();
+    let receipt = f.dir.join("history-uploaded");
+    for attempt in 0..2 {
+        if attempt == 1 {
+            fs::remove_file(&failed).unwrap();
+            fs::create_dir(&receipt).unwrap();
+        }
+        assert!(f.run("--history").is_err());
+        assert_eq!(
+            fs::read_to_string(f.home.join("paths")).unwrap(),
+            format!(
+                "{0}/thread_history_1.sqlite\n{0}/thread_projects.sqlite\n",
+                staging.display()
+            )
+        );
+        assert_eq!(fs::read_to_string(&foreign).unwrap(), "preserve");
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 1);
+        assert!(!receipt.is_file());
+        assert!(!f.dir.join("history.lock").exists());
+    }
+    assert_eq!(f.calls(), "codex-history\ncodex-history\n");
+}
+
+#[test]
+fn history_cleans_partial_staging_without_overwriting_foreign_files() {
+    let f = Fixture::new();
+    f.enable("codex-history");
+    sql(
+        &f.root.join("thread_history_1.sqlite"),
+        "CREATE TABLE thread_items(thread_id TEXT); INSERT INTO thread_items VALUES ('test');",
+    );
+    let staging = f.dir.join("history-staging");
+    fs::create_dir(&staging).unwrap();
+    let foreign = staging.join("thread_projects.sqlite");
+    fs::write(&foreign, "preserve").unwrap();
+    assert!(f.run("--history").is_err());
+    assert!(!staging.join("thread_history_1.sqlite").exists());
+    assert_eq!(fs::read_to_string(foreign).unwrap(), "preserve");
+    assert!(!f.home.join("calls").exists());
+}
+
+#[test]
 fn scheduled_upload_requires_successful_verification_after_failure() {
     let f = Fixture::new();
     f.enable("enabled");
@@ -303,6 +363,46 @@ fn archive_failures_unlock_and_retry_upload() {
         f.calls(),
         "index\nindex\nexport\nverify\nindex\nexport\nverify\nindex\nexport\nverify\ntranscripts\ntranscripts\n"
     );
+}
+
+#[test]
+fn archive_lock_waits_for_the_active_writer() {
+    let f = Fixture::new();
+    f.enable("enabled");
+    let mut writer = Some(archive_lock(&f.dir, |_| panic!("unexpected wait")).unwrap());
+    let guard = archive_lock(&f.dir, |delay| {
+        assert!(!delay.is_zero());
+        drop(writer.take().expect("writer should be holding the lock"));
+    })
+    .unwrap();
+    assert!(writer.is_none());
+    assert!(f.dir.join("lock/owner.json").is_file());
+    drop(guard);
+    assert!(!f.dir.join("lock").exists());
+}
+
+#[test]
+fn health_reclaims_stale_writer_and_checks_coverage_under_lock() {
+    let f = Fixture::new();
+    f.enable("enabled");
+    f.run("").unwrap();
+    let lock = f.dir.join("lock");
+    fs::create_dir(&lock).unwrap();
+    let stale = r#"{"pid":1,"bootTime":0}"#;
+    fs::write(lock.join("owner.json"), stale).unwrap();
+    fs::write(f.home.join("check-owner"), "").unwrap();
+    let host = String::from_utf8(output(&mut Command::new("/bin/hostname")).unwrap()).unwrap();
+    let snapshot = serde_json::json!([{"short_id":"abc","hostname":host.trim(),"paths":[f.dir.join("recall")],
+        "tags":["transcripts"],"time":(time::OffsetDateTime::now_utc()-time::Duration::hours(1))
+            .format(&time::format_description::well_known::Rfc3339).unwrap()}]);
+    fs::write(f.home.join("snapshots"), snapshot.to_string()).unwrap();
+    let error = f.run("--health").unwrap_err().1;
+    assert!(error.contains("latest archive not backed up"), "{error}");
+    assert_ne!(
+        fs::read_to_string(f.home.join("observed-owner")).unwrap(),
+        stale
+    );
+    assert!(!lock.exists());
 }
 
 #[test]
