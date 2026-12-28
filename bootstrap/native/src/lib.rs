@@ -144,13 +144,13 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
-    if args == ["converge"] {
-        return transaction::converge::run(&home);
-    }
     if let [cmd, rest @ ..] = args.as_slice()
         && cmd == "schedule"
     {
         return schedule::run(&home, rest);
+    }
+    if args == ["converge"] {
+        return transaction::converge::run(&home);
     }
     if let [job, separator, command, rest @ ..] = args.as_slice()
         && job == "software-update"
