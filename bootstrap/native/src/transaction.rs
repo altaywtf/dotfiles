@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 
 mod cleanup;
 mod managed;
+mod services;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
