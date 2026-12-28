@@ -84,12 +84,14 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   printf 'local login settings\n' | cmp - ~/.zprofile.backup.*
   cmp chezmoi/dot_zprofile ~/.zprofile
   test -n "$(find ~/.ssh/config -type f -perm 0600)"
-  snapshot > ~/before
   if [ "$(uname)" = Darwin ]; then
     grep -q '"browse"' ~/.config/opencode/opencode.jsonc
     candidate files check
   else
     candidate check
+  fi
+  snapshot > ~/before
+  if [ "$(uname)" != Darwin ]; then
     node="$(mise -C "$HOME" which node)"
     case "$node" in
       "$HOME"/.local/share/mise/installs/node/*/bin/node) rm "$node" ;;
