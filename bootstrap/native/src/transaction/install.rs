@@ -39,6 +39,14 @@ fn environment(home: &Path, profile: Selection, held: &mut Option<Transaction>) 
 
 pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
     let fail = |e: Error| (1, e.to_string());
+    let desktop = if args[0] == "check"
+        && let Some(i) = args.iter().position(|a| a == "--desktop")
+    {
+        args.remove(i);
+        true
+    } else {
+        false
+    };
     args.insert(0, "plan".into());
     let request = Request::parse(&args)?;
     let conflict = |e: Error| (3, e.to_string());
@@ -53,6 +61,9 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         None => inspect(home).map_err(conflict)?,
     };
     let target = request.decide(state)?.target;
+    if desktop && !(cfg!(target_os = "macos") && target.facts().devbox) {
+        return Err((2, "--desktop requires a macOS devbox".into()));
+    }
     let check = args[1] == "check";
     if check && state.recorded != Some(target) {
         return Err((3, "Expected a matching installed profile".into()));
@@ -119,7 +130,7 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         }
         tx.check_shell().map_err(fail)?;
         #[cfg(target_os = "macos")]
-        crate::darwin::check_host(&repo, target).map_err(fail)?;
+        crate::darwin::check_host(&repo, home, target, desktop).map_err(fail)?;
         #[cfg(target_os = "macos")]
         crate::darwin::check_packages(home, &repo, target).map_err(fail)?;
         return Ok(format!(

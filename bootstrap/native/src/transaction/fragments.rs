@@ -29,7 +29,10 @@ pub(super) fn validate(path: &Path, restrict: bool) -> io::Result<bool> {
     Ok(true)
 }
 
-fn directories(home: &Path, input: Option<&str>) -> io::Result<(Option<PathBuf>, Option<PathBuf>)> {
+pub(super) fn directories(
+    home: &Path,
+    input: Option<&str>,
+) -> io::Result<(Option<PathBuf>, Option<PathBuf>)> {
     let setting = home.join(".config/dotfiles/agent-source");
     let previous = if checked(&setting, false)? {
         let path = PathBuf::from(fs::read_to_string(setting)?.trim());

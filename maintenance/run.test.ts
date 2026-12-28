@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "vite-plus/test";
@@ -9,7 +20,7 @@ import { layer as nodeServices } from "@effect/platform-node/NodeServices";
 import { Effect, Exit, FileSystem, Layer, Predicate, Schema } from "effect";
 import { CommandRunner } from "../lib/command.ts";
 import { BoundedCommand, BoundedCommandError } from "./bounded-command.ts";
-import { runUpdate } from "./run.ts";
+import { runUpdate } from "./run-legacy.ts";
 import { dailyLog, logDirectory, rotateUpdateLog } from "./logs.ts";
 
 const alertConfig = { botToken: "123456:secret-token", chatId: "42" };
@@ -80,6 +91,49 @@ async function tempHome(
 
   return home;
 }
+
+test("installed schedules switch to the checkout launcher without node_modules", async (t) => {
+  const home = await realpath(await tempHome(t));
+  const checkout = join(home, "checkout with spaces");
+  const runner = join(checkout, "maintenance/run.ts");
+  const launcher = join(checkout, "dotfiles");
+  const marker = join(checkout, "bootstrap/native/active");
+  await mkdir(dirname(runner), { recursive: true });
+  await mkdir(dirname(marker), { recursive: true });
+  await copyFile(join(import.meta.dirname, "run.ts"), runner);
+  await writeFile(
+    launcher,
+    `#!/bin/sh
+printf '%s\\n' "$$" "$PWD" "$HOME" "$0" "$@"
+exit 37
+`,
+    { mode: 0o755 },
+  );
+  const args = ["software-update", "--", "/fixture command", "--config", "a * b", ""];
+
+  const run = (argv = args) =>
+    spawnSync(process.execPath, [runner, ...argv], {
+      cwd: home,
+      env: { HOME: home },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+
+  await writeFile(marker, "");
+  assert.equal(run(["apply"]).status, 2);
+  const result = run();
+  assert.equal(result.status, 37, result.stderr);
+  assert.equal(result.stdout, [result.pid, home, home, launcher, ...args, ""].join("\n"));
+  await writeFile(launcher, "#!/bin/sh\nkill -TERM $$\n");
+  assert.equal(run().signal, "SIGTERM");
+
+  await rm(marker);
+  await writeFile(
+    join(checkout, "maintenance/run-legacy.ts"),
+    "export function main() { process.exitCode = 19; }",
+  );
+  assert.equal(run().status, 19);
+});
 
 const failureLog = `Brew (ARM): FAILED
 2026-11-29T09:04:26.966Z cache-cleanup warning: pnpm store prune exited 1: Error: secret diagnostic
