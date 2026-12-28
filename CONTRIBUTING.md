@@ -10,6 +10,12 @@ Keep the installed `./dotfiles` launcher working independently of this build.
 Use `mise run package:native` to try the archive with an isolated mise cache.
 CI candidates are unsigned test artifacts. Do not install them on live accounts.
 
+Use `bootstrap/native/target/release/dotfiles plan apply devbox --personal`
+to inspect a proposed operation without changing the account. `plan` also
+accepts `diff`, `check` and `maintain`. The JSON reports the target, the
+corresponding `MISE_ENV` list and any required profile transition. Only the
+existing installer writes profile state.
+
 The candidate [launcher](bootstrap/native/launch.sh) reads `<OS>-<machine>.pin`
 beside itself. Each pin contains a version, archive SHA-256 and executable
 SHA-256 separated by spaces. `prepare` checks the executable without running it.

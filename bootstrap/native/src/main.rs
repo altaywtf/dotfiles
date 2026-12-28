@@ -7,6 +7,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod plan;
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Selection {
@@ -24,7 +26,7 @@ enum Selection {
     WorkstationPersonal,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Pending {
     from: Selection,
@@ -48,7 +50,12 @@ fn checked(path: &Path, directory: bool) -> io::Result<bool> {
     Ok(true)
 }
 
-fn profile(home: &Path) -> io::Result<String> {
+struct State {
+    recorded: Option<Selection>,
+    pending: Option<Pending>,
+}
+
+fn inspect(home: &Path) -> io::Result<State> {
     if !home.is_absolute() {
         return Err(io::Error::other("absolute HOME required"));
     }
@@ -56,50 +63,65 @@ fn profile(home: &Path) -> io::Result<String> {
     let dir = config.join("dotfiles");
     let marker = dir.join("profile");
     let pending = dir.join("profile.pending");
-    if !checked(&config, true)? || !checked(&dir, true)? || !checked(&marker, false)? {
-        return Err(io::Error::other("no recorded profile"));
-    }
-    let raw = fs::read_to_string(&marker)?;
-    let name = raw
-        .strip_suffix("\r\n")
-        .or_else(|| raw.strip_suffix('\n'))
-        .unwrap_or(&raw);
-    let recorded = Selection::deserialize(serde_json::Value::from(name))
-        .map_err(|_| io::Error::other("corrupt profile marker"))?;
-    if checked(&pending, false)? {
+    let read = || -> io::Result<Option<String>> {
+        if checked(&config, true)? && checked(&dir, true)? && checked(&marker, false)? {
+            return fs::read_to_string(&marker).map(Some);
+        }
+        Ok(None)
+    };
+    let raw = read()?;
+    let recorded = raw
+        .as_deref()
+        .map(|line| {
+            let name = line
+                .strip_suffix("\r\n")
+                .or_else(|| line.strip_suffix('\n'))
+                .unwrap_or(line);
+            Selection::deserialize(serde_json::Value::from(name))
+                .map_err(|_| io::Error::other("corrupt profile marker"))
+        })
+        .transpose()?;
+    let pending = if checked(&pending, false)? {
         let Pending { from, to } = serde_json::from_slice(&fs::read(pending)?)?;
-        if from == to || [from, to].contains(&Selection::Agent) || ![from, to].contains(&recorded) {
+        if from == to
+            || [from, to].contains(&Selection::Agent)
+            || ![Some(from), Some(to)].contains(&recorded)
+        {
             return Err(io::Error::other("inconsistent profile and profile.pending"));
         }
-        let target = serde_json::to_value(to)?;
-        let args = target
-            .as_str()
-            .ok_or_else(|| io::Error::other("invalid target"))?
-            .replace(' ', " --");
-        return Err(io::Error::other(format!(
-            "profile switch pending; resume with ./dotfiles apply {args} --switch-profile"
-        )));
-    }
-    if !checked(&marker, false)? || fs::read_to_string(marker)? != raw {
+        Some(Pending { from, to })
+    } else {
+        None
+    };
+    if read()? != raw {
         return Err(io::Error::other("profile changed during inspection; retry"));
     }
-    Ok(name.to_owned())
+    Ok(State { recorded, pending })
+}
+
+fn run() -> Result<String, (u8, String)> {
+    let args = env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string()
+                .map_err(|_| (2, "invalid argument".to_owned()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let request = plan::Request::parse(&args)?;
+    let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    let state = inspect(&home).map_err(|e| (3, e.to_string()))?;
+    request.resolve(state)
 }
 
 fn main() -> ExitCode {
-    if !env::args_os().skip(1).eq(["profile"]) {
-        eprintln!("Usage: dotfiles profile");
-        return ExitCode::from(2);
-    }
-    let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
-    match profile(&home) {
+    match run() {
         Ok(name) => {
             println!("{name}");
             ExitCode::SUCCESS
         }
-        Err(error) => {
+        Err((code, error)) => {
             eprintln!("{error}");
-            ExitCode::from(3)
+            ExitCode::from(code)
         }
     }
 }
