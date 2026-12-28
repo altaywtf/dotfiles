@@ -52,7 +52,10 @@ fn init(home: &Path, text: &str, success: bool) -> Value {
 #[test]
 fn application_checks_every_destination_before_writing() {
     let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path();
+    let alias = tempfile::tempdir().unwrap();
+    let link = alias.path().join("home");
+    std::os::unix::fs::symlink(tmp.path(), &link).unwrap();
+    let home = link.as_path();
     init(home, APP, true);
     let call = |action: &str, code: i32| {
         let output = Command::new(env!("CARGO_BIN_EXE_dotfiles"))

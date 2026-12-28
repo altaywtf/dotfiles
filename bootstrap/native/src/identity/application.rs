@@ -123,10 +123,13 @@ pub(super) fn inspect(
     for (label, path, text) in files {
         if !present(home, &path, true)? {
             let mut parent = path.parent().ok_or(IO)?;
-            while !checked(parent, true).map_err(|_| IO)? {
+            while parent != home && !checked(parent, true).map_err(|_| IO)? {
                 parent = parent.parent().ok_or(IO)?;
             }
-            if fs::metadata(parent).map_err(|_| IO)?.mode() & 0o700 != 0o700 {
+            let directory = parent.canonicalize().map_err(|_| IO)?;
+            if !checked(&directory, true).map_err(|_| IO)?
+                || fs::metadata(directory).map_err(|_| IO)?.mode() & 0o700 != 0o700
+            {
                 return Err("Check destination directory permissions before setup");
             }
             missing.push((label, path, text));
