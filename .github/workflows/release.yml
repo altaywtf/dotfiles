@@ -22,14 +22,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - &wax
-        uses: uinaf/wax/setup@1ef38d2ef3c01ffefe153d3fcf5533a6502bc5e1 # v0.20.1
+        uses: uinaf/wax/setup@ee7086b7f5eaacb1c0edfce1226e8acb0875a242 # v0.29.0
         with:
-          version: "0.20.1"
-          sha256: 0ece998ef8e24786be4aa883d9dfb20ba3451e07c5f9cca4d59c4f0764c9ca90
+          version: "0.29.0"
+          sha256: 8462ee1384ddf48cbce3beccbbdabc3aa9cb8afbcd11e6bb9e88d97616299d03
       - id: plan
-        run: wax plan cli project
+        run: wax plan cli project --retired "$RETIRED"
         env:
           GH_TOKEN: ${{ github.token }}
+          RETIRED: >-
+            {"repo":"altaywtf/dotfiles","previous":"v14.47.0","tag":"v14.48.0",
+            "sha":"542e174154d65e9a9aeb7aab0a827c3c28c732aa","id":500789699,
+            "run":"52286776042","plan":"sha256:dcb932672ce55f5fdb68394956564ef15008e156a56ab720240caee16d8e1e42"}
       - if: steps.plan.outputs.version != ''
         run: wax prepare-workflow "$GITHUB_REPOSITORY" "v$VERSION" "$GITHUB_SHA"
         env:
