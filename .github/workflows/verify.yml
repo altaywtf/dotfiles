@@ -35,7 +35,8 @@ jobs:
           cache: false
       - name: Install the pinned release in a clean home
         run: |
-          export MISE_DATA_DIR="$(mktemp -d)"
+          MISE_DATA_DIR="$(mktemp -d)"
+          export MISE_DATA_DIR
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
