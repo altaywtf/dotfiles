@@ -13,12 +13,13 @@ const xmlEntities = new Map([
 const updaterUnits = (home: string) => [
   {
     path: join(home, ".config/systemd/user/dotfiles-software-update.service"),
-    checkout: (content: string) => /"([^"]+)\/maintenance\/run\.ts"/.exec(content)?.[1],
+    checkout: (content: string) =>
+      /"([^"]+)\/(?:maintenance\/run\.ts"|dotfiles"\s+software-update\b)/.exec(content)?.[1],
   },
   {
     path: join(home, "Library/LaunchAgents/local.dotfiles.software-update.plist"),
     checkout: (content: string) =>
-      /<string>([^<]+)\/maintenance\/run\.ts<\/string>/
+      /<string>([^<]+)\/(?:maintenance\/run\.ts<\/string>|dotfiles<\/string>\s*<string>software-update<\/string>)/
         .exec(content)?.[1]
         ?.replaceAll(/&(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);/gi, (entity) =>
           entity.startsWith("&#")
