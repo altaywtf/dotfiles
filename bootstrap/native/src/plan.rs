@@ -16,7 +16,7 @@ pub struct Request {
     action: Action,
     requested: Option<Selection>,
     guarded: bool,
-    source: bool,
+    pub source: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -78,18 +78,19 @@ impl Request {
         let mut role = None;
         let mut modifier = None;
         let mut guarded = false;
-        let mut source = false;
+        let mut source = None;
         let mut iter = rest.iter().map(String::as_str);
         while let Some(arg) = iter.next() {
             match arg {
                 "base" | "devbox" | "workstation" | "agent" if role.is_none() => role = Some(arg),
                 "--personal" | "--managed" if modifier.is_none() => modifier = Some(&arg[2..]),
                 "--switch-profile" if action == Action::Apply && !guarded => guarded = true,
-                "--agent-source" if action == Action::Apply && !source => {
-                    iter.next()
+                "--agent-source" if action == Action::Apply && source.is_none() => {
+                    let path = iter
+                        .next()
                         .filter(|p| !p.is_empty() && !p.starts_with("--"))
                         .ok_or_else(usage)?;
-                    source = true;
+                    source = Some(path.to_owned());
                 }
                 _ => return Err(usage()),
             }
@@ -125,7 +126,7 @@ impl Request {
 
     pub fn decide(self, State { recorded, pending }: State) -> Result<Plan, Failure> {
         if let Some(change) = pending
-            && (!self.guarded || self.requested != Some(change.to) || self.source)
+            && (!self.guarded || self.requested != Some(change.to) || self.source.is_some())
         {
             return Err((
                 3,
@@ -143,7 +144,7 @@ impl Request {
                 mise_env: target.name().replace(' ', ","),
             });
         }
-        if self.guarded && self.source {
+        if self.guarded && self.source.is_some() {
             return Err((
                 2,
                 "--switch-profile requires a complete apply target without --agent-source".into(),
@@ -163,7 +164,7 @@ impl Request {
                 return Err((2, "agent requires a separate account; cannot switch between agent and human profiles".into()));
             }
         }
-        if target == Selection::Agent && self.source {
+        if target == Selection::Agent && self.source.is_some() {
             return Err((2, "agent does not install personal sources".into()));
         }
         target.validate()?;

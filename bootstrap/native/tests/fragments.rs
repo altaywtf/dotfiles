@@ -1,0 +1,68 @@
+use dotfiles::Transaction;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+fn begin(home: &Path, args: &[&str]) -> Transaction {
+    Transaction::begin(
+        home,
+        &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn source_validation_precedes_reservation_and_links_preserve_overrides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let config = home.join(".config/dotfiles");
+    let args = [
+        "plan",
+        "apply",
+        "devbox",
+        "--personal",
+        "--agent-source",
+        "~/external",
+    ];
+    assert!(begin(home, &args).prepare_fragments().is_err());
+    assert!(!config.exists());
+    let root = home.join("external/settings");
+    fs::create_dir_all(&root).unwrap();
+    let fragment = root.join("claude-settings.json");
+    let link = config.join("claude-settings.json");
+    fs::write(
+        &fragment,
+        r#"{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"}}"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fragment, fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(begin(home, &args).prepare_fragments().is_err());
+    assert!(!config.exists());
+    fs::set_permissions(&fragment, fs::Permissions::from_mode(0o644)).unwrap();
+    let mut tx = begin(home, &args);
+    tx.prepare_fragments().unwrap();
+    tx.finish().unwrap();
+    assert_eq!(fs::read_link(&link).unwrap(), fragment);
+    assert_eq!(
+        fs::metadata(&fragment).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let claude = home.join(".claude");
+    fs::create_dir(&claude).unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let settings = claude.join("settings.json");
+    fs::copy(&fragment, &settings).unwrap();
+    let mut tx = begin(home, &["plan", "apply", "base", "--switch-profile"]);
+    tx.prepare_fragments().unwrap();
+    tx.cleanup_personal(Path::new("../../chezmoi")).unwrap();
+    assert_eq!(fs::read(&fragment).unwrap(), fs::read(&settings).unwrap());
+    tx.publish().unwrap();
+    tx.finish().unwrap();
+    fs::remove_file(&fragment).unwrap();
+    begin(home, &["plan", "apply"]).prepare_fragments().unwrap();
+    assert!(!link.is_symlink());
+    fs::write(&link, "local").unwrap();
+    fs::write(fragment, "{}").unwrap();
+    assert!(begin(home, &["plan", "apply"]).prepare_fragments().is_err());
+    assert_eq!(fs::read(link).unwrap(), b"local");
+}
