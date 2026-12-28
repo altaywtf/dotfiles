@@ -307,7 +307,11 @@ fn timer_status_keeps_last_result_and_receipt_when_unhealthy() {
         r#"case "$2" in
 is-enabled) echo enabled ;;
 is-active) echo active ;;
-show) echo ExecMainStatus=7 ;;
+show)
+    if test "$4" != NeedDaemonReload; then echo ExecMainStatus=7
+    elif test -f "$HOME/$6.stale"; then echo yes
+    elif test -f "$HOME/$6.failed"; then exit 1
+    else echo no; fi ;;
 list-timers) echo tomorrow ;;
 esac"#,
     );
@@ -319,14 +323,21 @@ esac"#,
     assert!(error.contains("stops at logout"));
     fake(h, "loginctl", "echo yes");
     s.manage(Status, false).unwrap();
-    fake(
-        h,
-        "systemctl",
-        r#"case "$*" in *"show "*"NeedDaemonReload"*) echo NeedDaemonReload=yes ;; esac"#,
-    );
-    let error = s.manage(Status, false).unwrap_err().1;
-    assert!(error.contains("systemctl --user daemon-reload"));
-    assert!(error.contains("receipt:"));
+    for unit in [
+        "dotfiles-software-update.service",
+        "dotfiles-software-update.timer",
+    ] {
+        let stale = file(h, &format!("{unit}.stale"), "");
+        let error = s.manage(Status, false).unwrap_err().1;
+        assert!(error.contains(&format!("{unit} changed on disk")));
+        assert!(error.contains("systemctl --user daemon-reload"));
+        assert!(error.contains("receipt:"));
+        fs::remove_file(stale).unwrap();
+        let failed = file(h, &format!("{unit}.failed"), "");
+        let error = s.manage(Status, false).unwrap_err().1;
+        assert!(error.contains(&format!("Cannot read NeedDaemonReload for {unit}")));
+        fs::remove_file(failed).unwrap();
+    }
     fake(h, "systemctl", "echo inactive\nexit 3");
     assert!(
         s.manage(Status, false)
