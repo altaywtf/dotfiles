@@ -29,7 +29,68 @@ fn inventory(h: Harness, text: &str) -> Option<BTreeSet<String>> {
     }
 }
 
+fn rule_entries(selected: &[Entry<Plugin>], ledger: &Ledger<Plugin>) -> Vec<Entry<Plugin>> {
+    let mut entries = selected.to_vec();
+    for entry in ledger.retained() {
+        if let Some(old) = entries
+            .iter_mut()
+            .find(|e| e.item.key() == entry.item.key())
+        {
+            old.harnesses.extend(&entry.harnesses);
+            old.harnesses.sort_unstable();
+            old.harnesses.dedup();
+        } else {
+            entries.push(entry.clone());
+        }
+    }
+    entries
+}
+
+#[test]
+fn retained_rules_match_sync_without_rewriting_the_lock() -> io::Result<()> {
+    use crate::catalog::Overlay;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let path = root.join("plugins.lock.json");
+    let saved=serde_json::json!({"version":1,"overlays":{(root.to_str().unwrap()):["local@kit"]},"plugins":[{"name":"local","marketplace":"example/kit","marketplaceId":"kit","harnesses":["codex"]}]}).to_string();
+    std::fs::write(&path, &saved)?;
+    let clients = Clients {
+        claude: None,
+        codex: Some("codex".into()),
+        opencode: false,
+    };
+    let mut category = Category {
+        entries: vec![],
+        overlay: Overlay::Preserve,
+    };
+    let entries = clients.selected_rules(&root, &root, &category)?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].item.key(), "local@kit");
+    category.overlay = Overlay::Replace(vec![]);
+    assert!(clients.selected_rules(&root, &root, &category)?.is_empty());
+    assert_eq!(std::fs::read_to_string(path)?, saved);
+    Ok(())
+}
+
 impl Clients {
+    pub(crate) fn selected_rules(
+        &self,
+        dir: &Path,
+        repo: &Path,
+        category: &Category<Plugin>,
+    ) -> io::Result<Vec<Entry<Plugin>>> {
+        if !crate::checked(dir, true)? {
+            return Ok(category.entries.clone());
+        }
+        let ledger = Ledger::open(
+            dir,
+            repo,
+            &category.entries,
+            &category.overlay,
+            &self.available(),
+        )?;
+        Ok(rule_entries(&category.entries, &ledger))
+    }
     fn plugin_command(&self, h: Harness, args: &[&str]) -> io::Result<()> {
         let reply = self.run(h, args)?;
         if reply.code == Some(0)
@@ -154,19 +215,7 @@ impl Clients {
                         }
                     }
                 }
-                let mut entries = category.entries.clone();
-                for entry in ledger.retained() {
-                    if let Some(old) = entries
-                        .iter_mut()
-                        .find(|e| e.item.key() == entry.item.key())
-                    {
-                        old.harnesses.extend(&entry.harnesses);
-                        old.harnesses.sort_unstable();
-                        old.harnesses.dedup();
-                    } else {
-                        entries.push(entry.clone());
-                    }
-                }
+                let entries = rule_entries(&category.entries, ledger);
                 if let Err(e) = rules(&entries) {
                     failures.push(e.to_string());
                 }

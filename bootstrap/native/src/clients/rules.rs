@@ -124,6 +124,17 @@ impl Clients {
         if self.codex.is_none() {
             return Ok(());
         }
+        if let Some(parts) = self.codex_parts(dir, entries)? {
+            write_rules(home, dir, parts)?;
+        }
+        Ok(())
+    }
+
+    fn codex_parts(
+        &self,
+        dir: &Path,
+        entries: &[Entry<Plugin>],
+    ) -> io::Result<Option<Vec<String>>> {
         if !dir.is_absolute() {
             return Err(Error::other("Expected absolute Codex home"));
         }
@@ -157,8 +168,11 @@ impl Clients {
                 .iter()
                 .find(|p| p.name == plugin.name && p.marketplace_name == *market)
             else {
-                eprintln!("Kept Codex rules; missing {}", plugin.key());
-                return Ok(());
+                eprintln!(
+                    "Kept Codex rules; missing {}. Restore its declaration in the owning checkout before syncing.",
+                    plugin.key()
+                );
+                return Ok(None);
             };
             if [market, &plugin.name, &pkg.version]
                 .iter()
@@ -175,7 +189,7 @@ impl Clients {
                     .join("rules"),
             )?);
         }
-        write_rules(home, dir, parts)
+        Ok(Some(parts))
     }
 }
 
@@ -246,6 +260,95 @@ impl Markets {
 }
 
 impl Clients {
+    pub fn check_rules(
+        &self,
+        home: &Path,
+        codex: &Path,
+        entries: &[Entry<Plugin>],
+    ) -> io::Result<()> {
+        if self.claude.is_some() {
+            let mut markets = Markets::read(home)?;
+            for entry in entries
+                .iter()
+                .filter(|e| e.harnesses.contains(&Harness::Claude))
+            {
+                let id = &entry.item.marketplace_id;
+                let location = markets.0.entry(id.clone()).or_insert_with(|| Location {
+                    root: home.join(".claude/plugins/marketplaces").join(id),
+                });
+                let manifest = location.root.join(".claude-plugin/marketplace.json");
+                let Some(root) = markets.root(&entry.item)? else {
+                    return Err(Error::other(format!(
+                        "missing {} or plugin {}; run mise run agents:sync",
+                        manifest.display(),
+                        entry.item.key()
+                    )));
+                };
+                let rules = root.join("rules");
+                if fragments(&root, &rules)?.is_empty() {
+                    continue;
+                }
+                let link = home.join(".claude/rules").join(entry.item.key());
+                match fs::read_link(&link) {
+                    Ok(target) if target == rules => (),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        return Err(Error::other(format!(
+                            "missing {}; run mise run agents:sync",
+                            link.display()
+                        )));
+                    }
+                    _ => {
+                        return Err(Error::other(format!(
+                            "Blocked Claude rule link {}; review it before sync",
+                            link.display()
+                        )));
+                    }
+                }
+            }
+        }
+        if self.codex.is_some() {
+            let parts = self
+                .codex_parts(codex, entries)?
+                .ok_or_else(|| Error::other("Missing Codex plugin; run mise run agents:sync in the checkout that declares it, or remove it from that checkout’s explicit plugins list"))?;
+            let path = codex.join("AGENTS.md");
+            let receipts = home.join(".local/state/dotfiles/agents/rules");
+            let receipt = receipts.join(digest(path.as_os_str().as_encoded_bytes()));
+            if !checked(&path, false)? {
+                if parts.is_empty() {
+                    return Ok(());
+                }
+                return Err(Error::other(format!(
+                    "missing {}; run mise run agents:sync",
+                    path.display()
+                )));
+            }
+            let bytes = fs::read(&path)?;
+            let owned = checked(&receipts, true)?
+                && checked(&receipt, false)?
+                && fs::read(receipt)? == digest(&bytes).as_bytes();
+            if owned {
+                if parts.is_empty() || bytes != format!("{}\n", parts.join("\n\n")).as_bytes() {
+                    return Err(Error::other(format!(
+                        "Outdated {}; run mise run agents:sync",
+                        path.display()
+                    )));
+                }
+            } else if !parts.is_empty() {
+                if bytes.is_empty() {
+                    return Err(Error::other(format!(
+                        "empty {}; run mise run agents:sync",
+                        path.display()
+                    )));
+                }
+                eprintln!(
+                    "warning: {} differs; review it, then run mise run agents:sync",
+                    path.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn claude_rules(&self, home: &Path, entries: &[Entry<Plugin>]) -> io::Result<()> {
         if self.claude.is_none() {
             return Ok(());

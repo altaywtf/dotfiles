@@ -42,6 +42,15 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
     let target = codex.join("AGENTS.md");
     clients.codex_rules(home, &codex, &selected)?;
     assert_eq!(fs::read_to_string(&target)?, "a\n\nb\n");
+    let mut missing = selected.clone();
+    missing[0].item.name = "removed".into();
+    missing[0].harnesses = vec![Codex];
+    let message = clients
+        .check_rules(home, &codex, &missing)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("checkout that declares it"));
+    assert_eq!(fs::read_to_string(&target)?, "a\n\nb\n");
     fs::write(&target, "local")?;
     let receipt = fs::read_dir(home.join(".local/state/dotfiles/agents/rules"))?
         .next()
@@ -76,6 +85,33 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
     let link = home.join(".claude/rules/sample@kit");
     clients.claude_rules(home, &selected)?;
     assert_eq!(fs::read_link(&link)?, source);
+    assert!(clients.check_rules(home, &codex, &selected).is_err());
+    assert!(!target.exists());
+    clients.codex_rules(home, &codex, &selected)?;
+    clients.check_rules(home, &codex, &selected)?;
+    fs::write(dir.join("new.md"), "new rule")?;
+    assert!(clients.check_rules(home, &codex, &selected).is_err());
+    assert_eq!(fs::read_to_string(&target)?, "a\n\nb\n");
+    fs::remove_file(dir.join("new.md"))?;
+    fs::write(&target, "")?;
+    assert!(clients.check_rules(home, &codex, &selected).is_err());
+    fs::write(&target, "local")?;
+    clients.check_rules(home, &codex, &selected)?;
+    assert_eq!(fs::read_to_string(&target)?, "local");
+    fs::remove_file(&link)?;
+    assert!(clients.check_rules(home, &codex, &selected).is_err());
+    assert!(!link.is_symlink());
+    let absent = Clients {
+        claude: None,
+        codex: clients.codex.clone(),
+        opencode: false,
+    };
+    absent.check_rules(home, &codex, &selected)?;
+    fs::write(&link, "foreign")?;
+    assert!(clients.check_rules(home, &codex, &selected).is_err());
+    assert_eq!(fs::read_to_string(&link)?, "foreign");
+    fs::remove_file(&link)?;
+    clients.claude_rules(home, &selected)?;
     fs::remove_file(&catalog)?;
     clients.claude_rules(home, &selected)?;
     assert!(link.is_symlink());
