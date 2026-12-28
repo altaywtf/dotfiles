@@ -6,8 +6,9 @@ import { parse, stringify } from "smol-toml";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import { CliFailure, fail } from "../lib/program.ts";
 
-// renovate: datasource=npm depName=@steipete/summarize
-const SUMMARIZE_VERSION = "0.31.2";
+const AgentPackages = Schema.fromJsonString(
+  Schema.Struct({ "@steipete/summarize": Schema.NonEmptyString }),
+);
 
 const PackageManager = Schema.fromJsonString(
   Schema.Struct({
@@ -44,6 +45,11 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
   );
 
   const tear = tools[tool];
+
+  const packages = Schema.decodeSync(AgentPackages)(
+    readFileSync(join(import.meta.dirname, "agent.json"), "utf8"),
+  );
+
   const config = join(home, ".config/mise/config.toml");
   const bin = join(home, ".local/share/mise/installs/node", node, "bin");
 
@@ -103,7 +109,7 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
 
   for (const [name, version, command] of [
     ["pnpm", pnpm, "pnpm"],
-    ["@steipete/summarize", SUMMARIZE_VERSION, "summarize"],
+    ["@steipete/summarize", packages["@steipete/summarize"], "summarize"],
   ]) {
     const file = join(bin, "../lib/node_modules", name, "package.json");
 

@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 
 mod cleanup;
 mod fragments;
+mod services;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,7 +58,7 @@ fn reclaim(path: &Path) -> io::Result<bool> {
     result
 }
 
-fn store(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn store(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let mut file = NamedTempFile::new_in(dir)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
