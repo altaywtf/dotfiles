@@ -91,6 +91,13 @@ fn application_checks_every_destination_before_writing() {
     assert_eq!(call("apply", 1)["completed"], json!([]));
     assert!(!config.join("config.yml").exists());
     fs::remove_file(&git).unwrap();
+    let directory = home.join(".config/git");
+    fs::create_dir(&directory).unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
+    assert_eq!(call("plan", 1)["completed"], json!([]));
+    assert_eq!(call("apply", 1)["completed"], json!([]));
+    assert!(!config.join("config.yml").exists());
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
     let changes = json!(["github.app", "git.helper", "git.author"]);
     assert_eq!(call("plan", 0)["planned"], changes);
     assert_eq!(call("doctor", 1)["status"], "changes_required");

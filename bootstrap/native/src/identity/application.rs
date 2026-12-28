@@ -122,6 +122,13 @@ pub(super) fn inspect(
     let mut missing = Vec::new();
     for (label, path, text) in files {
         if !present(home, &path, true)? {
+            let mut parent = path.parent().ok_or(IO)?;
+            while !checked(parent, true).map_err(|_| IO)? {
+                parent = parent.parent().ok_or(IO)?;
+            }
+            if fs::metadata(parent).map_err(|_| IO)?.mode() & 0o700 != 0o700 {
+                return Err("Check destination directory permissions before setup");
+            }
             missing.push((label, path, text));
         } else if normalized(&fs::read_to_string(&path).map_err(|_| IO)?) != normalized(&text) {
             return Err("Conflicting service configuration; review existing files");
