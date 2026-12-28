@@ -31,6 +31,47 @@ mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
 mise --no-config x "$rust" -- cargo test --locked --release
 """
 
+[tasks."package:native"]
+description = "Install the candidate archive into a disposable home with mise"
+depends = ["check:native"]
+dir = "bootstrap/native"
+run = '''
+set -eu
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+umask 077
+mkdir -p "$home/.config/dotfiles"
+printf 'devbox personal\n' > "$home/.config/dotfiles/profile"
+archive="$PWD/target/dotfiles-$(uname -s)-$(uname -m).tar.gz"
+COPYFILE_DISABLE=1 tar -czf "$archive" -C target/release dotfiles
+cp "$archive" "$home/candidate.tar.gz"
+digest=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
+mise_bin=$(command -v mise)
+cd "$home"
+tool="http:dotfiles[url=file://$home/candidate.tar.gz,checksum=sha256:$digest]"
+isolated() {
+  env -i HOME="$home" PATH=/usr/bin:/bin MISE_OFFLINE=1 "$mise_bin" --no-config "$@"
+}
+isolated x "$tool@0.1.0" -- dotfiles profile > actual
+cmp .config/dotfiles/profile actual
+installed=$(isolated where "$tool@0.1.0")
+case "$(cd "$installed" && pwd -P)" in
+  "$(pwd -P)"/*) ;;
+  *) exit 1 ;;
+esac
+rm "$installed/dotfiles"
+isolated install --force "$tool@0.1.0"
+isolated x "$tool@0.1.0" -- dotfiles profile > actual
+cmp .config/dotfiles/profile actual
+printf 'damaged\n' >> candidate.tar.gz
+if isolated x "$tool@0.2.0" -- dotfiles profile > actual 2> error; then exit 1; fi
+grep -qi 'checksum mismatch' error
+test ! -s actual
+rm candidate.tar.gz
+isolated x "$tool@0.1.0" -- dotfiles profile > actual
+cmp .config/dotfiles/profile actual
+'''
+
 [tasks."check:test"]
 description = "Run every test; pass paths to focus"
 run = "pnpm exec vp test run"

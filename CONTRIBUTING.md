@@ -7,6 +7,8 @@ and `mise run check:native`. The check uses the profile's Rust pin. The
 candidate binary accepts `profile` to inspect the saved selection. It leaves
 the account unchanged and exits 3 when the marker is missing, unsafe or pending.
 Keep the installed `./dotfiles` launcher working independently of this build.
+Use `mise run package:native` to try the archive with an isolated mise cache.
+CI candidates are unsigned test artifacts. Do not install them on live accounts.
 
 Install the [platform prerequisites](docs/bootstrap.md) (`git` and `mise`) and
 clone the repo. In each new checkout or worktree, install the verification
