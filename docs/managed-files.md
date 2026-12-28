@@ -51,6 +51,15 @@ mise trust
 mise tasks
 ```
 
+Run [`./dotfiles prepare`](../dotfiles) in each checkout before using the
+[file tasks](../bootstrap/apply-dotfiles.ts) or [audits](security-audits.md).
+These run TypeScript with Node and the checkout dependencies. Testing a
+[native candidate](../CONTRIBUTING.md#test-a-native-candidate) skips that setup.
+
+Keep the checkout and its dependencies available to [scheduled updates](software-updates.md#dotfiles-convergence).
+[Topgrade](../chezmoi/private_dot_config/topgrade.toml.tmpl) runs the checkout's
+TypeScript commands for convergence, archives and cleanup.
+
 Live checks inspect the current user's machine; run them only for the
 installed profile:
 
@@ -81,7 +90,11 @@ preview with `mise run dotfiles:diff <profile>`, and run `mise run verify`.
 [mise-tasks.toml](../chezmoi/.chezmoitemplates/mise-tasks.toml) owns packages
 installed inside runtimes, the GitHub CLI extension and the Oh My Zsh pin.
 
-- Apply landed pin updates with `node maintenance/converge.ts`.
+- Keep [.node-version](../.node-version) and the pnpm pin in
+  [package.json](../package.json). The [Linux agent](../bootstrap/native/src/agent.rs)
+  reads both. [Windows Terminal](profiles.md#windows-terminal) uses the same pins
+  and a separate `pnpm install --frozen-lockfile`.
+- Apply landed pin updates with [`node maintenance/converge.ts`](../maintenance/converge.ts).
 - [renovate.json](../renovate.json) owns holds and pins that move together.
 - Package-only pin changes converge through `./dotfiles apply`; a plain
   `mise install` skips the `dotfiles:runtime-packages` task.
