@@ -145,6 +145,11 @@ controls both scheduled jobs. Health verifies local exports and checks live
 per-host snapshots for gaps over 48 hours. It reports count drops and bytes
 added by the latest snapshot. A snapshot listing does not test recovery.
 
+After an interrupted upload, the native history command moves conflicting
+staged files into a private `history-recovery-*` directory and prints its
+path. Treat those copies as private. Review them before removing them, and
+verify the replacement snapshot first.
+
 List snapshots and recover one by ID into an empty directory:
 
 ```sh

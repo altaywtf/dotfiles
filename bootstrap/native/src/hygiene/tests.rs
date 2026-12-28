@@ -1,0 +1,481 @@
+use super::*;
+use std::{
+    env,
+    os::unix::fs::{PermissionsExt, symlink},
+    time::SystemTime,
+};
+
+fn script(home: &Path, name: &str, body: &str) {
+    let path = home.join("bin").join(name);
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn fixture() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::create_dir(home.join("bin")).unwrap();
+    script(
+        home,
+        "df",
+        "printf 'disk blocks used\\nvol 2000000 1048576\\n'",
+    );
+    script(home, "lsof", "printf 'p1\\0ncwd\\0n/idle\\0\\n'");
+    for name in ["git", "find"] {
+        symlink(format!("/usr/bin/{name}"), home.join("bin").join(name)).unwrap();
+    }
+    dir
+}
+
+fn isolated(home: &Path, case: &str) -> Command {
+    let home = home.canonicalize().unwrap();
+    let mut child = Command::new(env::current_exe().unwrap());
+    child
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", home.join("bin"))
+        .env("HYGIENE_CASE", case)
+        .current_dir(home)
+        .args(["--exact", "hygiene::tests::sandbox", "--nocapture"]);
+    child
+}
+
+fn check(case: &str) {
+    let dir = fixture();
+    let output = isolated(dir.path(), case).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+#[test]
+fn sandbox() {
+    let Ok(case) = env::var("HYGIENE_CASE") else {
+        return;
+    };
+    let home = env::current_dir().unwrap();
+    assert_eq!(
+        home,
+        PathBuf::from(env::var_os("HOME").unwrap())
+            .canonicalize()
+            .unwrap()
+    );
+    assert_eq!(
+        env::split_paths(&env::var_os("PATH").unwrap()).collect::<Vec<_>>(),
+        vec![home.join("bin")]
+    );
+    let runner = Runner {
+        home: &home,
+        signal: Arc::default(),
+    };
+    match case.as_str() {
+        "receipts" => receipts(&runner),
+        "cache" => caches(&runner),
+        "alias" => aliased_home(&runner),
+        "git" => repositories(&runner),
+        "squash" => squash(&runner),
+        "signal" => {
+            run(&home, &["--dry-run".into()]).unwrap();
+        }
+        _ => panic!("unknown fixture"),
+    }
+}
+
+#[test]
+fn scheduled_receipts_and_retry() {
+    check("receipts");
+}
+#[test]
+fn cache_age_exclusions_and_timeout() {
+    check("cache");
+}
+#[test]
+fn build_cleanup_accepts_home_aliases_but_rejects_links_below_home() {
+    check("alias");
+}
+#[test]
+fn merged_work_and_activity() {
+    check("git");
+}
+
+#[test]
+fn squash_requires_the_exact_patch_and_records_the_removed_head() {
+    check("squash");
+}
+
+fn squash(runner: &Runner) {
+    let home = runner.home;
+    let repo = home.join("projects/package:with space");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["commit", "--allow-empty", "-m", "base"]);
+    git(&repo, &["checkout", "-b", "feature"]);
+    let commit = |content: &str| {
+        fs::write(repo.join("feature"), content).unwrap();
+        git(&repo, &["add", "feature"]);
+        git(&repo, &["commit", "-m", "step"]);
+    };
+    commit("one\n");
+    commit("one\ntwo\n");
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "main"]);
+    git(&repo, &["remote", "add", "origin", repo.to_str().unwrap()]);
+    let clean = |old: &Candidates, now| repositories::clean(runner, &repo, old, now, true).unwrap();
+    for (name, content) in [("different", "one\n  two\n"), ("same", "one\ntwo\n")] {
+        commit(content);
+        let remote = home.join(name);
+        git(
+            home,
+            &[
+                "clone",
+                "--bare",
+                "--single-branch",
+                repo.to_str().unwrap(),
+                remote.to_str().unwrap(),
+            ],
+        );
+        git(
+            &repo,
+            &["remote", "set-url", "origin", remote.to_str().unwrap()],
+        );
+        let inventory = || git(&repo, &["cat-file", "--batch-all-objects", "--batch-check"]);
+        let before = inventory();
+        let (_, preview) =
+            repositories::clean(runner, &repo, &Candidates::new(), INTERVAL, false).unwrap();
+        assert_eq!(inventory(), before, "dry run left objects behind");
+        let (_, first) = clean(&Candidates::new(), INTERVAL);
+        assert_eq!(inventory(), before, "apply left probe objects behind");
+        assert!(first.keys().eq(preview.keys()));
+        if name == "different" {
+            assert!(first.is_empty());
+            git(&repo, &["reset", "--hard", "HEAD^"]);
+        } else {
+            assert_eq!(first.len(), 1);
+            let (entries, next) = clean(&first, 2 * INTERVAL);
+            assert!(next.is_empty());
+            assert_eq!(entries[0].result, format!("removed squash-merged {head}"));
+        }
+    }
+}
+
+#[test]
+fn interrupted_cache_waits_for_child_and_releases_lock() {
+    use std::os::unix::process::ExitStatusExt;
+    if getuid().is_root() {
+        return;
+    }
+    for (name, signal) in [("TERM", SIGTERM), ("INT", SIGINT)] {
+        let dir = fixture();
+        let home = dir.path();
+        script(
+            home,
+            "df",
+            &format!("trap ': > stopped; exit 0' TERM\nkill -{name} \"$PPID\"\n/bin/sleep 3"),
+        );
+        let output = isolated(home, "signal").output().unwrap();
+        assert_eq!(
+            output.status.signal(),
+            Some(signal),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(home.join("stopped").exists());
+        assert!(!home.join(".local/state/dotfiles/hygiene.lock").exists());
+        assert!(!home.join(".local/state/dotfiles/hygiene.json").exists());
+    }
+}
+
+fn receipts(runner: &Runner) {
+    let home = runner.home;
+    let now = OffsetDateTime::now_utc();
+    let dir = home.join(".local/state/dotfiles");
+    let state = dir.join("hygiene.json");
+    let log = logs(home).join(format!("hygiene-{}.log", now.date()));
+    let apply = ["--apply".into(), "--scheduled".into()];
+    assert!(run(home, &["--bad".into()]).is_err());
+    let dry = hygiene(runner, &[], now).unwrap();
+    assert!(dry.contains("\"apply\": false"));
+    assert!(!state.exists() && !log.exists());
+    fs::create_dir(dir.join("hygiene.lock")).unwrap();
+    assert!(
+        hygiene(runner, &apply, now)
+            .unwrap_err()
+            .to_string()
+            .contains("hygiene lock exists")
+    );
+    fs::remove_dir(dir.join("hygiene.lock")).unwrap();
+    fs::write(&state, "broken").unwrap();
+    directory(&logs(home)).unwrap();
+    let large = logs(home).join("active.log");
+    fs::write(&large, format!("{}\ntail\n", "x".repeat(CAP as usize))).unwrap();
+    let old = logs(home).join("software-update-history-2001-01-01.log");
+    fs::write(&old, "old").unwrap();
+    hygiene(runner, &apply, now).unwrap();
+    assert_eq!(fs::read_to_string(large).unwrap(), "tail\n");
+    assert!(!old.exists());
+    let first = fs::read(&log).unwrap();
+    assert_eq!(
+        fs::metadata(&log).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(
+        hygiene(runner, &apply, now)
+            .unwrap()
+            .contains("next run is not due")
+    );
+    let mut flags = apply.to_vec();
+    flags.push("--dry-run".into());
+    assert!(hygiene(runner, &flags, now).unwrap().contains("dry_run=1"));
+    assert_eq!(fs::read(&log).unwrap(), first);
+    let mut data = read_state(&state, true).unwrap();
+    data.last_run = 0;
+    fs::write(&state, serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(
+        hygiene(runner, &apply, now)
+            .unwrap()
+            .contains("Cache cleanup is not due.")
+    );
+    assert_eq!(
+        fs::read_to_string(log)
+            .unwrap()
+            .matches("\"startedAt\"")
+            .count(),
+        2
+    );
+    script(home, "pnpm", "echo bad >&2; exit 7");
+    let error = hygiene(runner, &apply[..1], now).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("1 hygiene check failed: cache cleanup: pnpm store prune exited 7")
+    );
+    let retry = read_state(&state, true).unwrap();
+    assert_eq!(retry.last_run, 0);
+    assert_eq!(retry.last_cache, data.last_cache);
+    assert!(!dir.join("hygiene.lock").exists());
+}
+
+fn age(path: &Path) {
+    File::open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(100 * 86400))
+        .unwrap();
+}
+
+fn aliased_home(runner: &Runner) {
+    let root = runner.home;
+    symlink(root.join("real"), root.join("alias")).unwrap();
+    let home = root.join("alias/user");
+    fs::create_dir_all(root.join("real/user")).unwrap();
+    let build = |repo: PathBuf| {
+        let dir = repo.join("target");
+        fs::create_dir_all(&dir).unwrap();
+        git(&repo, &["init", "-b", "main"]);
+        fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+        let tag = dir.join("CACHEDIR.TAG");
+        fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+        age(&tag);
+        age(&dir);
+        dir
+    };
+    let allowed = build(home.join("projects/pkg"));
+    let outside = build(root.join("outside/worktrees/pkg"));
+    symlink(root.join("outside"), home.join(".claude")).unwrap();
+    let runner = Runner {
+        home: &home,
+        signal: Arc::default(),
+    };
+    let (log, errors) = cache::cleanup(&runner, true, Duration::from_secs(10)).unwrap();
+    assert!(errors.is_empty(), "{log}");
+    assert!(!allowed.exists(), "{log}");
+    assert!(outside.exists(), "{log}");
+}
+
+fn caches(runner: &Runner) {
+    let home = runner.home;
+    let tmp = home.join(".codex/.tmp");
+    fs::create_dir_all(&tmp).unwrap();
+    for name in ["old", "keep.lock", "new"] {
+        let file = tmp.join(name);
+        fs::write(&file, "data").unwrap();
+        if name != "new" {
+            age(&file);
+        }
+    }
+    let outside = home.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("protected"), "data").unwrap();
+    age(&outside.join("protected"));
+    symlink(&outside, home.join(".codex/sessions")).unwrap();
+    symlink(&outside, tmp.join("link")).unwrap();
+    script(
+        home,
+        "mise",
+        "if [ \"$1\" = --version ]; then echo 2026.10.8; else exit 8; fi",
+    );
+    let cli = home.join(".claude/remote/ccd-cli");
+    fs::create_dir_all(&cli).unwrap();
+    for name in ["old", "active", "new"] {
+        fs::write(cli.join(name), "v").unwrap();
+        if name != "new" {
+            age(&cli.join(name));
+        }
+    }
+    script(
+        home,
+        "pgrep",
+        "case \"$2\" in *active) exit 0;; *) exit 1;; esac",
+    );
+    let repo = home.join("projects/pkg");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    for name in ["target", ".build"] {
+        let dir = repo.join(name);
+        fs::create_dir(&dir).unwrap();
+        let tag = dir.join("CACHEDIR.TAG");
+        fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+        age(&tag);
+        age(&dir);
+    }
+    let (dry, errors) = cache::cleanup(runner, false, Duration::from_secs(10)).unwrap();
+    assert!(errors.is_empty(), "{dry}");
+    assert!(dry.contains("would remove 1 files") && dry.contains("skip mise prune"));
+    assert!(tmp.join("old").exists() && cli.join("old").exists() && repo.join("target").exists());
+    let (report, errors) = cache::cleanup(runner, true, Duration::from_secs(10)).unwrap();
+    assert!(errors.is_empty(), "{report}");
+    assert!(
+        !tmp.join("old").exists() && !cli.join("old").exists() && !repo.join("target").exists()
+    );
+    for path in [
+        tmp.join("keep.lock"),
+        tmp.join("new"),
+        outside.join("protected"),
+        cli.join("active"),
+        cli.join("new"),
+        repo.join(".build"),
+    ] {
+        assert!(path.exists(), "{}", path.display());
+    }
+    let (_, errors) = cache::cleanup(runner, true, Duration::ZERO).unwrap();
+    assert_eq!(errors, ["timed out after 0ms"]);
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let reply = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .unwrap();
+    assert!(
+        reply.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&reply.stderr)
+    );
+    String::from_utf8(reply.stdout).unwrap().trim().into()
+}
+
+fn repositories(runner: &Runner) {
+    let home = runner.home;
+    let repo = home.join("projects/org/repo");
+    let tree = home.join("projects/org/tree");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["commit", "--allow-empty", "-m", "initial"]);
+    git(&repo, &["remote", "add", "origin", repo.to_str().unwrap()]);
+    git(
+        &repo,
+        &["worktree", "add", "-b", "done", tree.to_str().unwrap()],
+    );
+    let remote = home.join("origin");
+    git(
+        home,
+        &[
+            "clone",
+            "--bare",
+            repo.to_str().unwrap(),
+            remote.to_str().unwrap(),
+        ],
+    );
+    git(&remote, &["branch", "-d", "done"]);
+    git(
+        &repo,
+        &["remote", "set-url", "origin", remote.to_str().unwrap()],
+    );
+    git(&repo, &["branch", "release/stable"]);
+    assert_eq!(
+        repositories::discover(&home.join("projects"), 2).unwrap(),
+        vec![repo.clone()]
+    );
+    let now = (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
+    let clean =
+        |old: &Candidates, when, apply| repositories::clean(runner, &repo, old, when, apply);
+    let (_, first) = clean(&Candidates::new(), now, true).unwrap();
+    assert_eq!(first.len(), 1);
+    let later = now + INTERVAL + 86400000;
+    let binary = home.join("bin/git");
+    fs::remove_file(&binary).unwrap();
+    script(
+        home,
+        "git",
+        r#"if [ "$1" = ls-files ]; then printf 'ignored-\377\000'; exit 0; fi
+exec /usr/bin/git "$@""#,
+    );
+    git(&repo, &["branch", "unrelated"]);
+    let (entries, next) = clean(&first, later, true).unwrap();
+    assert!(tree.exists());
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.target == tree && e.result == "ignored local files retained")
+    );
+    assert_eq!(next.len(), 1);
+    assert!(next.keys().any(|key| key.contains("refs/heads/unrelated")));
+    git(&repo, &["branch", "-d", "unrelated"]);
+    fs::remove_file(&binary).unwrap();
+    symlink("/usr/bin/git", binary).unwrap();
+    fs::write(tree.join("new"), "local").unwrap();
+    assert!(clean(&first, later, true).unwrap().1.is_empty());
+    fs::remove_file(tree.join("new")).unwrap();
+    script(home, "lsof", "exit 1");
+    assert!(clean(&first, later, true).is_err());
+    script(
+        home,
+        "lsof",
+        "printf 'n/idle\\0'; if [ -e visited ]; then printf 'n%s/projects/org/tree\\0' \"$HOME\"; fi; : > visited",
+    );
+    assert!(
+        clean(&first, later, true)
+            .unwrap()
+            .0
+            .iter()
+            .any(|e| e.result == "state changed; retained")
+    );
+    assert!(tree.exists());
+    script(home, "lsof", "printf 'n/idle\\0'");
+    assert!(
+        clean(&first, later, false)
+            .unwrap()
+            .0
+            .iter()
+            .any(|e| e.result == "would remove")
+    );
+    assert!(tree.exists());
+    assert!(clean(&first, later, true).unwrap().1.is_empty());
+    assert!(!tree.exists());
+    let (_, branches) = clean(&first, later, true).unwrap();
+    assert_eq!(branches.len(), 1);
+    clean(&branches, later + INTERVAL, true).unwrap();
+    assert!(git(&repo, &["for-each-ref", "refs/heads/done"]).is_empty());
+    assert!(!git(&repo, &["for-each-ref", "refs/heads/release/stable"]).is_empty());
+}
