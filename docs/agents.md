@@ -3,8 +3,10 @@
 The [profile resolver](../profiles/model.ts) selects layers from
 [the agent catalog](../agents/layers.json).
 
-Keep Claude telemetry on. `DISABLE_TELEMETRY` also stops the feature-flag
-fetch that auto mode, Remote Control, and cross-machine messaging need.
+Dotfiles sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` to disable Claude Code
+telemetry, feedback, error reports and automatic updates. Mise manages CLI updates.
+This also disables [feature-flag fetching](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching),
+so Remote Control and cross-machine messaging are unavailable.
 
 ## Global Rules
 
