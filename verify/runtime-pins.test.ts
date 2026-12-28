@@ -17,6 +17,17 @@ test("one pinned Wax publisher isolates Apple signing, repository writes and ins
   const signer = workflow.split("\n  sign:\n")[1]?.split("\n  smoke:\n")[0];
   assert.ok(signer);
   assert.match(signer, /environment: dotfiles-signing/);
+  const caller = read(".github/workflows/verify.yml").split("\n  publish:\n")[1];
+  assert.ok(caller);
+  assert.doesNotMatch(caller, /secrets: inherit/);
+  const names = [...signer.matchAll(/secrets\.(APPLE_[A-Z0-9_]+)/g)].map((match) => match[1]);
+  assert.equal(new Set(names).size, 5);
+
+  for (const name of names) {
+    assert.ok(caller.includes(`${name}: \${{ secrets.${name} }}`), `Pass ${name} to release`);
+    assert.ok(workflow.includes(`${name}:\n        required: true`), `Require ${name}`);
+  }
+
   assert.match(signer, /\/sign-macos@[a-f0-9]{40}/);
   assert.doesNotMatch(signer, /checkout|: write|mise run|\.\/dotfiles/);
   assert.doesNotMatch(workflow.replace(signer, ""), /secrets\./);
