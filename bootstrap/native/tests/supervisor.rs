@@ -1,4 +1,4 @@
-use dotfiles::supervisor::run;
+use dotfiles::supervisor::{Completion, run};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::{fs, io, process::Command, time::Duration};
 
@@ -65,7 +65,7 @@ fn exit_status_and_timeout_cleanup() -> io::Result<()> {
         grace,
     )?;
     assert_eq!(out.status, 23);
-    assert!(!out.timed_out);
+    assert_eq!(out.reason, Completion::Exited);
     assert_eq!(out.survivors, Some(0));
     assert!(!dir.exists());
     let mut orphan = Command::new("/bin/sh");
@@ -85,7 +85,7 @@ fn exit_status_and_timeout_cleanup() -> io::Result<()> {
         cmd.args(["-c", "trap '' TERM; sleep 30 & wait"]);
         let out = run(&mut cmd, &dir, Duration::from_millis(400), grace)?;
         assert_eq!(out.status, 124);
-        assert!(out.timed_out);
+        assert_eq!(out.reason, Completion::TimedOut);
         assert_eq!(out.survivors, Some(0));
         assert_eq!(out.diagnostics.is_none(), blocked);
         if let Some(path) = out.diagnostics {
@@ -124,6 +124,7 @@ fn cancellation_stops_detached_children() -> io::Result<()> {
             Duration::from_millis(100),
         )?;
         assert_eq!(outcome.status, 130);
+        assert_eq!(outcome.reason, Completion::Cancelled);
         assert_eq!(outcome.survivors, Some(0));
         return Ok(());
     }

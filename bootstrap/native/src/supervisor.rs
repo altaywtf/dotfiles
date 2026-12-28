@@ -73,20 +73,22 @@ fn parse(text: &str) -> io::Result<Vec<Process>> {
         .collect()
 }
 
+fn inventory(limit: Duration) -> io::Result<Vec<Process>> {
+    let reply = capture_for(
+        Command::new("/bin/ps")
+            .args(["-axo", "pid=,ppid=,pgid=,uid=,lstart=,stat=,pcpu="])
+            .env("LC_ALL", "C"),
+        "ps",
+        limit,
+    )?;
+    if reply.code != Some(0) {
+        return Err(Error::other("Process listing failed"));
+    }
+    parse(&reply.stdout)
+}
+
 fn snapshot() -> io::Result<Vec<Process>> {
-    let read = || {
-        let reply = capture_for(
-            Command::new("/bin/ps")
-                .args(["-axo", "pid=,ppid=,pgid=,uid=,lstart=,stat=,pcpu="])
-                .env("LC_ALL", "C"),
-            "ps",
-            Duration::from_secs(2),
-        )?;
-        if reply.code != Some(0) {
-            return Err(Error::other("Process listing failed"));
-        }
-        parse(&reply.stdout)
-    };
+    let read = || inventory(Duration::from_secs(2));
     for _ in 0..2 {
         if let Ok(rows) = read() {
             return Ok(rows);
@@ -205,9 +207,16 @@ fn save(dir: &Path, record: &[u8]) -> io::Result<PathBuf> {
 #[derive(Debug)]
 pub struct Outcome {
     pub status: u8,
-    pub timed_out: bool,
+    pub reason: Completion,
     pub survivors: Option<usize>,
     pub diagnostics: Option<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Completion {
+    Exited,
+    TimedOut,
+    Cancelled,
 }
 
 pub fn run(
@@ -247,16 +256,23 @@ pub fn run(
         let mut next_inventory = Instant::now();
         let result = loop {
             if cancelled.load(Ordering::Relaxed) {
-                break Ok((130, false));
+                break Ok((130, Completion::Cancelled));
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break Ok((124, true));
-            }
-            match child.wait_timeout(remaining.min(Duration::from_millis(100))) {
+            let tick = Duration::from_millis(100);
+            let status = if remaining.is_zero() {
+                child.try_wait()
+            } else {
+                child.wait_timeout(remaining.min(tick))
+            };
+            match status {
+                Ok(None) if remaining.is_zero() => break Ok((124, Completion::TimedOut)),
                 Ok(None) => {
-                    if Instant::now() >= next_inventory {
-                        if let Ok(rows) = snapshot() {
+                    if Instant::now() >= next_inventory
+                        && deadline.saturating_duration_since(Instant::now()) > tick
+                        && !cancelled.load(Ordering::Relaxed)
+                    {
+                        if let Ok(rows) = inventory(tick) {
                             family.members(rows);
                         }
                         next_inventory = Instant::now() + Duration::from_secs(1);
@@ -268,13 +284,13 @@ pub fn run(
                             .code()
                             .or_else(|| status.signal().map(|sig| 128 + sig))
                             .unwrap_or(1) as u8,
-                        false,
+                        Completion::Exited,
                     ));
                 }
                 Err(e) => break Err(e),
             }
         };
-        let report = if matches!(result, Ok((_, true))) {
+        let report = if matches!(result, Ok((_, Completion::TimedOut))) {
             snapshot()
                 .ok()
                 .and_then(|rows| diagnostic(timeout, &family.members(rows)).ok())
@@ -291,11 +307,11 @@ pub fn run(
             let _ = child.kill();
             child.wait_timeout(Duration::from_secs(1))?;
         }
-        let (status, timed_out) = result?;
+        let (status, reason) = result?;
         let diagnostics = report.and_then(|bytes| save(dir, &bytes).ok());
         Ok(Outcome {
             status,
-            timed_out,
+            reason,
             survivors,
             diagnostics,
         })
