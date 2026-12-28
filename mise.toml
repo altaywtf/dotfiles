@@ -28,7 +28,13 @@ rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\\1/p' ../../chezmoi/
 test -n "$rust"
 mise --no-config x "$rust" -- cargo fmt --check
 mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
-mise --no-config x "$rust" -- cargo test --locked --release
+if [ "$(uname)" = Darwin ]; then
+  chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
+  test -n "$chezmoi"
+  mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi
+else
+  mise --no-config x "$rust" -- cargo test --locked --release
+fi
 """
 
 [tasks."package:native"]
