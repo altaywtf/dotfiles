@@ -92,7 +92,6 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   cp "$SANDBOX_CANDIDATE" "$archive"
   digest() { openssl dgst -sha256 | awk '{print $NF}'; }
   printf '0.0.1 %s %s\n' "$(digest < "$archive")" "$(tar -xOf "$archive" dotfiles | digest)" > "$HOME/$platform.pin"
-  sed "s|^base=.*|base=file://\$HOME|" bootstrap/native/launch.sh > "$HOME/launch.sh"
   if next="$(git rev-parse --quiet --verify origin/next)"; then
     mise trust
     ./dotfiles prepare
@@ -100,9 +99,11 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
     git worktree add -q --detach "$HOME/release" "$next"
     cat "$HOME/release/bootstrap/native/entry.sh" > "$HOME/release/dotfiles"
-    sed "s|^base=.*|base=file://\$HOME|" "$HOME/release/bootstrap/native/launch.sh" > "$HOME/local-launch.sh"
+    # Redirect both downloads without selecting the launcher's file:// pin shortcut.
+    sed -e "s|[$]base/|file://\$HOME/|g" -e "s|'=https'|'=file'|" \
+      "$HOME/release/bootstrap/native/launch.sh" > "$HOME/local-launch.sh"
     cat "$HOME/local-launch.sh" > "$HOME/release/bootstrap/native/launch.sh"
-    cp "$HOME/$platform.pin" "$HOME/release/bootstrap/native/"
+    cp "$HOME/$platform.pin" "$HOME/v0.0.1/"
     touch "$HOME/release/bootstrap/native/active"
     config=chezmoi/private_dot_config/topgrade.toml.tmpl
     printf '%s\n' '[misc]' 'only = ["custom_commands"]' '[commands]' \
@@ -110,8 +111,14 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
       '"Codex history" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --history --scheduled"' \
       '"Transcript archive" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --scheduled"' \
       '"Host hygiene" = "node '"$HOME"'/dotfiles/maintenance/hygiene.ts --apply --scheduled"' > "$HOME/release/$config"
-    git -C "$HOME/release" add -f dotfiles bootstrap/native/active bootstrap/native/launch.sh "bootstrap/native/$platform.pin" "$config"
+    git -C "$HOME/release" add -f dotfiles bootstrap/native/active bootstrap/native/launch.sh "$config"
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm candidate
+    # Simulate a verified push that skipped publication after the stable release.
+    git init -q --bare "$HOME/tags.git"
+    git config url."file://$HOME/tags.git".insteadOf https://github.com/altaywtf/dotfiles.git
+    git -C "$HOME/release" push -q "$HOME/tags.git" HEAD:refs/tags/v0.0.1
+    git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit --allow-empty -qm 'docs: skip release'
+    git -C "$HOME/release" push -q "$HOME/tags.git" HEAD:refs/tags/v0.0.2-rc.1
     revision="$(git -C "$HOME/release" rev-parse HEAD)"
     git -C "$HOME/release" push -q origin HEAD:verified
     git worktree remove "$HOME/release"
@@ -120,6 +127,11 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     cat ~/upgrade.log
     test "$(git rev-parse HEAD)" = "$revision"
     grep -F "dotfiles-$platform.tar.gz" ~/upgrade.log
+    cached_pin="$HOME/.cache/dotfiles/releases/$revision/$platform.pin"
+    cmp "$HOME/$platform.pin" "$cached_pin"
+    test ! -e "bootstrap/native/$platform.pin"
+    mv "$HOME/tags.git" "$HOME/tags.offline"
+    mv "$HOME/v0.0.1/$platform.pin" "$HOME/pin.offline"
     test ! -e .git/dotfiles-converge.lock
     mv node_modules "$HOME/old-dependencies"
     glab_config="$HOME/.config/glab-cli/config.yml"
@@ -138,6 +150,8 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     grep -F 'no_self_update = true' "$HOME/.config/topgrade.toml"
     if slot > ~/retry.log 2>&1; then exit 1; fi
     grep -F "dotfiles-$platform.tar.gz" ~/retry.log
+    test ! -e "$receipt"
+    test ! -e .git/dotfiles-converge.lock
     mv "$archive.offline" "$archive"
     status=0
     scheduled sh -c 'exit 23' || status=$?
@@ -155,7 +169,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     logs="$state/logs"
     if [ "$(uname)" = Darwin ]; then logs="$HOME/Library/Logs/dotfiles"; fi
     printf '{"lastRun":0,"lastCache":%s000,"candidates":{}}\n' "$(date +%s)" > "$state/hygiene.json"
-    mv "$archive" "$archive.offline"
+    mv "$HOME/v0.0.1" "$HOME/release.offline"
     (
       cd "$HOME"
       slot 2>&1 | tee ~/cached-slot.log
@@ -172,6 +186,13 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
       "$HOME"/.local/state/dotfiles/logs/software-update-history-*.log
     snapshot > ~/after
     diff -u ~/before ~/after
+    cmp "$HOME/$platform.pin" "$cached_pin"
+    # A cached executable alone cannot authorize this checkout offline.
+    mv "$cached_pin" "$HOME/cached.pin"
+    if ./dotfiles prepare > ~/missing-pin.log 2>&1; then exit 1; fi
+    grep -F 'tags.git' ~/missing-pin.log
+    mv "$HOME/cached.pin" "$cached_pin"
+    ./dotfiles prepare
     if [ -f "$HOME/glab.before" ]; then
       cmp "$HOME/glab.before" "$glab_config"
     else
@@ -181,6 +202,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     printf 'SANDBOX PASSED: candidate upgrade %s\n' "$*"
     exit
   fi
+  sed "s|^base=.*|base=file://\$HOME|" bootstrap/native/launch.sh > "$HOME/launch.sh"
   candidate() {
     if [ "$(uname)" = Darwin ]; then
       sh "$HOME/launch.sh" "$@"

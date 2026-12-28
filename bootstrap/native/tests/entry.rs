@@ -96,6 +96,7 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     git(&["add", "."]);
     git(&["commit", "-qm", "release"]);
     git(&["tag", "v1.2.3"]);
+    git(&["archive", "--output=../source.tar", "HEAD"]);
     let curl = home.join("bin/curl");
     fs::write(
         &curl,
@@ -118,9 +119,44 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     git(&["commit", "-qm", "docs"]);
     git(&["tag", "native/v9.9.9"]);
     run(&home, &["prepare"], 0);
+
+    // Extract inside an unrelated checkout. Neither its HEAD nor a cached
+    // Git pin can identify this source archive.
+    let archive = repo.join("archive");
+    fs::create_dir_all(archive.join("repo"))?;
+    assert!(
+        Command::new("tar")
+            .current_dir(archive.join("repo"))
+            .args(["-xf", "../../../source.tar"])
+            .status()?
+            .success()
+    );
+    symlink(home.join("bin"), archive.join("bin"))?;
+    symlink("forbidden", home.join("bin/git"))?;
+    let marker = archive.join("repo/.release-tag");
+    for tag in ["", "main", "v1.2.3/..", "v1.2.3\nv1.2.4"] {
+        if !tag.is_empty() {
+            fs::write(&marker, tag)?;
+        }
+        let failure = run(&archive, &["prepare"], 1);
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("invalid archive release tag"));
+    }
+    fs::write(&marker, "v1.2.3\n")?;
+    run(&archive, &["prepare"], 0);
     fs::remove_file(&curl)?;
     symlink("forbidden", &curl)?;
+    run(&archive, &["prepare"], 0);
+    let cached = archive.join(format!(".cache/dotfiles/releases/v1.2.3/{platform}.pin"));
+    fs::write(
+        &cached,
+        fs::read_to_string(&cached)?.replace("1.2.3", "1.2.4"),
+    )?;
+    let failure = run(&archive, &["prepare"], 1);
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("does not match v1.2.3"));
+    fs::remove_file(home.join("bin/git"))?;
+    fs::remove_dir_all(archive)?;
     run(&home, &["prepare"], 0);
+    fs::write(repo.join(".release-tag"), "v1.2.3\n")?;
     fs::write(repo.join("bootstrap/native/Cargo.lock"), "changed")?;
     git(&["add", "."]);
     git(&["commit", "-qm", "unreleased"]);
