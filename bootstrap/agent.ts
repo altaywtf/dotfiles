@@ -45,9 +45,11 @@ function planRuntime(home: string, action: "diff" | "apply" | "check") {
   );
 
   const tear = tools[tool];
+
   const packages = Schema.decodeSync(AgentPackages)(
     readFileSync(join(import.meta.dirname, "agent.json"), "utf8"),
   );
+
   const config = join(home, ".config/mise/config.toml");
   const bin = join(home, ".local/share/mise/installs/node", node, "bin");
 
