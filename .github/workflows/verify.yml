@@ -196,6 +196,34 @@ jobs:
           data="$home/custom-mise"
           native check | grep -Fx '{"changes":[]}'
 
+      - name: Repair a missing human profile runtime from a minimal shell
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          trap 'rm -rf "$home"' EXIT
+          version="$(cat .node-version)"
+          mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
+          printf 'base personal\n' > "$home/.config/dotfiles/profile"
+          printf '[tools]\nnode = "%s"\n' "$version" > "$home/.config/mise/config.toml"
+          cat >> "$home/.config/mise/config.toml" <<'CONFIG'
+          [tasks."dotfiles:runtime-packages"]
+          run = 'test "$MISE_ENV" = "base,personal" && node --version > "$HOME/ran"'
+          CONFIG
+          native() {
+            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+              MISE_ENV=wrong MISE_DATA_DIR="$home/tools" \
+              bootstrap/native/target/release/dotfiles runtimes "$@"
+          }
+          if native check; then exit 1; fi
+          native apply
+          native check
+          grep -Fx "v$version" "$home/ran"
+          rm "$home/tools/installs/node/$version/bin/node" "$home/ran"
+          if native check; then exit 1; fi
+          native apply
+          native check
+          grep -Fx "v$version" "$home/ran"
+
       - name: Resolve the rendered Linux mise config
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
