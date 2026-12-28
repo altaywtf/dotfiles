@@ -55,6 +55,7 @@ fn source_upgrade_preserves_the_last_local_edit() {
     let mut tx = Transaction::begin(home, &["plan", "apply", "base"].map(String::from)).unwrap();
     tx.select_initial().unwrap();
     tx.apply_managed(&source, false).unwrap();
+    assert!(home.join(".config/chezmoi/chezmoistate.boltdb").is_file());
     fs::write(&template, "second").unwrap();
     tx.apply_managed(&source, false).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"second");
