@@ -59,6 +59,11 @@ exec "$@"
   ];
 
   const args = ["software-update", "--", topgrade, ...flags];
+  mkdirSync(join(home, ".config"));
+  writeFileSync(join(home, ".config/topgrade.toml"), '[misc]\nonly = ["custom_commands"]\n');
+  const current = [...flags];
+  const brew = process.platform === "darwin" ? ["brew_formula", "brew_cask"] : [];
+  current.splice(4, 1, "--only", ...brew, "github_cli_extensions", "custom_commands");
   const expected: Array<string> = [];
 
   function slot(status: number) {
@@ -71,10 +76,10 @@ exec "$@"
 
     assert.ifError(result.error);
     assert.equal(result.status, status, result.stderr);
-    expected.push("launcher", home, ...args);
+    expected.push("launcher", home, "software-update", "--", topgrade, ...current);
 
     if (status === 0) {
-      expected.push("topgrade", home, ...flags);
+      expected.push("topgrade", home, ...current);
     }
 
     assert.equal(readFileSync(join(home, "trace"), "utf8"), `${expected.join("\n")}\n`);
@@ -85,4 +90,26 @@ exec "$@"
   writeFileSync(join(home, "archive"), "");
   slot(0);
   slot(0);
+  writeFileSync(join(home, ".config/topgrade.toml"), "[misc]\nno_self_update = true\n");
+  const launcher = join(repo, "dotfiles");
+  writeFileSync(launcher, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+
+  const run = () =>
+    spawnSync(node, [runner, ...args], {
+      cwd: home,
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+
+  assert.equal(run().stdout, `software-update\n--\n${launcher}\nconverge\n`);
+  rmSync(marker);
+  writeFileSync(
+    join(repo, "maintenance/run-legacy.ts"),
+    String.raw`export function main(args) { console.log(args.join("\n")); }`,
+  );
+  assert.equal(
+    run().stdout,
+    `software-update\n--\n${process.execPath}\n${join(repo, "maintenance/converge.ts")}\n`,
+  );
 });
