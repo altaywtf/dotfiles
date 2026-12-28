@@ -208,13 +208,18 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     test -x "$node"
     candidate check
     test ! -e ~/.config/glab-cli
+    candidate files verify
     printf '\n# mine\n' >> ~/.gitconfig
+    if candidate files verify > ~/verify.log 2>&1; then exit 1; fi
+    grep -F 'chezmoi verification failed' ~/verify.log
     candidate check > ~/check.log 2>&1
     grep -F "warning: $HOME/.gitconfig differs" ~/check.log
     : > ~/.gitconfig
     if candidate check > ~/check.log 2>&1; then exit 1; fi
     grep -F "empty $HOME/.gitconfig" ~/check.log
     rm ~/.gitconfig
+    if candidate files verify > ~/verify.log 2>&1; then exit 1; fi
+    grep -F 'chezmoi verification failed' ~/verify.log
     if candidate check > ~/check.log 2>&1; then exit 1; fi
     grep -F "missing $HOME/.gitconfig" ~/check.log
   fi
