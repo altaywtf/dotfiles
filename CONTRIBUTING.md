@@ -39,6 +39,41 @@ mise run package:native
 mise run verify:sandbox base --candidate "bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
 ```
 
+### Measure the Migration
+
+Run the [lab](verify/lab/main.rs) as a non-root user on an idle disposable
+Linux x64, Linux ARM64 or macOS ARM64 runner. Use a full checkout, the
+[CI mise version](.github/workflows/verify.yml) and a native build toolchain.
+Allow public downloads for setup. No profile, credentials or Docker are needed.
+
+```sh
+mise trust
+out=$(mktemp -d)
+MIGRATION_LAB_OUTPUT="$out/measurements.json" mise run check:migration-lab
+```
+
+Use a fresh absolute output path. Without it or a control, `verify:fast` skips
+the lab before compilation. The task alternates five runs each of the pinned
+v14.50.0 release and the local release build on the same machine. It saves both
+sets of samples, medians and ranges in microseconds. Record runner image and
+queue time separately. Upload only the measurements JSON as a CI artifact.
+
+The [fixtures](verify/lab/fixture.rs) exercise a small `base` profile with real
+mise, chezmoi, Node and Git. The cold install uses a local archive mirror;
+the public release download is timed separately. Repeat apply and missing
+Node repair use the cached CLI. Update recovery times a failed download after
+fast-forward and a successful retry. A second cached update checks stability.
+Codex, Homebrew and service managers are stand-ins. Keep the full profile
+sandboxes and signed release checks for integration coverage.
+
+Investigate any `BENCHMARK` median increase above 10%. A `BEHAVIOR` failure
+stops the comparison. Run these controls separately; each must fail:
+
+```sh
+mise run check:migration-lab --control lost-backup  # BEHAVIOR: missing .zprofile backup
+mise run check:migration-lab --control delay        # BENCHMARK: repeat-apply regression
+```
+
 ### Publish With Wax
 
 On a verified push to `main`, Wax plans the next `v*` from the latest
