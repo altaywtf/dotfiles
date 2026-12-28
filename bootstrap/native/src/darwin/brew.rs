@@ -253,11 +253,26 @@ pub(crate) fn check_packages(home: &Path, repo: &Path, profile: Selection) -> io
         .tempfile_in(repo)?;
     for file in &files {
         let contents = fs::read_to_string(file)?;
-        run(brew(profile)
-            .envs(&external)
-            .args(["check", "--no-upgrade", "--file"])
-            .arg(file))
+        let check = capture(
+            brew(profile)
+                .envs(&external)
+                .args(["check", "--no-upgrade", "--file"])
+                .arg(file)
+                .arg("--verbose"),
+            "Homebrew bundle check",
+        )
         .map_err(|e| Error::other(format!("{}: {e}", file.display())))?;
+        if check.code != Some(0) {
+            let detail = [check.stderr.trim(), check.stdout.trim()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(Error::other(format!(
+                "Homebrew bundle check failed for {}:\n{detail}",
+                file.display()
+            )));
+        }
         writeln!(composed, "{contents}")?;
     }
     let reply = capture(
