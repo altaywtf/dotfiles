@@ -87,7 +87,10 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     touch "$HOME/release/bootstrap/native/active"
     config=chezmoi/private_dot_config/topgrade.toml.tmpl
     printf '%s\n' '[misc]' 'only = ["custom_commands"]' '[commands]' \
-      '"Managed dotfiles" = "'"$HOME"'/update converge"' > "$HOME/release/$config"
+      '"Managed dotfiles" = "'"$HOME"'/update converge"' \
+      '"Codex history" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --history --scheduled"' \
+      '"Transcript archive" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --scheduled"' \
+      '"Host hygiene" = "node '"$HOME"'/dotfiles/maintenance/hygiene.ts --apply --scheduled"' > "$HOME/release/$config"
     git -C "$HOME/release" add -f dotfiles bootstrap/native/active bootstrap/native/launch.sh "bootstrap/native/$platform.pin" "$config"
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm candidate
     revision="$(git -C "$HOME/release" rev-parse HEAD)"
@@ -129,11 +132,19 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     ./dotfiles check
     grep -qx 'export MINE=1' ~/.zshrc
     snapshot > ~/before
+    state="$HOME/.local/state/dotfiles"
+    printf '{"lastRun":0,"lastCache":%s,"candidates":{}}\n' "$(date +%s%3N)" > "$state/hygiene.json"
     mv "$archive" "$archive.offline"
     (
       cd "$HOME"
       slot 2>&1 | tee ~/cached-slot.log
       grep -F "Dotfiles converged at $revision" ~/cached-slot.log
+      for task in 'Codex history' 'Transcript archive' 'Host hygiene'; do
+        grep -F "$task: OK" ~/cached-slot.log
+      done
+      test ! -e "$state/transcripts"
+      grep -F '"apply": true' "$state"/logs/hygiene-*.log
+      ./update hygiene --apply --scheduled | grep -F 'next run is not due'
       ./dotfiles/dotfiles check
     )
     awk '/"exitCode":0,/ { successes++ } END { exit successes != 2 }' \
