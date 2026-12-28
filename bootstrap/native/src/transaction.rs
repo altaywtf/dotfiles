@@ -75,13 +75,13 @@ pub(super) fn store(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
-struct Lock {
+pub(crate) struct Lock {
     path: PathBuf,
     owner: Vec<u8>,
 }
 
 impl Lock {
-    fn acquire(home: &Path, wait: Duration) -> io::Result<Self> {
+    pub(crate) fn acquire(home: &Path, wait: Duration) -> io::Result<Self> {
         Self::acquire_with_wait(home, wait, std::thread::sleep)
     }
 

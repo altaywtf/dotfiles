@@ -30,7 +30,7 @@ fn files_preview_and_apply_without_managed_runtimes() {
     let pending = marker.with_file_name("profile.pending");
     let profile = home.join(".zprofile");
     fs::write(&profile, "manual").unwrap();
-    let run = |args: &[&str], success: bool| {
+    let invoke = |args: &[&str], success: bool, files: bool| {
         let output = Command::new("/bin/sh")
             .args([
                 "-c",
@@ -47,7 +47,7 @@ fn files_preview_and_apply_without_managed_runtimes() {
             )
             .env("MISE_OFFLINE", "1")
             .env("DOTFILES_TEMPORARY_SOURCE", "1")
-            .arg("files")
+            .args(files.then_some("files"))
             .args(args)
             .output()
             .unwrap();
@@ -57,12 +57,23 @@ fn files_preview_and_apply_without_managed_runtimes() {
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        if !files && success {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                text.contains("apply-dotfiles\ninstall-runtimes\nconfigure-codex\nsync-agents")
+            );
+            assert!(!text.contains("install-repository-dependencies"));
+        }
         String::from_utf8(output.stderr).unwrap()
     };
+    let run = |args: &[&str], success| invoke(args, success, true);
+    invoke(&["diff", "base"], true, false);
+    invoke(&["diff", "base", "--switch-profile"], false, false);
     run(&["diff", "base"], true);
     let lock =
         dotfiles::Transaction::begin(&home, &["plan", "apply", "base"].map(String::from)).unwrap();
     run(&["diff", "base"], false);
+    invoke(&["diff"], false, false);
     drop(lock);
     assert!(!marker.exists());
     assert_eq!(fs::read(&profile).unwrap(), b"manual");
