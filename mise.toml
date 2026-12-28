@@ -137,6 +137,23 @@ cp "$home/$platform.pin" "target/$archive" target/tested/
 if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
 '''
 
+[tasks."publish:native"]
+description = "Check immutable releases and dispatch publication of a verified signing run"
+usage = 'arg "<run>" help="Sign dotfiles run ID"'
+run = '''
+set -eu
+repo=altaywtf/dotfiles
+revision=$(git rev-parse HEAD)
+test "$(gh api "repos/$repo/immutable-releases" --jq .enabled)" = true
+for branch in main verified; do
+  test "$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)" = "$revision"
+done
+case "$usage_run" in ''|*[!0-9]*) exit 2 ;; esac
+gh api "repos/uinaf/.github/actions/runs/$usage_run/artifacts" --jq '.artifacts[] | select(.expired == false) | .name' |
+  grep -Eq "^signed-dotfiles-$revision-[0-9]+$"
+gh workflow run native.yml -R "$repo" --ref main -f signing_run="$usage_run" -f verified_revision="$revision"
+'''
+
 [tasks."check:static"]
 description = "Compare static mise entries with chezmoi in separate temporary homes"
 run = '''

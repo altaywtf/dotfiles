@@ -1,6 +1,6 @@
 [package]
 name = "dotfiles"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -13,9 +13,10 @@ rustix = { version = "1", features = ["process", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros"] }
+toml = "1"
+wait-timeout = "0.2"
 
 [profile.release]
 strip = true

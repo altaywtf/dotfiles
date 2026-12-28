@@ -14,7 +14,11 @@ Use `bootstrap/native/target/release/dotfiles plan apply devbox --personal`
 to inspect a proposed operation without changing the account. `plan` also
 accepts `diff`, `check` and `maintain`. The JSON reports the target, the
 corresponding `MISE_ENV` list and any required profile transition. Only the
-existing installer writes profile state.
+existing installer writes profile state for `./dotfiles`.
+
+From the checkout root, test `bootstrap/native/target/release/dotfiles agent diff`
+in a disposable Linux account. `agent apply` reserves that account and installs
+the selected runtimes. `agent check` reports drift as JSON and exits 1.
 
 The candidate [launcher](bootstrap/native/launch.sh) reads `<OS>-<machine>.pin`
 beside itself. Each pin contains a version, archive SHA-256 and executable
@@ -29,8 +33,10 @@ out of the checkout until the corresponding immutable release passes verificatio
 2. Dispatch [Sign dotfiles](https://github.com/uinaf/.github/actions/workflows/sign-dotfiles.yml)
    for that commit. Use the reviewed signer revision pinned in
    [Publish native bootstrap](.github/workflows/native.yml).
-3. After signing and attestation pass, dispatch the publisher from `main`
-   with the signing run ID. Failed jobs can reuse successful platform builds.
+3. After signing and attestation pass, run `mise run publish:native <run-id>`
+   from the signed revision. This checks the repository's immutable release
+   setting with your account before dispatch. The release app has no admin
+   access. Failed jobs can reuse successful platform builds.
    Before retrying publication, check for a draft or tag for that version.
 4. Verify the immutable `native/v<version>` assets before proposing the three
    `.pin` files in a separate change. Keep the previous pins available for recovery.
