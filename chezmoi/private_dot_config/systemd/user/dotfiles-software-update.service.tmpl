@@ -13,6 +13,6 @@ Environment=NO_COLOR=1
 Nice=10
 IOSchedulingClass=idle
 UMask=0077
-ExecStart="{{ .chezmoi.homeDir }}/.local/share/mise/installs/node/latest/bin/node" "{{ .chezmoi.sourceDir | dir }}/maintenance/run.ts" software-update -- "{{ .chezmoi.homeDir }}/.local/share/mise/shims/topgrade" --config "{{ .chezmoi.homeDir }}/.config/topgrade.toml" --no-tmux --no-ask-retry --no-self-update --notify-end on_failure --yes
+ExecStart="{{ .chezmoi.homeDir }}/.local/share/mise/installs/node/latest/bin/node" "{{ .chezmoi.sourceDir | dir }}/maintenance/run.ts" software-update -- "{{ .chezmoi.homeDir }}/.local/share/mise/shims/topgrade" --config "{{ .chezmoi.homeDir }}/.config/topgrade.toml" --no-tmux --no-ask-retry --only github_cli_extensions custom_commands --notify-end on_failure --yes
 StandardOutput=journal
 StandardError=journal
