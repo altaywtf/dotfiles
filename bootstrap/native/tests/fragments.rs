@@ -12,6 +12,46 @@ fn begin(home: &Path, args: &[&str]) -> Transaction {
 }
 
 #[test]
+fn repair_invalid_settings_and_resume_on_either_side_of_source_publication() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let config = home.join(".config/dotfiles");
+    fs::create_dir_all(&config).unwrap();
+    let setting = config.join("agent-source");
+    let link = config.join("codex.json");
+    for name in ["old", "new"] {
+        let dir = home.join(name).join("settings");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("codex.json"), "{}").unwrap();
+    }
+    let apply = ["plan", "apply"];
+    for value in ["", "relative"] {
+        fs::write(&setting, value).unwrap();
+        assert!(begin(home, &apply).prepare_fragments().is_err());
+        begin(home, &["plan", "apply", "--agent-source", "~/old"])
+            .prepare_fragments()
+            .unwrap();
+    }
+    for name in ["old", "new"] {
+        fs::remove_file(&link).unwrap();
+        let selected = home.join(name);
+        fs::write(&setting, format!("{}\n", selected.display())).unwrap();
+        begin(home, &apply).prepare_fragments().unwrap();
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            selected.join("settings/codex.json")
+        );
+    }
+    begin(home, &["plan", "apply", "--agent-source", "~/old"])
+        .prepare_fragments()
+        .unwrap();
+    assert_eq!(
+        fs::read_link(&link).unwrap(),
+        home.join("old/settings/codex.json")
+    );
+}
+
+#[test]
 fn preserve_unrelated_links_and_reject_shared_files() {
     use std::os::unix::fs::symlink;
     let tmp = tempfile::tempdir().unwrap();

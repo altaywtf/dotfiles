@@ -29,24 +29,34 @@ pub(super) fn validate(path: &Path, restrict: bool) -> io::Result<bool> {
     Ok(true)
 }
 
-fn directory(home: &Path, input: Option<&str>) -> io::Result<Option<PathBuf>> {
+fn directories(home: &Path, input: Option<&str>) -> io::Result<(Option<PathBuf>, Option<PathBuf>)> {
     let setting = home.join(".config/dotfiles/agent-source");
-    let source = match input {
-        Some("~") => home.to_owned(),
-        Some(path) if path.starts_with("~/") => home.join(path[2..].trim_start_matches('/')),
-        Some(path) => std::path::absolute(path)?,
-        None if checked(&setting, false)? => PathBuf::from(fs::read_to_string(setting)?.trim()),
-        None => return Ok(None),
+    let previous = if checked(&setting, false)? {
+        let path = PathBuf::from(fs::read_to_string(setting)?.trim());
+        if path.is_absolute() && !path.to_string_lossy().contains(['\r', '\n']) {
+            Some(path)
+        } else if input.is_some() {
+            None
+        } else {
+            return Err(Error::other("invalid saved agent source"));
+        }
+    } else {
+        None
     };
-    if !source.is_absolute() || source.to_string_lossy().contains(['\r', '\n']) {
+    let source = match input {
+        Some("~") => Some(home.to_owned()),
+        Some(path) if path.starts_with("~/") => Some(home.join(path[2..].trim_start_matches('/'))),
+        Some(path) => Some(std::path::absolute(path)?),
+        None => previous.clone(),
+    };
+    if source.as_ref().is_some_and(|root| {
+        !root.is_dir()
+            || root.to_string_lossy().contains(['\r', '\n'])
+            || root.to_string_lossy().trim() != root.to_string_lossy()
+    }) {
         return Err(Error::other("agent source must be an existing directory"));
     }
-    Ok(Some(source))
-}
-
-enum Change {
-    Link(PathBuf, PathBuf),
-    Remove(PathBuf),
+    Ok((previous, source))
 }
 
 impl Transaction {
@@ -56,16 +66,9 @@ impl Transaction {
             return Err(Error::other("agent does not install personal sources"));
         }
         let config = self.home.join(".config/dotfiles");
-        let previous = directory(&self.home, None)?;
-        let source = if self.source.is_some() {
-            directory(&self.home, self.source.as_deref())?
-        } else {
-            previous.clone()
-        };
-        if source.as_ref().is_some_and(|root| !root.is_dir()) {
-            return Err(Error::other("agent source must be an existing directory"));
-        }
-        let mut changes = Vec::new();
+        let (previous, source) = directories(&self.home, self.source.as_deref())?;
+        let mut remove = Vec::new();
+        let mut create = Vec::new();
         let mut files = Vec::new();
         for name in FRAGMENTS {
             let dest = config.join(name);
@@ -91,12 +94,15 @@ impl Transaction {
                     }
                     files.push(target.clone());
                     if link.as_ref() != Some(&target) {
-                        changes.push(Change::Link(dest, target));
+                        if let Some(old) = link {
+                            remove.push((dest.clone(), old));
+                        }
+                        create.push((dest, target));
                     }
                     continue;
                 }
-                if managed {
-                    changes.push(Change::Remove(dest));
+                if managed && let Some(old) = link {
+                    remove.push((dest, old));
                     continue;
                 }
             }
@@ -111,17 +117,11 @@ impl Transaction {
         }
         self.select_initial()?;
         self.check()?;
-        for change in changes {
-            match change {
-                Change::Remove(path) if path.is_symlink() => fs::remove_file(path)?,
-                Change::Remove(_) => return Err(Error::other("stale fragment changed")),
-                Change::Link(path, target) => {
-                    if path.is_symlink() {
-                        fs::remove_file(&path)?;
-                    }
-                    symlink(target, path)?;
-                }
+        for (path, old) in remove {
+            if fs::read_link(&path)? != old {
+                return Err(Error::other("stale fragment changed"));
             }
+            fs::remove_file(path)?;
         }
         if self.source.is_some()
             && let Some(root) = source
@@ -131,6 +131,9 @@ impl Transaction {
                 "agent-source",
                 format!("{}\n", root.display()).as_bytes(),
             )?;
+        }
+        for (path, target) in create {
+            symlink(target, path)?;
         }
         Ok(())
     }
