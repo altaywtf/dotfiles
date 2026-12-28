@@ -1,0 +1,285 @@
+use super::{JOB, Logs};
+use crate::{checked, supervisor::Outcome, transaction::store};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, Error, Read, Seek, SeekFrom, Write},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Destination {
+    bot_token: String,
+    chat_id: String,
+}
+pub(super) fn config(home: &Path) -> io::Result<Option<Destination>> {
+    let path = home.join(".config/dotfiles/update-alerts.json");
+    if !checked(&path, false)? {
+        return Ok(None);
+    }
+    let invalid = || Error::other("Invalid update alert configuration");
+    let info = path.metadata()?;
+    if info.permissions().mode() & 0o077 != 0 || info.len() > 8192 {
+        return Err(invalid());
+    }
+    let dest: Destination = serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid())?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (id, key) = dest.bot_token.split_once(':').ok_or_else(invalid)?;
+    if !digits(id)
+        || key.is_empty()
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        || !digits(dest.chat_id.strip_prefix('-').unwrap_or(&dest.chat_id))
+    {
+        return Err(invalid());
+    }
+    Ok(Some(dest))
+}
+
+fn log_tail(path: &Path) -> io::Result<String> {
+    if !checked(path, false)? {
+        return Err(Error::other("Log unavailable"));
+    }
+    let mut file = fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(1_048_576)))?;
+    let mut bytes = vec![];
+    file.take(1_048_576).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn failures(log: &str) -> Vec<String> {
+    let mut steps = Vec::new();
+    let mut checks = Vec::new();
+    let mut summary = false;
+    for line in log.lines().map(str::trim) {
+        if line.starts_with("―― ") && line.ends_with(" - Summary ――") {
+            summary = true;
+            steps.clear();
+        }
+        if summary
+            && let Some(step) = line.strip_suffix(": FAILED")
+            && !step.is_empty()
+            && !step.contains(':')
+            && step.chars().count() <= 80
+            && steps.len() < 10
+            && !steps.contains(&step)
+        {
+            steps.push(step);
+        }
+        if let Some(check) = line.strip_prefix("hygiene warning: failed: ")
+            && checks.len() < 10
+        {
+            let item = format!("- {}", check.chars().take(200).collect::<String>());
+            if !checks.contains(&item) {
+                checks.push(item);
+            }
+        }
+    }
+    if !steps.is_empty() {
+        checks.insert(0, format!("failed steps: {}", steps.join(", ")));
+    }
+    checks
+}
+
+fn label(command: &mut Command) -> io::Result<String> {
+    let reply = crate::clients::capture_for(
+        command,
+        "account identity",
+        std::time::Duration::from_secs(2),
+    )?;
+    if reply.code != Some(0) {
+        return Err(Error::other("Missing account identity"));
+    }
+    Ok(reply.stdout.trim().into())
+}
+
+fn body(dest: &Destination, logs: &Logs, out: &Outcome) -> io::Result<Value> {
+    let failing = out.status != 0;
+    let icon = if failing { "🔴" } else { "✅" };
+    let host = label(&mut Command::new("/bin/hostname"))?;
+    let title = format!(
+        "{host}: {JOB} {}",
+        if failing { "failed" } else { "recovered" }
+    );
+    let mut lines = vec![format!("{icon} {title}")];
+    if failing {
+        let path = logs.dir.join("software-update.log");
+        let log = log_tail(&path);
+        if log.is_ok() {
+            lines.push(format!("log: {}", path.display()));
+        } else if cfg!(target_os = "linux") {
+            lines.push("log: journalctl --user -u dotfiles-software-update".into());
+        }
+        let user = label(Command::new("/usr/bin/id").arg("-un"))?;
+        lines.push(format!(
+            "user {user} · exit code {}{}",
+            out.status,
+            if out.timed_out { " · timed out" } else { "" }
+        ));
+        lines.extend(failures(&log.unwrap_or_default()));
+        if let Some(n) = out.survivors
+            && n > 0
+        {
+            lines.push(format!("processes still running: {n}"));
+        }
+        if let Some(path) = &out.diagnostics {
+            lines.push(format!("diagnostics: {}", path.display()));
+        }
+    }
+    Ok(
+        json!({"chat_id":dest.chat_id,"text":lines.join("\n").chars().take(4000).collect::<String>(),
+        "entities":[{"type":"bold","offset":icon.encode_utf16().count()+1,"length":title.encode_utf16().count()}],
+        "disable_notification":!failing,"link_preview_options":{"is_disabled":true}}),
+    )
+}
+
+fn send(dest: &Destination, message: Value) -> io::Result<()> {
+    let mut cmd = Command::new("/usr/bin/curl");
+    let mut child = cmd
+        .args([
+            "-q",
+            "--silent",
+            "--fail",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "65536",
+            "--write-out",
+            "\\n%{http_code}",
+            "--header",
+            "Content-Type: application/json",
+            "--config",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut input = child
+        .stdin
+        .take()
+        .ok_or_else(|| Error::other("Missing curl input"))?;
+    let written = writeln!(
+        input,
+        "url = \"https://api.telegram.org/bot{}/sendMessage\"\ndata = {}",
+        dest.bot_token,
+        json!(message.to_string())
+    );
+    drop(input);
+    let reply = child.wait_with_output()?;
+    written?;
+    if !reply.status.success() || !confirmed(&reply.stdout) {
+        return Err(Error::other("Update alert was not confirmed"));
+    }
+    Ok(())
+}
+
+fn confirmed(reply: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(reply) else {
+        return false;
+    };
+    let Some((body, status)) = text.rsplit_once('\n') else {
+        return false;
+    };
+    status.parse::<u16>().is_ok_and(|s| (200..300).contains(&s))
+        && serde_json::from_str::<Value>(body).is_ok_and(|v| v["ok"] == true)
+}
+
+fn transition(
+    dest: &Destination,
+    logs: &Logs,
+    out: &Outcome,
+    deliver: impl FnOnce(&Destination, Value) -> io::Result<()>,
+) -> io::Result<&'static str> {
+    let name = "software-update-alert.json";
+    let path = logs.updates.join(name);
+    let failing = out.status != 0;
+    let previous = checked(&path, false)?
+        && fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_some_and(|v| v["failing"] == true);
+    if previous == failing {
+        return Ok("not-needed");
+    }
+    deliver(dest, body(dest, logs, out)?)?;
+    store(
+        &logs.updates,
+        name,
+        format!("{}\n", json!({"failing":failing})).as_bytes(),
+    )?;
+    Ok("sent")
+}
+
+pub(super) fn notify(
+    destination: io::Result<Option<Destination>>,
+    logs: &Logs,
+    out: &Outcome,
+) -> &'static str {
+    match destination {
+        Ok(Some(dest)) => transition(&dest, logs, out, send).unwrap_or_else(|_| {
+            eprintln!("Update alert delivery failed; the update will not be repeated.");
+            "failed"
+        }),
+        Ok(None) => "not-configured",
+        Err(_) => {
+            eprintln!("Invalid update alert configuration; continuing without alerts.");
+            "failed"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    #[test]
+    fn only_confirmed_transitions_advance_alert_state() -> io::Result<()> {
+        assert!(confirmed(b"{\"ok\":true}\n200"));
+        for response in ["{\"ok\":true}\n302", "{\"ok\":false}\n200", "invalid\n200"] {
+            assert!(!confirmed(response.as_bytes()));
+        }
+        let tmp = tempfile::tempdir()?;
+        let logs = Logs::new(tmp.path());
+        fs::create_dir_all(&logs.updates)?;
+        let dest = Destination {
+            bot_token: String::new(),
+            chat_id: "123".into(),
+        };
+        let mut out = Outcome {
+            status: 0,
+            timed_out: false,
+            survivors: Some(0),
+            diagnostics: None,
+        };
+        let sent = RefCell::new(Vec::new());
+        let deliver = |_: &Destination, body: Value| {
+            sent.borrow_mut().push(body);
+            Ok(())
+        };
+        assert_eq!(transition(&dest, &logs, &out, deliver)?, "not-needed");
+        out.status = 23;
+        assert!(transition(&dest, &logs, &out, |_, _| Err(Error::other("rejected"))).is_err());
+        assert_eq!(transition(&dest, &logs, &out, deliver)?, "sent");
+        assert_eq!(transition(&dest, &logs, &out, deliver)?, "not-needed");
+        out.status = 0;
+        assert_eq!(transition(&dest, &logs, &out, deliver)?, "sent");
+        let messages = sent.borrow();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["disable_notification"], false);
+        assert_eq!(messages[1]["disable_notification"], true);
+        assert_eq!(
+            failures(
+                "unrelated: FAILED\n―― daily - Summary ――\nfoo: FAILED\nfoo: FAILED\nhygiene warning: failed: bar"
+            ),
+            ["failed steps: foo", "- bar"]
+        );
+        Ok(())
+    }
+}
