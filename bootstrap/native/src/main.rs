@@ -59,7 +59,7 @@ fn profile(home: &Path) -> io::Result<String> {
     if !checked(&config, true)? || !checked(&dir, true)? || !checked(&marker, false)? {
         return Err(io::Error::other("no recorded profile"));
     }
-    let raw = fs::read_to_string(marker)?;
+    let raw = fs::read_to_string(&marker)?;
     let name = raw
         .strip_suffix("\r\n")
         .or_else(|| raw.strip_suffix('\n'))
@@ -79,6 +79,9 @@ fn profile(home: &Path) -> io::Result<String> {
         return Err(io::Error::other(format!(
             "profile switch pending; resume with ./dotfiles apply {args} --switch-profile"
         )));
+    }
+    if !checked(&marker, false)? || fs::read_to_string(marker)? != raw {
+        return Err(io::Error::other("profile changed during inspection; retry"));
     }
     Ok(name.to_owned())
 }

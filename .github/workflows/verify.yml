@@ -75,7 +75,7 @@ jobs:
 
       - name: Scan
         if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@afcf0077475a719770c1c652802eb131a31bffcf # v4.21.0
+        uses: uinaf/.github/.github/actions/scan@567dbfab1a6a63ebb63da3dba79d40f99ca56cbc # v4.22.1
 
   verify-windows:
     runs-on: windows-2025
