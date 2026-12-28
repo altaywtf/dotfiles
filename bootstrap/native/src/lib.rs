@@ -141,6 +141,11 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if let [cmd, rest @ ..] = &args[..]
+        && cmd == "agents"
+    {
+        return transaction::sync::run(&home, rest);
+    }
     if let [command, rest @ ..] = &args[..]
         && command == "runtimes"
     {

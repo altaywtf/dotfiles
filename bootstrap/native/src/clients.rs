@@ -43,39 +43,50 @@ impl Clients {
             Harness::Opencode => None,
         }
         .ok_or_else(|| Error::other("Missing agent client"))?;
-        let mut stdout = tempfile::tempfile()?;
-        let mut stderr = tempfile::tempfile()?;
-        let mut child = Command::new(binary)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(stdout.try_clone()?)
-            .stderr(stderr.try_clone()?)
-            .spawn()?;
-        let status = match child.wait_timeout(Duration::from_secs(120)) {
-            Ok(Some(status)) => status,
-            result => {
-                let _ = child.kill();
-                child.wait()?;
-                result?;
-                return Err(Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("{h:?} command timed out"),
-                ));
-            }
-        };
-        let read = |f: &mut std::fs::File| -> io::Result<String> {
-            f.rewind()?;
-            let mut bytes = Vec::new();
-            f.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-            if bytes.len() > 4 * 1024 * 1024 {
-                return Err(Error::other("Agent output too large"));
-            }
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
-        };
-        Ok(Reply {
-            code: status.code(),
-            stdout: read(&mut stdout)?,
-            stderr: read(&mut stderr)?,
-        })
+        execute(binary, args, &format!("{h:?}"))
     }
+}
+
+pub(crate) fn recall(binary: &std::path::Path, target: &str) -> io::Result<()> {
+    if execute(binary, &["skill", target, "--install"], "recall")?.code != Some(0) {
+        return Err(Error::other(format!("recall skill {target} failed")));
+    }
+    Ok(())
+}
+
+fn execute(binary: &std::path::Path, args: &[&str], label: &str) -> io::Result<Reply> {
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    let mut child = Command::new(binary)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
+        .spawn()?;
+    let status = match child.wait_timeout(Duration::from_secs(120)) {
+        Ok(Some(status)) => status,
+        result => {
+            let _ = child.kill();
+            child.wait()?;
+            result?;
+            return Err(Error::new(
+                io::ErrorKind::TimedOut,
+                format!("{label} command timed out"),
+            ));
+        }
+    };
+    let read = |f: &mut std::fs::File| -> io::Result<String> {
+        f.rewind()?;
+        let mut bytes = Vec::new();
+        f.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err(Error::other("Agent output too large"));
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    Ok(Reply {
+        code: status.code(),
+        stdout: read(&mut stdout)?,
+        stderr: read(&mut stderr)?,
+    })
 }

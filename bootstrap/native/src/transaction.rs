@@ -15,6 +15,7 @@ mod fragments;
 mod managed;
 mod runtimes;
 mod services;
+pub(super) mod sync;
 pub(super) use managed::files;
 pub(super) use runtimes::runtimes;
 
@@ -84,12 +85,15 @@ impl Lock {
     fn acquire_with_wait(
         home: &Path,
         wait: Duration,
-        mut sleep: impl FnMut(Duration),
+        sleep: impl FnMut(Duration),
     ) -> io::Result<Self> {
         if !home.is_absolute() {
             return Err(io::Error::other("absolute HOME required"));
         }
-        let path = home.join(".dotfiles-profile.lock");
+        Self::at(home.join(".dotfiles-profile.lock"), wait, sleep)
+    }
+
+    fn at(path: PathBuf, wait: Duration, mut sleep: impl FnMut(Duration)) -> io::Result<Self> {
         let start = Instant::now();
         let mut delay = Duration::from_secs(5);
         loop {
@@ -106,7 +110,11 @@ impl Lock {
             }
             let remaining = wait.saturating_sub(start.elapsed());
             if remaining.is_zero() {
-                return Err(io::Error::other("profile lock is held"));
+                return Err(io::Error::other(if path.ends_with("sync.lock") {
+                    "agent sync lock is held"
+                } else {
+                    "profile lock is held"
+                }));
             }
             sleep(delay.min(remaining));
             delay = (delay * 2).min(Duration::from_secs(60));
