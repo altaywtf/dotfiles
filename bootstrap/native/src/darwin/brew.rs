@@ -258,13 +258,16 @@ pub(super) fn packages(home: &Path, name: &str, check: bool) -> Result<String, (
     if matches!(profile, Selection::Agent | Selection::DevboxManaged) {
         return Err((2, "Homebrew requires a macOS profile".into()));
     }
-    let mut args = vec!["plan".into(), "apply".into()];
-    match name.split_once(' ') {
-        Some((role, modifier)) => args.extend([role.to_owned(), format!("--{modifier}")]),
-        None => args.push(name.to_owned()),
+    let conflict = |e: Error| (3, e.to_string());
+    let _lock =
+        crate::transaction::Lock::acquire(home, std::time::Duration::ZERO).map_err(conflict)?;
+    let state = crate::inspect(home).map_err(conflict)?;
+    if state.pending.is_some() || state.recorded == Some(Selection::Agent) {
+        return Err((
+            3,
+            "Homebrew requires a human account without a pending switch".into(),
+        ));
     }
-    let tx = crate::Transaction::begin(home, &args).map_err(|e| (3, e.to_string()))?;
-    let profile = tx.target();
     let fail = |e: Error| (1, e.to_string());
     let repo = env::current_dir().map_err(fail)?;
     if check {
@@ -585,13 +588,20 @@ esac
         );
         fs::remove_file(validator)?;
         assert!(!run("apply", &[("FAIL_CODE", "1")])?.contains("trust"));
+        fs::remove_file(config.join("external-homebrew.plist"))?;
         fs::write(config.join("profile"), "base\n")?;
-        assert!(run("apply", &[("FAIL_CODE", "3")])?.is_empty());
+        assert!(run("apply", &[])?.contains("bundle --file ROOT/homebrew/Brewfile.devbox"));
+        assert_eq!(fs::read_to_string(config.join("profile"))?, "base\n");
+        assert!(!config.join("profile.pending").exists());
         fs::write(
             config.join("profile.pending"),
             r#"{"from":"base","to":"devbox personal"}"#,
         )?;
         assert!(run("check", &[("FAIL_CODE", "3")])?.is_empty());
+        assert!(run("apply", &[("FAIL_CODE", "3")])?.is_empty());
+        fs::remove_file(config.join("profile.pending"))?;
+        fs::write(config.join("profile"), "agent\n")?;
+        assert!(run("apply", &[("FAIL_CODE", "3")])?.is_empty());
         Ok(())
     }
 
