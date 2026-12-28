@@ -40,19 +40,7 @@ pub(super) fn ready(
         return Ok(false);
     }
     let git = home.join(".gitconfig.local");
-    let keys = run(
-        home,
-        "git",
-        &["config", "--file", string(&git)?, "--name-only", "--list"],
-    )?;
-    if keys.lines().any(|line| {
-        line != "safe.directory"
-            && !expected
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case(line))
-    }) {
-        return Err("Move custom settings out of ~/.gitconfig.local before managing it");
-    }
+    check_settings(home, &git, &expected, None)?;
     if !present
         || config != github_config(&paths.authentication)
         || !private(Path::new(&paths.signing))?
@@ -70,6 +58,38 @@ pub(super) fn ready(
         .map_err(|_| IO)?
         .lines()
         .any(|s| s == line))
+}
+
+fn check_settings(
+    home: &Path,
+    git: &Path,
+    expected: &[(&str, String)],
+    profile: Option<crate::Selection>,
+) -> Result<()> {
+    let keys = run(
+        home,
+        "git",
+        &["config", "--file", string(git)?, "--name-only", "--list"],
+    )?;
+    let mut seen = std::collections::HashSet::new();
+    for line in keys.lines() {
+        let known = if line == "safe.directory" {
+            match profile {
+                None => true,
+                Some(selection) => {
+                    homebrew(selection) && git_value(home, git, line)? == "/opt/homebrew"
+                }
+            }
+        } else {
+            expected
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(line))
+        };
+        if !known || (profile.is_some() && !seen.insert(line.to_ascii_lowercase())) {
+            return Err("Move custom settings out of ~/.gitconfig.local before managing it");
+        }
+    }
+    Ok(())
 }
 
 fn check_local(home: &Path) -> Result<()> {
@@ -160,7 +180,20 @@ fn signers(home: &Path, user: &Principal, paths: &Keys) -> Result<String> {
     Ok(entries)
 }
 
-pub(super) fn configure(home: &Path, user: &Principal, paths: &Keys) -> Result<()> {
+fn homebrew(selection: crate::Selection) -> bool {
+    cfg!(target_os = "macos")
+        && matches!(
+            selection,
+            crate::Selection::Devbox | crate::Selection::DevboxPersonal
+        )
+}
+
+pub(super) fn configure(
+    home: &Path,
+    user: &Principal,
+    paths: &Keys,
+    profile: Option<crate::Selection>,
+) -> Result<()> {
     let state = crate::inspect(home).map_err(|_| IO)?;
     if state.pending.is_some() || state.recorded == Some(crate::Selection::Agent) {
         return Err("A settled human profile is required");
@@ -168,12 +201,17 @@ pub(super) fn configure(home: &Path, user: &Principal, paths: &Keys) -> Result<(
     check_local(home)?;
     let contents = signers(home, user, paths)?;
     let mut settings = fields(home, user, paths)?;
-    if cfg!(target_os = "macos")
-        && matches!(
-            state.recorded,
-            Some(crate::Selection::Devbox | crate::Selection::DevboxPersonal)
-        )
-    {
+    if profile.is_some() {
+        if profile != state.recorded {
+            return Err("Profile changed during Git setup");
+        }
+        checked(&home.join(".config/git/allowed_signers.local"), false).map_err(|_| IO)?;
+        let git = home.join(".gitconfig.local");
+        if checked(&git, false).map_err(|_| IO)? {
+            check_settings(home, &git, &settings, profile)?;
+        }
+    }
+    if state.recorded.is_some_and(homebrew) {
         settings.push(("safe.directory", "/opt/homebrew".into()));
     }
     let scratch = tempfile::tempdir().map_err(|_| IO)?;
