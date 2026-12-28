@@ -57,10 +57,6 @@ function allowed(file: string, content: string): boolean {
         "client-id: ${{ vars.UINAF_CI_APP_CLIENT_ID }}",
         "private-key: ${{ secrets.UINAF_CI_APP_PRIVATE_KEY }}",
       ]);
-    case "verify/sandbox.sh":
-      return content.includes(
-        "~/.claude/plugins/marketplaces/uinaf/.claude-plugin/marketplace.json",
-      );
     case "package.json":
     case "pnpm-lock.yaml":
       return content.includes("@uinaf/oxlint-");

@@ -297,7 +297,7 @@ if [ "$(uname)" != Darwin ]; then
   printf '\nmine\n' >> ~/.codex/AGENTS.md
   ./dotfiles apply
   expect pass "warning: $HOME/.codex/AGENTS.md differs"
-  for path in ~/.codex/AGENTS.md ~/.claude/rules/* ~/.claude/plugins/marketplaces/uinaf/.claude-plugin/marketplace.json; do
+  for path in ~/.codex/AGENTS.md ~/.claude/rules/* ~/.claude/plugins/marketplaces/altaywtf-ffss/.claude-plugin/marketplace.json; do
     mv "$path" ~/kept
     expect fail "missing $path"
     mv ~/kept "$path"
