@@ -334,21 +334,30 @@ impl Transaction {
         for (kind, link) in [("files", false), ("symlinks", true)] {
             for path in context.targets(kind)? {
                 let snapshot = Snapshot::read(&path)?;
-                let save = context.differs(&path, link)? && !history.unchanged(&path)?;
-                targets.push((path, snapshot, save));
+                let detach = !link && path.is_symlink();
+                let save =
+                    detach || (context.differs(&path, link)? && !history.unchanged(&path)?);
+                targets.push((path, snapshot, save, detach));
             }
         }
         self.check()?;
         let mut previous = Vec::new();
-        for (path, snapshot, save) in &targets {
+        for (path, snapshot, save, _) in &targets {
             if *save {
                 snapshot.check(path)?;
                 previous.extend(backup(path, OffsetDateTime::now_utc())?);
             }
         }
         self.check()?;
-        for (path, snapshot, _) in targets {
-            snapshot.check(&path)?;
+        for (path, snapshot, _, _) in &targets {
+            snapshot.check(path)?;
+        }
+        // Modify templates read through links. Detach only after every backup is durable.
+        for (path, snapshot, _, detach) in targets {
+            if detach {
+                snapshot.check(&path)?;
+                fs::remove_file(path)?;
+            }
         }
         if !context
             .command()
@@ -484,6 +493,10 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
 impl Transaction {
     pub(super) fn render_settings(&self, source: &Path, temporary: bool) -> io::Result<()> {
         self.check()?;
+        let dir = self.home.join(".claude");
+        let settings = dir.join("settings.json");
+        crate::checked(&dir, true)?;
+        crate::checked(&settings, false)?;
         let context = Source {
             renderer: &self.renderer,
             home: &self.home,
@@ -494,7 +507,7 @@ impl Transaction {
         if !context
             .command()
             .args(["--force", "apply", "--parent-dirs"])
-            .arg(self.home.join(".claude/settings.json"))
+            .arg(settings)
             .status()?
             .success()
         {
@@ -526,6 +539,27 @@ impl Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn post_plugin_render_rejects_a_reintroduced_settings_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let dir = home.join(".claude");
+        fs::create_dir(&dir).unwrap();
+        let settings = dir.join("settings.json");
+        fs::write(home.join("local"), "{}").unwrap();
+        symlink("../local", &settings).unwrap();
+        let mut tx =
+            Transaction::begin(home, &["plan", "apply", "base"].map(String::from)).unwrap();
+        tx.select_initial().unwrap();
+        tx.renderer = "/usr/bin/false".into();
+        let error = tx.render_settings(home, false).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("unsafe path: {}", settings.display())
+        );
+        assert_eq!(fs::read_link(settings).unwrap(), Path::new("../local"));
+    }
 
     #[test]
     fn late_editor_save_invalidates_the_plan() {
