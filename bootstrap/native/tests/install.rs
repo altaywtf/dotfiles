@@ -6,6 +6,24 @@ use std::{
 };
 
 #[test]
+fn desktop_is_opt_in_for_mac_devbox_checks_only() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    for args in [
+        ["check", "base", "--desktop"],
+        ["apply", "devbox", "--desktop"],
+        ["check", "--desktop", "--desktop"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .env_clear()
+            .env("HOME", tmp.path())
+            .args(args)
+            .output()?;
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().canonicalize()?;
