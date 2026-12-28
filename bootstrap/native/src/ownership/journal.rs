@@ -114,7 +114,8 @@ impl<T: Identity + Clone + Serialize + DeserializeOwned> Journal<T> {
             .position(|r| single(&r.entry).is_ok_and(|key| key == id));
         if self.managed.contains(&id)
             || before == Presence::Present
-            || position.is_some_and(|i| self.records[i].state == State::Installed)
+            || (before == Presence::Unknown
+                && position.is_some_and(|i| self.records[i].state == State::Installed))
         {
             return operation();
         }
@@ -199,6 +200,21 @@ mod tests {
             assert!(open().is_err());
             assert_eq!(fs::read_to_string(&journal)?, bad);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn absent_reinstall_requires_new_confirmation() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("mcps.lock.json");
+        let open = || Journal::<Server>::open(&path, &[], |_| true);
+        open()?.install(entry(), None, Presence::Absent, || Ok(()))?;
+        assert_eq!(open()?.records()[0].state, State::Installed);
+        let result = open()?.install(entry(), None, Presence::Absent, || {
+            Err(Error::other("interrupted"))
+        });
+        assert!(result.is_err());
+        assert_eq!(open()?.records()[0].state, State::Attempted);
         Ok(())
     }
 
