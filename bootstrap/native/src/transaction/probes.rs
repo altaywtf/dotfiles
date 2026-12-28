@@ -56,6 +56,7 @@ impl Transaction {
         let home = &self.home;
         let shell = zsh()?;
         let path = login_path()?;
+        let glab = tempfile::tempdir()?;
         let user = env::var_os("USER").unwrap_or_else(|| "unknown".into());
         let probe = |flags: &str, script: &str| -> io::Result<String> {
             let mut cmd = Command::new(&shell);
@@ -66,6 +67,7 @@ impl Transaction {
                 .env("LOGNAME", &user)
                 .env("SHELL", &shell)
                 .env("PATH", &path)
+                .env("GLAB_CONFIG_DIR", glab.path())
                 .env("TMPDIR", env::temp_dir())
                 .env("MISE_ENV", self.target.mise_env());
             for key in [
