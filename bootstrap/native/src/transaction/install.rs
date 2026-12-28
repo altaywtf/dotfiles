@@ -1,0 +1,81 @@
+use super::{Request, Selection, Transaction, inspect, managed};
+use std::{
+    env,
+    io::{self, Error},
+    os::unix::process::CommandExt,
+    path::Path,
+    process::Command,
+};
+
+fn environment(home: &Path, profile: Selection) -> io::Result<()> {
+    let data = Transaction::mise_data(home)?;
+    let shims = data.join("shims");
+    let path = env::var_os("PATH").unwrap_or_default();
+    let selection = profile.mise_env();
+    let config = home.join(".config/mise/config.toml");
+    if env::split_paths(&path).next().as_ref() == Some(&shims)
+        && env::var("MISE_ENV").as_ref() == Ok(&selection)
+        && env::var_os("MISE_GLOBAL_CONFIG_FILE").as_deref() == Some(config.as_os_str())
+        && env::var_os("MISE_CONFIG_FILE").is_none()
+        && env::var_os("MISE_DATA_DIR").as_deref() == Some(data.as_os_str())
+    {
+        return Ok(());
+    }
+    let paths = env::join_paths(
+        std::iter::once(shims.clone())
+            .chain(env::split_paths(&path).filter(|p| p != &shims && !p.as_os_str().is_empty())),
+    )
+    .map_err(Error::other)?;
+    Err(Command::new(env::current_exe()?)
+        .args(env::args_os().skip(1))
+        .env("PATH", paths)
+        .env("MISE_ENV", selection)
+        .env("MISE_DATA_DIR", data)
+        .env("MISE_GLOBAL_CONFIG_FILE", config)
+        .env_remove("MISE_CONFIG_FILE")
+        .exec())
+}
+
+pub(crate) fn apply(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
+    let fail = |e: Error| (1, e.to_string());
+    args.insert(0, "plan".into());
+    let request = Request::parse(&args)?;
+    let target = request.decide(inspect(home).map_err(fail)?)?.target;
+    if target == Selection::Agent {
+        return crate::agent::run(home, "apply");
+    }
+    environment(home, target).map_err(fail)?;
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+    let repo = env::current_dir().map_err(fail)?;
+    let source = repo.join("chezmoi").canonicalize().map_err(fail)?;
+    let binary = managed::renderer(&source).map_err(fail)?;
+    let temporary = env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
+    let mut tx = Transaction::begin(home, &args).map_err(fail)?;
+    if tx.target() != target {
+        return Err((3, "Profile changed during setup; retry".into()));
+    }
+    #[cfg(target_os = "macos")]
+    match target {
+        Selection::WorkstationPersonal | Selection::DevboxPersonal => {
+            crate::darwin::openmono(home, false).map_err(fail)?
+        }
+        Selection::Workstation => crate::darwin::slopwake(home, false).map_err(fail)?,
+        _ => (),
+    }
+    tx.install_files(&source, binary, temporary).map_err(fail)?;
+    tx.converge_runtimes(true).map_err(fail)?;
+    env::set_current_dir(home).map_err(fail)?;
+    crate::codex::configure(home).map_err(fail)?;
+    tx.check().map_err(fail)?;
+    #[cfg(target_os = "macos")]
+    if matches!(
+        target,
+        Selection::Workstation | Selection::WorkstationPersonal
+    ) {
+        crate::darwin::browse(home, false).map_err(fail)?;
+    }
+    tx.sync_agents(&repo, false).map_err(fail)?;
+    tx.render_settings(&source, temporary).map_err(fail)?;
+    tx.finish().map_err(fail)?;
+    Ok(format!("Applied {}", target.name()))
+}

@@ -295,7 +295,7 @@ impl Transaction {
     }
 }
 
-fn renderer(source: &Path) -> io::Result<PathBuf> {
+pub(super) fn renderer(source: &Path) -> io::Result<PathBuf> {
     let version = crate::tool_pin(source, "chezmoi")?;
     let tool = format!("chezmoi@{version}");
     let locate = || {
@@ -382,7 +382,35 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
 }
 
 impl Transaction {
-    fn install_files(&mut self, source: &Path, binary: PathBuf, temporary: bool) -> io::Result<()> {
+    pub(super) fn render_settings(&self, source: &Path, temporary: bool) -> io::Result<()> {
+        self.check()?;
+        let context = Source {
+            renderer: &self.renderer,
+            home: &self.home,
+            source,
+            target: self.target,
+            temporary,
+        };
+        if !context
+            .command()
+            .args(["--force", "apply", "--parent-dirs"])
+            .arg(self.home.join(".claude/settings.json"))
+            .status()?
+            .success()
+        {
+            return Err(Error::other(
+                "Cannot render Claude settings after plugin installation",
+            ));
+        }
+        self.check()
+    }
+
+    pub(super) fn install_files(
+        &mut self,
+        source: &Path,
+        binary: PathBuf,
+        temporary: bool,
+    ) -> io::Result<()> {
         self.renderer = binary;
         if temporary {
             self.check_temporary_source()?;
