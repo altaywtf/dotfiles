@@ -50,6 +50,8 @@ jobs:
           archive="bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
           if [ "$(uname -m)" = aarch64 ]; then
             mise run verify:sandbox devbox --managed --candidate "$archive"
+            git fetch --quiet --depth=1 origin 966a23a86c957b03331f9440f546c8b575fe8184
+            mise run verify:sandbox devbox --managed --from FETCH_HEAD --candidate "$archive"
           else
             mise run verify:sandbox base --candidate "$archive"
           fi

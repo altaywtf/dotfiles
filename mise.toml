@@ -325,7 +325,6 @@ rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
 inputs=(origin.git sandbox.sh)
 if [ -n "${usage_candidate:-}" ]; then
-  test -z "${usage_from:-}" || exit 2
   cp "$usage_candidate" "$work/candidate.tar.gz"
   inputs+=(candidate.tar.gz)
 fi
