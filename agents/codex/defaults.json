@@ -10,6 +10,7 @@
   ["analytics.enabled", false, "upsert"],
   ["feedback.enabled", false, "upsert"],
   ["otel.metrics_exporter", "none", "upsert"],
+  ["shell_environment_policy.inherit", "core", "upsert"],
   ["features.fast_mode", null, "replace"],
   ["features.context_management.experimental_mode", true, "upsert"],
   ["features.multi_agent_v2.min_wait_timeout_ms", 120000, "upsert"],
