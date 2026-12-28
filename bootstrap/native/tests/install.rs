@@ -143,6 +143,8 @@ test ! -f "$HOME/fail""#,
     run(&[], 0)?;
     assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "omitted");
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base");
+    fs::create_dir_all(repo.join("bootstrap/native"))?;
+    fs::write(repo.join("bootstrap/native/active"), "")?;
     let switch = ["base", "--personal", "--switch-profile"];
     fs::write(home.join("fail"), "")?;
     run(&switch, 1)?;
@@ -155,6 +157,7 @@ test ! -f "$HOME/fail""#,
     run(&switch, 0)?;
     assert!(!pending.exists());
     run(&[], 0)?;
+    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "enabled");
     assert_eq!(
         fs::read_to_string(home.join(".claude/settings.json"))?,
         "{}"

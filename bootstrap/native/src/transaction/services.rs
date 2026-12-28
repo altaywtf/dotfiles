@@ -12,6 +12,7 @@ pub(super) fn omit_updater(repo: &Path, target: Selection) -> io::Result<bool> {
         return Ok(true);
     }
     if target != Selection::DevboxManaged
+        && !repo.join("bootstrap/native/active").try_exists()?
         && repo.join("maintenance/run.ts").try_exists()?
         && ![
             "node_modules/effect/package.json",
