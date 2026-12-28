@@ -167,7 +167,7 @@ impl Source<'_> {
     }
 }
 
-fn backup(path: &Path, now: OffsetDateTime) -> io::Result<()> {
+fn backup(path: &Path, now: OffsetDateTime) -> io::Result<Vec<PathBuf>> {
     let dir = path
         .parent()
         .ok_or_else(|| Error::other("missing parent"))?;
@@ -217,6 +217,11 @@ fn backup(path: &Path, now: OffsetDateTime) -> io::Result<()> {
         tmp.persist_noclobber(&dest)?;
     }
     File::open(dir)?.sync_all()?;
+    eprintln!("backed up {} -> {}", path.display(), dest.display());
+    Ok(previous)
+}
+
+fn prune(previous: Vec<PathBuf>) -> io::Result<()> {
     for old in previous {
         if fs::symlink_metadata(&old)?.is_dir() {
             match fs::remove_dir(old) {
@@ -227,7 +232,6 @@ fn backup(path: &Path, now: OffsetDateTime) -> io::Result<()> {
             fs::remove_file(old)?;
         }
     }
-    eprintln!("backed up {} -> {}", path.display(), dest.display());
     Ok(())
 }
 
@@ -259,10 +263,11 @@ impl Transaction {
             }
         }
         self.check()?;
+        let mut previous = Vec::new();
         for (path, snapshot, save) in &targets {
             if *save {
                 snapshot.check(path)?;
-                backup(path, OffsetDateTime::now_utc())?;
+                previous.extend(backup(path, OffsetDateTime::now_utc())?);
             }
         }
         self.check()?;
@@ -277,7 +282,8 @@ impl Transaction {
         {
             return Err(Error::other("chezmoi apply failed"));
         }
-        Ok(())
+        self.check()?;
+        prune(previous)
     }
 }
 
@@ -306,7 +312,9 @@ mod tests {
         symlink("target", &link).unwrap();
         let occupied = home.path().join("link.backup.19700101000000");
         fs::create_dir(&occupied).unwrap();
-        backup(&link, OffsetDateTime::UNIX_EPOCH).unwrap();
+        let previous = backup(&link, OffsetDateTime::UNIX_EPOCH).unwrap();
+        assert!(occupied.is_dir());
+        prune(previous).unwrap();
         assert!(!occupied.exists());
         for file in [link, home.path().join("link.backup.19700101000001")] {
             assert_eq!(fs::read_link(file).unwrap(), Path::new("target"));

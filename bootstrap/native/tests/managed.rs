@@ -19,6 +19,29 @@ fn backups(home: &Path, name: &str) -> Vec<PathBuf> {
 }
 
 #[test]
+fn failed_apply_retains_previous_and_staged_backups() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let source = home.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("dot_zprofile"), "managed").unwrap();
+    fs::write(source.join("run_before_stop"), "#!/bin/sh\nexit 42\n").unwrap();
+    let previous = home.join(".zprofile.backup.20000101000000");
+    fs::write(&previous, "earlier").unwrap();
+    fs::write(home.join(".zprofile"), "current").unwrap();
+    let mut tx = Transaction::begin(home, &["plan", "apply", "base"].map(String::from)).unwrap();
+    tx.select_initial().unwrap();
+    assert!(tx.apply_managed(&source, false).is_err());
+    assert_eq!(backups(home, ".zprofile").len(), 2);
+    assert_eq!(fs::read(previous).unwrap(), b"earlier");
+    fs::remove_file(source.join("run_before_stop")).unwrap();
+    tx.apply_managed(&source, false).unwrap();
+    let saved = backups(home, ".zprofile");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(fs::read(&saved[0]).unwrap(), b"current");
+}
+
+#[test]
 fn source_upgrade_preserves_the_last_local_edit() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
