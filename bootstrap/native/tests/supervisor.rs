@@ -1,6 +1,57 @@
 use dotfiles::supervisor::run;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::{fs, io, process::Command, time::Duration};
+
+#[test]
+fn termination_between_commands_uses_default_action() -> io::Result<()> {
+    if std::env::var_os("DOTFILES_IDLE_TEST").is_some() {
+        run(
+            &mut Command::new("/usr/bin/true"),
+            std::path::Path::new("unused"),
+            Duration::from_secs(5),
+            Duration::ZERO,
+        )?;
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::TERM)?;
+        return Ok(());
+    }
+    let status = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "termination_between_commands_uses_default_action",
+        ])
+        .env("DOTFILES_IDLE_TEST", "1")
+        .status()?;
+    assert_eq!(status.signal(), Some(signal_hook::consts::SIGTERM));
+    Ok(())
+}
+
+#[test]
+fn detached_helper_after_normal_exit() -> io::Result<()> {
+    if std::env::var_os("DOTFILES_DETACH_ON_EXIT").is_some() {
+        let mut helper = Command::new("/bin/sleep")
+            .arg("20")
+            .process_group(0)
+            .spawn()?;
+        fs::write("detached", helper.id().to_string())?;
+        let _ = helper.try_wait()?;
+        std::thread::park_timeout(Duration::from_secs(2));
+        return Ok(());
+    }
+    let tmp = tempfile::tempdir()?;
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .current_dir(tmp.path())
+        .args(["--exact", "detached_helper_after_normal_exit"])
+        .env("DOTFILES_DETACH_ON_EXIT", "1");
+    let out = run(
+        &mut command,
+        tmp.path(),
+        Duration::from_secs(10),
+        Duration::from_millis(100),
+    )?;
+    assert_eq!(out.status, 0);
+    assert_exited(tmp.path().join("detached"))
+}
 
 #[test]
 fn exit_status_and_timeout_cleanup() -> io::Result<()> {
