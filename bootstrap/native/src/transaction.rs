@@ -39,6 +39,21 @@ fn stale(path: &Path) -> io::Result<bool> {
         || test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
 }
 
+fn reclaim(path: &Path) -> io::Result<bool> {
+    let owner = path.join("owner.json");
+    if !checked(path, true)? || !stale(&owner)? {
+        return Ok(false);
+    }
+    let claimed = path.join(format!("owner.json.reclaim.{}", std::process::id()));
+    fs::rename(&owner, &claimed)?;
+    let result = stale(&claimed);
+    if !matches!(result, Ok(true)) {
+        fs::hard_link(&claimed, &owner)?;
+    }
+    fs::remove_file(claimed)?;
+    result
+}
+
 fn store(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let mut file = NamedTempFile::new_in(dir)?;
     file.write_all(bytes)?;
@@ -54,11 +69,18 @@ struct Lock {
 
 impl Lock {
     fn acquire(home: &Path, wait: Duration) -> io::Result<Self> {
+        Self::acquire_with_wait(home, wait, std::thread::sleep)
+    }
+
+    fn acquire_with_wait(
+        home: &Path,
+        wait: Duration,
+        mut sleep: impl FnMut(Duration),
+    ) -> io::Result<Self> {
         if !home.is_absolute() {
             return Err(io::Error::other("absolute HOME required"));
         }
         let path = home.join(".dotfiles-profile.lock");
-        let owner = path.join("owner.json");
         let start = Instant::now();
         let mut delay = Duration::from_secs(5);
         loop {
@@ -67,22 +89,17 @@ impl Lock {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
                 Err(e) => return Err(e),
             }
-            if checked(&path, true)? && stale(&owner)? {
-                let claimed = path.join(format!("owner.json.reclaim.{}", std::process::id()));
-                fs::rename(&owner, &claimed)?;
-                if !matches!(stale(&claimed), Ok(true)) {
-                    fs::hard_link(&claimed, &owner)?;
-                    fs::remove_file(claimed)?;
-                    return Err(io::Error::other("profile lock changed during recovery"));
-                }
-                fs::remove_file(claimed)?;
-                break;
+            match reclaim(&path) {
+                Ok(true) => break,
+                Ok(false) => (),
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                Err(e) => return Err(e),
             }
             let remaining = wait.saturating_sub(start.elapsed());
             if remaining.is_zero() {
                 return Err(io::Error::other("profile lock is held"));
             }
-            std::thread::sleep(delay.min(remaining));
+            sleep(delay.min(remaining));
             delay = (delay * 2).min(Duration::from_secs(60));
         }
         let owner = serde_json::to_vec(&Owner {
@@ -101,10 +118,11 @@ impl Lock {
 impl Drop for Lock {
     fn drop(&mut self) {
         let path = self.path.join("owner.json");
-        if fs::read(&path).is_ok_and(|bytes| bytes == self.owner) {
-            let _ = fs::remove_file(self.path.join("step"));
-            let _ = fs::remove_file(path);
-            let _ = fs::remove_dir(&self.path);
+        if checked(&self.path, true).is_ok_and(|present| present)
+            && fs::read(&path).is_ok_and(|bytes| bytes == self.owner)
+            && let Err(error) = fs::remove_dir_all(&self.path)
+        {
+            eprintln!("cannot release profile lock: {error}");
         }
     }
 }
@@ -222,5 +240,26 @@ impl Transaction {
             File::open(dir)?.sync_all()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maintenance_waits_while_another_process_reclaims_the_owner() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join(".dotfiles-profile.lock");
+        DirBuilder::new().mode(0o700).create(&lock).unwrap();
+        let moved = lock.join("owner.json.reclaim.1");
+        fs::write(&moved, b"{}").unwrap();
+        let mut waits = Vec::new();
+        let _held = Lock::acquire_with_wait(home.path(), Duration::from_secs(900), |delay| {
+            waits.push(delay.as_secs());
+            fs::remove_dir_all(&lock).unwrap();
+        })
+        .unwrap();
+        assert_eq!(waits, [5]);
     }
 }

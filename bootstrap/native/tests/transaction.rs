@@ -90,6 +90,8 @@ fn only_a_proven_dead_owner_is_reclaimed() {
     drop(tx);
     assert!(begin(home, args).is_err());
     fs::write(&owner, br#"{"pid":1,"bootTime":0}"#).unwrap();
+    fs::write(lock.join(".tmp-unpublished-step"), b"partial").unwrap();
     drop(begin(home, args).unwrap());
     assert!(!lock.exists());
+    drop(begin(home, args).unwrap());
 }
