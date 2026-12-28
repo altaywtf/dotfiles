@@ -133,7 +133,9 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     grep -qx 'export MINE=1' ~/.zshrc
     snapshot > ~/before
     state="$HOME/.local/state/dotfiles"
-    printf '{"lastRun":0,"lastCache":%s,"candidates":{}}\n' "$(date +%s%3N)" > "$state/hygiene.json"
+    logs="$state/logs"
+    if [ "$(uname)" = Darwin ]; then logs="$HOME/Library/Logs/dotfiles"; fi
+    printf '{"lastRun":0,"lastCache":%s000,"candidates":{}}\n' "$(date +%s)" > "$state/hygiene.json"
     mv "$archive" "$archive.offline"
     (
       cd "$HOME"
@@ -143,7 +145,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
         grep -F "$task: OK" ~/cached-slot.log
       done
       test ! -e "$state/transcripts"
-      grep -F '"apply": true' "$state"/logs/hygiene-*.log
+      grep -F '"apply": true' "$logs"/hygiene-*.log
       ./update hygiene --apply --scheduled | grep -F 'next run is not due'
       ./dotfiles/dotfiles check
     )
