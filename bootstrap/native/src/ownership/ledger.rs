@@ -133,7 +133,9 @@ impl<T: Item> Ledger<T> {
         let initial = !saved && previous.is_empty();
         let mut gone = Vec::new();
         for root in owners.keys() {
-            if (root == &checkout && *overlay != Overlay::Preserve) || !root.try_exists()? {
+            if (root == &checkout && *overlay != Overlay::Preserve)
+                || matches!(root.try_exists(), Ok(false))
+            {
                 gone.push(root.clone());
             }
         }
