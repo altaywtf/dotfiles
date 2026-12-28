@@ -33,19 +33,16 @@ test("both publishers use the same pinned Wax and isolate repository writes", ()
   assert.equal(pins.size, 1);
 });
 
-test("only the protected writer reads the retired draft and checks it before publishing", () => {
+test("regular releases plan from the latest immutable release without retirement overrides", () => {
   const workflow = read(".github/workflows/release.yml");
   const [planner, jobs] = workflow.split("\n  publish:\n");
   const writer = jobs?.split("\n  inspect:\n")[0];
   assert.ok(planner && writer);
   assert.match(planner, /contents: read/);
-  assert.doesNotMatch(planner, /: write|check-retired/);
-  assert.ok(planner.includes('wax plan cli project --reserved "$RETIRED"'));
-  assert.ok(planner.includes("RETIRED: &retired"));
-  assert.match(
-    writer,
-    /wax check-retired "\$RETIRED"[\s\S]*RETIRED: \*retired[\s\S]*run: wax publish\n/,
-  );
+  assert.doesNotMatch(planner, /: write/);
+  assert.match(planner, /^ +run: wax plan cli project$/m);
+  assert.doesNotMatch(workflow, /--reserved|retired|500789699|v14\.48\.0/i);
+  assert.match(writer, /^ +run: wax publish$/m);
   assert.doesNotMatch(writer, /continue-on-error|always\(\)/);
 });
 
