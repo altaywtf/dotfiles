@@ -378,6 +378,65 @@ fn configured_daemon_refuses_invalid_files_before_sudo() {
 }
 
 #[test]
+fn agent_status_detects_added_and_removed_settings_without_flagging_launchd_extras() {
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    let s = fixture(h);
+    file(h, AGENT, "");
+    fake(
+        h,
+        "launchctl",
+        r#"echo 'arguments = {
+/checkout/dotfiles
+software-update
+--
+topgrade
+}
+inherited environment = {
+NO_COLOR => 1
+}'
+if test -f "$HOME/extras"; then
+    echo 'environment = {
+XPC_SERVICE_NAME => local.dotfiles.software-update
+OSLogRateLimit => 64'
+    if test -f "$HOME/color"; then echo 'NO_COLOR => 1'; fi
+    echo '}'
+fi"#,
+    );
+    fake(
+        h,
+        "plutil",
+        r#"echo '{"ProgramArguments":["/checkout/dotfiles","software-update","--","topgrade"],"EnvironmentVariables":{"NO_COLOR":"1"}}'"#,
+    );
+    let drift = || {
+        let report = s.manage(Status, true).unwrap();
+        assert!(
+            report.contains("WARNING: EnvironmentVariables.NO_COLOR differs"),
+            "{report}"
+        );
+        assert!(report.contains("Reload required"));
+        assert!(!report.contains("match the on-disk plist"));
+    };
+    let matches = || {
+        let report = s.manage(Status, true).unwrap();
+        assert!(report.contains("match the on-disk plist"), "{report}");
+        assert!(!report.contains("Reload required"));
+    };
+    drift();
+    file(h, "extras", "");
+    file(h, "color", "");
+    matches();
+    fake(
+        h,
+        "plutil",
+        r#"echo '{"ProgramArguments":["/checkout/dotfiles","software-update","--","topgrade"]}'"#,
+    );
+    drift();
+    fs::remove_file(h.join("color")).unwrap();
+    matches();
+}
+
+#[test]
 fn daemon_status_reports_drift_and_latest_failed_steps() {
     let tmp = tempdir().unwrap();
     let h = tmp.path();

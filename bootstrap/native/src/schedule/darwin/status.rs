@@ -1,6 +1,7 @@
 use super::{Outcome, Path, Scheduler, checked, fail, fs};
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
 use toml::value::{Datetime, Offset};
 
@@ -39,19 +40,36 @@ fn compare(loaded: &str, rendered: &str) -> Option<Vec<String>> {
     if arguments? != plist.program_arguments {
         drift.push("ProgramArguments differ between the loaded job and the on-disk plist".into());
     }
-    if let (Some(items), Some(expected)) = (environment, plist.environment_variables.as_object()) {
+    let loaded: BTreeMap<_, _> = environment
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|line| line.split_once(" => "))
+        .collect();
+    let expected = plist.environment_variables.as_object();
+    let mut mismatch = |key: &str| {
+        drift.push(format!(
+            "EnvironmentVariables.{key} differs between the loaded job and the on-disk plist"
+        ));
+    };
+    if let Some(expected) = expected {
         for (key, value) in expected {
             if let Some(text) = value.as_str()
-                && items
-                    .iter()
-                    .rev()
-                    .filter_map(|s| s.split_once(" => "))
-                    .find(|(name, _)| name == key)
-                    .map(|(_, v)| v)
-                    != Some(text)
+                && loaded.get(key.as_str()).copied() != Some(text)
             {
-                drift.push(format!("EnvironmentVariables.{key} differs between the loaded job and the on-disk plist"));
+                mismatch(key);
             }
+        }
+    }
+    // Only updater-owned keys can establish removal; launchd injects other entries.
+    for key in [
+        "PATH",
+        "HOMEBREW_NO_UPGRADE_QUIT_CASKS",
+        "HOMEBREW_NO_INSTALL_CLEANUP",
+        "GIT_TERMINAL_PROMPT",
+        "NO_COLOR",
+    ] {
+        if loaded.contains_key(key) && expected.is_none_or(|vars| !vars.contains_key(key)) {
+            mismatch(key);
         }
     }
     Some(drift)
