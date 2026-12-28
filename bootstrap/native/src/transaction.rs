@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 
 mod cleanup;
 mod fragments;
+mod managed;
 mod services;
 
 #[derive(Serialize, Deserialize)]
