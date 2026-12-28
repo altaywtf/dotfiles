@@ -150,7 +150,16 @@ impl Runtime<'_> {
     }
 
     fn command(&self, path: &Path, args: &[&str]) -> Command {
+        #[cfg(not(test))]
         let mut cmd = Command::new(path);
+        #[cfg(test)]
+        let mut cmd = if path.starts_with(self.home) && executable(path) {
+            let mut shell = Command::new("/bin/sh");
+            shell.arg(path);
+            shell
+        } else {
+            Command::new(path)
+        };
         cmd.current_dir(self.home).env("HOME", self.home).args(args);
         #[cfg(test)]
         cmd.env_clear()
