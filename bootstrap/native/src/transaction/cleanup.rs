@@ -6,9 +6,9 @@ use std::{fs, io, path::Path};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Facts {
-    personal: bool,
-    devbox: bool,
-    workstation: bool,
+    pub(super) personal: bool,
+    pub(super) devbox: bool,
+    pub(super) workstation: bool,
     managed: bool,
     personal_host: bool,
     tailscale: bool,
