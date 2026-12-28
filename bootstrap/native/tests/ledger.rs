@@ -8,6 +8,32 @@ use dotfiles::{
     },
 };
 use serde_json::{Value, json};
+
+#[test]
+fn unavailable_owner_keeps_its_entries_without_blocking_cleanup() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let owner = dir.path().join("loop");
+    std::os::unix::fs::symlink(&owner, &owner)?;
+    assert!(owner.try_exists().is_err());
+    let path = dir.path().join("mcps.lock.json");
+    let doc = json!({"version":1,"overlays":{(owner.to_str().unwrap()):["work"]},"mcps":[{"name":"work","harnesses":["claude"]},{"name":"old","harnesses":["claude"]}]});
+    fs::write(&path, doc.to_string())?;
+    let ledger = Ledger::<Mcp>::open(dir.path(), dir.path(), &[], &Overlay::Absent, &[Claude])?;
+    let mut deleted = Vec::new();
+    ledger.reconcile(
+        |_| Ok(()),
+        |item, _| {
+            deleted.push(item.name.clone());
+            Ok(())
+        },
+    )?;
+    assert_eq!(deleted, ["old"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(path)?)?["overlays"],
+        doc["overlays"]
+    );
+    Ok(())
+}
 use std::{
     fs,
     io::{self, Error},

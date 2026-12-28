@@ -139,6 +139,11 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if let [command, rest @ ..] = &args[..]
+        && command == "runtimes"
+    {
+        return transaction::runtimes(&home, rest);
+    }
     if args == ["configure-codex"] {
         return codex::configure(&home).map_err(|e| (1, e.to_string()));
     }
