@@ -16,8 +16,12 @@ fn private_file(path: &Path, text: &str) {
 }
 
 fn inspect(home: &Path, code: i32) -> String {
+    invoke(home, &["profile"], code)
+}
+
+fn invoke(home: &Path, args: &[&str], code: i32) -> String {
     let result = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
-        .arg("profile")
+        .args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", "")
@@ -80,6 +84,36 @@ fn unfinished_switch_blocks_both_sides_of_publication() {
     for name in ["base", "devbox personal"] {
         fs::write(&marker, name).unwrap();
         assert!(inspect(home, 3).contains("./dotfiles apply devbox --personal --switch-profile"));
+        for args in [
+            &["plan", "maintain"][..],
+            &["plan", "diff"],
+            &["plan", "apply", "devbox", "--personal"],
+            &["plan", "apply", "base", "--switch-profile"],
+            &[
+                "plan",
+                "apply",
+                "devbox",
+                "--personal",
+                "--switch-profile",
+                "--agent-source",
+                "src",
+            ],
+        ] {
+            assert!(invoke(home, args, 3).contains("switch pending"));
+        }
+        let plan = invoke(
+            home,
+            &["plan", "apply", "devbox", "--personal", "--switch-profile"],
+            0,
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&plan).unwrap(),
+            serde_json::json!({
+                "target":"devbox personal","mise_env":"devbox,personal","change":{"from":"base","to":"devbox personal"}
+            })
+        );
+        assert_eq!(fs::read_to_string(&marker).unwrap(), name);
+        assert!(pending.exists());
     }
     fs::write(&marker, "workstation").unwrap();
     assert!(inspect(home, 3).contains("inconsistent"));
@@ -87,4 +121,48 @@ fn unfinished_switch_blocks_both_sides_of_publication() {
     assert!(inspect(home, 3).contains("inconsistent"));
     fs::remove_file(pending).unwrap();
     assert_eq!(inspect(home, 0), "workstation\n");
+}
+
+#[test]
+fn preview_and_apply_plan_without_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    assert!(invoke(home, &["plan", "maintain"], 2).contains("installed profile"));
+    for args in [
+        &["plan", "apply", "base", "--managed"][..],
+        &["plan", "apply", "agent", "--personal"],
+        &["plan", "apply", "--switch-profile"],
+        &["plan", "apply", "--personal"],
+        &["plan", "apply", "devbox", "--personal", "--managed"],
+        &["plan", "check", "devbox", "--switch-profile"],
+    ] {
+        invoke(home, args, 2);
+    }
+    assert!(invoke(home, &["plan", "apply"], 0).contains("\"target\":\"base\""));
+    assert!(!home.join(".config").exists());
+    let dir = home.join(".config/dotfiles");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    private_file(&dir.join("profile"), "base\n");
+    assert!(invoke(home, &["plan", "apply", "devbox"], 2).contains("--switch-profile"));
+    assert!(
+        invoke(home, &["plan", "apply", "agent", "--switch-profile"], 2)
+            .contains("separate account")
+    );
+    assert!(invoke(home, &["plan", "diff", "devbox"], 0).contains("\"target\":\"devbox\""));
+    invoke(
+        home,
+        &["plan", "check", "workstation"],
+        if cfg!(target_os = "macos") { 0 } else { 2 },
+    );
+    invoke(
+        home,
+        &["plan", "check", "devbox", "--managed"],
+        if cfg!(target_os = "linux") { 0 } else { 2 },
+    );
+    assert_eq!(inspect(home, 0), "base\n");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
 }

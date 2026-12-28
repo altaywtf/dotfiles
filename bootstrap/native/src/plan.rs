@@ -1,0 +1,175 @@
+use super::{Pending, Selection, State};
+use serde::{Deserialize, Serialize};
+
+type Failure = (u8, String);
+const USAGE: &str = "Usage: dotfiles profile | plan maintain | plan apply|diff|check [ROLE [--personal|--managed]] [--switch-profile] [--agent-source DIR]";
+
+#[derive(PartialEq)]
+enum Action {
+    Inspect,
+    Preview,
+    Apply,
+    Maintain,
+}
+
+pub struct Request {
+    action: Action,
+    requested: Option<Selection>,
+    guarded: bool,
+    source: bool,
+}
+
+#[derive(Serialize)]
+struct Plan {
+    target: Selection,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<Pending>,
+    mise_env: String,
+}
+
+impl Selection {
+    fn name(self) -> String {
+        serde_json::to_value(self)
+            .expect("string enum")
+            .as_str()
+            .expect("string enum")
+            .to_owned()
+    }
+
+    fn recovery(self) -> String {
+        format!(
+            "./dotfiles apply {} --switch-profile",
+            self.name().replace(' ', " --")
+        )
+    }
+
+    fn validate(self) -> Result<(), Failure> {
+        match self {
+            Self::Agent if !cfg!(target_os = "linux") => {
+                Err((2, "agent requires Linux and a dedicated account".into()))
+            }
+            Self::DevboxManaged if !cfg!(target_os = "linux") => {
+                Err((2, "devbox --managed requires Linux".into()))
+            }
+            Self::Workstation | Self::WorkstationPersonal if !cfg!(target_os = "macos") => {
+                Err((2, "workstation requires macOS".into()))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Request {
+    pub fn parse(args: &[String]) -> Result<Self, Failure> {
+        let usage = || (2, USAGE.to_owned());
+        let (action, rest) = match args {
+            [cmd] if cmd == "profile" => (Action::Inspect, &[][..]),
+            [cmd, op, rest @ ..] if cmd == "plan" => (
+                match op.as_str() {
+                    "apply" => Action::Apply,
+                    "diff" | "check" => Action::Preview,
+                    "maintain" if rest.is_empty() => Action::Maintain,
+                    _ => return Err(usage()),
+                },
+                rest,
+            ),
+            _ => return Err(usage()),
+        };
+        let mut role = None;
+        let mut modifier = None;
+        let mut guarded = false;
+        let mut source = false;
+        let mut iter = rest.iter().map(String::as_str);
+        while let Some(arg) = iter.next() {
+            match arg {
+                "base" | "devbox" | "workstation" | "agent" if role.is_none() => role = Some(arg),
+                "--personal" | "--managed" if modifier.is_none() => modifier = Some(&arg[2..]),
+                "--switch-profile" if action == Action::Apply && !guarded => guarded = true,
+                "--agent-source" if action == Action::Apply && !source => {
+                    iter.next()
+                        .filter(|p| !p.is_empty() && !p.starts_with("--"))
+                        .ok_or_else(usage)?;
+                    source = true;
+                }
+                _ => return Err(usage()),
+            }
+        }
+        let requested = match role {
+            None if guarded || modifier.is_some() => return Err(usage()),
+            None => None,
+            Some(role) => {
+                let name = modifier.map_or_else(|| role.to_owned(), |m| format!("{role} {m}"));
+                Some(Selection::deserialize(serde_json::Value::from(name)).map_err(|_| usage())?)
+            }
+        };
+        Ok(Self {
+            action,
+            requested,
+            guarded,
+            source,
+        })
+    }
+
+    pub fn resolve(self, State { recorded, pending }: State) -> Result<String, Failure> {
+        if let Some(change) = pending
+            && (!self.guarded || self.requested != Some(change.to) || self.source)
+        {
+            return Err((
+                3,
+                format!(
+                    "profile switch pending; resume with {}",
+                    change.to.recovery()
+                ),
+            ));
+        }
+        if self.action == Action::Inspect {
+            return recorded
+                .map(Selection::name)
+                .ok_or_else(|| (3, "no recorded profile".into()));
+        }
+        if self.guarded && self.source {
+            return Err((
+                2,
+                "--switch-profile requires a complete apply target without --agent-source".into(),
+            ));
+        }
+        if self.action == Action::Maintain && recorded.is_none() {
+            return Err((2, "maintenance requires an installed profile".into()));
+        }
+        let target = self.requested.or(recorded).unwrap_or(Selection::Base);
+        let mut change = pending;
+        if self.action == Action::Apply {
+            if let Some(from) = recorded
+                && from != target
+            {
+                if [from, target].contains(&Selection::Agent) {
+                    return Err((2,"agent requires a separate account; cannot switch between agent and human profiles".into()));
+                }
+                change = Some(Pending { from, to: target });
+            }
+            if target == Selection::Agent && self.source {
+                return Err((2, "agent does not install personal sources".into()));
+            }
+        }
+        target.validate()?;
+        if let Some(change) = change
+            && !self.guarded
+        {
+            return Err((
+                2,
+                format!(
+                    "this user is recorded as {}; run {} to change it",
+                    change.from.name(),
+                    target.recovery()
+                ),
+            ));
+        }
+        let mise_env = target.name().replace(' ', ",");
+        serde_json::to_string(&Plan {
+            target,
+            change,
+            mise_env,
+        })
+        .map_err(|e| (3, e.to_string()))
+    }
+}
