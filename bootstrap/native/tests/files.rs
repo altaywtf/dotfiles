@@ -70,6 +70,10 @@ fn files_preview_and_apply_without_managed_runtimes() {
     invoke(&["diff", "base"], true, false);
     invoke(&["diff", "base", "--switch-profile"], false, false);
     run(&["diff", "base"], true);
+    run(&["diff", "--profile", "base personal"], true);
+    run(&["diff", "--profile", "base --personal"], false);
+    run(&["apply", "--profile", "base", "--switch-profile"], false);
+    invoke(&["diff", "--profile", "base personal"], false, false);
     let lock =
         dotfiles::Transaction::begin(&home, &["plan", "apply", "base"].map(String::from)).unwrap();
     run(&["diff", "base"], false);
@@ -78,6 +82,7 @@ fn files_preview_and_apply_without_managed_runtimes() {
     assert!(!marker.exists());
     assert_eq!(fs::read(&profile).unwrap(), b"manual");
     run(&["apply", "base"], true);
+    run(&["apply", "--profile", "base"], true);
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(
         fs::metadata(home.join(".zshrc"))
