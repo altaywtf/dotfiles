@@ -95,7 +95,9 @@ fn files_preview_and_apply_without_managed_runtimes() {
     let installed = fs::read(&profile).unwrap();
     assert_ne!(installed, b"manual");
     assert!(!run(&["check"], true).contains("warning:"));
+    run(&["verify"], true);
     fs::write(&profile, "edited").unwrap();
+    run(&["verify"], false);
     assert!(run(&["check"], true).contains(&format!("warning: {} differs", profile.display())));
     assert_eq!(fs::read(&profile).unwrap(), b"edited");
     fs::write(&profile, "").unwrap();

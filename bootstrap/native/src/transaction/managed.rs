@@ -422,17 +422,21 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     }
     if !matches!(
         args.get(1).map(String::as_str),
-        Some("apply" | "diff" | "check")
+        Some("apply" | "diff" | "check" | "verify")
     ) || args
         .iter()
         .any(|arg| matches!(arg.as_str(), "--switch-profile" | "--agent-source"))
     {
         return Err((
             2,
-            "Usage: dotfiles files apply|diff|check [ROLE | --profile PROFILE]".into(),
+            "Usage: dotfiles files apply|diff|check|verify [ROLE | --profile PROFILE]".into(),
         ));
     }
     args[0] = "plan".into();
+    let verify = args[1] == "verify";
+    if verify {
+        args[1] = "check".into();
+    }
     let fail = |e: Error| (1, e.to_string());
     let request = super::Request::parse(&args)?;
     let conflict = |e: Error| (3, e.to_string());
@@ -466,6 +470,19 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
             renderer: &binary,
         };
         let scratch = tempfile::tempdir().map_err(fail)?;
+        if verify {
+            let status = context
+                .command()
+                .arg("--persistent-state")
+                .arg(scratch.path().join("state"))
+                .arg("verify")
+                .status()
+                .map_err(fail)?;
+            if !status.success() {
+                return Err((1, "chezmoi verification failed".into()));
+            }
+            return Ok(format!("Verified files for {}", target.name()));
+        }
         if args[1] == "check" {
             context.drift(&scratch.path().join("state")).map_err(fail)?;
             return Ok(format!("Checked files for {}", target.name()));
