@@ -11,6 +11,7 @@ pub mod clients;
 mod codex;
 #[cfg(target_os = "macos")]
 mod darwin;
+mod hygiene;
 mod identity;
 pub mod ownership;
 mod plan;
@@ -151,6 +152,11 @@ pub fn run() -> Result<String, (u8, String)> {
     }
     if args == ["converge"] {
         return transaction::converge::run(&home);
+    }
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "hygiene"
+    {
+        return hygiene::run(&home, rest);
     }
     if let [job, separator, command, rest @ ..] = args.as_slice()
         && job == "software-update"
