@@ -91,6 +91,7 @@ test ! -f "$HOME/fail""#,
             .env("HOME", &home)
             .env("PATH", &bin)
             .env("MISE_ENV", "wrong")
+            .env("CODEX_HOME", home.join("custom-codex"))
             .arg("apply")
             .args(args)
             .output()?;
@@ -154,7 +155,13 @@ test ! -f "$HOME/fail""#,
 test "$HOMEBREW_BUNDLE_DOTFILES_PROFILE" = 'base personal'
 test "$HOMEBREW_NO_AUTO_UPDATE" = 1
 case "$*" in
-    'bundle check --no-upgrade --file '*) test -f "$5";;
+    'bundle check --no-upgrade --file '*)
+        test -f "$5"
+        if [ -e "$HOME/missing-brew" ]; then
+            echo 'Missing formula: git'
+            echo 'Missing cask: example' >&2
+            exit 1
+        fi;;
     'bundle cleanup --file '*) test -f "$4"; if [ -e "$HOME/drift" ]; then echo 'Would uninstall old'; exit 1; fi ;;
     *) exit 1;;
 esac"#,
@@ -185,6 +192,7 @@ esac"#,
             .env("PATH", &bin)
             .env("DOTFILES_ZSH_BIN", bin.join("zsh"))
             .env("UNRELATED", "private")
+            .env("CODEX_HOME", home.join("custom-codex"))
             .env("DOTFILES_SKIP_SPOTLIGHT_CHECK", "1")
             .arg("check")
             .output()
@@ -202,7 +210,21 @@ esac"#,
         assert_eq!(failed.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&failed.stderr).contains("Would uninstall old"));
         fs::remove_file(home.join("drift"))?;
+        fs::write(home.join("missing-brew"), "")?;
+        let failed = check()?;
+        assert_eq!(failed.status.code(), Some(1));
+        let detail = String::from_utf8_lossy(&failed.stderr);
+        assert!(detail.contains("homebrew/Brewfile"));
+        assert!(detail.contains("Missing formula: git"));
+        assert!(detail.contains("Missing cask: example"));
+        fs::remove_file(home.join("missing-brew"))?;
     }
+    let config = home.join("custom-codex/config.toml");
+    fs::write(&config, "forced_login_method = 'chatgpt'\n")?;
+    let failed = check()?;
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("forced_login_method"));
+    fs::write(config, "")?;
     fs::write(home.join("bad-path"), "")?;
     let result = check()?;
     assert_eq!(result.status.code(), Some(1));

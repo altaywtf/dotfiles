@@ -43,6 +43,15 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
     let target = codex.join("AGENTS.md");
     clients.codex_rules(home, &codex, &selected)?;
     assert_eq!(fs::read_to_string(&target)?, "a\n\nb\n");
+    let mut missing = selected.clone();
+    missing[0].item.name = "removed".into();
+    missing[0].harnesses = vec![Codex];
+    let message = clients
+        .check_rules(home, &codex, &missing)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("checkout that declares it"));
+    assert_eq!(fs::read_to_string(&target)?, "a\n\nb\n");
     fs::write(&target, "local")?;
     let receipt = fs::read_dir(home.join(".local/state/dotfiles/agents/rules"))?
         .next()
