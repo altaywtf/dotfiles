@@ -61,8 +61,16 @@ test("every profile resolves the tracked catalog with the shared rules plugin", 
     }
 
     const { plugins } = readLayeredPlugins(repoRoot, profile, agentLayers);
-    assert.ok(
-      plugins.some(({ name }) => name === "ffss"),
+    assert.deepEqual(
+      plugins.filter(({ name }) => name === "ffss" || name === "taste"),
+      [
+        {
+          name: "ffss",
+          marketplace: "altaywtf/ffss",
+          marketplaceId: "altaywtf-ffss",
+          harnesses: ["claude", "codex", "opencode"],
+        },
+      ],
       profile,
     );
     readLayeredMcps(repoRoot, profile, agentLayers, repoRoot);

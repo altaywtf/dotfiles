@@ -61,8 +61,6 @@ function allowed(file: string, content: string): boolean {
       return content.includes(
         "~/.claude/plugins/marketplaces/uinaf/.claude-plugin/marketplace.json",
       );
-    case "agents/layers.json":
-      return /^"(marketplace": "uinaf\/ffss|marketplaceId": "uinaf)",?$/.test(content.trim());
     case "package.json":
     case "pnpm-lock.yaml":
       return content.includes("@uinaf/oxlint-");
