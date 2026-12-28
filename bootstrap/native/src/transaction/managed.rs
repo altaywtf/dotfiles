@@ -87,6 +87,12 @@ impl History {
 impl Source<'_> {
     fn command(&self) -> Command {
         let mut cmd = Command::new("chezmoi");
+        if std::env::var_os("HOME").as_deref() != Some(self.home.as_os_str()) {
+            cmd.env("XDG_CONFIG_HOME", self.home.join(".config"))
+                .env("XDG_CACHE_HOME", self.home.join(".cache"))
+                .env("XDG_DATA_HOME", self.home.join(".local/share"))
+                .env("XDG_STATE_HOME", self.home.join(".local/state"));
+        }
         cmd.env("HOME", self.home)
             .arg("--source")
             .arg(self.source)
