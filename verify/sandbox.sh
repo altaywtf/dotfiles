@@ -10,6 +10,7 @@ if [ "$(id -u)" = 0 ]; then
   useradd --create-home --skel "$(mktemp -d)" --shell /usr/bin/zsh sandbox
   chown -R sandbox: origin.git
   if [ -f candidate.tar.gz ]; then
+    apt-get install -y -qq strace >/dev/null
     chmod 644 candidate.tar.gz
     export_candidate="$PWD/candidate.tar.gz"
   fi
@@ -73,7 +74,6 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   digest() { openssl dgst -sha256 | awk '{print $NF}'; }
   printf '0.0.1 %s %s\n' "$(digest < "$archive")" "$(tar -xOf "$archive" dotfiles | digest)" > "$HOME/$platform.pin"
   sed "s|^base=.*|base=file://\$HOME|" bootstrap/native/launch.sh > "$HOME/launch.sh"
-  candidate() { sh "$HOME/launch.sh" "$@"; }
   if next="$(git rev-parse --quiet --verify origin/next)"; then
     mise trust
     ./dotfiles prepare
@@ -121,6 +121,30 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     printf 'SANDBOX PASSED: candidate upgrade %s\n' "$*"
     exit
   fi
+  candidate() {
+    if [ "$(uname)" = Darwin ]; then
+      sh "$HOME/launch.sh" "$@"
+      return
+    fi
+    local status=0 trace
+    trace="$(mktemp -d)"
+    strace -ff -qq -s 1 -e trace=execve,execveat -o "$trace/exec" sh "$HOME/launch.sh" "$@" || status=$?
+    awk -F'"' -v action="$1" -v root="$HOME/.local/share/mise/" '
+      /execve(at)?\(.* = 0$/ {
+        path = $2
+        if (path ~ /\/(node|pnpm|cargo)$/) {
+          if (!seen[path]++) print action ": " path
+          if (action == "prepare" || action == "diff" || index(path, root) != 1) bad=1
+        }
+        if (path ~ /\/dotfiles$/) cli=1
+        if (path ~ /\/mise$/) mise=1
+      }
+      END { exit (bad || !mise || (action != "prepare" && !cli)) }
+    ' "$trace"/exec.* || { echo "Unexpected bootstrap process for $1" >&2; exit 1; }
+    rm "$trace"/exec.*
+    rmdir "$trace"
+    return "$status"
+  }
   candidate prepare
   printf 'local login settings\n' > ~/.zprofile
   candidate diff "${profile[@]}"
@@ -136,6 +160,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     candidate files check
   else
     candidate check
+    test ! -e ~/.config/glab-cli
   fi
   snapshot > ~/before
   if [ "$(uname)" != Darwin ]; then
@@ -153,6 +178,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   if [ "$(uname)" != Darwin ]; then
     test -x "$node"
     candidate check
+    test ! -e ~/.config/glab-cli
     printf '\n# mine\n' >> ~/.gitconfig
     candidate check > ~/check.log 2>&1
     grep -F "warning: $HOME/.gitconfig differs" ~/check.log
