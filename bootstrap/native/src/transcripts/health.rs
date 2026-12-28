@@ -19,9 +19,10 @@ struct Summary {
 }
 
 struct LocalArchive {
+    files: Vec<PathBuf>,
+    size: u64,
     modified: OffsetDateTime,
     counts: Counts,
-    older_has_more: bool,
 }
 
 fn iso(date: OffsetDateTime) -> io::Result<String> {
@@ -71,7 +72,8 @@ impl Job {
         Ok(Some(LocalArchive {
             modified: modified(latest)?.into(),
             counts: verify(latest)?,
-            older_has_more: files.len() > 2,
+            size: latest.metadata()?.len(),
+            files,
         }))
     }
 
@@ -89,6 +91,18 @@ impl Job {
         } else {
             let history_enabled = self.dir.join("codex-history").try_exists()?;
             let snapshots = self.snapshots()?;
+            if let Some(archive) = &archive {
+                let _lock = archive_lock(&self.dir, std::thread::sleep)?;
+                let files = self.exported()?;
+                let changed = || Error::other("archive changed during health check; retry");
+                let latest = files.last().ok_or_else(changed)?.metadata()?;
+                if files != archive.files
+                    || latest.len() != archive.size
+                    || OffsetDateTime::from(latest.modified()?) != archive.modified
+                {
+                    return Err(changed());
+                }
+            }
             for tag in ["transcripts", "codex-history", "transcript-recovery"] {
                 let mut matches = snapshots
                     .iter()
@@ -138,7 +152,7 @@ impl Job {
                 "Local {}: {session} conversations, {message} messages.\n",
                 iso(archive.modified)?
             ));
-            if archive.older_has_more {
+            if archive.files.len() > 2 {
                 problems.push("an older archive has more than the latest one".into());
             }
         }

@@ -515,7 +515,7 @@ fn health_reclaims_stale_writer_and_verifies_under_lock() {
 }
 
 #[test]
-fn health_releases_writer_before_remote_query_and_reports_the_verified_generation() {
+fn health_releases_writer_before_remote_query_and_rejects_changed_exports() {
     let f = Fixture::new();
     f.enable("enabled");
     f.run("").unwrap();
@@ -525,8 +525,11 @@ fn health_releases_writer_before_remote_query_and_reports_the_verified_generatio
         "tags":["transcripts"],"time":time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339).unwrap()}]);
     fs::write(f.home.join("snapshots"), snapshot.to_string()).unwrap();
-    let report = f.run("--health").unwrap();
-    assert!(report.contains("1 conversations, 2 messages"));
+    let error = f.run("--health").unwrap_err().1;
+    assert!(
+        error.contains("archive changed during health check"),
+        "{error}"
+    );
     assert_eq!(
         fs::read(f.dir.join("recall/recall-1.jsonl")).unwrap(),
         b"next\n"
