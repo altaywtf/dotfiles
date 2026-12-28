@@ -8,6 +8,7 @@ if [ "$#" -eq 1 ]; then
         './dotfiles diff|check [ROLE [--personal|--managed]]' \
         './dotfiles apply [ROLE [--personal|--managed] [--switch-profile]] [--agent-source DIR]' \
         './dotfiles identity init --from FILE | plan | apply | doctor | show [--json]' \
+        './dotfiles darwin apply|check packages --profile PROFILE' \
         'prepare installs and verifies the pinned CLI; maintain converges the stored profile.'
       exit 0
       ;;
