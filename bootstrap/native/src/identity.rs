@@ -7,6 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
 use tempfile::NamedTempFile;
 mod application;
+mod human;
 
 const INVALID: &str = "Invalid identity TOML: check principal and SSH or GitHub App settings";
 const IO: &str =
@@ -180,13 +181,20 @@ fn inspect(
     let input = match args {
         [action, flag, input] if action == "init" && flag == "--from" && !input.is_empty() => input,
         [action] if matches!(action.as_str(), "show" | "plan" | "doctor" | "apply") => {
-            let Manifest::Application {
-                principal, github, ..
-            } = Manifest::read(&path, true)?
-            else {
-                return Err("Use the installed command for human identities");
+            if !checked(&path, false).map_err(|_| IO)? {
+                if action != "show" {
+                    return Err("Run identity init --from FILE first");
+                }
+                return human::inspect(home, None, None, action, completed);
+            }
+            return match Manifest::read(&path, true)? {
+                Manifest::Application {
+                    principal, github, ..
+                } => application::inspect(home, &principal, &github, action, completed),
+                Manifest::Human { principal, ssh } => {
+                    human::inspect(home, Some(principal), ssh, action, completed)
+                }
             };
-            return application::inspect(home, &principal, &github, action, completed);
         }
         _ => return Err("identity init --from FILE | plan | apply | doctor | show [--json]"),
     };

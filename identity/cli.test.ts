@@ -16,6 +16,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "vite-plus/test";
 
+const cli = resolve(
+  process.env.DOTFILES_TEST_NATIVE === "1"
+    ? "bootstrap/native/target/release/dotfiles"
+    : "dotfiles",
+);
+
 test("agent identity lifecycle preserves keys and reports drift without leaking secrets", (t) => {
   const home = mkdtempSync(join(tmpdir(), "identity-test-"));
   t.onTestFinished(() => rmSync(home, { recursive: true, force: true }));
@@ -28,7 +34,7 @@ test("agent identity lifecycle preserves keys and reports drift without leaking 
   };
 
   const run = (args: Array<string>, code = 0) => {
-    const result = spawnSync(resolve("dotfiles"), ["identity", ...args, "--json"], {
+    const result = spawnSync(cli, ["identity", ...args, "--json"], {
       env,
       cwd: home,
       encoding: "utf8",
@@ -95,12 +101,26 @@ test("agent identity lifecycle preserves keys and reports drift without leaking 
   assert.equal(signed.status, 0, signed.stderr);
   assert.equal(spawnSync("git", ["verify-commit", "HEAD"], { env, cwd: home }).status, 0);
   const ageIdentity = readFileSync(age);
+  const publicKey = readFileSync(`${key}.pub`, "utf8").trim();
+  writeFileSync(
+    join(home, ".config/git/identities"),
+    '[includeIf "gitdir:~/work/"]\npath = work\n',
+  );
+  writeFileSync(
+    join(home, ".config/git/work"),
+    `[user]\nemail = work@example.org\nsigningkey = key::${publicKey}\n`,
+  );
   rmSync(join(home, ".config/dotfiles/identity.json"));
   rmSync(join(home, ".gitconfig.local"));
   writeFileSync(join(home, ".ssh/config.local"), "Host github.com\n  User git\n");
   run(["apply"], 1);
   rmSync(join(home, ".ssh/config.local"));
   assert.deepEqual(run(["apply"]).completed, ["git.configure"]);
+  assert.ok(
+    readFileSync(join(home, ".config/git/allowed_signers.local"), "utf8").includes(
+      `work@example.org ${publicKey}`,
+    ),
+  );
   assert.deepEqual(readFileSync(age), ageIdentity);
   assert.deepEqual(readFileSync(key), signature);
   run(["doctor"]);
@@ -108,6 +128,16 @@ test("agent identity lifecycle preserves keys and reports drift without leaking 
   run(["apply"], 1);
   assert.deepEqual(readFileSync(key), signature);
   chmodSync(key, 0o600);
+  rmSync(join(home, ".config/dotfiles/identity.json"));
+  writeFileSync(
+    join(home, ".config/dotfiles/identity.toml"),
+    `${readFileSync(file, "utf8")}\n[ssh]\nauthentication="~/.ssh/identity_signing"\nsigning="~/.ssh/identity_signing"\n`,
+  );
+  run(["plan"]);
+  run(["apply"]);
+  run(["doctor"]);
+  assert.deepEqual(run(["apply"]).completed, []);
+  assert.deepEqual(readFileSync(key), signature);
   rmSync(age);
   run(["apply"], 1);
   assert.ok(!existsSync(age));
@@ -121,7 +151,7 @@ test("application identity isolates multiple installations and rejects human con
 
   const call = (action: string, status = 0) => {
     const result = spawnSync(
-      resolve("dotfiles"),
+      cli,
       ["identity", action, ...(action === "init" ? ["--from", file] : []), "--json"],
       { env, cwd: home, encoding: "utf8" },
     );
