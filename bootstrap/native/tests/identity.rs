@@ -31,14 +31,23 @@ signing="github-api"
 
 fn init(home: &Path, text: &str, success: bool) -> Value {
     fs::write(home.join("input.toml"), text).unwrap();
+    identity(home, &["init", "--from", "input.toml", "--json"], success)
+}
+
+fn identity(home: &Path, args: &[&str], success: bool) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
         .env_clear()
         .env("HOME", home)
         .current_dir(home)
-        .args(["identity", "init", "--from", "input.toml", "--json"])
+        .arg("identity")
+        .args(args)
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(if success { 0 } else { 1 }));
+    assert_eq!(
+        output.status.code(),
+        Some(if success { 0 } else { 1 }),
+        "{args:?}"
+    );
     assert!(output.stderr.is_empty());
     assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture-secret"));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -47,6 +56,63 @@ fn init(home: &Path, text: &str, success: bool) -> Value {
         if success { "initialized" } else { "failed" }
     );
     report
+}
+
+#[test]
+fn init_accepts_either_flag_order_and_inline_paths() {
+    for (file, args) in [
+        (
+            "input.toml",
+            &["init", "--json", "--from", "input.toml"][..],
+        ),
+        ("input.toml", &["init", "--from=input.toml", "--json"]),
+        ("input.toml", &["init", "--json", "--from=input.toml"]),
+        ("a=b.toml", &["init", "--from=a=b.toml"]),
+        ("--json", &["init", "--from=--json"]),
+        ("-", &["init", "--from", "-"]),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        fs::write(home.join(file), HUMAN).unwrap();
+        let report = identity(home, args, true);
+        assert_eq!(report["completed"], json!(["manifest.create"]));
+        assert_eq!(
+            report["manifest"],
+            json!(home.join(".config/dotfiles/identity.toml"))
+        );
+    }
+}
+
+#[test]
+fn invalid_identity_arguments_fail_before_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    for file in ["input.toml", "--json", "--unknown", "--from=input.toml"] {
+        fs::write(home.join(file), HUMAN).unwrap();
+    }
+    for args in [
+        &["init", "--from"][..],
+        &["init", "--from="],
+        &["init", "--from", ""],
+        &["init", "--from", "--json"],
+        &["init", "--json", "--from", "--unknown"],
+        &["init", "--from", "--from=input.toml"],
+        &["init", "--from=input.toml", "--from", "input.toml"],
+        &["init", "--json", "--from=input.toml", "--json"],
+        &["init", "--from=input.toml", "extra"],
+        &["init", "--unknown", "--from=input.toml"],
+        &["--json", "init", "--from=input.toml"],
+        &["apply", "--from=input.toml"],
+        &["doctor", "--json", "--json"],
+    ] {
+        let report = identity(home, args, false);
+        assert_eq!(report["completed"], json!([]));
+        assert_eq!(
+            report["error"],
+            "identity init --from FILE | plan | apply | doctor | show [--json]"
+        );
+        assert!(!home.join(".config").exists());
+    }
 }
 
 #[test]

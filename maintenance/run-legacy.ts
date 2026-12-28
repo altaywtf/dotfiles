@@ -268,9 +268,9 @@ export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
   return status;
 });
 
-export function main() {
+export function main(argv: Array<string>) {
   const program = Effect.gen(function* () {
-    const [job, separator, command, ...args] = process.argv.slice(2);
+    const [job, separator, command, ...args] = argv;
 
     if (!Schema.is(Job)(job) || separator !== "--" || !command || !process.env.HOME) {
       return yield* fail("Usage: run.ts <software-update> -- COMMAND [ARGS...]", 2);

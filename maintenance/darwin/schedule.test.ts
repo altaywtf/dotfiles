@@ -480,7 +480,11 @@ test("rendered profiles keep updater scope, scheduling, and paths valid", async 
         join(home, ".config/topgrade.toml"),
         "--no-tmux",
         "--no-ask-retry",
-        "--no-self-update",
+        "--only",
+        "brew_formula",
+        "brew_cask",
+        "github_cli_extensions",
+        "custom_commands",
         "--notify-end",
         "on_failure",
         "--yes",
@@ -494,6 +498,7 @@ test("rendered profiles keep updater scope, scheduling, and paths valid", async 
         "installed user harnesses must be available to scheduled agent sync",
       );
       const config = render(".config/topgrade.toml");
+      assert.ok(!config.includes("no_self_update"));
       assert.ok(config.includes('"Stable Homebrew" = "brew developer off"'));
       const selection = config.split("\n").find((line) => line.startsWith("only = "));
       assert.ok(selection);

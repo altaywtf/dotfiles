@@ -30,6 +30,10 @@ test("installed launchd and systemd jobs retry a failed native download without 
 
   symlinkSync(process.execPath, node);
   copyFileSync(join(import.meta.dirname, "run.ts"), runner);
+  copyFileSync(
+    join(import.meta.dirname, "topgrade-config.ts"),
+    join(dirname(runner), "topgrade-config.ts"),
+  );
   copyFileSync(join(import.meta.dirname, "../package.json"), join(repo, "package.json"));
   writeFileSync(marker, "");
   writeFileSync(
@@ -59,6 +63,11 @@ exec "$@"
   ];
 
   const args = ["software-update", "--", topgrade, ...flags];
+  mkdirSync(join(home, ".config"));
+  writeFileSync(join(home, ".config/topgrade.toml"), '[misc]\nonly = ["custom_commands"]\n');
+  const current = [...flags];
+  const brew = process.platform === "darwin" ? ["brew_formula", "brew_cask"] : [];
+  current.splice(4, 1, "--only", ...brew, "github_cli_extensions", "custom_commands");
   const expected: Array<string> = [];
 
   function slot(status: number) {
@@ -71,10 +80,10 @@ exec "$@"
 
     assert.ifError(result.error);
     assert.equal(result.status, status, result.stderr);
-    expected.push("launcher", home, ...args);
+    expected.push("launcher", home, "software-update", "--", topgrade, ...current);
 
     if (status === 0) {
-      expected.push("topgrade", home, ...flags);
+      expected.push("topgrade", home, ...current);
     }
 
     assert.equal(readFileSync(join(home, "trace"), "utf8"), `${expected.join("\n")}\n`);
@@ -85,4 +94,51 @@ exec "$@"
   writeFileSync(join(home, "archive"), "");
   slot(0);
   slot(0);
+  writeFileSync(join(home, ".config/topgrade.toml"), "[misc]\nno_self_update = true\n");
+  const launcher = join(repo, "dotfiles");
+  const repair = join(repo, "maintenance/repair-topgrade.ts");
+  copyFileSync(join(import.meta.dirname, "repair-topgrade.ts"), repair);
+  writeFileSync(
+    launcher,
+    `#!/bin/sh
+if [ "$1" = software-update ]; then shift 2; exec "$@"; fi
+test "$1" = converge || exit 91
+echo converge
+`,
+  );
+
+  const run = () =>
+    spawnSync(node, [runner, ...args], {
+      cwd: home,
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+
+  const skipped = run();
+  assert.equal(skipped.status, 1);
+  assert.equal(skipped.stdout, "converge\n");
+  assert.match(skipped.stderr, /still needs repair/);
+  rmSync(marker);
+  writeFileSync(
+    join(repo, "maintenance/run-legacy.ts"),
+    "export function main(args) { process.execve(args[2], args.slice(2), process.env); }",
+  );
+  const converge = join(repo, "maintenance/converge.ts");
+  writeFileSync(converge, "process.exit(0)");
+  assert.equal(run().status, 1);
+  rmSync(join(home, ".config/topgrade.toml"));
+
+  const missing = run();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /still needs repair.*\.\/dotfiles apply/);
+  assert.doesNotMatch(missing.stderr, /at readFileSync/);
+  writeFileSync(converge, "process.exit(37)");
+  assert.equal(run().status, 37);
+  writeFileSync(
+    converge,
+    `import {writeFileSync} from "node:fs";
+writeFileSync(process.env.HOME + "/.config/topgrade.toml", '[misc]\\nonly = ["custom_commands"]\\n');`,
+  );
+  assert.equal(run().status, 0);
 });

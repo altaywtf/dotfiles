@@ -280,6 +280,7 @@ description = "Apply this checkout to a new account in an Ubuntu container"
 usage = '''
 arg "<profile>" help="Profile to apply: base or devbox"
 flag "--managed" help="Use the managed variant"
+flag "--personal" help="Use the personal variant"
 flag "--from <revision>" help="Apply this older revision first, then update to the checkout"
 flag "--include-untracked" help="Also send untracked files to the container"
 flag "--candidate <archive>" help="Exercise a packaged Linux CLI instead of the installed launcher"
@@ -287,6 +288,16 @@ flag "--candidate <archive>" help="Exercise a packaged Linux CLI instead of the 
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+variant=()
+if [ "${usage_personal:-false}" = true ]; then
+  if [ "${usage_managed:-false}" = true ]; then
+    echo "Choose either --personal or --managed" >&2
+    exit 2
+  fi
+  variant=(--personal)
+elif [ "${usage_managed:-false}" = true ]; then
+  variant=(--managed)
+fi
 untracked="$(git ls-files --others --exclude-standard)"
 if [ -n "$untracked" ] && [ "${usage_include_untracked:-false}" != true ]; then
   printf 'Untracked files; commit or remove them, or pass --include-untracked:\n%s\n' "$untracked" >&2
@@ -313,8 +324,6 @@ origin repack -adq
 rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
 inputs=(origin.git sandbox.sh)
-variant=()
-[ "${usage_managed:-false}" != true ] || variant=(--managed)
 if [ -n "${usage_candidate:-}" ]; then
   cp "$usage_candidate" "$work/candidate.tar.gz"
   inputs+=(candidate.tar.gz)
