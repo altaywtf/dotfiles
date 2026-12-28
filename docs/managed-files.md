@@ -68,6 +68,28 @@ mise run verify:bootstrap workstation # the installed profile
 mise run verify:devbox-services       # macOS only
 ```
 
+### Provisioning
+
+The [current launcher](../dotfiles) runs a frozen pnpm install on `prepare`.
+It does not write a checkout revision marker. Provisioners that cache a revision
+under `node_modules` own that marker. Keep the pinned Node path available for
+[macOS setup](bootstrap.md#apply-a-profile), `maintenance:enable` and
+`agents:doctor -- --json`. Both [mise tasks](../mise.toml) still require
+checkout packages.
+
+For the [native candidate](../bootstrap/native/launch.sh), use a checkout with
+full Git history or follow [Source Archive Without Git](bootstrap.md#source-archive-without-git)
+to download a stable release and mark it with `.release-tag`. Unmarked branch
+ZIPs are unsupported. Candidate `prepare` verifies the CLI without installing
+Node or checkout packages.
+Test `schedule enable` and `agents doctor --json` separately from the mise
+tasks before migrating callers.
+
+For a disposable clone, pass `DOTFILES_TEMPORARY_SOURCE=1` to both `apply`
+and `check` as described in [Bootstrap](bootstrap.md#apply-a-profile).
+Keep persistent checkouts in place while installed jobs still reference
+[`maintenance/run.ts`](../maintenance/run.ts) or cached Topgrade commands.
+
 ### Blood
 
 Use the [mise pin](../chezmoi/.chezmoitemplates/mise.toml) for Blood.

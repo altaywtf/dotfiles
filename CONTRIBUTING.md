@@ -59,9 +59,10 @@ the repository token in the `release` environment.
 After Wax inspects the immutable release, CI checks the platform files
 before moving `verified`. On a skipped release, the [resolver](bootstrap/native/release.sh)
 requires unchanged bootstrap inputs since the last stable tag on this
-checkout's first-parent history. Use a full Git checkout. The first native
-launch needs GitHub access to find the tag and cache that platform's
-checksums by commit. Later runs verify the cached executable offline.
+checkout's first-parent history. Use a full Git checkout or a
+[marked release archive](docs/bootstrap.md#source-archive-without-git).
+The first native launch needs GitHub access to cache that platform's
+checksums by commit or archive tag. Later runs verify the cached executable offline.
 If a skipped change altered build inputs, publish a release-worthy change
 before promotion. To recover an older checkout, use its original tag.
 
