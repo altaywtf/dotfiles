@@ -8,6 +8,14 @@ telemetry, feedback, error reports and automatic updates. Mise manages CLI updat
 This also disables [feature-flag fetching](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching),
 so Remote Control and cross-machine messaging are unavailable.
 
+Claude Code skips the prompt attribution header, built-in Git instructions,
+initial Git status and automatic registration of the official marketplace.
+Some auto mode classifier requests can still include the header.
+
+Codex shells inherit the platform’s `core` environment, including `HOME` and
+`PATH` on Unix. Shell startup files can still load additional variables.
+Pass credentials only to the command that needs them.
+
 ## Global Rules
 
 Each harness gets the `rules/*.md` of the plugins selected for it. Plugin sync

@@ -67,6 +67,7 @@ function assertDefaults(contents: string): void {
     ["analytics", "enabled = false"],
     ["feedback", "enabled = false"],
     ["otel", 'metrics_exporter = "none"'],
+    ["shell_environment_policy", 'inherit = "core"'],
   ]) {
     const section = contents.split(new RegExp(`^\\[${table}\\][ \\t]*$`, "m"))[1]?.split(/^\[/m)[0];
     assert.ok(section?.split("\n").includes(line), `${table} must contain ${line}`);
