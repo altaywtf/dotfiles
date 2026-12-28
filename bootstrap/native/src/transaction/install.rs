@@ -151,6 +151,8 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         _ => (),
     }
     tx.install_files(&source, binary, temporary).map_err(fail)?;
+    tx.converge_services().map_err(fail)?;
+    tx.publish().map_err(fail)?;
     tx.converge_runtimes(true).map_err(fail)?;
     env::set_current_dir(home).map_err(fail)?;
     crate::codex::configure(home).map_err(fail)?;
