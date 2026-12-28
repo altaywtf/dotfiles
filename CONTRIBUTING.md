@@ -51,6 +51,11 @@ mise trust
 
 ## Verify
 
+`mise run check:static` compares [candidate mise entries](bootstrap/managed/static.toml)
+with chezmoi in two disposable homes. It checks file contents, modes and SSH
+permission repair. Keep chezmoi as the only live writer until edited files
+and replaced links have the same backup and recovery behavior.
+
 ```zsh
 pnpm exec vp fmt              # format before committing
 pnpm exec vp test agents      # tests under one path
