@@ -78,8 +78,9 @@ mise run check:migration-lab --control delay        # BENCHMARK: repeat-apply re
 
 On a verified push to `main`, Wax plans the next `v*` from the latest
 immutable release. Breaking changes bump the major version, features bump
-the minor version and fixes, performance changes, reverts, chores, builds
-and refactors bump the patch version. Docs, tests and CI alone skip release.
+the minor version and fixes, performance changes, reverts, chores, builds,
+dependency updates (`deps`) and refactors bump the patch version.
+Docs, tests and CI alone skip release.
 The [stable track](wax.json) owns the version of all three binaries. The
 Cargo package version is internal. No manual signer dispatch or checkout
 pin update is needed.
