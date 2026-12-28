@@ -2,6 +2,7 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { needsRepair } from "./topgrade-config.ts";
 
 const checkout = join(import.meta.dirname, "..");
@@ -9,6 +10,14 @@ const native = existsSync(join(checkout, "bootstrap/native/active"));
 const launcher = join(checkout, "dotfiles");
 const home = process.env.HOME;
 const args = process.argv.slice(2);
+const brew = process.platform === "darwin" ? ["brew_formula", "brew_cask"] : [];
+const steps = ["--only", ...brew, "github_cli_extensions", "custom_commands"];
+const options = ["--no-tmux", "--no-ask-retry", "--no-self-update", "--notify-end"];
+const flags = args.slice(5);
+
+const daemon =
+  process.platform === "darwin" &&
+  isDeepStrictEqual(flags, [...steps, ...options, "never", "--yes"]);
 
 if (
   home &&
@@ -17,13 +26,7 @@ if (
   args[2] === join(home, ".local/share/mise/shims/topgrade") &&
   args[3] === "--config" &&
   args[4] === join(home, ".config/topgrade.toml") &&
-  args[5] === "--no-tmux" &&
-  args[6] === "--no-ask-retry" &&
-  args[7] === "--no-self-update" &&
-  args[8] === "--notify-end" &&
-  args[9] === "on_failure" &&
-  args[10] === "--yes" &&
-  args.length === 11
+  (daemon || isDeepStrictEqual(flags, [...options, "on_failure", "--yes"]))
 ) {
   if (needsRepair(args[4])) {
     args.splice(
@@ -33,8 +36,7 @@ if (
       join(checkout, "maintenance/repair-topgrade.ts"),
     );
   } else {
-    const brew = process.platform === "darwin" ? ["brew_formula", "brew_cask"] : [];
-    args.splice(7, 1, "--only", ...brew, "github_cli_extensions", "custom_commands");
+    args.splice(args.indexOf("--no-self-update"), 1, ...(daemon ? [] : steps));
   }
 }
 
