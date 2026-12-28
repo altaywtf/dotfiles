@@ -19,6 +19,18 @@ depends = ["check:*"]
 description = "Check formatting, lint and types"
 run = "pnpm check"
 
+[tasks."check:native"]
+description = "Check and exercise the native CLI without a runtime on PATH"
+dir = "bootstrap/native"
+run = """
+set -eu
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
+test -n "$rust"
+mise --no-config x "$rust" -- cargo fmt --check
+mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
+mise --no-config x "$rust" -- cargo test --locked --release
+"""
+
 [tasks."check:test"]
 description = "Run every test; pass paths to focus"
 run = "pnpm exec vp test run"

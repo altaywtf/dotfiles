@@ -2,6 +2,7 @@
 *.tgz
 .DS_Store
 node_modules/
+/bootstrap/native/target/
 .zcompdump*
 agents/local.json
 **/.config/chezmoi/
