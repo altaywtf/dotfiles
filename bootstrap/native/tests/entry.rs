@@ -135,7 +135,7 @@ fn profile_flags_and_identity_json_survive_dispatch() -> io::Result<()> {
 fn maintenance_dispatch_needs_no_checkout_packages() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().canonicalize()?;
-    checkout(&home, "exec \"$CLI\" \"$@\"\n")?;
+    checkout(&home, "PATH=\"$HOME/bin\" exec \"$CLI\" \"$@\"\n")?;
     symlink("forbidden", home.join("bin/mise"))?;
     for args in [
         &["transcripts", "--scheduled"][..],
