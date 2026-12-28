@@ -147,6 +147,25 @@ test ! -f "$HOME/fail""#,
             r#"{"version":1,"release":"27.3","build":"27C47"}"#,
         )?;
         script("xcodes", "echo '27.3 (27C47) [Universal] (Selected)'")?;
+        fs::create_dir(repo.join("homebrew"))?;
+        fs::write(repo.join("homebrew/Brewfile"), "brew \"git\"\n")?;
+        script(
+            "brew",
+            r#"
+test "$HOMEBREW_BUNDLE_DOTFILES_PROFILE" = 'base personal'
+test "$HOMEBREW_NO_AUTO_UPDATE" = 1
+case "$*" in
+    'bundle check --no-upgrade --file '*)
+        test -f "$5"
+        if [ -e "$HOME/missing-brew" ]; then
+            echo 'Missing formula: git'
+            echo 'Missing cask: example' >&2
+            exit 1
+        fi;;
+    'bundle cleanup --file '*) test -f "$4"; if [ -e "$HOME/drift" ]; then echo 'Would uninstall old'; exit 1; fi ;;
+    *) exit 1;;
+esac"#,
+        )?;
     }
     script(
         "zsh",
@@ -184,6 +203,22 @@ esac"#,
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    #[cfg(target_os = "macos")]
+    {
+        fs::write(home.join("drift"), "")?;
+        let failed = check()?;
+        assert_eq!(failed.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("Would uninstall old"));
+        fs::remove_file(home.join("drift"))?;
+        fs::write(home.join("missing-brew"), "")?;
+        let failed = check()?;
+        assert_eq!(failed.status.code(), Some(1));
+        let detail = String::from_utf8_lossy(&failed.stderr);
+        assert!(detail.contains("homebrew/Brewfile"));
+        assert!(detail.contains("Missing formula: git"));
+        assert!(detail.contains("Missing cask: example"));
+        fs::remove_file(home.join("missing-brew"))?;
+    }
     let config = home.join("custom-codex/config.toml");
     fs::write(&config, "forced_login_method = 'chatgpt'\n")?;
     let failed = check()?;
