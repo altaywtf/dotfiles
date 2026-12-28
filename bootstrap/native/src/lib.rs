@@ -11,6 +11,29 @@ mod plan;
 mod transaction;
 pub use transaction::Transaction;
 
+fn pin(value: Option<&str>) -> io::Result<String> {
+    let value = value.ok_or_else(|| io::Error::other("missing runtime pin"))?;
+    if value.split('.').count() != 3
+        || !value
+            .split('.')
+            .all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(io::Error::other("invalid runtime version"));
+    }
+    Ok(value.to_owned())
+}
+
+fn tool_pin(source: &Path, name: &str) -> io::Result<String> {
+    let tools: toml::Value = toml::from_str(&fs::read_to_string(
+        source.join(".chezmoitemplates/mise.toml"),
+    )?)
+    .map_err(io::Error::other)?;
+    pin(tools
+        .get("tools")
+        .and_then(|v| v.get(name))
+        .and_then(toml::Value::as_str))
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Selection {
@@ -111,6 +134,9 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if args.first().is_some_and(|cmd| cmd == "files") {
+        return transaction::files(&home, args);
+    }
     if let [command, action] = &args[..]
         && command == "agent"
     {

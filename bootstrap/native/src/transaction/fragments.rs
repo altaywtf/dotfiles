@@ -59,6 +59,67 @@ fn directories(home: &Path, input: Option<&str>) -> io::Result<(Option<PathBuf>,
     Ok((previous, source))
 }
 
+pub(super) struct Fragments {
+    source: Option<PathBuf>,
+    files: Vec<PathBuf>,
+    remove: Vec<(PathBuf, PathBuf)>,
+    create: Vec<(PathBuf, PathBuf)>,
+}
+
+pub(super) fn plan(home: &Path, input: Option<&str>) -> io::Result<Fragments> {
+    let config = home.join(".config/dotfiles");
+    let (previous, source) = directories(home, input)?;
+    let mut remove = Vec::new();
+    let mut create = Vec::new();
+    let mut files = Vec::new();
+    for name in FRAGMENTS {
+        let dest = config.join(name);
+        if let Some(root) = &source {
+            let target = root.join("settings").join(name);
+            let link = if dest.is_symlink() {
+                Some(fs::read_link(&dest)?)
+            } else {
+                None
+            };
+            let managed = link.as_ref().is_some_and(|path| {
+                path == &target
+                    || previous
+                        .as_ref()
+                        .is_some_and(|old| *path == old.join("settings").join(name))
+            });
+            if target.try_exists()? && validate(&target, false)? {
+                if !managed && (link.is_some() || dest.try_exists()?) {
+                    return Err(Error::other(format!(
+                        "refusing to replace local file {}",
+                        dest.display()
+                    )));
+                }
+                files.push(target.clone());
+                if link.as_ref() != Some(&target) {
+                    if let Some(old) = link {
+                        remove.push((dest.clone(), old));
+                    }
+                    create.push((dest, target));
+                }
+                continue;
+            }
+            if managed && let Some(old) = link {
+                remove.push((dest, old));
+                continue;
+            }
+        }
+        if validate(&dest, false)? {
+            files.push(dest);
+        }
+    }
+    Ok(Fragments {
+        source,
+        files,
+        remove,
+        create,
+    })
+}
+
 impl Transaction {
     pub fn prepare_fragments(&mut self) -> io::Result<()> {
         self.check()?;
@@ -66,50 +127,12 @@ impl Transaction {
             return Err(Error::other("agent does not install personal sources"));
         }
         let config = self.home.join(".config/dotfiles");
-        let (previous, source) = directories(&self.home, self.source.as_deref())?;
-        let mut remove = Vec::new();
-        let mut create = Vec::new();
-        let mut files = Vec::new();
-        for name in FRAGMENTS {
-            let dest = config.join(name);
-            if let Some(root) = &source {
-                let target = root.join("settings").join(name);
-                let link = if dest.is_symlink() {
-                    Some(fs::read_link(&dest)?)
-                } else {
-                    None
-                };
-                let managed = link.as_ref().is_some_and(|path| {
-                    path == &target
-                        || previous
-                            .as_ref()
-                            .is_some_and(|old| *path == old.join("settings").join(name))
-                });
-                if target.try_exists()? && validate(&target, false)? {
-                    if !managed && (link.is_some() || dest.try_exists()?) {
-                        return Err(Error::other(format!(
-                            "refusing to replace local file {}",
-                            dest.display()
-                        )));
-                    }
-                    files.push(target.clone());
-                    if link.as_ref() != Some(&target) {
-                        if let Some(old) = link {
-                            remove.push((dest.clone(), old));
-                        }
-                        create.push((dest, target));
-                    }
-                    continue;
-                }
-                if managed && let Some(old) = link {
-                    remove.push((dest, old));
-                    continue;
-                }
-            }
-            if validate(&dest, false)? {
-                files.push(dest);
-            }
-        }
+        let Fragments {
+            source,
+            files,
+            remove,
+            create,
+        } = plan(&self.home, self.source.as_deref())?;
         for file in files {
             if !validate(&file, true)? {
                 return Err(Error::other("fragment disappeared during apply"));
