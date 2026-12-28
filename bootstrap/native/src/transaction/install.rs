@@ -40,7 +40,8 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     let fail = |e: Error| (1, e.to_string());
     args.insert(0, "plan".into());
     let request = Request::parse(&args)?;
-    let state = inspect(home).map_err(fail)?;
+    let conflict = |e: Error| (3, e.to_string());
+    let state = inspect(home).map_err(conflict)?;
     let target = request.decide(state)?.target;
     let check = args[1] == "check";
     if check && state.recorded != Some(target) {
@@ -54,13 +55,28 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     let repo = env::current_dir().map_err(fail)?;
     let source = repo.join("chezmoi").canonicalize().map_err(fail)?;
     let binary = managed::renderer(&source).map_err(fail)?;
-    let temporary = env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
+    let mut temporary = env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
+    if !temporary
+        && target != Selection::DevboxManaged
+        && repo.join("maintenance/run.ts").try_exists().map_err(fail)?
+        && ![
+            "node_modules/effect/package.json",
+            "node_modules/@effect/platform-node/package.json",
+        ]
+        .iter()
+        .all(|file| repo.join(file).is_file())
+    {
+        temporary = true;
+        eprintln!(
+            "Scheduled updates omitted: this checkout lacks the current updater dependencies"
+        );
+    }
     let mut tx = if check {
         Transaction::begin(home, &["plan".into(), "apply".into()])
     } else {
         Transaction::begin(home, &args)
     }
-    .map_err(fail)?;
+    .map_err(conflict)?;
     if tx.target() != target {
         return Err((3, "Profile changed during setup; retry".into()));
     }

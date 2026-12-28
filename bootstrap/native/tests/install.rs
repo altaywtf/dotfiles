@@ -83,6 +83,8 @@ echo 'plugin' > "$HOME/.claude/settings.json"
 test ! -f "$HOME/fail""#,
     )?;
     let run = |args: &[&str], code| -> io::Result<()> {
+        let owner = home.join(".dotfiles-profile.lock/owner.json");
+        let before = fs::read(&owner).ok();
         let result = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
             .current_dir(&repo)
             .env_clear()
@@ -98,10 +100,24 @@ test ! -f "$HOME/fail""#,
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
-        assert!(!home.join(".dotfiles-profile.lock").exists());
+        assert_eq!(fs::read(&owner).ok(), before);
+        assert_eq!(
+            home.join(".dotfiles-profile.lock").exists(),
+            before.is_some()
+        );
         Ok(())
     };
+    let lock = dotfiles::Transaction::begin(&home, &["plan", "apply"].map(String::from))?;
+    run(&[], 3)?;
+    drop(lock);
+    fs::create_dir(repo.join("maintenance"))?;
+    fs::write(repo.join("maintenance/run.ts"), "")?;
+    fs::write(
+        repo.join("chezmoi/dot_scheduled.tmpl"),
+        "{{ if .temporarySource }}omitted{{ else }}enabled{{ end }}",
+    )?;
     run(&[], 0)?;
+    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "omitted");
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base");
     let switch = ["base", "--personal", "--switch-profile"];
     fs::write(home.join("fail"), "")?;
