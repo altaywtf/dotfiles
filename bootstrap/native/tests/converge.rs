@@ -42,6 +42,19 @@ fn verified_updates_preserve_local_work_and_retry_the_current_launcher() -> io::
     git(&upstream, &["add", "."])?;
     git(&upstream, &["commit", "-m", "old"])?;
     git(&home, &["clone", "upstream", "checkout"])?;
+    let mise = home.join("mise");
+    fs::write(
+        &mise,
+        r#"#!/bin/sh
+set -eu
+test "$1" = trust
+test "$2" = "$PWD/mise.toml"
+test "$(cat policy)" = verified
+touch "$HOME/trusted"
+"#,
+    )?;
+    fs::set_permissions(&mise, fs::Permissions::from_mode(0o755))?;
+    fs::write(upstream.join("mise.toml"), "")?;
     fs::write(
         &launcher,
         r#"#!/bin/sh
@@ -49,6 +62,7 @@ set -eu
 test "$1" = maintain
 test "$GIT_TERMINAL_PROMPT" = 0
 test -d .git/dotfiles-converge.lock
+test -f "$HOME/trusted"
 if test -f "$HOME/fail"; then exit 23; fi
 cat policy >> "$HOME/runs"
 "#,
@@ -66,7 +80,7 @@ cat policy >> "$HOME/runs"
             .current_dir(&checkout)
             .env_clear()
             .env("HOME", &home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
             .arg("converge")
             .output()?;
         assert_eq!(
@@ -78,10 +92,6 @@ cat policy >> "$HOME/runs"
         assert!(!checkout.join(".git/dotfiles-converge.lock").exists());
         Ok(String::from_utf8(output.stdout).unwrap())
     };
-    let pending = config.join("profile.pending");
-    fs::write(&pending, r#"{"from":"base","to":"base personal"}"#)?;
-    run(3)?;
-    fs::remove_file(pending)?;
     for path in ["local", ".git/MERGE_HEAD"] {
         fs::write(checkout.join(path), "mine")?;
         assert!(run(0)?.contains("skipped"));
@@ -91,6 +101,13 @@ cat policy >> "$HOME/runs"
     git(&checkout, &["switch", "--detach"])?;
     assert!(run(0)?.contains("skipped"));
     git(&checkout, &["switch", "main"])?;
+    let pending = config.join("profile.pending");
+    fs::write(&pending, r#"{"from":"base","to":"base personal"}"#)?;
+    run(3)?;
+    assert_eq!(fs::read_to_string(checkout.join("policy"))?, "verified\n");
+    assert!(home.join("trusted").exists());
+    assert!(!home.join("runs").exists());
+    fs::remove_file(pending)?;
     fs::write(home.join("fail"), "")?;
     run(23)?;
     assert_eq!(fs::read_to_string(checkout.join("policy"))?, "verified\n");

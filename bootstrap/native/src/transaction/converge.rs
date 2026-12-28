@@ -94,12 +94,17 @@ impl Checkout<'_> {
         Ok(false)
     }
 
-    fn sync(&self, follow: Option<&str>, sleep: impl Fn(Duration)) -> io::Result<Update> {
+    fn validate_root(&self) -> io::Result<()> {
         if Path::new(&self.git(&["rev-parse", "--show-toplevel"])?).canonicalize()?
             != self.root.canonicalize()?
         {
             return Err(Error::other("Run convergence from the checkout root"));
         }
+        Ok(())
+    }
+
+    fn sync(&self, follow: Option<&str>, sleep: impl Fn(Duration)) -> io::Result<Update> {
+        self.validate_root()?;
         let origin = self.git(&["symbolic-ref", "refs/remotes/origin/HEAD"])?;
         let branch = origin
             .strip_prefix("refs/remotes/origin/")
@@ -203,6 +208,7 @@ pub(crate) fn run(home: &Path) -> Result<String, (u8, String)> {
     let fail = |err: Error| (1, err.to_string());
     let root = env::current_dir().map_err(fail)?;
     let repo = Checkout { root: &root, home };
+    repo.validate_root().map_err(fail)?;
     let dir = repo
         .git(&["rev-parse", "--absolute-git-dir"])
         .map_err(fail)?;
@@ -212,7 +218,6 @@ pub(crate) fn run(home: &Path) -> Result<String, (u8, String)> {
         std::thread::sleep,
     )
     .map_err(fail)?;
-    drop(Transaction::maintenance(home)?);
     let revision = match repo
         .sync(Some("verified"), std::thread::sleep)
         .map_err(fail)?
@@ -224,6 +229,18 @@ pub(crate) fn run(home: &Path) -> Result<String, (u8, String)> {
     if let Err(e) = &source {
         eprintln!("Agent source update failed: {e}");
     }
+    if !repo
+        .command("mise")
+        .map_err(fail)?
+        .arg("trust")
+        .arg(root.join("mise.toml"))
+        .status()
+        .map_err(fail)?
+        .success()
+    {
+        return Err((1, "mise trust failed".into()));
+    }
+    drop(Transaction::maintenance(home)?);
     let status = repo
         .command(root.join("dotfiles"))
         .map_err(fail)?
