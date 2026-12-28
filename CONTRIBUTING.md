@@ -2,35 +2,42 @@
 
 ## Prepare
 
-To test only the native bootstrap CLI from a clean checkout, run `mise trust`
-and `mise run check:native`. The check uses the profile's Rust pin. The
-candidate binary accepts `profile` to inspect the saved selection. It leaves
-the account unchanged and exits 3 when the marker is missing, unsafe or pending.
-Keep the installed `./dotfiles` launcher working independently of this build.
-Use `mise run package:native` to try the archive with an isolated mise cache.
-CI candidates are unsigned test artifacts. Do not install them on live accounts.
+The stable [./dotfiles](dotfiles) launcher still runs TypeScript. `prepare`
+uses mise to install checkout dependencies with pinned Node and pnpm.
+`maintain` repeats that install before it applies the saved profile.
 
-Use `bootstrap/native/target/release/dotfiles plan apply devbox --personal`
-to inspect a proposed operation without changing the account. `plan` also
-accepts `diff`, `check` and `maintain`. The JSON reports the target, the
-corresponding `MISE_ENV` list and any required profile transition. Only the
-existing installer writes profile state for `./dotfiles`.
+Install the [platform prerequisites](docs/bootstrap.md) and clone the repo.
+In each checkout or worktree, prepare for development without applying a profile:
 
-From the checkout root, test `bootstrap/native/target/release/dotfiles agent diff`
-in a disposable Linux account. `agent apply` reserves that account and installs
-the selected runtimes. `agent check` reports drift as JSON and exits 1.
+```zsh
+mise --no-config use --global $(sed -nE 's/^"?(chezmoi|shellcheck|github:jdx\/arbitre|gitleaks|trufflehog)"? = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml)
+./dotfiles prepare
+export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
+mise trust
+```
 
-In a disposable human account, run `bootstrap/native/target/release/dotfiles files diff base`
-from the checkout root. This caches the pinned chezmoi and previews managed files.
-`files apply base` writes files and user service settings. Close editors first:
-an edit during chezmoi replacement can escape backup. Use the full installer to
-change profiles.
+### Test a Native Candidate
 
-The candidate [launcher](bootstrap/native/launch.sh) reads `<OS>-<machine>.pin`
-beside itself. Each pin contains a version, archive SHA-256 and executable
-SHA-256 separated by spaces. `prepare` checks the executable without running it.
-The archive test uses temporary pins and a local mirror. Keep production pins
-out of the checkout until the corresponding immutable release passes verification.
+For native checks alone, start in a clean checkout with mise and run `mise trust`.
+Run [`mise run check:native`](mise.toml) to test with pinned Rust and chezmoi.
+[`mise run package:native`](mise.toml) includes that check and tests the archive with temporary
+pins and a local mirror. The [native launcher](bootstrap/native/launch.sh)
+uses `prepare` to verify the executable without running it.
+
+The [candidate](bootstrap/native/src/lib.rs) supports `diff`, `apply`, `check`
+and `maintain`. `profile` reads the saved selection. From the checkout root,
+`bootstrap/native/target/release/dotfiles plan apply devbox --personal`
+previews a transition as JSON. `apply` writes profile state. Use unsigned
+candidates only in disposable accounts. Close editors before applying files:
+an edit during chezmoi replacement can escape backup.
+
+On Linux with Docker, test the packaged candidate from the checkout root
+using the [Ubuntu sandbox](verify/sandbox.sh):
+
+```sh
+mise run package:native
+mise run verify:sandbox base --candidate "bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
+```
 
 ### Publish a Native Bootstrap
 
@@ -46,18 +53,6 @@ out of the checkout until the corresponding immutable release passes verificatio
    Before retrying publication, check for a draft or tag for that version.
 4. Verify the immutable `native/v<version>` assets before proposing the three
    `.pin` files in a separate change. Keep the previous pins available for recovery.
-
-Install the [platform prerequisites](docs/bootstrap.md) (`git` and `mise`) and
-clone the repo. In each new checkout or worktree, install the verification
-tools at the template pins and the repository dependencies, without applying a
-profile:
-
-```zsh
-mise --no-config use --global $(sed -nE 's/^"?(chezmoi|shellcheck|github:jdx\/arbitre|gitleaks|trufflehog)"? = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml)
-./dotfiles prepare
-export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
-mise trust
-```
 
 ## Verify
 
