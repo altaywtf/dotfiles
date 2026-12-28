@@ -126,12 +126,16 @@ test.each(["initialize", "config/batchWrite"])(
   `);
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const cleanup = new AbortController();
     onTestFinished(() => {
+      cleanup.abort();
       vi.useRealTimers();
     });
 
     async function waitForFile(name: string) {
-      for await (const _event of watch(home, { signal: AbortSignal.timeout(5000) })) {
+      const signal = AbortSignal.any([cleanup.signal, AbortSignal.timeout(5000)]);
+
+      for await (const _event of watch(home, { signal })) {
         if (existsSync(join(home, name))) {
           return;
         }
@@ -140,10 +144,15 @@ test.each(["initialize", "config/batchWrite"])(
 
     const ready = waitForFile("pid");
     const result = assert.rejects(writeConfigEdits([], 500), /timed out after 500ms/);
-    await ready;
+
+    const earlyExit = result.then(() => {
+      throw new Error("Codex fixture exited before escalation");
+    });
+
+    await Promise.race([ready, earlyExit]);
     const terminated = waitForFile("terminated");
     vi.advanceTimersByTime(500);
-    await terminated;
+    await Promise.race([terminated, earlyExit]);
     vi.advanceTimersByTime(1000);
     await result;
     const pid = Number(readFileSync(join(home, "pid"), "utf8"));
