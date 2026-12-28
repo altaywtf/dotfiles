@@ -51,6 +51,22 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
     assert!(doc["env"]["OPENCODE_CLAUDE_PATH"].is_string());
     let text = fs::read_to_string(&target)?;
     assert!(!text.contains("paper") && !text.contains("browse") && !text.contains("providers"));
+    run(WorkstationPersonal, false)?;
+    let settings: Value = serde_json::from_slice(&fs::read(&service)?)?;
+    assert!(settings["env"].get("OPENCODE_CLAUDE_PATH").is_none());
+    fs::write(&service, serde_json::to_vec(&doc)?)?;
+    assert!(run(WorkstationPersonal, true).is_err());
+    let mut custom = doc;
+    custom["env"]["OPENCODE_CLAUDE_PATH"] = "/custom/claude".into();
+    fs::write(&service, serde_json::to_vec(&custom)?)?;
+    run(WorkstationPersonal, true)?;
+    use std::os::unix::ffi::OsStrExt;
+    let invalid = home.join(std::ffi::OsStr::from_bytes(&[0xff]));
+    assert!(
+        clients
+            .opencode_config(&invalid, &config, Devbox, &[], false)
+            .is_err()
+    );
     let edited = format!("{text} // local");
     fs::write(&target, &edited)?;
     assert!(run(Workstation, false).is_err());

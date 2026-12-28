@@ -83,5 +83,26 @@ esac
     );
     assert!(!calls.contains("remove existing") && !calls.contains("uninstall -y existing"));
     assert!(lock.exists() && !journal.exists());
+    fs::write(
+        dir.join("claude"),
+        "#!/bin/sh\necho 'repository not found: private-detail' >&2\nexit 1\n",
+    )?;
+    category.entries.push(Entry {
+        item: Plugin {
+            name: "new".into(),
+            marketplace: "example/kit".into(),
+            marketplace_id: "kit".into(),
+        },
+        harnesses: vec![Claude],
+    });
+    let error = clients
+        .plugins(dir, dir, &category, false, |_| {
+            Err(Error::other("rule conflict"))
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("marketplace add example/kit (exit 1): repository not found"));
+    assert!(error.contains("install new@kit") && error.contains("rule conflict"));
+    assert!(!error.contains("private-detail"));
     Ok(())
 }

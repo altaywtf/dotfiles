@@ -92,11 +92,15 @@ fn service(home: &Path, dir: &Path, devbox: bool, check: bool) -> io::Result<()>
         return Err(invalid());
     }
     let mut managed = json!({"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1"});
+    let shim = serde_json::to_value(home.join(".local/share/mise/shims/claude"))?;
+    let stale = !devbox && env.get("OPENCODE_CLAUDE_PATH") == Some(&shim);
     if devbox {
-        managed["OPENCODE_CLAUDE_PATH"] = json!(home.join(".local/share/mise/shims/claude"));
+        managed["OPENCODE_CLAUDE_PATH"] = shim;
+    } else if stale {
+        env.remove("OPENCODE_CLAUDE_PATH");
     }
     let managed = managed.as_object().ok_or_else(invalid)?;
-    if managed.iter().all(|(k, v)| env.get(k) == Some(v)) {
+    if !stale && managed.iter().all(|(k, v)| env.get(k) == Some(v)) {
         return Ok(());
     }
     env.extend(managed.clone());
@@ -142,7 +146,11 @@ impl Clients {
         if !self.opencode {
             return Ok(());
         }
-        if !home.is_absolute() || !dir.is_absolute() || profile == Selection::Agent {
+        if !home.is_absolute()
+            || home.to_str().is_none()
+            || !dir.is_absolute()
+            || profile == Selection::Agent
+        {
             return Err(invalid());
         }
         checked(dir, true)?;

@@ -42,9 +42,34 @@ impl Clients {
         {
             return Ok(());
         }
+        let diagnostic = format!("{}\n{}", reply.stderr, reply.stdout).to_ascii_lowercase();
+        let reason = [
+            "repository not found",
+            "permission denied",
+            "authentication failed",
+            "connection refused",
+            "timed out",
+            "not installed",
+            "not found",
+        ]
+        .into_iter()
+        .find(|s| diagnostic.contains(s))
+        .unwrap_or("client command failed");
+        let action = if let ["plugin", "marketplace", verb, source] = args {
+            let target = if source.contains(':') || source.starts_with('/') {
+                "configured source"
+            } else {
+                source
+            };
+            format!("marketplace {verb} {target}")
+        } else {
+            args[1..].join(" ")
+        };
+        let code = reply
+            .code
+            .map_or_else(|| "signal".into(), |c| c.to_string());
         Err(Error::other(format!(
-            "{h:?} plugin {} failed ({:?})",
-            args[1], reply.code
+            "{h:?} plugin {action} (exit {code}): {reason}"
         )))
     }
 
@@ -60,7 +85,7 @@ impl Clients {
         let ledger = Ledger::open(dir, repo, &category.entries, &category.overlay, &available)?;
         ledger.reconcile(
             |ledger| {
-                let mut failure = None;
+                let mut failures = Vec::new();
                 for &h in &available {
                     if h == Harness::Opencode {
                         continue;
@@ -93,7 +118,7 @@ impl Clients {
                             });
                         if let Err(e) = result {
                             failed.insert(&p.marketplace);
-                            failure.get_or_insert(e);
+                            failures.push(e.to_string());
                         }
                     }
                     let installed = self
@@ -117,7 +142,7 @@ impl Clients {
                         if let Err(e) =
                             ledger.install(p.clone(), h, before, || run(&["plugin", verb, &key]))
                         {
-                            failure.get_or_insert(e);
+                            failures.push(e.to_string());
                         } else if update && h == Harness::Claude && !failed.contains(&p.marketplace)
                         {
                             upgrades.push(key);
@@ -125,7 +150,7 @@ impl Clients {
                     }
                     for key in upgrades {
                         if let Err(e) = run(&["plugin", "update", &key, "-y"]) {
-                            failure.get_or_insert(e);
+                            failures.push(e.to_string());
                         }
                     }
                 }
@@ -142,8 +167,14 @@ impl Clients {
                         entries.push(entry.clone());
                     }
                 }
-                let result = rules(&entries);
-                failure.map_or(result, Err)
+                if let Err(e) = rules(&entries) {
+                    failures.push(e.to_string());
+                }
+                if failures.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Error::other(failures.join("\n")))
+                }
             },
             |p, h| {
                 let key = p.key();
