@@ -57,6 +57,7 @@ fn files_preview_and_apply_without_managed_runtimes() {
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        String::from_utf8(output.stderr).unwrap()
     };
     run(&["diff", "base"], true);
     let lock =
@@ -77,6 +78,16 @@ fn files_preview_and_apply_without_managed_runtimes() {
     );
     let installed = fs::read(&profile).unwrap();
     assert_ne!(installed, b"manual");
+    assert!(!run(&["check"], true).contains("warning:"));
+    fs::write(&profile, "edited").unwrap();
+    assert!(run(&["check"], true).contains(&format!("warning: {} differs", profile.display())));
+    assert_eq!(fs::read(&profile).unwrap(), b"edited");
+    fs::write(&profile, "").unwrap();
+    assert!(run(&["check"], false).contains(&format!("empty {}", profile.display())));
+    fs::remove_file(&profile).unwrap();
+    assert!(run(&["check"], false).contains(&format!("missing {}", profile.display())));
+    assert!(!profile.exists());
+    fs::write(&profile, &installed).unwrap();
     run(&["apply"], true);
     assert_eq!(fs::read(&profile).unwrap(), installed);
     let backups: Vec<_> = fs::read_dir(&home)

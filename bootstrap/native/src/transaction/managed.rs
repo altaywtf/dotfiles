@@ -107,6 +107,56 @@ impl Source<'_> {
         cmd
     }
 
+    fn drift(&self, state: &Path) -> io::Result<()> {
+        let output = self
+            .command()
+            .arg("--persistent-state")
+            .arg(state)
+            .args(["status", "--path-style", "absolute"])
+            .output()?;
+        if !output.status.success() {
+            return Err(Error::other("chezmoi status failed"));
+        }
+        let mut broken = Vec::new();
+        for line in String::from_utf8(output.stdout)
+            .map_err(Error::other)?
+            .lines()
+        {
+            let invalid = || Error::other("Unexpected chezmoi status");
+            let [_, change, b' ', ..] = line.as_bytes() else {
+                return Err(invalid());
+            };
+            if *change == b' ' {
+                continue;
+            }
+            let name = line.get(3..).ok_or_else(invalid)?;
+            let path = Path::new(name);
+            let relative = path.strip_prefix(self.home).map_err(|_| invalid())?;
+            if relative.as_os_str().is_empty()
+                || !relative
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_)))
+            {
+                return Err(invalid());
+            }
+            match fs::metadata(path) {
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    broken.push(format!("missing {name}; run ./dotfiles apply"))
+                }
+                Err(e) => return Err(e),
+                Ok(info) if info.is_file() && info.len() == 0 => broken.push(format!(
+                    "empty {name}; remove it, then run ./dotfiles apply"
+                )),
+                Ok(_) => eprintln!("warning: {name} differs; the next apply overwrites it"),
+            }
+        }
+        if broken.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::other(broken.join("\n")))
+        }
+    }
+
     fn targets(&self, kind: &str) -> io::Result<Vec<PathBuf>> {
         let output = self
             .command()
@@ -326,12 +376,14 @@ pub(super) fn renderer(source: &Path) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
-    if !matches!(args.get(1).map(String::as_str), Some("apply" | "diff"))
-        || args
-            .iter()
-            .any(|arg| matches!(arg.as_str(), "--switch-profile" | "--agent-source"))
+    if !matches!(
+        args.get(1).map(String::as_str),
+        Some("apply" | "diff" | "check")
+    ) || args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--switch-profile" | "--agent-source"))
     {
-        return Err((2, "Usage: dotfiles files apply|diff [ROLE]".into()));
+        return Err((2, "Usage: dotfiles files apply|diff|check [ROLE]".into()));
     }
     args[0] = "plan".into();
     let fail = |e: Error| (1, e.to_string());
@@ -345,7 +397,7 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let source = Path::new("chezmoi").canonicalize().map_err(fail)?;
     let binary = renderer(&source).map_err(fail)?;
-    if args[1] == "diff" {
+    if args[1] != "apply" {
         let _lock = super::Lock::acquire(home, std::time::Duration::ZERO).map_err(fail)?;
         if super::inspect(home).map_err(fail)? != state {
             return Err((3, "profile changed during preview; retry".into()));
@@ -362,6 +414,10 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
             renderer: &binary,
         };
         let scratch = tempfile::tempdir().map_err(fail)?;
+        if args[1] == "check" {
+            context.drift(&scratch.path().join("state")).map_err(fail)?;
+            return Ok(format!("Checked files for {}", target.name()));
+        }
         let status = context
             .command()
             .arg("--persistent-state")
