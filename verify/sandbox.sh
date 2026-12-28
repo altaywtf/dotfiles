@@ -72,7 +72,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   cp "$SANDBOX_CANDIDATE" "$archive"
   digest() { openssl dgst -sha256 | awk '{print $NF}'; }
   printf '0.0.1 %s %s\n' "$(digest < "$archive")" "$(tar -xOf "$archive" dotfiles | digest)" > "$HOME/$platform.pin"
-  sed 's|^base=.*|base=file://$HOME|' bootstrap/native/launch.sh > "$HOME/launch.sh"
+  sed "s|^base=.*|base=file://\$HOME|" bootstrap/native/launch.sh > "$HOME/launch.sh"
   candidate() { sh "$HOME/launch.sh" "$@"; }
   candidate prepare
   printf 'local login settings\n' > ~/.zprofile
