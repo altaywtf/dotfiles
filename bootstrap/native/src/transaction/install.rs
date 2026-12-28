@@ -55,22 +55,7 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     let repo = env::current_dir().map_err(fail)?;
     let source = repo.join("chezmoi").canonicalize().map_err(fail)?;
     let binary = managed::renderer(&source).map_err(fail)?;
-    let mut temporary = env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1");
-    if !temporary
-        && target != Selection::DevboxManaged
-        && repo.join("maintenance/run.ts").try_exists().map_err(fail)?
-        && ![
-            "node_modules/effect/package.json",
-            "node_modules/@effect/platform-node/package.json",
-        ]
-        .iter()
-        .all(|file| repo.join(file).is_file())
-    {
-        temporary = true;
-        eprintln!(
-            "Scheduled updates omitted: this checkout lacks the current updater dependencies"
-        );
-    }
+    let temporary = super::services::omit_updater(&repo, target).map_err(fail)?;
     let mut tx = if check {
         Transaction::begin(home, &["plan".into(), "apply".into()])
     } else {
