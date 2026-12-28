@@ -89,16 +89,22 @@ fn key(path: &str) -> bool {
     })
 }
 
+impl Principal {
+    fn valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && !self.name.contains(['\r', '\n', '<', '>'])
+            && self
+                .email
+                .split_once('@')
+                .is_some_and(|(user, domain)| chars(user, "_.+-") && chars(domain, "_.-"))
+    }
+}
+
 impl Manifest {
     fn valid(&self) -> bool {
         match self {
             Self::Human { principal, ssh } => {
-                !principal.name.trim().is_empty()
-                    && !principal.name.contains(['\r', '\n', '<', '>'])
-                    && principal
-                        .email
-                        .split_once('@')
-                        .is_some_and(|(user, domain)| chars(user, "_.+-") && chars(domain, "_.-"))
+                principal.valid()
                     && ssh
                         .as_ref()
                         .is_none_or(|s| key(&s.authentication) && key(&s.signing))
@@ -178,15 +184,15 @@ fn inspect(
     {
         return Err("Absolute HOME required");
     }
-    for dir in [
-        ".config",
-        ".config/dotfiles",
-        ".config/git",
-        ".ssh",
-        ".config/fnox",
-    ] {
+    for dir in [".config", ".config/dotfiles", ".config/git", ".ssh"] {
         checked(&home.join(dir), true).map_err(|_| IO)?;
     }
+    if let [action, options @ ..] = args
+        && action == "configure-git"
+    {
+        return human::configure_git(home, options, completed, |key| std::env::var(key).ok());
+    }
+    checked(&home.join(".config/fnox"), true).map_err(|_| IO)?;
     let dir = home.join(".config/dotfiles");
     let path = dir.join("identity.toml");
     let usage = "identity init --from FILE | plan | apply | doctor | show [--json]";

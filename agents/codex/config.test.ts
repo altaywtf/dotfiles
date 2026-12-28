@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { watch } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setInterval } from "node:timers/promises";
 import { afterEach, onTestFinished, test, vi } from "vite-plus/test";
 
 import { writeConfigEdits } from "./config.ts";
@@ -133,10 +133,11 @@ test.each(["initialize", "config/batchWrite"])(
     });
 
     async function waitForFile(name: string) {
+      const path = join(home, name);
       const signal = AbortSignal.any([cleanup.signal, AbortSignal.timeout(5000)]);
 
-      for await (const _event of watch(home, { signal })) {
-        if (existsSync(join(home, name))) {
+      for await (const _tick of setInterval(10, undefined, { signal })) {
+        if (existsSync(path)) {
           return;
         }
       }

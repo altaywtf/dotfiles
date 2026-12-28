@@ -204,6 +204,17 @@ impl Clients {
                             ledger.install(p.clone(), h, before, || run(&["plugin", verb, &key]))
                         {
                             failures.push(e.to_string());
+                            if let Some(old) = ledger.previous().iter().find(|entry| {
+                                entry.harnesses.contains(&h)
+                                    && entry.item.name == p.name
+                                    && entry.item.marketplace == p.marketplace
+                                    && entry.item.marketplace_id != p.marketplace_id
+                            }) {
+                                failures.push(format!(
+                                    "{h:?}: marketplace ID changed from {} to {}. Check the marketplace list and follow docs/agents.md#marketplace-renames before retrying.",
+                                    old.item.marketplace_id, p.marketplace_id
+                                ));
+                            }
                         } else if update && h == Harness::Claude && !failed.contains(&p.marketplace)
                         {
                             upgrades.push(key);

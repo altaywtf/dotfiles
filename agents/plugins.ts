@@ -45,7 +45,7 @@ function installPlugins(
   { runtime, available, update }: Session,
   harness: Harness,
   plugins: ReadonlyArray<Plugin>,
-  { failures, begin }: Ledger<Plugin>,
+  { failures, begin, previous }: Ledger<Plugin>,
 ): void {
   const { label, cli } = ADAPTERS[harness];
 
@@ -107,6 +107,21 @@ function installPlugins(
       confirm?.();
     } else {
       failedPlugins.add(plugin);
+
+      const old = previous.find(
+        (p) =>
+          p.name === plugin.name &&
+          p.marketplace === plugin.marketplace &&
+          p.marketplaceId !== plugin.marketplaceId &&
+          p.harnesses.includes(harness),
+      );
+
+      if (old) {
+        writeLine(
+          runtime.stderr,
+          `${label}: marketplace ID changed from ${old.marketplaceId} to ${plugin.marketplaceId}. Check ${cli.binary} plugin marketplace list and follow docs/agents.md#marketplace-renames before retrying.`,
+        );
+      }
     }
   }
 

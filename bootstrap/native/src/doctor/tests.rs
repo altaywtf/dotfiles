@@ -131,8 +131,18 @@ fn one_inventory_per_run_and_no_child_diagnostics() {
         r#"[{"name":"one","auth_status":"not_logged_in"},{"name":"two","auth_status":"private"}]"#,
     )
     .unwrap();
+    // A concurrent child can inherit a writable descriptor while fixtures are created.
+    let _writer = fs::OpenOptions::new()
+        .append(true)
+        .open(home.join("codex"))
+        .unwrap();
     let report = diagnose(&rt, home, None).unwrap();
-    assert_eq!((report.failed, report.unverified), (0, 3));
+    assert_eq!(
+        (report.failed, report.unverified),
+        (0, 3),
+        "{}",
+        report.render(false)
+    );
     assert!(!report.render(true).contains("private"));
     assert!(
         report

@@ -62,6 +62,11 @@ test("every profile resolves the tracked catalog with the shared rules plugin", 
 
     const { plugins } = readLayeredPlugins(repoRoot, profile, agentLayers);
     assert.deepEqual(
+      plugins.filter(({ name }) => name === "ops").map(({ marketplaceId }) => marketplaceId),
+      agentLayers.includes("personal") ? ["altay-personal"] : [],
+      profile,
+    );
+    assert.deepEqual(
       plugins.filter(({ name }) => name === "ffss" || name === "taste"),
       [
         {

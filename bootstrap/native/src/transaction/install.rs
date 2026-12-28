@@ -114,7 +114,7 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
             crate::identity::run(home, &["doctor".into(), "--json".into()])?;
         }
         if !home.join(".gitconfig.local").try_exists().map_err(fail)? {
-            eprintln!("to do: Git identity: run ./identity/configure-git.ts");
+            eprintln!("to do: Git identity: see docs/identities.md#developer-git-and-ssh");
         }
         #[cfg(target_os = "macos")]
         {

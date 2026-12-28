@@ -15,7 +15,7 @@
     "plugins": [
       {
         "marketplace": "altaywtf/ops",
-        "marketplaceId": "altay",
+        "marketplaceId": "altay-personal",
         "name": "ops",
         "harnesses": ["claude", "codex", "opencode"]
       },

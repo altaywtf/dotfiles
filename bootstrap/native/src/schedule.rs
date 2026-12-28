@@ -46,7 +46,14 @@ impl Scheduler<'_> {
     fn command(&self, program: &str) -> Command {
         #[cfg(test)]
         if let Some(bin) = self.bin {
-            let mut command = Command::new(bin.join(Path::new(program).file_name().unwrap()));
+            let path = bin.join(Path::new(program).file_name().unwrap());
+            let mut command = if program == "/usr/bin/sudo" {
+                Command::new(path)
+            } else {
+                let mut shell = Command::new("/bin/sh");
+                shell.arg(path);
+                shell
+            };
             command.env_clear().env("HOME", self.home).env("PATH", bin);
             return command;
         }

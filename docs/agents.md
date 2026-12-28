@@ -3,8 +3,10 @@
 The [profile resolver](../profiles/model.ts) selects layers from
 [the agent catalog](../agents/layers.json).
 
-Keep Claude telemetry on. `DISABLE_TELEMETRY` also stops the feature-flag
-fetch that auto mode, Remote Control, and cross-machine messaging need.
+Dotfiles sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` to disable Claude Code
+telemetry, feedback, error reports and automatic updates. Mise manages CLI updates.
+This also disables [feature-flag fetching](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching),
+so Remote Control and cross-machine messaging are unavailable.
 
 ## Global Rules
 
@@ -114,6 +116,22 @@ Keep private settings outside the generated files:
   `./dotfiles apply PROFILE --agent-source DIR` once
   ([agent-source.ts](../agents/agent-source.ts)). Ship that checkout's skills
   and MCPs as a plugin in the [personal layer](../agents/layers.json).
+
+## Marketplace Renames
+
+A client can remember the old marketplace ID for a repository even after
+you uninstall its plugin. Sync owns individual plugins. Removing a whole
+marketplace can erase other plugins, settings and saved data.
+
+1. Check `claude plugin marketplace list` and `claude plugin list`, or
+   `codex plugin marketplace list` and `codex plugin list`. Compare the old
+   ID and source with the new entry in [the catalog](../agents/layers.json).
+2. Only if the old ID belongs to that source and no unrelated installs use
+   it, remove the retired registration with `claude plugin marketplace remove OLD_ID`
+   or `codex plugin marketplace remove OLD_ID`. Stop if ownership is unclear.
+3. Run `mise run agents:sync` from the current checkout. Confirm the new ID
+   and rule paths, then sync again to check that unrelated installs remain.
+   Run `opencode reload` and `mise run agents:doctor` to verify the live catalog.
 
 ## Plugin and MCP Sync
 
