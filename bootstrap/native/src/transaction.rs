@@ -162,17 +162,40 @@ pub struct Transaction {
 }
 
 impl Transaction {
+    pub(crate) fn maintenance(home: &Path) -> Result<Self, (u8, String)> {
+        Self::maintenance_with_wait(home, std::thread::sleep)
+    }
+
+    fn maintenance_with_wait(
+        home: &Path,
+        sleep: impl FnMut(Duration),
+    ) -> Result<Self, (u8, String)> {
+        let conflict = |e: io::Error| (3, e.to_string());
+        let lock =
+            Lock::acquire_with_wait(home, Duration::from_secs(900), sleep).map_err(conflict)?;
+        let expected = inspect(home).map_err(conflict)?;
+        let target = Request::parse(&["plan", "maintain"].map(String::from))?
+            .decide(expected)?
+            .target;
+        Ok(Self {
+            lock,
+            home: home.into(),
+            expected,
+            target,
+            source: None,
+            renderer: "chezmoi".into(),
+        })
+    }
+
     pub fn begin(home: &Path, args: &[String]) -> io::Result<Self> {
         let request = Request::parse(args).map_err(|(_, message)| io::Error::other(message))?;
         if !request.writing() {
             return Err(io::Error::other("expected apply or maintain"));
         }
-        let wait = if args[1] == "maintain" {
-            Duration::from_secs(900)
-        } else {
-            Duration::ZERO
-        };
-        let lock = Lock::acquire(home, wait)?;
+        if args[1] == "maintain" {
+            return Self::maintenance(home).map_err(|(_, message)| io::Error::other(message));
+        }
+        let lock = Lock::acquire(home, Duration::ZERO)?;
         let mut expected = inspect(home)?;
         let source = request.source.clone();
         let plan = request
@@ -276,6 +299,30 @@ impl Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maintenance_decides_after_a_live_switch_finishes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let dir = home.join(".config/dotfiles");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("profile"), "base\n").unwrap();
+        let mut switch = Some(
+            Transaction::begin(
+                home,
+                &["plan", "apply", "base", "--personal", "--switch-profile"].map(String::from),
+            )
+            .unwrap(),
+        );
+        assert!(dir.join("profile.pending").exists());
+        let tx = Transaction::maintenance_with_wait(home, |_| {
+            let mut tx = switch.take().unwrap();
+            tx.publish().unwrap();
+            tx.finish().unwrap();
+        })
+        .unwrap();
+        assert_eq!(tx.target(), Selection::BasePersonal);
+    }
 
     #[test]
     fn maintenance_waits_while_another_process_reclaims_the_owner() {
