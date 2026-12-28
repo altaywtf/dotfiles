@@ -172,9 +172,10 @@ jobs:
           home="$(mktemp -d)"
           trap 'rm -rf "$home"' EXIT
           native() {
-            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" MISE_DATA_DIR="$data" \
               bootstrap/native/target/release/dotfiles agent "$@"
           }
+          data="$home/.local/share/mise"
           cold=$(native diff)
           test "$cold" = '{"changes":["mise.config","tear.install","node.install","pnpm.install","summarize.install","mise.reshim","profile.record"]}'
           test ! -e "$home/.config/dotfiles/profile"
@@ -189,6 +190,9 @@ jobs:
           native check | grep -Fx '{"changes":[]}'
           env -i HOME="$home" CI=true PATH="$(dirname "$(node -p process.execPath)"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
             ./dotfiles check agent | grep -Fx '{"changes":[]}'
+          mv "$data" "$home/custom-mise"
+          data="$home/custom-mise"
+          native check | grep -Fx '{"changes":[]}'
 
       - name: Resolve the rendered Linux mise config
         env:

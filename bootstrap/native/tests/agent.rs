@@ -1,3 +1,13 @@
+#[test]
+fn invalid_action_reports_usage() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+        .args(["agent", "foo"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Usage: dotfiles agent"));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn reserve_only_after_validation_and_keep_the_marker_on_install_failure() {

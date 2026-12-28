@@ -98,14 +98,16 @@ fn version(path: &Path, flag: &str, desired: String) -> bool {
     })
 }
 
-fn plan(home: &Path, pins: Pins) -> io::Result<Plan> {
+fn plan(home: &Path, mise: &Path, pins: Pins) -> io::Result<Plan> {
     let original = config(home)?;
     let mut cfg = original
         .as_deref()
         .map(toml::from_str::<Config>)
         .transpose()
         .map_err(|_| Error::other("invalid agent mise configuration"))?;
-    let mise = home.join(".local/share/mise");
+    if !mise.is_absolute() {
+        return Err(Error::other("absolute mise data directory required"));
+    }
     let installs = mise.join("installs");
     let node = installs.join("node").join(&pins.node);
     let bin = node.join("bin");
@@ -246,8 +248,11 @@ impl Plan {
 }
 
 pub fn run(home: &Path, action: &str) -> Result<String, (u8, String)> {
-    if !cfg!(target_os = "linux") || !matches!(action, "apply" | "diff" | "check") {
-        return Err((2, "agent diff|apply|check requires Linux".into()));
+    if !matches!(action, "apply" | "diff" | "check") {
+        return Err((2, "Usage: dotfiles agent diff|apply|check".into()));
+    }
+    if !cfg!(target_os = "linux") {
+        return Err((2, "agent requires Linux".into()));
     }
     let fail = |e: Error| (1, e.to_string());
     let mut tx = if action == "apply" {
@@ -265,7 +270,11 @@ pub fn run(home: &Path, action: &str) -> Result<String, (u8, String)> {
     {
         return Err((2, "agent requires a dedicated account".into()));
     }
-    let mut plan = plan(home, pins(Path::new(".")).map_err(fail)?).map_err(fail)?;
+    let mise = std::env::var_os("MISE_DATA_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_DATA_HOME").map(|dir| PathBuf::from(dir).join("mise")))
+        .unwrap_or_else(|| home.join(".local/share/mise"));
+    let mut plan = plan(home, &mise, pins(Path::new(".")).map_err(fail)?).map_err(fail)?;
     if state.recorded.is_none() {
         plan.changes.push("profile.record");
     }
@@ -294,7 +303,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
         let root = Path::new("../..");
-        let cold = plan(home, pins(root).unwrap()).unwrap();
+        let data = home.join("custom-mise");
+        let cold = plan(home, &data, pins(root).unwrap()).unwrap();
+        assert!(cold.bin.starts_with(data.join("installs/node")));
         assert_eq!(
             cold.changes,
             [
@@ -319,7 +330,7 @@ mod tests {
         };
         store(&dir, "config.toml", text.as_bytes()).unwrap();
         assert!(
-            !plan(home, pins(root).unwrap())
+            !plan(home, &data, pins(root).unwrap())
                 .unwrap()
                 .changes
                 .contains(&"mise.config")
@@ -330,10 +341,10 @@ mod tests {
             format!("{text}\n[env]\nEXTRA='keep'\n").as_bytes(),
         )
         .unwrap();
-        assert!(plan(home, pins(root).unwrap()).is_err());
+        assert!(plan(home, &data, pins(root).unwrap()).is_err());
         assert!(cold.apply(home).is_err());
         fs::remove_file(&file).unwrap();
         symlink(home.join("missing"), file).unwrap();
-        assert!(plan(home, pins(root).unwrap()).is_err());
+        assert!(plan(home, &data, pins(root).unwrap()).is_err());
     }
 }
