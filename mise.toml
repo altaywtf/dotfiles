@@ -145,6 +145,8 @@ trap 'rm -rf "$tmp"' EXIT
 repo=$PWD
 mise_bin=$(command -v mise)
 chezmoi_bin=$(mise which chezmoi 2>/dev/null || command -v chezmoi)
+jq_tool=$(sed -nE 's/^jq = "([^"]+)"$/jq@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+test -n "$jq_tool"
 mkdir -p "$tmp/old" "$tmp/new" "$tmp/source/bootstrap/managed"
 cp -R chezmoi "$tmp/source/"
 cp bootstrap/managed/static.toml "$tmp/source/bootstrap/managed/mise.toml"
@@ -157,7 +159,7 @@ dot() {
   env -i PATH=/usr/bin:/bin HOME="$tmp/new" MISE_TRUSTED_CONFIG_PATHS="$tmp/source" MISE_OFFLINE=1 "$mise_bin" dot "$@"
 }
 dot status --json > "$tmp/status"
-jq -er '.files | select(length == 12) | .[].target | ltrimstr("~/")' "$tmp/status" > "$tmp/targets"
+mise --no-config x "$jq_tool" -- jq -er '.files | select(length == 12) | .[].target | ltrimstr("~/")' "$tmp/status" > "$tmp/targets"
 compare() {
   while IFS= read -r name; do
     old="$tmp/old/$name"
