@@ -406,6 +406,19 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     let preview = args[0] == "diff";
     if preview {
         args.insert(0, "plan".into());
+    } else if let [_, _, flag, name] = args.as_slice()
+        && flag == "--profile"
+    {
+        let profile: Selection = serde_json::from_value(name.as_str().into())
+            .map_err(|_| (2, "Invalid file profile".to_owned()))?;
+        args.truncate(2);
+        args.extend(
+            profile
+                .name()
+                .replace(' ', " --")
+                .split_whitespace()
+                .map(String::from),
+        );
     }
     if !matches!(
         args.get(1).map(String::as_str),
@@ -414,7 +427,10 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
         .iter()
         .any(|arg| matches!(arg.as_str(), "--switch-profile" | "--agent-source"))
     {
-        return Err((2, "Usage: dotfiles files apply|diff|check [ROLE]".into()));
+        return Err((
+            2,
+            "Usage: dotfiles files apply|diff|check [ROLE | --profile PROFILE]".into(),
+        ));
     }
     args[0] = "plan".into();
     let fail = |e: Error| (1, e.to_string());
