@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 
 mod cleanup;
+mod fragments;
 mod managed;
 mod services;
 
@@ -136,6 +137,7 @@ pub struct Transaction {
     home: PathBuf,
     expected: State,
     target: Selection,
+    source: Option<String>,
 }
 
 impl Transaction {
@@ -151,6 +153,7 @@ impl Transaction {
         };
         let lock = Lock::acquire(home, wait)?;
         let mut expected = inspect(home)?;
+        let source = request.source.clone();
         let plan = request
             .decide(expected)
             .map_err(|(_, message)| io::Error::other(message))?;
@@ -169,6 +172,7 @@ impl Transaction {
             home: home.into(),
             expected,
             target: plan.target,
+            source,
         })
     }
 

@@ -111,7 +111,7 @@ impl Transaction {
         let mut settings: Settings = serde_json::from_slice(&original)?;
         let config = self.home.join(".config/dotfiles");
         let local = config.join("claude-settings.json");
-        let overrides: Settings = if checked(&local, false)? {
+        let overrides: Settings = if super::fragments::validate(&local, false)? {
             serde_json::from_slice(&fs::read(local)?)?
         } else {
             Settings::new()
