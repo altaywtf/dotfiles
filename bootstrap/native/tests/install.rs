@@ -91,6 +91,7 @@ test ! -f "$HOME/fail""#,
             .env("HOME", &home)
             .env("PATH", &bin)
             .env("MISE_ENV", "wrong")
+            .env("CODEX_HOME", home.join("custom-codex"))
             .arg(command)
             .args(args)
             .output()?;
@@ -201,6 +202,7 @@ esac"#,
             .env("PATH", &bin)
             .env("DOTFILES_ZSH_BIN", bin.join("zsh"))
             .env("UNRELATED", "private")
+            .env("CODEX_HOME", home.join("custom-codex"))
             .env("DOTFILES_SKIP_SPOTLIGHT_CHECK", "1")
             .arg("check")
             .output()
@@ -227,6 +229,12 @@ esac"#,
         assert!(detail.contains("Missing cask: example"));
         fs::remove_file(home.join("missing-brew"))?;
     }
+    let config = home.join("custom-codex/config.toml");
+    fs::write(&config, "forced_login_method = 'chatgpt'\n")?;
+    let failed = check()?;
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("forced_login_method"));
+    fs::write(config, "")?;
     fs::write(home.join("bad-path"), "")?;
     let result = check()?;
     assert_eq!(result.status.code(), Some(1));

@@ -196,13 +196,15 @@ fn update(
     result
 }
 
-pub(super) fn configure(home: &Path) -> io::Result<String> {
+pub(super) fn paths(home: &Path, cwd: &Path) -> io::Result<(PathBuf, PathBuf)> {
     let resolve = |name: &str, default: PathBuf| {
         std::path::absolute(
-            env::var_os(name)
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or(default),
+            cwd.join(
+                env::var_os(name)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or(default),
+            ),
         )
     };
     let root = resolve("CODEX_HOME", home.join(".codex"))?;
@@ -214,6 +216,11 @@ pub(super) fn configure(home: &Path) -> io::Result<String> {
     {
         return Err(Error::other("Invalid Codex paths"));
     }
+    Ok((root, file))
+}
+
+pub(super) fn configure(home: &Path) -> io::Result<String> {
+    let (root, file) = paths(home, &env::current_dir()?)?;
     let edits = defaults(home)?;
     let mut restricted = String::new();
     if root.try_exists()? || root.is_symlink() {

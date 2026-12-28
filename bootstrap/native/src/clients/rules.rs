@@ -168,7 +168,10 @@ impl Clients {
                 .iter()
                 .find(|p| p.name == plugin.name && p.marketplace_name == *market)
             else {
-                eprintln!("Kept Codex rules; missing {}", plugin.key());
+                eprintln!(
+                    "Kept Codex rules; missing {}. Restore its declaration in the owning checkout before syncing.",
+                    plugin.key()
+                );
                 return Ok(None);
             };
             if [market, &plugin.name, &pkg.version]
@@ -306,7 +309,7 @@ impl Clients {
         if self.codex.is_some() {
             let parts = self
                 .codex_parts(codex, entries)?
-                .ok_or_else(|| Error::other("Missing Codex plugin; run mise run agents:sync"))?;
+                .ok_or_else(|| Error::other("Missing Codex plugin; run mise run agents:sync in the checkout that declares it, or remove it from that checkout’s explicit plugins list"))?;
             let path = codex.join("AGENTS.md");
             let receipts = home.join(".local/state/dotfiles/agents/rules");
             let receipt = receipts.join(digest(path.as_os_str().as_encoded_bytes()));
