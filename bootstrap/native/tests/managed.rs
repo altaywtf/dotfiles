@@ -32,12 +32,21 @@ fn source_upgrade_preserves_the_last_local_edit() {
     let mut tx = Transaction::begin(home, &["plan", "apply", "base"].map(String::from)).unwrap();
     tx.select_initial().unwrap();
     tx.apply_managed(&source, false).unwrap();
-    fs::write(template, "second").unwrap();
+    fs::write(&template, "second").unwrap();
     tx.apply_managed(&source, false).unwrap();
-    assert_eq!(fs::read(path).unwrap(), b"second");
+    assert_eq!(fs::read(&path).unwrap(), b"second");
     let saved = backups(home, ".zprofile");
     assert_eq!(saved.len(), 1);
     assert_eq!(fs::read(&saved[0]).unwrap(), b"mine");
+    assert_eq!(
+        fs::metadata(&saved[0]).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(template, "third").unwrap();
+    tx.apply_managed(&source, false).unwrap();
+    let saved = backups(home, ".zprofile");
+    assert_eq!(fs::read(&saved[0]).unwrap(), b"second");
     assert_eq!(
         fs::metadata(&saved[0]).unwrap().permissions().mode() & 0o777,
         0o700

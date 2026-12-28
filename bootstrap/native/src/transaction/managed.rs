@@ -30,6 +30,37 @@ struct Entry {
     kind: String,
     #[serde(rename = "contentsSHA256")]
     digest: Option<String>,
+    mode: Option<u32>,
+}
+
+#[derive(PartialEq)]
+struct Snapshot(Option<(u64, u64, u64, i64, i64)>);
+
+impl Snapshot {
+    fn read(path: &Path) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        match fs::symlink_metadata(path) {
+            Ok(m) => Ok(Self(Some((
+                m.dev(),
+                m.ino(),
+                m.len(),
+                m.ctime(),
+                m.ctime_nsec(),
+            )))),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self(None)),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn check(&self, path: &Path) -> io::Result<()> {
+        if *self != Self::read(path)? {
+            return Err(Error::other(format!(
+                "{} changed during backup; retry",
+                path.display()
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl History {
@@ -39,7 +70,11 @@ impl History {
         };
         let bytes = match (entry.kind.as_str(), path.is_symlink()) {
             ("symlink", true) => fs::read_link(path)?.as_os_str().as_bytes().to_vec(),
-            ("file", false) => fs::read(path)?,
+            ("file", false)
+                if entry.mode == Some(fs::metadata(path)?.permissions().mode() & 0o777) =>
+            {
+                fs::read(path)?
+            }
             _ => return Ok(false),
         };
         Ok(entry
@@ -210,7 +245,7 @@ impl Transaction {
             target: self.target,
             temporary,
         };
-        let mut changes = Vec::new();
+        let mut targets = Vec::new();
         let state = context.command().args(["state", "dump"]).output()?;
         if !state.status.success() {
             return Err(Error::other("cannot inspect previous chezmoi state"));
@@ -218,16 +253,22 @@ impl Transaction {
         let history: History = serde_json::from_slice(&state.stdout)?;
         for (kind, link) in [("files", false), ("symlinks", true)] {
             for path in context.targets(kind)? {
-                if context.differs(&path, link)? && !history.unchanged(&path)? {
-                    changes.push(path);
-                }
+                let snapshot = Snapshot::read(&path)?;
+                let save = context.differs(&path, link)? && !history.unchanged(&path)?;
+                targets.push((path, snapshot, save));
             }
         }
         self.check()?;
-        for path in changes {
-            backup(&path, OffsetDateTime::now_utc())?;
+        for (path, snapshot, save) in &targets {
+            if *save {
+                snapshot.check(path)?;
+                backup(path, OffsetDateTime::now_utc())?;
+            }
         }
         self.check()?;
+        for (path, snapshot, _) in targets {
+            snapshot.check(&path)?;
+        }
         if !context
             .command()
             .args(["--force", "apply"])
@@ -243,6 +284,20 @@ impl Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_editor_save_invalidates_the_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profile");
+        let absent = Snapshot::read(&path).unwrap();
+        fs::write(&path, "first").unwrap();
+        assert!(absent.check(&path).is_err());
+        let original = Snapshot::read(&path).unwrap();
+        let replacement = dir.path().join("replacement");
+        fs::write(&replacement, "later").unwrap();
+        fs::rename(replacement, &path).unwrap();
+        assert!(original.check(&path).is_err());
+    }
 
     #[test]
     fn staging_keeps_the_live_link_and_skips_occupied_names() {
