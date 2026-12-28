@@ -1,6 +1,7 @@
 use super::*;
 use rusqlite::{Connection, MAIN_DB, OpenFlags, backup::NO_PROGRESS};
 use std::env;
+use std::os::unix::fs::PermissionsExt;
 use tempfile::TempPath;
 use url::Url;
 
@@ -140,6 +141,31 @@ fn live_inputs_are_read_only_and_never_created() {
 }
 
 impl Job {
+    fn recover_collisions(&mut self, targets: &[PathBuf]) -> io::Result<()> {
+        let mut collisions = Vec::new();
+        for target in targets {
+            if checked(target, false)? {
+                collisions.push(target);
+            }
+        }
+        if collisions.is_empty() {
+            return Ok(());
+        }
+        let recovery = tempfile::Builder::new()
+            .prefix("history-recovery-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(&self.dir)?
+            .keep();
+        self.report.push_str(&format!(
+            "History staging recovery directory: ~/.local/state/dotfiles/transcripts/{}\n",
+            recovery.file_name().unwrap().to_string_lossy()
+        ));
+        for target in collisions {
+            fs::rename(target, recovery.join(target.file_name().unwrap()))?;
+        }
+        Ok(())
+    }
+
     pub(super) fn history(&mut self, home: &Path) -> io::Result<()> {
         let enabled = self.dir.join("codex-history").try_exists()?;
         if self.scheduled && !enabled {
@@ -192,9 +218,13 @@ impl Job {
             .collect::<io::Result<Vec<_>>>()?;
         let (unmapped, unavailable) = projects(work.path(), &files, &states)?;
         files.push(work.path().join("thread_projects.sqlite"));
+        let targets: Vec<_> = files
+            .iter()
+            .map(|file| staging.join(file.file_name().unwrap()))
+            .collect();
+        self.recover_collisions(&targets)?;
         let mut staged = Vec::new();
-        for file in files {
-            let target = staging.join(file.file_name().unwrap());
+        for (file, target) in files.into_iter().zip(targets) {
             TempPath::try_from_path(file)?.persist_noclobber(&target)?;
             staged.push(TempPath::try_from_path(target)?);
         }

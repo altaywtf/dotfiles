@@ -18,6 +18,12 @@ struct Summary {
     data_added_packed: Option<serde_json::Number>,
 }
 
+struct LocalArchive {
+    modified: OffsetDateTime,
+    counts: Counts,
+    older_has_more: bool,
+}
+
 fn iso(date: OffsetDateTime) -> io::Result<String> {
     date.to_offset(UtcOffset::UTC)
         .format(format_description!(
@@ -53,30 +59,35 @@ impl Job {
         Ok(snapshots)
     }
 
-    pub(super) fn health(&mut self) -> io::Result<()> {
-        let lock = if checked(&self.dir, true)? {
-            Some(archive_lock(&self.dir, std::thread::sleep)?)
-        } else {
-            None
+    fn local_archive(&self) -> io::Result<Option<LocalArchive>> {
+        if !checked(&self.dir, true)? {
+            return Ok(None);
+        }
+        let _lock = archive_lock(&self.dir, std::thread::sleep)?;
+        let files = self.exported()?;
+        let Some(latest) = files.last() else {
+            return Ok(None);
         };
+        Ok(Some(LocalArchive {
+            modified: modified(latest)?.into(),
+            counts: verify(latest)?,
+            older_has_more: files.len() > 2,
+        }))
+    }
+
+    pub(super) fn health(&mut self) -> io::Result<()> {
+        let archive = self.local_archive()?;
+        let local = archive.as_ref().map(|a| a.modified);
         let mut problems = vec![];
         let now = OffsetDateTime::now_utc();
         let stale = |date: OffsetDateTime| now - date > time::Duration::hours(48);
-        let files = if lock.is_some() {
-            self.exported()?
-        } else {
-            Vec::new()
-        };
-        let local = files
-            .last()
-            .map(|p| modified(p).map(OffsetDateTime::from))
-            .transpose()?;
         if !self.dir.join("enabled").try_exists()? {
             problems.push("schedule disabled".to_owned());
         }
         if !self.config.try_exists()? {
             problems.push("remote not configured".into());
         } else {
+            let history_enabled = self.dir.join("codex-history").try_exists()?;
             let snapshots = self.snapshots()?;
             for tag in ["transcripts", "codex-history", "transcript-recovery"] {
                 let mut matches = snapshots
@@ -99,7 +110,7 @@ impl Job {
                 if tag == "transcript-recovery" {
                     continue;
                 }
-                if tag == "codex-history" && !self.dir.join(tag).try_exists()? {
+                if tag == "codex-history" && !history_enabled {
                     if last.is_some() {
                         problems.push("Codex history disabled".into());
                     }
@@ -121,13 +132,13 @@ impl Job {
         if local.is_none_or(stale) {
             problems.push("local archive missing or stale".into());
         }
-        if let (Some(latest), Some(date)) = (files.last(), local) {
-            let Counts { session, message } = verify(latest)?;
+        if let Some(archive) = archive {
+            let Counts { session, message } = archive.counts;
             self.report.push_str(&format!(
                 "Local {}: {session} conversations, {message} messages.\n",
-                iso(date)?
+                iso(archive.modified)?
             ));
-            if files.len() > 2 {
+            if archive.older_has_more {
                 problems.push("an older archive has more than the latest one".into());
             }
         }

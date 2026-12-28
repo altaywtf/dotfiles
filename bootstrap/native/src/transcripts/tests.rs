@@ -20,6 +20,9 @@ fn isolated_job() {
         .split_whitespace()
         .map(String::from)
         .collect::<Vec<_>>();
+    if home.join("interrupt").exists() {
+        fs::write("worker", std::process::id().to_string()).unwrap();
+    }
     let result = run(&home, &args);
     fs::write("result", serde_json::to_vec(&result).unwrap()).unwrap();
 }
@@ -54,6 +57,9 @@ case "$1" in
  index) test ! -e fail-index ;;
  export) /bin/mkdir -p "$2"; echo fixture > "$2/recall-1.jsonl" ;;
  verify)
+   if test -e check-owner; then
+     /bin/cp .local/state/dotfiles/transcripts/lock/owner.json observed-owner
+   fi
    test "$(/bin/cat "$2")" = fixture
    test ! -e fail-verify
    n=2
@@ -69,15 +75,23 @@ test "$1 $2 $3 $4 $5" = "-c $HOME/.config/fnox/transcripts.toml exec -- restic"
 shift 5
 if test "$1" = snapshots; then
   test "$*" = "snapshots --no-lock --no-cache --json --host $(/bin/hostname)"
-  if test -e check-owner; then
-    /bin/cp .local/state/dotfiles/transcripts/lock/owner.json observed-owner
+  if test -e rotate; then
+    dir=.local/state/dotfiles/transcripts
+    /bin/mkdir "$dir/lock"
+    echo next > "$dir/recall/recall-1.jsonl"
+    /bin/rmdir "$dir/lock"
   fi
   exec /bin/cat snapshots
 fi
 test "$1 $2" = "backup --tag"
 echo "$3" >> calls
 if test "$3" = codex-history; then
-  printf '%s\n' "$4" "$5" > paths
+  (shift 3; printf '%s\n' "$@") > paths
+  if test -e interrupt; then
+    test "$PPID" = "$(/bin/cat worker)"
+    kill -KILL "$PPID"
+    exit 1
+  fi
 fi
 test ! -e fail-upload
 shift 3
@@ -91,12 +105,8 @@ for item in "$@"; do /bin/cp -R "$item" .; done"#,
         }
     }
 
-    fn run(&self, args: &str) -> Result<String, (u8, String)> {
-        let path = self.home.join("result");
-        if path.exists() {
-            fs::remove_file(&path).unwrap();
-        }
-        let result = Command::new(env::current_exe().unwrap())
+    fn invoke(&self, args: &str) -> std::process::Output {
+        Command::new(env::current_exe().unwrap())
             .args(["--exact", "transcripts::tests::isolated_job"])
             .current_dir(&self.home)
             .env_clear()
@@ -106,7 +116,15 @@ for item in "$@"; do /bin/cp -R "$item" .; done"#,
             .env("CODEX_HOME", &self.root)
             .env("TRANSCRIPT_TEST_ARGS", args)
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    fn run(&self, args: &str) -> Result<String, (u8, String)> {
+        let path = self.home.join("result");
+        if path.exists() {
+            fs::remove_file(&path).unwrap();
+        }
+        let result = self.invoke(args);
         assert!(result.status.success(), "{result:?}");
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
     }
@@ -313,7 +331,83 @@ fn history_cleans_staging_after_failed_upload_and_receipt() {
 }
 
 #[test]
-fn history_cleans_partial_staging_without_overwriting_foreign_files() {
+fn history_retries_killed_upload_and_preserves_legacy_copies() {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Fixture::new();
+    f.enable("enabled");
+    f.enable("codex-history");
+    let source = f.root.join("thread_history_1.sqlite");
+    sql(
+        &source,
+        "CREATE TABLE thread_items(thread_id TEXT); INSERT INTO thread_items VALUES ('before');",
+    );
+    let interrupt = f.home.join("interrupt");
+    fs::write(&interrupt, "").unwrap();
+    let args = "--scheduled --history";
+    assert_eq!(f.invoke(args).status.signal(), Some(9));
+    fs::remove_file(interrupt).unwrap();
+    let staging = f.dir.join("history-staging");
+    assert!(f.dir.join("history.lock").exists());
+    let old = fs::read(staging.join("thread_history_1.sqlite")).unwrap();
+    let projects = fs::read(staging.join("thread_projects.sqlite")).unwrap();
+    sql(&source, "INSERT INTO thread_items VALUES ('after');");
+    sql(
+        &f.root.join("thread_history_2.sqlite"),
+        "CREATE TABLE thread_items(thread_id TEXT); INSERT INTO thread_items VALUES ('new');",
+    );
+    fs::write(staging.join("thread_history_2.sqlite"), "legacy").unwrap();
+    fs::write(staging.join("foreign.sqlite"), "unrelated").unwrap();
+    let report = f.run(args).unwrap();
+    assert_eq!(
+        fs::read_to_string(f.home.join("paths")).unwrap(),
+        format!(
+            "{0}/thread_history_1.sqlite\n{0}/thread_history_2.sqlite\n{0}/thread_projects.sqlite\n",
+            staging.display()
+        )
+    );
+    let recovery = fs::read_dir(&f.dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("history-recovery-")
+        })
+        .unwrap();
+    assert!(report.contains(recovery.file_name().unwrap().to_str().unwrap()));
+    assert_eq!(
+        recovery.metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::read(recovery.join("thread_history_1.sqlite")).unwrap(),
+        old
+    );
+    assert_eq!(
+        fs::read(recovery.join("thread_projects.sqlite")).unwrap(),
+        projects
+    );
+    assert_eq!(
+        fs::read(recovery.join("thread_history_2.sqlite")).unwrap(),
+        b"legacy"
+    );
+    assert_eq!(
+        fs::read(staging.join("foreign.sqlite")).unwrap(),
+        b"unrelated"
+    );
+    assert_eq!(fs::read_dir(staging).unwrap().count(), 1);
+    let copy = restored(&f.home.join("thread_history_1.sqlite"));
+    let count: i64 = copy
+        .query_one("SELECT count(*) FROM thread_items", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+    assert!(f.dir.join("history-uploaded").exists());
+    assert!(!f.dir.join("history.lock").exists());
+}
+
+#[test]
+fn history_rejects_unsafe_collisions_before_moving_any_files() {
     let f = Fixture::new();
     f.enable("codex-history");
     sql(
@@ -322,11 +416,26 @@ fn history_cleans_partial_staging_without_overwriting_foreign_files() {
     );
     let staging = f.dir.join("history-staging");
     fs::create_dir(&staging).unwrap();
+    let existing = staging.join("thread_history_1.sqlite");
+    fs::write(&existing, "other").unwrap();
     let foreign = staging.join("thread_projects.sqlite");
-    fs::write(&foreign, "preserve").unwrap();
-    assert!(f.run("--history").is_err());
-    assert!(!staging.join("thread_history_1.sqlite").exists());
-    assert_eq!(fs::read_to_string(foreign).unwrap(), "preserve");
+    let original = f.home.join("original");
+    fs::write(&original, "preserve").unwrap();
+    for kind in ["symlink", "hardlink", "writable"] {
+        match kind {
+            "symlink" => symlink(&original, &foreign).unwrap(),
+            "hardlink" => fs::hard_link(&original, &foreign).unwrap(),
+            _ => {
+                fs::write(&foreign, "preserve").unwrap();
+                fs::set_permissions(&foreign, fs::Permissions::from_mode(0o666)).unwrap();
+            }
+        }
+        assert!(f.run("--history").unwrap_err().1.contains("unsafe path"));
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "other");
+        assert_eq!(fs::read_to_string(&foreign).unwrap(), "preserve");
+        fs::remove_file(&foreign).unwrap();
+    }
+    assert_eq!(fs::read_to_string(original).unwrap(), "preserve");
     assert!(!f.home.join("calls").exists());
 }
 
@@ -382,7 +491,7 @@ fn archive_lock_waits_for_the_active_writer() {
 }
 
 #[test]
-fn health_reclaims_stale_writer_and_checks_coverage_under_lock() {
+fn health_reclaims_stale_writer_and_verifies_under_lock() {
     let f = Fixture::new();
     f.enable("enabled");
     f.run("").unwrap();
@@ -403,6 +512,25 @@ fn health_reclaims_stale_writer_and_checks_coverage_under_lock() {
         stale
     );
     assert!(!lock.exists());
+}
+
+#[test]
+fn health_releases_writer_before_remote_query_and_reports_the_verified_generation() {
+    let f = Fixture::new();
+    f.enable("enabled");
+    f.run("").unwrap();
+    fs::write(f.home.join("rotate"), "").unwrap();
+    let host = String::from_utf8(output(&mut Command::new("/bin/hostname")).unwrap()).unwrap();
+    let snapshot = serde_json::json!([{"short_id":"abc","hostname":host.trim(),"paths":[f.dir.join("recall")],
+        "tags":["transcripts"],"time":time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339).unwrap()}]);
+    fs::write(f.home.join("snapshots"), snapshot.to_string()).unwrap();
+    let report = f.run("--health").unwrap();
+    assert!(report.contains("1 conversations, 2 messages"));
+    assert_eq!(
+        fs::read(f.dir.join("recall/recall-1.jsonl")).unwrap(),
+        b"next\n"
+    );
 }
 
 #[test]
