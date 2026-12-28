@@ -6,6 +6,33 @@ import { Predicate, Schema } from "effect";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
+test("both publishers use the same pinned Wax and isolate repository writes", () => {
+  const pins = new Set<string>();
+
+  for (const file of ["verify", "native"]) {
+    const workflow = read(`.github/workflows/${file}.yml`);
+
+    const pin = workflow.match(
+      /\/wax\/setup@[a-f0-9]{40}.*\n +with:\n +version: "[\d.]+"\n +sha256: [a-f0-9]{64}\n/,
+    );
+
+    assert.ok(pin, `${file} needs an action revision, version and archive digest`);
+    pins.add(pin[0]);
+    const writer = workflow.split("\n  publish:\n")[1]?.split("\n  inspect:\n")[0];
+    assert.ok(writer);
+    assert.match(writer, /environment: release/);
+    assert.match(writer, /contents: write/);
+    assert.match(writer, /run: wax publish\n +env:\n +GH_TOKEN: \$\{\{ github.token \}\}/);
+    assert.doesNotMatch(writer, /checkout|secrets\.|create-github-app-token/);
+    const inspector = workflow.split("\n  inspect:\n")[1];
+    assert.ok(inspector);
+    assert.match(inspector, /run: wax inspect/);
+    assert.doesNotMatch(inspector, /: write|secrets\./);
+  }
+
+  assert.equal(pins.size, 1);
+});
+
 const MiseSettings = Schema.fromJsonString(
   Schema.Struct({
     settings: Schema.Struct({
