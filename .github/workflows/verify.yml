@@ -34,7 +34,12 @@ jobs:
           install: false
           cache: false
       - name: Install the pinned release in a clean home
-        run: mise run smoke:pinned
+        run: |
+          MISE_DATA_DIR="$(mktemp -d)"
+          export MISE_DATA_DIR
+          mise run smoke:pinned
+          test ! -e "$MISE_DATA_DIR/installs/node"
+          test ! -e "$MISE_DATA_DIR/installs/pnpm"
       - run: mise run package:native
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
