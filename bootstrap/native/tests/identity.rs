@@ -50,6 +50,64 @@ fn init(home: &Path, text: &str, success: bool) -> Value {
 }
 
 #[test]
+fn application_checks_every_destination_before_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    init(home, APP, true);
+    let call = |action: &str, code: i32| {
+        let output = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .env_clear()
+            .env("HOME", home)
+            .args(["identity", action, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(output.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture-secret"));
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(call("apply", 1)["completed"], json!([]));
+    let config = home.join(".config/gh/extensions/gh-app-auth");
+    fs::create_dir_all(config.join("keys")).unwrap();
+    let key = config.join("keys/example-app.pem");
+    fs::write(&key, "fixture-secret").unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    let helper = home.join(".local/share/gh/extensions/gh-app-auth/gh-app-auth");
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::write(
+        &helper,
+        "#!/bin/sh\necho fixture-secret >&2\n[ \"$*\" = 'list --verify-keys' ]\n",
+    )
+    .unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let git = home.join(".gitconfig");
+    fs::write(&git, "[user]\nname=existing").unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(call("apply", 1)["completed"], json!([]));
+    assert!(!config.join("config.yml").exists());
+    fs::remove_file(&git).unwrap();
+    let changes = json!(["github.app", "git.helper", "git.author"]);
+    assert_eq!(call("plan", 0)["planned"], changes);
+    assert_eq!(call("doctor", 1)["status"], "changes_required");
+    assert!(!git.exists());
+    assert_eq!(call("apply", 0)["completed"], changes);
+    assert!(
+        fs::read_to_string(config.join("config.yml"))
+            .unwrap()
+            .contains("installation_id: 3")
+    );
+    assert_eq!(call("apply", 0)["completed"], json!([]));
+    assert_eq!(call("doctor", 0)["status"], "ready");
+    fs::write(&helper, "#!/bin/sh\nexit 1\n").unwrap();
+    assert_eq!(call("doctor", 1)["status"], "failed");
+}
+
+#[test]
 fn reject_unreportable_paths_before_saving() {
     use std::os::unix::ffi::OsStrExt;
     let tmp = tempfile::tempdir().unwrap();

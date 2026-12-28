@@ -6,6 +6,7 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
 use tempfile::NamedTempFile;
+mod application;
 
 const INVALID: &str = "Invalid identity TOML: check principal and SSH or GitHub App settings";
 const IO: &str =
@@ -148,23 +149,16 @@ impl Manifest {
     }
 }
 
-fn initialize(
+fn inspect(
     home: &Path,
     args: &[String],
     completed: &mut Vec<&'static str>,
-) -> Result<String, &'static str> {
+) -> Result<serde_json::Value, &'static str> {
     let args = if args.last().is_some_and(|s| s == "--json") {
         &args[..args.len() - 1]
     } else {
         args
     };
-    let usage = "identity init --from FILE [--json]";
-    let [action, flag, input] = args else {
-        return Err(usage);
-    };
-    if action != "init" || flag != "--from" || input.is_empty() {
-        return Err(usage);
-    }
     let text = home.to_str().ok_or("Absolute UTF-8 HOME required")?;
     if !home.is_absolute()
         || text.contains(['%', '#', '"'])
@@ -183,40 +177,72 @@ fn initialize(
     }
     let dir = home.join(".config/dotfiles");
     let path = dir.join("identity.toml");
+    let input = match args {
+        [action, flag, input] if action == "init" && flag == "--from" && !input.is_empty() => input,
+        [action] if matches!(action.as_str(), "show" | "plan" | "doctor" | "apply") => {
+            let Manifest::Application {
+                principal, github, ..
+            } = Manifest::read(&path, true)?
+            else {
+                return Err("Use the installed command for human identities");
+            };
+            return application::inspect(home, &principal, &github, action, completed);
+        }
+        _ => return Err("identity init --from FILE | plan | apply | doctor | show [--json]"),
+    };
     let data = Manifest::read(Path::new(input), false)?;
     if !checked(&path, false).map_err(|_| IO)? {
         let text = toml::to_string(&data).map_err(|_| INVALID)?;
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|_| IO)?;
-        let parent = File::open(&dir).map_err(|_| IO)?;
-        let mut file = NamedTempFile::new_in(&dir).map_err(|_| IO)?;
-        file.write_all(text.as_bytes()).map_err(|_| IO)?;
-        file.as_file().sync_all().map_err(|_| IO)?;
-        match file.persist_noclobber(&path) {
-            Ok(_) => {
-                completed.push("manifest.create");
-                parent.sync_all().map_err(|_| IO)?;
-            }
-            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => (),
-            Err(_) => return Err(IO),
-        }
+        save(&path, &text, "manifest.create", completed)?;
     }
     if Manifest::read(&path, true)? != data {
         return Err("Identity already initialized with another manifest");
     }
-    Ok(json!({"status":"initialized","completed":completed,"manifest":path}).to_string())
+    Ok(json!({"status":"initialized","completed":completed,"manifest":path}))
+}
+
+fn save(
+    path: &Path,
+    text: &str,
+    label: &'static str,
+    completed: &mut Vec<&'static str>,
+) -> Result<(), &'static str> {
+    let dir = path.parent().ok_or(IO)?;
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|_| IO)?;
+    let parent = File::open(dir).map_err(|_| IO)?;
+    let mut file = NamedTempFile::new_in(dir).map_err(|_| IO)?;
+    file.write_all(text.as_bytes()).map_err(|_| IO)?;
+    file.as_file().sync_all().map_err(|_| IO)?;
+    match file.persist_noclobber(path) {
+        Ok(_) => {
+            completed.push(label);
+            parent.sync_all().map_err(|_| IO)
+        }
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(_) => Err(IO),
+    }
 }
 
 pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
     let mut completed = Vec::new();
-    initialize(home, args, &mut completed).map_err(|error| {
-        println!(
-            "{}",
-            json!({"status":"failed","completed":completed,"error":error})
-        );
-        (1, String::new())
-    })
+    inspect(home, args, &mut completed)
+        .map_err(|error| {
+            println!(
+                "{}",
+                json!({"status":"failed","completed":completed,"error":error})
+            );
+            (1, String::new())
+        })
+        .and_then(|report| {
+            if args.first().is_some_and(|s| s == "doctor") && report["status"] == "changes_required"
+            {
+                println!("{report}");
+                return Err((1, String::new()));
+            }
+            Ok(report.to_string())
+        })
 }
