@@ -1,18 +1,55 @@
 use super::{Selection, Transaction, checked};
 use std::env;
 use std::io::{self, Error};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(crate) fn runtimes(home: &Path, action: &str) -> Result<String, (u8, String)> {
-    if !matches!(action, "apply" | "check") {
-        return Err((2, "Usage: dotfiles runtimes apply|check".into()));
-    }
+pub(crate) fn runtimes(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
+    let apply = match args {
+        [action] if action == "apply" => true,
+        [action] if action == "check" => false,
+        _ => return Err((2, "Usage: dotfiles runtimes apply|check".into())),
+    };
     let tx = Transaction::begin(home, &["plan", "apply"].map(String::from))
         .map_err(|e| (3, e.to_string()))?;
-    tx.converge_runtimes(action == "apply")
+    tx.converge_runtimes(apply)
         .map_err(|e| (1, e.to_string()))?;
-    Ok("managed runtimes ready".into())
+    Ok("runtime checks passed".into())
+}
+
+fn executable(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+fn browser(report: &str) -> io::Result<()> {
+    let invalid = || Error::other("Missing Playwright Chromium headless shell");
+    let mut lines = report.lines();
+    lines
+        .find(|line| line.contains("Headless Shell "))
+        .ok_or_else(invalid)?;
+    let root = Path::new(
+        lines
+            .next()
+            .and_then(|s| s.trim().strip_prefix("Install location:"))
+            .ok_or_else(invalid)?
+            .trim(),
+    );
+    let archive = lines
+        .next()
+        .and_then(|s| s.trim().strip_prefix("Download url:"))
+        .and_then(|s| s.rsplit_once('/'))
+        .and_then(|(_, file)| file.strip_suffix(".zip"))
+        .ok_or_else(invalid)?;
+    if !root.is_absolute()
+        || !root.join("INSTALLATION_COMPLETE").is_file()
+        || !archive.starts_with("chrome-headless-shell-")
+        || !executable(&root.join(archive).join("chrome-headless-shell"))
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 impl Transaction {
@@ -33,8 +70,13 @@ impl Transaction {
     fn mise(&self, args: &[&str]) -> io::Result<Command> {
         let config = self.runtime_config()?;
         let data = env::var_os("MISE_DATA_DIR")
+            .filter(|s| !s.is_empty())
             .map(PathBuf::from)
-            .or_else(|| env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("mise")))
+            .or_else(|| {
+                env::var_os("XDG_DATA_HOME")
+                    .filter(|s| !s.is_empty())
+                    .map(|d| PathBuf::from(d).join("mise"))
+            })
             .unwrap_or_else(|| self.home.join(".local/share/mise"));
         if !data.is_absolute() {
             return Err(Error::other("Absolute mise data path required"));
@@ -44,8 +86,12 @@ impl Transaction {
             env::join_paths(std::iter::once(data.join("shims")).chain(env::split_paths(&path)))
                 .map_err(Error::other)?;
         let mut cmd = Command::new("mise");
+        if env::var_os("XDG_DATA_HOME").is_some_and(|v| v.is_empty()) {
+            cmd.env_remove("XDG_DATA_HOME");
+        }
         cmd.current_dir(&self.home)
             .env("HOME", &self.home)
+            .env("MISE_DATA_DIR", data)
             .env("PATH", paths)
             .env("MISE_ENV", self.target.mise_env())
             .env("MISE_GLOBAL_CONFIG_FILE", config)
@@ -112,7 +158,7 @@ impl Transaction {
                         .map_err(Error::other)?
                         .trim(),
                 );
-                if root.is_absolute() && root.is_dir() && !root.join("bin/node").try_exists()? {
+                if root.is_absolute() && root.is_dir() && !executable(&root.join("bin/node")) {
                     self.run_mise(&["install", "--force", &spec])?;
                 }
             }
@@ -127,6 +173,60 @@ impl Transaction {
             )));
         }
         self.verify_node(&version)?;
+        let tools = config
+            .get("tools")
+            .and_then(toml::Value::as_table)
+            .ok_or_else(|| Error::other("Missing mise tools"))?;
+        for (tool, command) in [
+            ("bun", "bun"),
+            ("pnpm", "pnpm"),
+            ("python", "python"),
+            ("ruby", "ruby"),
+            ("java", "java"),
+            ("go", "go"),
+            ("uv", "uv"),
+            ("npm:@playwright/cli", "playwright-cli"),
+            ("npm:@openai/codex", "codex"),
+        ] {
+            if tools.contains_key(tool) {
+                let path = PathBuf::from(self.output(&["which", command])?);
+                if !path.is_absolute() || !executable(&path) {
+                    return Err(Error::other(format!("Missing managed {command}")));
+                }
+            }
+        }
+        if tools.contains_key("npm:@playwright/cli") {
+            browser(&self.output(&[
+                "exec",
+                "--",
+                "playwright-cli",
+                "install-browser",
+                "chromium",
+                "--only-shell",
+                "--dry-run",
+            ])?)?;
+        }
         self.check()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn require_browser_marker_and_executable() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let report = format!(
+            "Chrome Headless Shell 1\n  Install location: {}\n  Download url: https://example.org/chrome-headless-shell-linux64.zip",
+            root.display()
+        );
+        assert!(browser(&report).is_err());
+        std::fs::write(root.join("INSTALLATION_COMPLETE"), "")?;
+        assert!(browser(&report).is_err());
+        let dir = root.join("chrome-headless-shell-linux64");
+        std::fs::create_dir(&dir)?;
+        std::os::unix::fs::symlink("/bin/sh", dir.join("chrome-headless-shell"))?;
+        browser(&report)
     }
 }

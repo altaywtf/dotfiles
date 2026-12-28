@@ -204,25 +204,32 @@ jobs:
           version="$(cat .node-version)"
           mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
           printf 'base personal\n' > "$home/.config/dotfiles/profile"
-          printf '[tools]\nnode = "%s"\n' "$version" > "$home/.config/mise/config.toml"
+          bun=$(sed -nE 's/^bun = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          printf '[tools]\nnode = "%s"\nbun = "%s"\n' "$version" "$bun" > "$home/.config/mise/config.toml"
           cat >> "$home/.config/mise/config.toml" <<'CONFIG'
           [tasks."dotfiles:runtime-packages"]
           run = 'test "$MISE_ENV" = "base,personal" && node --version > "$HOME/ran"'
           CONFIG
           native() {
             env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
-              MISE_ENV=wrong MISE_DATA_DIR="$home/tools" \
+              MISE_ENV=wrong MISE_DATA_DIR="$home/tools" XDG_DATA_HOME= \
               bootstrap/native/target/release/dotfiles runtimes "$@"
           }
           if native check; then exit 1; fi
           native apply
           native check
           grep -Fx "v$version" "$home/ran"
+          chmod 600 "$home/tools/installs/node/$version/bin/node"
+          if native check; then exit 1; fi
+          native apply
+          native check
           rm "$home/tools/installs/node/$version/bin/node" "$home/ran"
           if native check; then exit 1; fi
           native apply
           native check
           grep -Fx "v$version" "$home/ran"
+          rm "$home/tools/installs/bun/$bun/bin/bun"
+          if native check; then exit 1; fi
 
       - name: Resolve the rendered Linux mise config
         env:
