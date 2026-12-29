@@ -62,7 +62,7 @@ test("regular releases plan from the latest immutable release without retirement
   assert.doesNotMatch(writer, /continue-on-error|always\(\)/);
 });
 
-test("main pushes queue before planning and only promote after release checks", () => {
+test("main pushes queue before planning and report the held revision after release checks", () => {
   const workflow = read(".github/workflows/verify.yml");
   const caller = workflow.split("\n  publish:\n")[1];
   assert.ok(caller);
@@ -72,8 +72,12 @@ test("main pushes queue before planning and only promote after release checks", 
   assert.match(caller, /cancel-in-progress: false\n +queue: max/);
   assert.match(
     workflow,
-    /promote:\n +name: Move the verified branch\n +needs: publish\n +if: .*needs.publish.outputs.ready == 'true'/,
+    /promotion-hold:\n +name: Report the held verified revision\n +needs: publish\n +if: .*needs.publish.outputs.ready == 'true'/,
   );
+  assert.doesNotMatch(workflow, /^ +promote:|write-all|refs\/heads\/verified/m);
+  assert.equal(workflow.match(/contents: write/g)?.length, 1);
+  assert.match(caller, /contents: write/);
+  assert.ok(workflow.includes('gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/verified"'));
   const release = read(".github/workflows/release.yml");
   assert.match(
     release,

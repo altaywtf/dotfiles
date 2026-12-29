@@ -29,13 +29,14 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 
 ## Dotfiles Convergence
 
-[converge.ts](../maintenance/converge.ts) updates to the `verified` branch, which
-[CI](../.github/workflows/verify.yml) moves to each `main` commit that passes on
-macOS, Linux and the profile sandboxes. Without that branch on `origin` it fails, so a fork must run the
-workflow on `main` first.
+[converge.ts](../maintenance/converge.ts) requires an existing `verified`
+branch on `origin`. During the [migration](https://github.com/altaywtf/dotfiles/issues/863),
+[CI](../.github/workflows/verify.yml) publishes and inspects releases while
+`verified` stays on the last approved revision. Keep enrolled machines on
+that branch until the new release passes its canaries.
 
 It skips a checkout that is dirty, detached, diverged or ahead of `verified`, with
-only a warning. Push or discard local work; a pushed commit applies once CI passes.
+only a warning. Preserve local work; a pushed commit applies once it reaches `verified`.
 [Agent source](agents.md#local-settings) checkouts get the same checks but follow
 their default branch.
 
