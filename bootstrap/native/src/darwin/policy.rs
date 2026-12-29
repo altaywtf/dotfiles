@@ -191,6 +191,36 @@ mod tests {
     }
 
     #[test]
+    fn photos_preview_is_limited_to_macos_devboxes() {
+        use crate::plan::{Installation, Step};
+        use Selection::*;
+        for profile in [
+            Base,
+            BasePersonal,
+            Workstation,
+            WorkstationPersonal,
+            Devbox,
+            DevboxPersonal,
+        ] {
+            for macos in [false, true] {
+                let Installation::Human(steps) = profile.installation_for(macos) else {
+                    panic!("expected human profile");
+                };
+                let preview = Step::preview(&steps);
+                let expected = macos && matches!(profile, Devbox | DevboxPersonal);
+                assert_eq!(
+                    preview
+                        .lines()
+                        .filter(|s| *s == "disable-photo-analysis")
+                        .count(),
+                    usize::from(expected),
+                    "{profile:?}, macos={macos}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn photos_only_in_devbox_user_domain() {
         use Selection::*;
         for profile in [
@@ -233,35 +263,33 @@ mod tests {
             "",
             "\"com.apple.photoanalysisd.other\" => disabled",
         ] {
-            assert!(
-                photos(Selection::Devbox, 501, true, |_| Ok(reply(0, bad)))
-                    .unwrap_err()
-                    .1
-                    .contains("policy drift")
-            );
+            let (code, message) =
+                photos(Selection::Devbox, 501, true, |_| Ok(reply(0, bad))).unwrap_err();
+            assert_eq!(code, 1);
+            assert!(message.contains("policy drift"));
         }
         for check in [true, false] {
-            assert!(
-                photos(Selection::Devbox, 0, check, |_| panic!())
-                    .unwrap_err()
-                    .1
-                    .contains("non-root")
-            );
-            assert_eq!(
-                photos(Selection::Devbox, 501, check, |_| Ok(reply(
-                    5,
-                    "\"com.apple.photoanalysisd\" => disabled"
-                )))
-                .unwrap_err()
-                .0,
-                5
-            );
-            assert!(
-                photos(Selection::Devbox, 501, check, |_| Err(Error::other(
-                    "unavailable"
-                )))
-                .is_err()
-            );
+            let (code, message) = photos(Selection::Devbox, 0, check, |_| panic!()).unwrap_err();
+            assert_eq!(code, 1);
+            assert!(message.contains("non-root"));
+            for (status, expected) in [(Some(5), 5), (Some(91), 91), (None, 1)] {
+                let (code, message) = photos(Selection::Devbox, 501, check, |_| {
+                    Ok(Reply {
+                        code: status,
+                        stdout: "\"com.apple.photoanalysisd\" => disabled".into(),
+                        stderr: "rejected".into(),
+                    })
+                })
+                .unwrap_err();
+                assert_eq!(code, expected);
+                assert!(message.contains("rejected"));
+            }
+            let (code, message) = photos(Selection::Devbox, 501, check, |_| {
+                Err(Error::other("unavailable"))
+            })
+            .unwrap_err();
+            assert_eq!(code, 1);
+            assert!(message.contains("unavailable"));
         }
     }
 
