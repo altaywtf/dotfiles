@@ -52,9 +52,10 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
     let (expected, lines): (&str, &[usize]) = match path {
         // Profile package installation, runtime repair and their assertions.
         ".github/workflows/verify.yml" => (
-            "dd69af332575aeebda4203a38bb7683093a19e89",
+            "71945dd6f8ad8a4027ebfaae95b1e6a427db497c",
             &[
-                48, 49, 96, 224, 254, 259, 261, 263, 264, 277, 281, 282, 285, 296, 300, 305, 309,
+                48, 49, 96, 228, 258, 263, 265, 267, 268, 281, 285, 286, 287, 290, 301, 305, 310,
+                314,
             ],
         ),
         "bootstrap/native/src/agent.rs" => (
@@ -111,7 +112,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
             "cd8c0d2727af05250c9eb0dc63ed501a106bcbea",
             &[17, 18, 22, 26],
         ),
-        "mise.toml" => ("7ebc7c160f698955b1ad2b0aad706f38a606f79b", &[51]),
+        "mise.toml" => ("644e5d0e0afe660f3d993e744c521a706c2a98f5", &[51]),
         "renovate.json" => (
             "1e602cace752839dadb11465ca2c36b27e1b7eb1",
             &[9, 10, 11, 20, 42, 43, 44, 64, 66, 67, 81],

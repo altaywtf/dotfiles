@@ -24,8 +24,8 @@ run = "mise --no-config x github:bnjbvr/cargo-machete@0.9.1 -- cargo-machete boo
 description = "Check Rust formatting, source coverage and standalone verification tools"
 run = '''
 set -eu
-rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
-test -n "$rust"
+rust=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.rust)
+rust="rust[profile=default]@${rust:?}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/tooling/quality.rs -o "$tmp/quality"
@@ -47,10 +47,10 @@ dir = "bootstrap/native"
 run = '''
 set -eu
 pins=../../chezmoi/.chezmoitemplates/mise.toml
-rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
-codex=$(sed -nE 's|^"npm:@openai/codex" = "([^"]+)"$|\1|p' "$pins")
+rust=$(mise --no-config config get -f "$pins" tools.rust)
+codex=$(mise --no-config config get -f "$pins" 'tools."npm:@openai/codex"')
 test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
-mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
+mise --no-config x "rust[profile=default]@${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
 '''
 
 [tasks."check:native"]
@@ -58,12 +58,13 @@ description = "Check and exercise the native CLI without a runtime on PATH"
 dir = "bootstrap/native"
 run = """
 set -eu
-rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
-test -n "$rust"
+pins=../../chezmoi/.chezmoitemplates/mise.toml
+rust=$(mise --no-config config get -f "$pins" tools.rust)
+rust="rust[profile=default]@${rust:?}"
 mise --no-config x "$rust" -- cargo fmt --check
 mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
-chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
-test -n "$chezmoi"
+chezmoi=$(mise --no-config config get -f "$pins" tools.chezmoi)
+chezmoi="chezmoi@${chezmoi:?}"
 mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi --no-fail-fast
 if [ "${DOTFILES_TEST_MISE_PIN:-0}" = 1 ]; then
   mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi --test mise_delegation -- --ignored
@@ -249,8 +250,8 @@ dot status --missing
 description = "Keep owner names to reviewed external coordinates"
 run = '''
 set -eu
-rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
-test -n "$rust"
+rust=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.rust)
+rust="rust[profile=default]@${rust:?}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mise --no-config x "$rust" -- rustc --edition 2024 -D warnings bootstrap/native/tests/repository_public.rs -o "$tmp/names"
@@ -261,8 +262,8 @@ mise --no-config x "$rust" -- rustc --edition 2024 -D warnings bootstrap/native/
 description = "Report remaining runtime references, including embedded commands"
 run = '''
 set -eu
-rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
-test -n "$rust"
+rust=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.rust)
+rust="rust[profile=default]@${rust:?}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/tooling/main.rs -o "$tmp/tooling"

@@ -92,20 +92,20 @@ jobs:
         run: |
           set -euo pipefail
           pins=../../chezmoi/.chezmoitemplates/mise.toml
-          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
-          codex=$(sed -nE 's|^"npm:@openai/codex" = "([^"]+)"$|\1|p' "$pins")
+          rust=$(mise --no-config config get -f "$pins" tools.rust)
+          codex=$(mise --no-config config get -f "$pins" 'tools."npm:@openai/codex"')
           test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
-          mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
+          mise --no-config x "rust[profile=default]@${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
       - name: Verify installed scheduled callers and restore synthetic backups
         working-directory: bootstrap/native
         run: |
           set -euo pipefail
           pins=../../chezmoi/.chezmoitemplates/mise.toml
-          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
-          chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
-          restic=$(sed -nE 's/^restic = "([^"]+)"$/restic@\1/p' "$pins")
+          rust=$(mise --no-config config get -f "$pins" tools.rust)
+          chezmoi=$(mise --no-config config get -f "$pins" tools.chezmoi)
+          restic=$(mise --no-config config get -f "$pins" tools.restic)
           recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
-          mise --no-config x "${rust:?}" "${chezmoi:?}" "${restic:?}" "${recall:?}" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_install --test caller_converge --test updates --test backup_recovery --test rendered_tasks -- --include-ignored
+          mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "restic@${restic:?}" "${recall:?}" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_install --test caller_converge --test updates --test backup_recovery --test rendered_tasks -- --include-ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ matrix.os }}
@@ -160,7 +160,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           brew install age chezmoi mise shellcheck
-          mise --no-config use --global "$(sed -nE 's/^"(github:jdx\/arbitre)" = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml)"
+          arbitre=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml 'tools."github:jdx/arbitre"')
+          mise --no-config use --global "github:jdx/arbitre@${arbitre:?}"
           printf '%s\n' "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
 
       - name: Verify repository
@@ -192,9 +193,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/bin/mise" sh
-          tools=$(sed -nE 's/^"?(chezmoi|shellcheck|github:jdx\/arbitre|gitleaks)"? = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml | tr '\n' ' ')
-          # shellcheck disable=SC2086
-          "$RUNNER_TEMP/bin/mise" --no-config use --global $tools
+          tools=()
+          for tool in chezmoi shellcheck github:jdx/arbitre gitleaks; do
+            version=$("$RUNNER_TEMP/bin/mise" --no-config config get -f chezmoi/.chezmoitemplates/mise.toml "tools.\"$tool\"")
+            tools+=("$tool@${version:?}")
+          done
+          "$RUNNER_TEMP/bin/mise" --no-config use --global "${tools[@]}"
           printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
           printf 'MISE_DATA_DIR=%s\nMISE_GLOBAL_CONFIG_FILE=%s\n' "$HOME/.local/share/mise" "$HOME/.config/mise/config.toml" >> "$GITHUB_ENV"
           sudo apt-get install -y -qq age zsh >/dev/null
@@ -256,7 +260,7 @@ jobs:
           test "$(native apply)" = "$cold"
           native check | grep -Fx '{"changes":[]}'
           native apply | grep -Fx '{"changes":[]}'
-          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          version=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.node)
           env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
             mise --no-config uninstall "node@${version:?}"
           if native check > "$home/drift"; then exit 1; fi
@@ -274,11 +278,12 @@ jobs:
           set -euo pipefail
           home="$(mktemp -d)"
           trap 'rm -rf "$home"' EXIT
-          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          version=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.node)
           test -n "$version"
           mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
           printf 'base personal\n' > "$home/.config/dotfiles/profile"
-          bun=$(sed -nE 's/^bun = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          bun=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.bun)
+          test -n "$bun"
           printf '[tools]\nnode = "%s"\nbun = "%s"\n' "$version" "$bun" > "$home/.config/mise/config.toml"
           cat >> "$home/.config/mise/config.toml" <<'CONFIG'
           [tasks."dotfiles:runtime-packages"]
