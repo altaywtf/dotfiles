@@ -68,6 +68,41 @@ fn reads_only_private_regular_markers() {
 }
 
 #[test]
+fn unsafe_profile_state_stops_before_any_installer_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join(".config/dotfiles");
+    let marker = dir.join("profile");
+    let pending = dir.join("profile.pending");
+    fs::create_dir_all(&dir).unwrap();
+    private_file(&marker, "devbox personal\n");
+    let refuse = |reason: &str| {
+        let message = invoke(home, &["apply", "base", "--switch-profile"], 3);
+        assert!(message.contains(reason), "{message}");
+        assert!(!message.contains("chmod 600"));
+        assert!(!home.join(".dotfiles-profile.lock").exists());
+        assert!(!pending.exists());
+    };
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+    refuse("unsafe");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o666)).unwrap();
+    refuse("unsafe");
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&marker, "invalid\n").unwrap();
+    refuse("corrupt");
+    fs::remove_file(&marker).unwrap();
+    symlink("missing", &marker).unwrap();
+    refuse("unsafe");
+    fs::remove_file(&marker).unwrap();
+    private_file(&marker, "devbox personal\n");
+    symlink("missing", &pending).unwrap();
+    refuse("unsafe");
+    assert_eq!(fs::read_link(&pending).unwrap(), Path::new("missing"));
+    assert_eq!(fs::read(marker).unwrap(), b"devbox personal\n");
+}
+
+#[test]
 fn unfinished_switch_blocks_both_sides_of_publication() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();

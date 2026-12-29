@@ -172,11 +172,18 @@ impl Transaction {
 
     fn maintenance_with_wait(
         home: &Path,
-        sleep: impl FnMut(Duration),
+        mut sleep: impl FnMut(Duration),
     ) -> Result<Self, (u8, String)> {
         let conflict = |e: io::Error| (3, e.to_string());
-        let lock =
-            Lock::acquire_with_wait(home, Duration::from_secs(900), sleep).map_err(conflict)?;
+        let mut announced = false;
+        let lock = Lock::acquire_with_wait(home, Duration::from_secs(900), |delay| {
+            if !announced {
+                eprintln!("Profile lock is held; waiting up to 15 minutes for the current writer");
+                announced = true;
+            }
+            sleep(delay);
+        })
+        .map_err(conflict)?;
         let expected = inspect(home).map_err(conflict)?;
         let target = Request::parse(&["plan", "maintain"].map(String::from))?
             .decide(expected)?

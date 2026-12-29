@@ -151,7 +151,9 @@ if [ "$2" = daemon-reload ]; then exit 91; fi"#,
         "chezmoi",
         r#"
 case "$*" in
-  *' --force apply') echo apply-dotfiles >> "$HOME/actions";;
+  *' --force apply')
+    echo apply-dotfiles >> "$HOME/actions"
+    test ! -f "$HOME/fail-files";;
   *" --force apply --parent-dirs $HOME/.claude/settings.json")
     test -f "$HOME/.dotfiles-profile.lock/owner.json"
     echo render-settings >> "$HOME/actions"
@@ -165,7 +167,7 @@ exec "$HOME/bin/renderer" "$@""#,
 case "$*" in
   '--no-config which chezmoi '*) echo lookup >> "$HOME/lookups"; echo "$HOME/bin/chezmoi";;
   'where node@24.0.0') exit 1;;
-  'install') /bin/mkdir -p "$HOME/runtime"; echo '#!/bin/sh
+  'install') test ! -f "$HOME/fail-runtime"; /bin/mkdir -p "$HOME/runtime"; echo '#!/bin/sh
 echo v24.0.0' > "$HOME/runtime/node"; /bin/chmod +x "$HOME/runtime/node";;
   'which node') echo "$HOME/runtime/node";;
   'where node') echo "$HOME/runtime";;
@@ -196,7 +198,9 @@ echo '{"id":1,"result":{}}'"#,
         r#"
 test -f "$HOME/.dotfiles-profile.lock/owner.json"
 echo sync-agents >> "$HOME/actions"
-if [ -e "$HOME/enable-plugin" ]; then
+if [ -e "$HOME/keep-plugin" ]; then
+    exit 0
+elif [ -e "$HOME/enable-plugin" ]; then
     echo '{"enabledPlugins":{"kit@kit":true},"localPreference":"keep"}' > "$HOME/.claude/settings.json"
 else
     echo 'plugin' > "$HOME/.claude/settings.json"
@@ -240,7 +244,8 @@ test ! -f "$HOME/fail""#,
     invoke("agent", &["maintain"], 2)?;
     assert!(!marker.exists());
     let lock = dotfiles::Transaction::begin(&home, &["plan", "apply"].map(String::from))?;
-    run(&[], 3)?;
+    assert!(run(&[], 3)?.contains("profile lock"));
+    assert!(invoke("agents", &["sync"], 3)?.contains("profile lock"));
     drop(lock);
     fs::create_dir(repo.join("maintenance"))?;
     fs::write(repo.join("maintenance/run.ts"), "")?;
@@ -357,14 +362,55 @@ test ! -f "$HOME/fail""#,
     fs::create_dir_all(repo.join("bootstrap/native"))?;
     fs::write(repo.join("bootstrap/native/active"), "")?;
     let switch = ["base", "--personal", "--switch-profile"];
-    fs::write(home.join("fail"), "")?;
-    run(&switch, 1)?;
-    assert!(pending.exists());
-    invoke("maintain", &[], 3)?;
-    assert!(pending.exists());
-    assert_eq!(fs::read_to_string(&marker)?.trim(), "base personal");
-    run(&[], 3)?;
-    fs::remove_file(home.join("fail"))?;
+    let refused = run(&["base", "--personal"], 2)?;
+    assert!(refused.contains("recorded as base") && refused.contains("--switch-profile"));
+    run(
+        &[
+            "base",
+            "--personal",
+            "--switch-profile",
+            "--agent-source",
+            ".",
+        ],
+        2,
+    )?;
+    run(&["base", "--personal", "--agent-source", "."], 2)?;
+    assert!(!pending.exists());
+    assert!(!marker.with_file_name("agent-source").exists());
+    for (failure, saved) in [
+        ("fail-files", "base"),
+        ("fail-runtime", "base personal"),
+        ("fail", "base personal"),
+    ] {
+        let flag = home.join(failure);
+        fs::write(&flag, "")?;
+        run(&switch, 1)?;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&fs::read(&pending)?)?,
+            serde_json::json!({"from":"base","to":"base personal"})
+        );
+        assert_eq!(fs::read_to_string(&marker)?.trim(), saved);
+        let operations = fs::read(home.join("actions"))?;
+        for (command, args) in [
+            ("maintain", &[][..]),
+            ("apply", &[]),
+            ("check", &[]),
+            ("apply", &["devbox", "--switch-profile"]),
+            ("agents", &["sync", "--profile", "base personal"]),
+        ] {
+            let detail = invoke(command, args, 3)?;
+            assert!(
+                detail.contains("./dotfiles apply base --personal --switch-profile"),
+                "{command}: {detail}"
+            );
+        }
+        assert_eq!(fs::read(home.join("actions"))?, operations);
+        assert!(pending.exists());
+        fs::remove_file(flag)?;
+    }
+    fs::write(&marker, "devbox\n")?;
+    assert!(run(&switch, 3)?.contains("inconsistent"));
+    fs::write(&marker, "base personal\n")?;
     fs::write(home.join("fail-render"), "")?;
     run(&switch, 1)?;
     assert!(pending.exists());
@@ -485,10 +531,12 @@ esac"#,
     assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 5);
     invoke("maintain", &["base"], 2)?;
     let installed = fs::metadata(&marker)?.ino();
-    for _ in 0..2 {
-        invoke("maintain", &[], 0)?;
-        assert_eq!(fs::metadata(&marker)?.ino(), installed);
-    }
+    fs::write(home.join("actions"), "")?;
+    maintain_after_writer_releases_lock(&home, &bin, &repo)?;
+    assert_eq!(fs::metadata(&marker)?.ino(), installed);
+    assert!(fs::read_to_string(home.join("actions"))?.ends_with("sync-agents\nrender-settings\n"));
+    invoke("maintain", &[], 0)?;
+    assert_eq!(fs::metadata(&marker)?.ino(), installed);
     assert!(!home.join("packages").exists());
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base personal");
     assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 7);
@@ -606,8 +654,114 @@ if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
     );
     assert_eq!(value["localPreference"], "keep");
     initial(&["files", "apply", role], 0)?;
-    assert_eq!(fs::read(settings)?, settled);
+    assert_eq!(fs::read(&settings)?, settled);
+    #[cfg(target_os = "linux")]
+    verify_gateway_switches(&first, &bin, &repo)?;
     assert!(!home.join("launchctl-calls").exists());
     assert!(!first.join("launchctl-calls").exists());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_gateway_switches(
+    home: &std::path::Path,
+    bin: &std::path::Path,
+    repo: &std::path::Path,
+) -> io::Result<()> {
+    let config = home.join(".config/dotfiles");
+    let gateway = config.join("gatewai.json");
+    let settings = home.join(".claude/settings.json");
+    let read =
+        || -> io::Result<serde_json::Value> { Ok(serde_json::from_slice(&fs::read(&settings)?)?) };
+    let switch = |personal| -> io::Result<String> {
+        let args = if personal {
+            &["devbox", "--personal"][..]
+        } else {
+            &["base"][..]
+        };
+        let out = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .current_dir(repo)
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", bin)
+            .arg("apply")
+            .args(args)
+            .arg("--switch-profile")
+            .output()?;
+        assert!(out.status.success(), "{out:?}");
+        assert!(!config.join("profile.pending").exists());
+        let detail = String::from_utf8(out.stderr).unwrap();
+        assert!(!detail.contains("fixture-only"));
+        Ok(detail)
+    };
+    fs::write(home.join("keep-plugin"), "")?;
+    let original = r#"{"keyCommand":"fixture-only","baseUrl":"https://example.test/v1"}"#;
+    fs::write(&gateway, original)?;
+    switch(true)?;
+    assert_eq!(read()?["apiKeyHelper"], "fixture-only");
+    switch(false)?;
+    assert_eq!(fs::read_to_string(&gateway)?, original);
+    let clean = read()?;
+    assert!(clean.get("apiKeyHelper").is_none());
+    assert!(clean["env"].get("ANTHROPIC_BASE_URL").is_none());
+    assert!(clean["env"].get("ENABLE_CLAUDEAI_MCP_SERVERS").is_none());
+    assert_eq!(clean["localPreference"], "keep");
+    switch(true)?;
+    fs::write(&gateway, original.replace("fixture-only", "changed"))?;
+    assert!(switch(false)?.contains("Kept modified or unverified Claude gateway"));
+    assert_eq!(read()?["apiKeyHelper"], "fixture-only");
+    switch(true)?;
+    fs::write(
+        config.join("claude-settings.json"),
+        r#"{"apiKeyHelper":"changed","env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"}}"#,
+    )?;
+    assert!(switch(false)?.contains("Kept modified or unverified Claude MCP"));
+    let local = read()?;
+    assert_eq!(local["env"]["ENABLE_CLAUDEAI_MCP_SERVERS"], "false");
+    assert_eq!(local["env"]["ANTHROPIC_BASE_URL"], "https://example.test");
+    Ok(())
+}
+
+fn maintain_after_writer_releases_lock(
+    home: &std::path::Path,
+    bin: &std::path::Path,
+    repo: &std::path::Path,
+) -> io::Result<()> {
+    use std::{io::BufRead, process::Stdio, sync::mpsc, time::Duration};
+    use wait_timeout::ChildExt;
+    let lock = dotfiles::Transaction::begin(home, &["plan", "apply"].map(String::from))?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+        .current_dir(repo)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", bin)
+        .env("CODEX_HOME", home.join("custom-codex"))
+        .arg("maintain")
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let stderr = child.stderr.take().unwrap();
+    let (signal, waiting) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut messages = Vec::new();
+        for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            if line.contains("waiting up to 15 minutes") {
+                let _ = signal.send(());
+            }
+            messages.push(line);
+        }
+        messages
+    });
+    let notified = waiting.recv_timeout(Duration::from_secs(10));
+    let unchanged = fs::read(home.join("actions"));
+    drop(lock);
+    let Some(status) = child.wait_timeout(Duration::from_secs(30))? else {
+        let _ = child.kill();
+        child.wait()?;
+        panic!("maintenance failed to finish after lock release");
+    };
+    let messages = reader.join().unwrap();
+    assert!(notified.is_ok() && status.success(), "{messages:?}");
+    assert!(unchanged?.is_empty());
     Ok(())
 }

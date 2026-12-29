@@ -218,7 +218,12 @@ impl Source<'_> {
         }
         let output = self.command().arg("cat").arg(path).output()?;
         if !output.status.success() {
-            return Err(Error::other(format!("cannot render {}", path.display())));
+            return Err(Error::other(format!(
+                "cannot render {} ({}): {}",
+                path.display(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
         }
         if link {
             Ok(fs::read_link(path)?.as_os_str().as_bytes() != output.stdout.trim_ascii_end())
