@@ -298,3 +298,318 @@ fn bad_git_paths() {
         assert!(!f.read("calls").contains("filesystem"));
     }
 }
+
+const LOCAL: &str = r#"[ "$1" = --version ] && exit 0
+[ "$1" = dir ] && [ "$2" = --follow-symlinks ] && [ "$3" = --redact ] && [ "$5" = 183 ] || exit 9
+while [ "$1" != --report-path ]; do [ "$#" -gt 0 ] || exit 9; shift; done
+report=$2
+stage=$3
+[ -L "$stage/home/.zshrc" ] && [ ! -e "$stage/home/.npmrc" ] && [ ! -e "$stage/home/.DS_Store" ] || exit 9
+echo hidden >&2
+"#;
+impl Fixture {
+    fn local() -> Self {
+        let f = Self::new();
+        f.write("home/.config/dotfiles/profile", "devbox\n");
+        f.write(
+            "home/.config/dotfiles/devbox.env",
+            "DEVBOX_USER='fixture'\n",
+        );
+        f.write("home/.gitconfig.local", "");
+        f.write("home/.ssh/config.local", "");
+        f.write("home/.zshrc", "");
+        f.write(
+            "home/.npmrc",
+            "//registry.example.test/:_authToken=fixture\n",
+        );
+        f.write("home/.DS_Store", "");
+        f.write("home/projects/fixture/repo/file", "");
+        f.write(
+            "home/.codex/config.toml",
+            &format!(
+                "[projects.\"{}\"]\ntrust_level = 'trusted'\n",
+                f.path("home/projects/fixture/repo").display()
+            ),
+        );
+        for path in ["home/.codex", "home/projects", "home/projects/fixture"] {
+            f.mode(path, 0o700);
+        }
+        f.tool("git",r#"[ "$1" = config ] && [ "$2" = --file ] && [ "$4" = --includes ] && [ "$5" = --get ] || exit 2
+case $6 in user.name|user.email|user.signingkey) echo hidden;; commit.gpgsign) echo true;; *) exit 1;; esac"#);
+        f.tool("gh", "echo \"Token scopes: 'repo'\" >&2");
+        f.tool("ssh", "echo 'successfully authenticated' >&2; exit 1");
+        f.tool(
+            "tailscale",
+            r#"if [ "$2" = --json ]; then echo '{"Self":{"DNSName":"fixture.tail.example."}}'; fi"#,
+        );
+        f.tool("dig", "echo 100.64.0.1");
+        f.tool("dscacheutil", "echo ip_address: 100.64.0.1");
+        f.write(
+            "system/usr/libexec/ApplicationFirewall/socketfilterfw",
+            "#!/bin/sh\necho 'State = 1'\n",
+        );
+        f.mode(
+            "system/usr/libexec/ApplicationFirewall/socketfilterfw",
+            0o755,
+        );
+        f.tool("gitleaks", &format!("{LOCAL}echo '[]' > \"$report\""));
+        f
+    }
+}
+#[test]
+fn clean_workstation() {
+    let f = Fixture::local();
+    let result = f.json(&["workstation"], 0);
+    assert_eq!(
+        result,
+        json!({"audit":"workstation-security","status":"pass","failed":0,"warnings":0,"secret_scan_count":3,"secret_scan_finding_count":0,"secret_scan_rules":{},"secret_scan_severities":{}})
+    );
+    assert!(f.read("calls").contains("trufflehog filesystem --no-update --no-color --results=verified --fail --force-skip-binaries --force-skip-archives --max-symlink-depth=1"));
+}
+#[test]
+fn clean_devbox_and_network_ownership() {
+    let f = Fixture::local();
+    for (profile, network) in [
+        ("devbox", true),
+        ("devbox personal", true),
+        ("devbox managed", false),
+    ] {
+        f.write("home/.config/dotfiles/profile", profile);
+        let result = f.json(&["devbox"], 0);
+        assert_eq!(result["status"], "pass");
+        assert_eq!(result["user"], "fixture");
+        assert_eq!(result["devbox_user"], "fixture");
+        assert_eq!(f.read("calls").contains("tailscale status --json"), network);
+        assert_eq!(
+            f.read("calls")
+                .contains("dig +time=2 +tries=1 +short @100.100.100.100 fixture.tail.example A"),
+            network
+        );
+    }
+    f.write("home/.config/dotfiles/profile", "invalid");
+    f.run(&["devbox"], 3);
+    assert_eq!(f.read("calls"), "");
+}
+#[test]
+fn devbox_failures() {
+    let f = Fixture::local();
+    f.write(
+        "home/.codex/config.toml",
+        &format!("[projects.\"{}\"]", f.path("other/repo").display()),
+    );
+    assert_eq!(f.json(&["devbox"], 1)["failed"], 1);
+    f.tool("git", "exit 1");
+    assert_eq!(f.json(&["devbox"], 1)["failed"], 5);
+    f.write("home/.docker/config.json", r#"{"auth":"hidden"}"#);
+    let result = f.json(&["devbox"], 1);
+    assert_eq!(result["failed"], 6);
+    assert_eq!(result["secret_scan_count"], 5);
+}
+#[test]
+fn magicdns_invalid_status() {
+    let f = Fixture::local();
+    for script in [
+        "exit 1",
+        "echo hidden",
+        r#"echo '{"Self":{"DNSName":"-bad.example"}}'"#,
+    ] {
+        f.tool(
+            "tailscale",
+            &format!("if [ \"$2\" = --json ]; then {script}; fi"),
+        );
+        assert_eq!(f.json(&["devbox"], 1)["failed"], 1);
+        assert!(!f.read("calls").contains("dig "));
+    }
+}
+#[test]
+fn local_scanner_status_and_cleanup() {
+    let f = Fixture::local();
+    let finding = r#"printf '[{"RuleID":"generic-api-key","File":"%s/home/.zshrc","Secret":"hidden"}]' "$stage" > "$report""#;
+    f.tool("gitleaks", &format!("{LOCAL}{finding}\nexit 183"));
+    let result = f.json(&["workstation"], 0);
+    assert_eq!(result["warnings"], 1);
+    assert_eq!(result["secret_scan_rules"]["generic-api-key"], 1);
+    let (_, err) = f.run(&["workstation"], 0);
+    assert!(err.contains("finding rule=generic-api-key path=home/.zshrc"));
+    for script in [
+        "echo hidden",
+        "true",
+        "echo '{}'",
+        "echo '[null]'",
+        "echo '[]'; exit 183",
+    ] {
+        f.tool("gitleaks", &format!("{LOCAL}({script}) > \"$report\""));
+        f.json(&["workstation"], 1);
+    }
+    for ending in ["exit 1", "kill -KILL $$", "exit 0"] {
+        f.tool("gitleaks", &format!("{LOCAL}{finding}\n{ending}"));
+        f.json(&["workstation"], 1);
+    }
+    f.tool("gitleaks", &format!("{LOCAL}echo '[]' > \"$report\""));
+    for code in [183, 1] {
+        f.tool(
+            "trufflehog",
+            &format!("if [ \"$1\" = filesystem ]; then echo hidden; exit {code}; fi"),
+        );
+        assert_eq!(f.json(&["workstation"], 1)["failed"], 1);
+    }
+    fs::remove_file(f.path("bin/trufflehog")).unwrap();
+    assert_eq!(f.json(&["workstation"], 1)["failed"], 1);
+}
+#[test]
+fn unusable_scratch() {
+    let f = Fixture::local();
+    fs::remove_dir(f.path("tmp")).unwrap();
+    f.write("tmp", "");
+    let result = f.json(&["workstation"], 1);
+    assert_eq!(result["failed"], 1);
+}
+#[test]
+fn log_policy() {
+    let f = Fixture::local();
+    f.write(
+        "home/.config/dotfiles/audit.env",
+        "CODEX_LOG_WARN_BYTES=5\nCODEX_LOG_FAIL_BYTES=1000\n",
+    );
+    f.write(
+        "home/.codex/logs-fixture.sqlite-wal",
+        "larger than five bytes",
+    );
+    assert_eq!(f.json(&["workstation"], 0)["warnings"], 1);
+    f.tool(
+        "gh",
+        "echo \"Token scopes: 'repo', 'workflow', 'admin:org'\" >&2",
+    );
+    f.write(
+        "home/.config/dotfiles/audit.env",
+        "GH_ACCEPTED_SCOPES='workflow admin:org'\n",
+    );
+    assert_eq!(f.json(&["workstation"], 0)["warnings"], 0);
+}
+#[test]
+fn npm_and_linked_ssh_modes() {
+    let f = Fixture::local();
+    f.write("home/.npmrc", "_authToken=hidden");
+    f.write("key", "-----BEGIN OPENSSH PRIVATE KEY-----\n");
+    f.mode("key", 0o644);
+    symlink(f.path("key"), f.path("home/.ssh/id_fixture")).unwrap();
+    assert_eq!(f.json(&["workstation"], 1)["failed"], 2);
+    for (target, name) in [("missing", "broken"), ("home/.ssh", "cycle")] {
+        symlink(f.path(target), f.path("home/.ssh").join(name)).unwrap();
+    }
+    let (_, err) = f.run(&["workstation"], 1);
+    assert!(err.contains("id_fixture mode 644 is group/world accessible"));
+    for name in ["broken", "cycle"] {
+        assert!(
+            err.lines()
+                .any(|s| s.contains("coverage skipped:") && s.ends_with(name))
+        );
+    }
+}
+#[test]
+fn linked_files_and_roots() {
+    let f = Fixture::local();
+    f.write("external/credentials", "fixture");
+    symlink(f.path("external"), f.path("external/cycle")).unwrap();
+    symlink(f.path("missing"), f.path("external/broken")).unwrap();
+    symlink(f.path("external"), f.path("home/.aws")).unwrap();
+    f.tool(
+        "gitleaks",
+        &format!(
+            r#"{LOCAL}
+[ "$(/usr/bin/readlink "$stage/home/.aws/credentials")" = "$PWD/external/credentials" ] || exit 8
+[ ! -L "$stage/home/.aws/cycle" ] && [ ! -L "$stage/home/.aws/broken" ] || exit 8
+echo '[]' > "$report""#
+        ),
+    );
+    let result = f.json(&["workstation"], 0);
+    assert_eq!(result["secret_scan_count"], 4);
+    let (_, err) = f.run(&["workstation"], 0);
+    assert!(err.contains(".aws/cycle") && err.contains(".aws/broken"));
+}
+#[test]
+fn environment_exclusions_tls_and_firewall() {
+    let f = Fixture::local();
+    for file in [
+        ".env",
+        ".env.example",
+        ".env.scripts.example",
+        ".env.sample",
+        ".env.template",
+        "node_modules/dep/.env",
+        "target/.env",
+        ".build/.env",
+        ".git/.env",
+        "1/2/3/4/5/.env",
+    ] {
+        let path = format!("home/projects/app/{file}");
+        f.write(&path, "hidden");
+        f.mode(&path, 0o644);
+    }
+    symlink(f.path("home/.ssh"), f.path("home/projects/app/linked")).unwrap();
+    f.write(
+        "system/etc/ca-certificates.conf",
+        "!mozilla/emSign_ECC_Root_CA_-_G3.crt\nmozilla/Comodo_AAA_Services_root.crt\n",
+    );
+    f.write(
+        "system/etc/ssl/cert.pem",
+        "=== /C=IN/CN=emSign ECC Root CA - G3\n",
+    );
+    let fw = "system/usr/libexec/ApplicationFirewall/socketfilterfw";
+    f.write(fw, "#!/bin/sh\necho 'State = 0'");
+    f.mode(fw, 0o755);
+    let result = f.json(&["workstation"], 1);
+    assert_eq!(result["failed"], 2);
+    assert_eq!(result["warnings"], 2);
+    let (_, err) = f.run(&["workstation"], 1);
+    for s in [
+        "ca-certificates.conf contains roots",
+        "cert.pem contains roots",
+        "app/.env mode 644",
+        "application firewall is disabled",
+    ] {
+        assert!(err.contains(s), "{err}");
+    }
+}
+#[test]
+fn directory_includes() {
+    let f = Fixture::local();
+    f.write("home/.config/git/work", "");
+    f.write("home/.config/git/identities","[includeIf \"gitdir:~/work/\"]\npath = work\n[includeIf \"gitdir:~/club/\"]\npath = ~/.config/git/club\n");
+    f.write("home/.gitconfig","[user]\nname = fixture\nemail = fixture@example.test\nsigningkey = test\n[commit]\ngpgsign = true\n");
+    f.tool("git", "exec /usr/bin/git \"$@\"");
+    let (_, err) = f.run(&["workstation"], 0);
+    assert_eq!(err.lines().count(), 1);
+    assert!(
+        err.contains("include file is missing:")
+            && err.contains("/.config/git/club")
+            && !err.contains("/work")
+    );
+}
+
+#[test]
+fn public_handler_usage_and_defaults() {
+    assert!(
+        run(Path::new("/fixture"), &["--help".into()])
+            .unwrap()
+            .starts_with("Usage: dotfiles audit")
+    );
+    for args in [
+        vec![],
+        vec!["invalid"],
+        vec!["repo", "--keep-artifacts"],
+        vec!["workstation", "--config", "invalid"],
+        vec!["devbox", "--config"],
+        vec!["host", "--min-hardening-index", "nope"],
+    ] {
+        assert_eq!(
+            run(
+                Path::new("/fixture"),
+                &args.into_iter().map(String::from).collect::<Vec<_>>()
+            )
+            .unwrap_err()
+            .0,
+            2
+        );
+    }
+}

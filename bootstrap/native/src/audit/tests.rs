@@ -182,3 +182,47 @@ fn malformed_policy_cannot_downgrade_findings() {
         assert!(err.starts_with("FAILED:"));
     }
 }
+
+#[test]
+fn locator_fallbacks_and_mixed_severity() {
+    let data = br#"[
+        {"RuleID":"private-key","File":"/var/stage/home/.ssh/id","Secret":"hidden"},
+        {"RuleID":"token","File":"/outside/hidden","Match":"hidden"},
+        {"RuleID":"relative","File":"home/.ssh/id"},
+        {"RuleID":"empty","File":""},
+        {"RuleID":{"private":"hidden"},"SymlinkFile":{},"File":"/var/stage/home/token"},
+        {"RuleID":"token","File":{"private":"hidden"}}
+    ]"#;
+    let (code, _, err) = render(Format::Text, Scope::Workstation, |r| {
+        scan(r, Some(183), data, Some(0))
+    });
+    assert_eq!(code, 1);
+    assert_eq!(
+        err.lines().take(6).collect::<Vec<_>>(),
+        [
+            "finding rule=private-key path=home/.ssh/id",
+            "finding rule=token path=unknown",
+            "finding rule=relative path=unknown",
+            "finding rule=empty path=unknown",
+            "finding rule=unknown path=home/token",
+            "finding rule=token path=unknown"
+        ]
+    );
+    let (_, out, _) = render(Format::Json, Scope::Workstation, |r| {
+        scan(r, Some(183), data, Some(0));
+        scan(
+            r,
+            Some(183),
+            br#"[{"RuleID":"private-key"},{"RuleID":"generic-api-key"}]"#,
+            Some(0),
+        );
+    });
+    let summary: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        summary["secret_scan_rules"],
+        json!({"private-key":2,"token":2,"relative":1,"empty":1,"unknown":1,"generic-api-key":1})
+    );
+    assert_eq!(summary["secret_scan_severities"], json!({"high":7,"low":1}));
+    assert_eq!(summary["secret_scan_finding_count"], 8);
+    assert_eq!(summary["failed"], 2);
+}

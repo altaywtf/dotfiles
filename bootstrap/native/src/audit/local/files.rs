@@ -62,6 +62,31 @@ pub(super) fn files(
     Ok(result)
 }
 
+fn dotfiles(report: &mut Report<'_>, home: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut selected = Vec::new();
+    for entry in fs::read_dir(home)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !name.as_encoded_bytes().starts_with(b".")
+            || matches!(
+                name.to_str(),
+                Some(".CFUserTextEncoding" | ".DS_Store" | ".localized" | ".npmrc")
+            )
+        {
+            continue;
+        }
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_file() || (kind.is_symlink() && path.is_file()) {
+            selected.push(path);
+        } else if kind.is_symlink() {
+            skip(report, &path)?;
+        }
+    }
+    selected.sort();
+    Ok(selected)
+}
+
 fn sources(
     report: &mut Report<'_>,
     ctx: &Context<'_>,
@@ -69,17 +94,7 @@ fn sources(
 ) -> io::Result<BTreeSet<PathBuf>> {
     let home = ctx.home;
     let mut selected = BTreeSet::new();
-    for path in files(report, home, 0, false)? {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.starts_with('.')
-            && !matches!(
-                &*name,
-                ".CFUserTextEncoding" | ".DS_Store" | ".localized" | ".npmrc"
-            )
-        {
-            selected.insert(path);
-        }
-    }
+    selected.extend(dotfiles(report, home)?);
     for path in files(report, &home.join(".ssh"), 0, false)? {
         if path
             .file_name()
@@ -364,4 +379,51 @@ pub(super) fn privacy(report: &mut Report<'_>, ctx: &Context<'_>, devbox: bool) 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::Format;
+    #[test]
+    fn discover_linked_and_broken() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        fs::write(home.join("config"), "fixture").unwrap();
+        symlink(home.join("config"), home.join(".zshrc")).unwrap();
+        for name in [".broken", ".npmrc", "unrelated"] {
+            symlink(home.join("absent"), home.join(name)).unwrap();
+        }
+        for direct in [false, true] {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let mut report = Report::new(Format::Text, &mut out, &mut err);
+            if direct {
+                assert!(
+                    files(&mut report, &home.join(".broken"), 0, false)
+                        .unwrap()
+                        .is_empty()
+                );
+            } else {
+                assert_eq!(dotfiles(&mut report, home).unwrap(), [home.join(".zshrc")]);
+            }
+            assert_eq!(
+                String::from_utf8(err).unwrap(),
+                format!("warn audit coverage skipped: {}/.broken\n", home.display())
+            );
+        }
+    }
+    #[test]
+    fn mismatch_policy() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(".zshrc");
+        fs::write(&path, "fixture").unwrap();
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut report = Report::new(Format::Json, &mut out, &mut err);
+        mode(&mut report, &path, Some(0o600), Some(Fail), Warn).unwrap();
+        assert_eq!(report.warnings, 1);
+        assert_eq!(report.failed, 0);
+    }
 }

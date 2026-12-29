@@ -52,6 +52,11 @@ fn checks(
     user: &str,
     devbox_user: &mut String,
 ) -> io::Result<()> {
+    // Every command capture depends on the scratch directory. Report one setup failure
+    // instead of diagnosing each CLI as unavailable when TMPDIR is unusable.
+    if fs::create_dir_all(std::env::temp_dir()).is_err() {
+        return report.finding(Fail, "cannot prepare the audit temporary directory");
+    }
     let home = ctx.home;
     let policy = settings(
         &variable("AUDIT_POLICY_FILE")
