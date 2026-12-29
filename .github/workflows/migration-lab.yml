@@ -1,0 +1,58 @@
+name: Migration lab
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migration-lab-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: "v2026.12.20"
+
+jobs:
+  measure:
+    name: Measure on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Historical update workloads need earlier revisions and release tags.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+          cache: false
+      - name: Run disposable workloads and export sanitized measurements
+        env:
+          MIGRATION_LAB_OUTPUT: ${{ runner.temp }}/migration-lab-measurements.json
+        run: mise run check:migration-lab
+      - name: Check measurements even when the benchmark reports a regression
+        if: ${{ !cancelled() }}
+        id: measurements
+        env:
+          MIGRATION_LAB_OUTPUT: ${{ runner.temp }}/migration-lab-measurements.json
+        run: |
+          # upload-artifact follows symlinks and recurses into directories.
+          test -f "$MIGRATION_LAB_OUTPUT"
+          test -s "$MIGRATION_LAB_OUTPUT"
+          test ! -L "$MIGRATION_LAB_OUTPUT"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.measurements.outputs.ready == 'true' }}
+        with:
+          name: migration-lab-${{ matrix.os }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/migration-lab-measurements.json
+          if-no-files-found: error
+          retention-days: 7

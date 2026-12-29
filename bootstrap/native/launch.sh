@@ -10,14 +10,20 @@ esac
 base=https://github.com/altaywtf/dotfiles/releases/download
 dir=$(dirname "$0")
 tmp=
+tag=
 case "$base" in
   file://*) pin="$dir/$platform.pin" ;;
   *)
-    revision=$(git -C "$dir" rev-parse --verify HEAD)
+    if [ -e "$dir/../../.git" ]; then
+      revision=$(git -C "$dir/../.." rev-parse --verify HEAD)
+    else
+      tag=$(sh "$dir/release.sh")
+      revision=$tag
+    fi
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/releases/$revision"
     pin="$cache/$platform.pin"
     if [ ! -f "$pin" ]; then
-      tag=$(sh "$dir/release.sh")
+      if [ -z "$tag" ]; then tag=$(sh "$dir/release.sh"); fi
       mkdir -p "$cache"
       tmp=$(mktemp "$cache/.pin.XXXXXXXX")
       trap 'rm -f "$tmp"' EXIT
@@ -39,8 +45,11 @@ read -r version archive binary <<EOF
 $fields
 EOF
 
+if [ -n "$tag" ] && [ "v$version" != "$tag" ]; then
+  echo "Bootstrap pin does not match $tag" >&2
+  exit 1
+fi
 if [ -n "${tmp:-}" ]; then
-  test "v$version" = "$tag"
   mv "$tmp" "$cache/$platform.pin"
   trap - EXIT
 fi

@@ -14,8 +14,9 @@ Public macOS and Ubuntu bootstrap framework.
 - Pin binary-release tools in the [mise templates](chezmoi/.chezmoitemplates/mise.toml) and their OS siblings (enforced by [profiles.test.ts](verify/profiles.test.ts) and [runtime-pins.test.ts](verify/runtime-pins.test.ts)). [Homebrew](homebrew/) owns compiled packages, GUI apps, system services, and tools called by fixed privileged paths.
 - Keep the repository standalone; it runs without a companion workspace manager.
 - Document manual setup when automation would need opaque app-state edits or machine-specific credential juggling.
-- Use Rust for the [native bootstrap CLI](bootstrap/native/) and TypeScript/Effect for other automation. Bundle installed client adapters so they run without the checkout or its dependencies. Keep shell to the launcher and small native exec shims such as sudo askpass and Git signing.
-- Consult `node_modules/effect/AGENTS.md` when writing Effect code. Decode untrusted input with `Schema`.
+- Prefer declarative mise configuration for tools, repositories and task dependencies. Use Rust for the [bootstrap CLI](bootstrap/native/), other automation, development tooling and tests. Validate untrusted input at each boundary.
+- Keep installed client adapters runnable without the checkout or its dependencies. Keep shell to the launcher and small native exec shims such as sudo askpass and Git signing.
+- Retire TypeScript as replacement tests cover the supported behavior. Profiles may still install Node for applications. When maintaining existing Effect code, consult `node_modules/effect/AGENTS.md` and decode untrusted input with `Schema`.
 - Keep Chezmoi templates in their native syntax.
 
 ## Boundaries

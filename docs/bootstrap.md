@@ -16,14 +16,14 @@ sudo apt-get install -y git curl libatomic1 zsh lynis age clang
 arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)
-    mise_version=v2026.12.19
+    mise_version=v2026.12.20
     mise_arch=x64
-    mise_sha256=0ac81ba56d0b4fbe8830b1baf795ff40f98cde7ee930433d6b377f94dabad238
+    mise_sha256=8136a942406dbe008a5766ee59b796b043ea309aa2836b21b6c0c31eb3fd1144
     ;;
   arm64)
-    mise_version=v2026.12.19
+    mise_version=v2026.12.20
     mise_arch=arm64
-    mise_sha256=82007d83212d1ff054828269b6a5fcffc6036361c2af0d39b11b3a7891fdc868
+    mise_sha256=d0aba6e7f6f852470712f09608aea8ada5a64e2eeb7731284d86591501b45299
     ;;
 esac
 curl -fsSLo /tmp/mise "https://github.com/jdx/mise/releases/download/${mise_version}/mise-${mise_version}-linux-${mise_arch}"
@@ -66,18 +66,41 @@ export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
   [Apply a Profile](#apply-a-profile) right after `prepare`. A fresh Mac mini
   idle-sleeps, and SSH sessions then time out until someone wakes it locally.
 
-Without Git, fetch an archive instead of cloning:
+### Source Archive Without Git
 
-```zsh
-mkdir -p ~/projects
-curl -fL https://github.com/altaywtf/dotfiles/archive/refs/heads/main.zip \
-  -o /tmp/dotfiles-main.zip
-ditto -x -k /tmp/dotfiles-main.zip ~/projects
-mv ~/projects/dotfiles-main ~/projects/dotfiles
+Download the source for one stable release. Keep the tag with the extracted
+files so the native launcher can fetch that release's platform checksums.
+An unmarked branch ZIP cannot identify a compatible binary. Start with a
+new destination and keep the archive and `.release-tag` together.
+
+```sh
+(
+  set -eu
+  repo=https://github.com/altaywtf/dotfiles
+  url=$(curl -qfsSIL --proto '=https' -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
+  tag=${url#"$repo/releases/tag/"}
+  printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+  mkdir -p ~/projects
+  mkdir ~/projects/dotfiles
+  cd ~/projects/dotfiles
+  curl -qfsSL --proto '=https' "$repo/archive/refs/tags/$tag.tar.gz" -o source.tar.gz
+  tar -xzf source.tar.gz --strip-components=1
+  rm source.tar.gz
+  printf '%s\n' "$tag" > .release-tag
+)
 ```
 
 Once Git and `gh` work, move the archive aside and clone fresh before any Git
 update or contribution.
+
+### Rehearse a Native Release
+
+With Git and mise installed, run [`./verify/release.sh`](../verify/release.sh).
+It prepares the native CLI in separate temporary homes from `verified` and
+its matching Git-free source archive, then compares cached plans without
+applying a profile. The public archive test requires a release containing
+archive support to land and reach `verified` first. Local edits do not
+change either downloaded source.
 
 ## Apply a Profile
 

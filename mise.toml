@@ -281,6 +281,36 @@ arg "<profile>" help="Profile to verify"
 '''
 run = './verify/bootstrap.ts --profile "$usage_profile"'
 
+[tasks."check:migration-lab"]
+description = "Compare disposable native installs (set MIGRATION_LAB_OUTPUT to a fresh absolute JSON path)"
+usage = '''
+flag "--control <fault>" help="Plant a failure in the candidate" {
+  choices "lost-backup" "delay"
+}
+'''
+run = '''
+set -eu
+# verify:fast expands check:* including aliases and hidden tasks.
+if [ -z "${MIGRATION_LAB_OUTPUT:-}" ] && [ -z "${usage_control:-}" ]; then
+  echo "Skipping opt-in lab; set MIGRATION_LAB_OUTPUT to run"
+  exit 0
+fi
+pins=chezmoi/.chezmoitemplates/mise.toml
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+node=$(sed -nE 's/^node = "([^"]+)"$/node@\1/p' "$pins")
+test -n "$rust"
+test -n "$chezmoi"
+test -n "$node"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mise --no-config x "$rust" -- cargo build --locked --release --manifest-path bootstrap/native/Cargo.toml --target-dir bootstrap/native/target
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/main.rs -o "$tmp/tests"
+"$tmp/tests"
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/lab/main.rs -o "$tmp/lab"
+mise --no-config x "$chezmoi" "$node" -- "$tmp/lab" "$tmp" "${usage_control:-}"
+'''
+
 [tasks."verify:sandbox"]
 description = "Apply this checkout to a new account in an Ubuntu container"
 usage = '''

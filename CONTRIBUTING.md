@@ -39,12 +39,48 @@ mise run package:native
 mise run verify:sandbox base --candidate "bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
 ```
 
+### Measure the Migration
+
+Run the [lab](verify/lab/main.rs) as a non-root user on an idle disposable
+Linux x64, Linux ARM64 or macOS ARM64 runner. Use a full checkout, the
+[CI mise version](.github/workflows/verify.yml) and a native build toolchain.
+Allow public downloads for setup. No profile, credentials or Docker are needed.
+
+```sh
+mise trust
+out=$(mktemp -d)
+MIGRATION_LAB_OUTPUT="$out/measurements.json" mise run check:migration-lab
+```
+
+Use a fresh absolute output path. Without it or a control, `verify:fast` skips
+the lab before compilation. The task alternates five runs each of the pinned
+v14.50.0 release and the local release build on the same machine. It saves both
+sets of samples, medians and ranges in microseconds. Record runner image and
+queue time separately. Upload only the measurements JSON as a CI artifact.
+
+The [fixtures](verify/lab/fixture.rs) exercise a small `base` profile with real
+mise, chezmoi, Node and Git. The cold install uses a local archive mirror;
+the public release download is timed separately. Repeat apply and missing
+Node repair use the cached CLI. Update recovery times a failed download after
+fast-forward and a successful retry. A second cached update checks stability.
+Codex, Homebrew and service managers are stand-ins. Keep the full profile
+sandboxes and signed release checks for integration coverage.
+
+Investigate any `BENCHMARK` median increase above 10%. A `BEHAVIOR` failure
+stops the comparison. Run these controls separately; each must fail:
+
+```sh
+mise run check:migration-lab --control lost-backup  # BEHAVIOR: missing .zprofile backup
+mise run check:migration-lab --control delay        # BENCHMARK: repeat-apply regression
+```
+
 ### Publish With Wax
 
 On a verified push to `main`, Wax plans the next `v*` from the latest
 immutable release. Breaking changes bump the major version, features bump
-the minor version and fixes, performance changes, reverts, chores, builds
-and refactors bump the patch version. Docs, tests and CI alone skip release.
+the minor version and fixes, performance changes, reverts, chores, builds,
+dependency updates (`deps`) and refactors bump the patch version.
+Docs, tests and CI alone skip release.
 The [stable track](wax.json) owns the version of all three binaries. The
 Cargo package version is internal. No manual signer dispatch or checkout
 pin update is needed.
@@ -59,9 +95,10 @@ the repository token in the `release` environment.
 After Wax inspects the immutable release, CI checks the platform files
 before moving `verified`. On a skipped release, the [resolver](bootstrap/native/release.sh)
 requires unchanged bootstrap inputs since the last stable tag on this
-checkout's first-parent history. Use a full Git checkout. The first native
-launch needs GitHub access to find the tag and cache that platform's
-checksums by commit. Later runs verify the cached executable offline.
+checkout's first-parent history. Use a full Git checkout or a
+[marked release archive](docs/bootstrap.md#source-archive-without-git).
+The first native launch needs GitHub access to cache that platform's
+checksums by commit or archive tag. Later runs verify the cached executable offline.
 If a skipped change altered build inputs, publish a release-worthy change
 before promotion. To recover an older checkout, use its original tag.
 
