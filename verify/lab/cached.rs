@@ -59,7 +59,7 @@ fn cached_jobs_back_up_history_and_archive_after_failed_maintenance() -> Result<
         .prefix("scheduled jobs ")
         .tempdir()?;
     let lab = Lab::prepare(tmp.path().canonicalize()?)?;
-    let (db, rollout) = seed(&lab)?;
+    let (mut db, rollout) = seed(&lab)?;
     let commands = cached_commands(&lab)?;
     let invoke = |name: &str, code| {
         run(

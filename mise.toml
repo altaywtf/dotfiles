@@ -79,7 +79,8 @@ set -eu
 pins=../../chezmoi/.chezmoitemplates/mise.toml
 rust=$(mise --no-config config get -f "$pins" tools.rust)
 chezmoi=$(mise --no-config config get -f "$pins" tools.chezmoi)
-mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" -- cargo test --locked --release --features test-chezmoi --no-fail-fast
+recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
+mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "${recall:?}" -- cargo test --locked --release --features test-chezmoi --no-fail-fast
 '''
 
 [tasks."test:native"]

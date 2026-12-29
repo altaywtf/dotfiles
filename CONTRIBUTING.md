@@ -18,7 +18,8 @@ mise trust
 
 For native checks alone, start in a clean checkout with mise and age
 (`age-keygen` on PATH for the identity tests) and run `mise trust`.
-Run [`mise run check:native`](mise.toml) to test with pinned Rust and chezmoi.
+Run [`mise run check:native`](mise.toml) to test with pinned Rust, chezmoi and Recall.
+Install `sqlite3` for synthetic history fixtures and independent restore checks.
 Cargo compiles the release CLI and test targets once. Mise then runs unit tests,
 doctests and three groups of integration tests in parallel. On disposable CI
 runners, `check:scheduled` uses the same build to test installed callers and

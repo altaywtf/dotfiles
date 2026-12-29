@@ -10,7 +10,6 @@ test-chezmoi = []
 [dependencies]
 hex = "0.4"
 quick-xml = "0.43"
-rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup"] }
 rustix = { version = "1", features = ["fs", "process", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3.2", default-features = false, features = ["deserialize"] }

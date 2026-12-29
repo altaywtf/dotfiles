@@ -1,5 +1,7 @@
 use super::*;
-use rusqlite::{Connection, OpenFlags};
+#[path = "../../tests/support/sqlite.rs"]
+mod sqlite;
+use sqlite::{Writer, restored};
 use std::env;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use tempfile::{TempDir, tempdir};
@@ -52,6 +54,7 @@ impl Fixture {
         stub(
             "recall",
             r#"
+if test "$1" = snapshot; then exec "$REAL_RECALL" "$@"; fi
 echo "$1" >> calls
 case "$1" in
  index) test ! -e fail-index ;;
@@ -116,6 +119,10 @@ for item in "$@"; do /bin/cp -R "$item" "$destination/"; done"#,
     }
 
     fn invoke(&self, args: &str) -> std::process::Output {
+        let recall = env::split_paths(&env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("recall"))
+            .find(|path| path.is_absolute() && path.is_file())
+            .unwrap_or_default();
         Command::new(env::current_exe().unwrap())
             .args(["--exact", "transcripts::tests::isolated_job"])
             .current_dir(&self.home)
@@ -124,6 +131,7 @@ for item in "$@"; do /bin/cp -R "$item" "$destination/"; done"#,
             .env("PATH", self.home.join("bin"))
             .env("TMPDIR", &self.home)
             .env("CODEX_HOME", &self.root)
+            .env("REAL_RECALL", recall)
             .env("TRANSCRIPT_TEST_ARGS", args)
             .output()
             .unwrap()
@@ -150,19 +158,7 @@ for item in "$@"; do /bin/cp -R "$item" "$destination/"; done"#,
 }
 
 fn sql(file: &Path, query: &str) {
-    Connection::open(file)
-        .unwrap()
-        .execute_batch(query)
-        .unwrap();
-}
-
-fn restored(file: &Path) -> Connection {
-    let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let check: String = db
-        .query_one("PRAGMA quick_check", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(check, "ok");
-    db
+    Writer::open(file).unwrap().execute_batch(query).unwrap();
 }
 
 #[test]
@@ -181,7 +177,7 @@ fn scheduled_opt_ins_and_clean_restore() {
     assert!(!f.home.join("calls").exists());
     f.enable("codex-history");
     symlink("state_5.sqlite", f.root.join("thread_history_9.sqlite")).unwrap();
-    assert!(f.run(history).unwrap_err().1.contains("database missing"));
+    assert!(f.run(history).unwrap_err().1.contains("recall failed"));
     sql(
         &f.root.join("thread_history_1.sqlite"),
         "CREATE TABLE thread_items(thread_id TEXT);
@@ -231,35 +227,23 @@ fn scheduled_opt_ins_and_clean_restore() {
         fs::read_to_string(f.home.join("recall/recall-1.jsonl")).unwrap(),
         "fixture\n"
     );
-    let copy = restored(&f.home.join("thread_history_1.sqlite"));
-    let count: i64 = copy
-        .query_one("SELECT count(*) FROM thread_items", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(count, 6);
+    assert_eq!(
+        restored(
+            &f.home.join("thread_history_1.sqlite"),
+            "SELECT count(*) FROM thread_items"
+        )
+        .unwrap(),
+        "6\n"
+    );
     let map = f.home.join("thread_projects.sqlite");
-    let projects = restored(&map);
-    let rows = projects
-        .prepare("SELECT id, cwd, source FROM threads ORDER BY id")
-        .unwrap()
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
+    let rows = restored(
+        &map,
+        "SELECT id, quote(cwd), quote(source) FROM threads ORDER BY id",
+    )
+    .unwrap();
     assert_eq!(
         rows,
-        [
-            ("a".into(), Some("/one".into()), Some("cli".into())),
-            ("b".into(), Some("/two".into()), Some("vscode".into())),
-            ("child".into(), Some("/two".into()), Some("subagent".into())),
-            ("conflict".into(), None, None),
-            ("lost".into(), None, None),
-        ]
+        "a|'/one'|'cli'\nb|'/two'|'vscode'\nchild|'/two'|'subagent'\nconflict|NULL|NULL\nlost|NULL|NULL\n"
     );
     assert!(!String::from_utf8_lossy(&fs::read(map).unwrap()).contains("private"));
 }
@@ -269,16 +253,16 @@ fn history_includes_only_committed_wal_rows() {
     let f = Fixture::new();
     f.enable("codex-history");
     let source = f.root.join("thread_history_1.sqlite");
-    let writer = Connection::open(&source).unwrap();
+    let mut writer = Writer::open(&source).unwrap();
     writer
         .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE thread_items(thread_id TEXT);")
         .unwrap();
     let error = f.run("--history").unwrap_err().1;
-    assert!(error.contains("empty Codex"), "{error}");
+    assert!(error.contains("recall failed"), "{error}");
     assert!(!f.dir.join("history.lock").exists());
     writer.execute_batch("INSERT INTO thread_items VALUES ('committed'); BEGIN; INSERT INTO thread_items VALUES ('pending');").unwrap();
     assert!(f.root.join("thread_history_1.sqlite-wal").exists());
-    let state = Connection::open(f.root.join("state_1.sqlite")).unwrap();
+    let mut state = Writer::open(f.root.join("state_1.sqlite")).unwrap();
     state
         .execute_batch(
             "PRAGMA journal_mode=WAL;
@@ -292,16 +276,22 @@ fn history_includes_only_committed_wal_rows() {
     assert!(!f.dir.join("history-uploaded").exists());
     fs::remove_file(f.home.join("fail-upload")).unwrap();
     f.run("--history").unwrap();
-    let copy = restored(&f.home.join("thread_history_1.sqlite"));
-    let thread: String = copy
-        .query_one("SELECT thread_id FROM thread_items", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(thread, "committed");
-    let projects = restored(&f.home.join("thread_projects.sqlite"));
-    let cwd: String = projects
-        .query_one("SELECT cwd FROM threads", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(cwd, "/saved");
+    assert_eq!(
+        restored(
+            &f.home.join("thread_history_1.sqlite"),
+            "SELECT thread_id FROM thread_items"
+        )
+        .unwrap(),
+        "committed\n"
+    );
+    assert_eq!(
+        restored(
+            &f.home.join("thread_projects.sqlite"),
+            "SELECT cwd FROM threads"
+        )
+        .unwrap(),
+        "/saved\n"
+    );
 }
 
 #[test]
@@ -407,11 +397,14 @@ fn history_retries_killed_upload_and_preserves_legacy_copies() {
         b"unrelated"
     );
     assert_eq!(fs::read_dir(staging).unwrap().count(), 1);
-    let copy = restored(&f.home.join("thread_history_1.sqlite"));
-    let count: i64 = copy
-        .query_one("SELECT count(*) FROM thread_items", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(count, 2);
+    assert_eq!(
+        restored(
+            &f.home.join("thread_history_1.sqlite"),
+            "SELECT count(*) FROM thread_items"
+        )
+        .unwrap(),
+        "2\n"
+    );
     assert!(f.dir.join("history-uploaded").exists());
     assert!(!f.dir.join("history.lock").exists());
 }

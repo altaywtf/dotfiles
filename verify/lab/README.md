@@ -1,7 +1,7 @@
 # Backup Recovery Lab
 
 Run the [recovery test](../../bootstrap/native/tests/backup_recovery.rs) on a
-disposable, non-root Linux or macOS account with Git, mise and a native build
+disposable, non-root Linux or macOS account with Git, mise, sqlite3 and a native build
 toolchain. Start at the checkout root. Tool installation needs public downloads.
 The test clears the child environment and uses a temporary home, a file-only Git
 origin and a local encrypted Restic repository with a disposable fixture password.

@@ -1,6 +1,8 @@
 //! Opt-in, disposable lab. See verify/lab/README.md for the pinned tools.
-use rusqlite::{Connection, OpenFlags};
+#[path = "support/sqlite.rs"]
+mod sqlite;
 use serde::Deserialize;
+use sqlite::{Writer, restored};
 use std::os::unix::process::ExitStatusExt;
 use std::{
     env, fs,
@@ -254,29 +256,20 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 fn verify_history(dir: &Path, rows: &[&str]) -> Result<()> {
-    let open = |name| Connection::open_with_flags(dir.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY);
-    let db = open(HISTORY)?;
-    let projects = open(PROJECTS)?;
-    for input in [&db, &projects] {
-        assert_eq!(
-            input.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))?,
-            "ok"
-        );
-    }
-    let messages = db
-        .prepare("SELECT message FROM thread_items WHERE thread_id='one' ORDER BY rowid")?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    assert_eq!(messages, rows);
-    let mappings = projects
-        .prepare("SELECT id || ':' || cwd || ':' || source FROM threads")?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    assert_eq!(mappings, ["one:/example:cli"]);
+    let messages = restored(
+        &dir.join(HISTORY),
+        "SELECT message FROM thread_items WHERE thread_id='one' ORDER BY rowid",
+    )?;
+    assert_eq!(messages.lines().collect::<Vec<_>>(), rows);
+    let mappings = restored(
+        &dir.join(PROJECTS),
+        "SELECT id || ':' || cwd || ':' || source FROM threads",
+    )?;
+    assert_eq!(mappings, "one:/example:cli\n");
     Ok(())
 }
 
-fn seed(lab: &Lab) -> Result<(Connection, PathBuf)> {
+fn seed(lab: &Lab) -> Result<(Writer, PathBuf)> {
     let codex = lab.home.join(".codex");
     let sessions = codex.join("sessions/2026/01/01");
     fs::create_dir_all(&sessions)?;
@@ -291,11 +284,11 @@ fn seed(lab: &Lab) -> Result<(Connection, PathBuf)> {
         codex.join("auth.json"),
         codex.join("thread_history_2.sqlite"),
     )?;
-    Connection::open(codex.join("state_1.sqlite"))?.execute_batch(&format!(
+    Writer::open(codex.join("state_1.sqlite"))?.execute_batch(&format!(
         "CREATE TABLE threads(id TEXT, cwd TEXT, source TEXT, private TEXT);
          INSERT INTO threads VALUES ('one','/example','cli','{EXCLUDED}'),('other','/{EXCLUDED}','exec','');"))?;
     // Hold the source open: a plain copy of the main file would miss WAL rows.
-    let db = Connection::open(codex.join(HISTORY))?;
+    let mut db = Writer::open(codex.join(HISTORY))?;
     db.execute_batch(
         "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
         CREATE TABLE thread_items(thread_id TEXT, message TEXT);
@@ -322,7 +315,7 @@ fn restore_before_and_after_interrupted_update() -> Result<()> {
     assert!(!rustix::process::getuid().is_root());
     let tmp = tempfile::tempdir()?;
     let lab = Lab::prepare(tmp.path().canonicalize()?)?;
-    let (db, rollout) = seed(&lab)?;
+    let (mut db, rollout) = seed(&lab)?;
     let codex = lab.home.join(".codex");
     let staging = lab.state.join("history-staging");
     let archives = lab.state.join("recall");

@@ -74,14 +74,15 @@ jobs:
           path: ${{ runner.temp }}/predecessor
           retention-days: 3
           if-no-files-found: error
-      - name: Install age and zsh for identity and shell tests
+      - name: Install tools for identity, history and shell tests
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get install -y -qq age zsh
+            sudo apt-get install -y -qq age sqlite3 zsh
           elif ! command -v age-keygen >/dev/null; then
             brew install age
           fi
           age-keygen --version
+          sqlite3 --version
           zsh --version
       - name: Package the CLI, verify scheduled callers and restore synthetic backups
         env:
