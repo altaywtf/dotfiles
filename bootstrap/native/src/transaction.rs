@@ -336,6 +336,28 @@ mod tests {
     }
 
     #[test]
+    fn maintenance_backoff_stops_growing_at_one_minute() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        let mut writer = Transaction::begin(home, &["plan", "apply", "base"].map(String::from))?;
+        writer.select_initial()?;
+        let mut writer = Some(writer);
+        let mut waits = Vec::new();
+        let next = Transaction::maintenance_with_wait(home, |delay| {
+            waits.push(delay);
+            assert!(waits.len() <= 6);
+            if waits.len() == 6 {
+                drop(writer.take());
+            }
+        })
+        .unwrap();
+        assert_eq!(waits, [5, 10, 20, 40, 60, 60].map(Duration::from_secs));
+        drop(next);
+        assert!(!home.join(".dotfiles-profile.lock").exists());
+        Ok(())
+    }
+
+    #[test]
     fn maintenance_waits_while_another_process_reclaims_the_owner() {
         let home = tempfile::tempdir().unwrap();
         let lock = home.path().join(".dotfiles-profile.lock");

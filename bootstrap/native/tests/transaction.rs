@@ -1,7 +1,9 @@
 use dotfiles::{Selection, Transaction};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, symlink};
 use std::path::Path;
+use std::process::Command;
 
 fn begin(home: &Path, args: &str) -> std::io::Result<Transaction> {
     Transaction::begin(
@@ -11,6 +13,51 @@ fn begin(home: &Path, args: &str) -> std::io::Result<Transaction> {
             .map(str::to_owned)
             .collect::<Vec<_>>(),
     )
+}
+
+#[test]
+fn profile_publication_is_private_even_with_a_permissive_umask() -> std::io::Result<()> {
+    // umask is process-wide. Only change it in a fresh copy of this test.
+    if std::env::var_os("DOTFILES_UMASK_CHILD").is_none() {
+        let status = Command::new(std::env::current_exe()?)
+            .env("DOTFILES_UMASK_CHILD", "1")
+            .args([
+                "--exact",
+                "profile_publication_is_private_even_with_a_permissive_umask",
+            ])
+            .status()?;
+        assert!(status.success());
+        return Ok(());
+    }
+    rustix::process::umask(rustix::fs::Mode::empty());
+    let tmp = tempfile::tempdir()?;
+    let mut tx = begin(tmp.path(), "plan apply base")?;
+    tx.select_initial()?;
+    let directory = tmp.path().join(".config/dotfiles");
+    let profile = directory.join("profile");
+    assert_eq!(fs::read(&profile)?, b"base\n");
+    assert_eq!(profile.symlink_metadata()?.mode() & 0o777, 0o600);
+    assert_eq!(fs::read_dir(directory)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn delegation_replaces_a_link_without_writing_through_it() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let mut tx = begin(home, "plan apply base")?;
+    tx.select_initial()?;
+    let outside = home.join("outside");
+    fs::write(&outside, b"keep\n")?;
+    let lock = home.join(".dotfiles-profile.lock");
+    let step = lock.join("step");
+    symlink(&outside, &step)?;
+    let id = tx.delegate("apply")?;
+    assert!(step.symlink_metadata()?.is_file());
+    assert_eq!(fs::read_to_string(step)?, format!("{id}:apply:base"));
+    assert_eq!(fs::read(outside)?, b"keep\n");
+    assert_eq!(fs::read_dir(lock)?.count(), 2);
+    Ok(())
 }
 
 #[test]
@@ -76,6 +123,80 @@ fn changed_state_stops_publication() {
     assert!(tx.publish().is_err());
     assert!(tx.finish().is_err());
     assert_eq!(fs::read_to_string(marker).unwrap(), "devbox\n");
+}
+
+fn seed_lock(lock: &Path, owner: &str) -> std::io::Result<()> {
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(lock)?;
+    fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(lock.join("owner.json"))?
+        .write_all(owner.as_bytes())
+}
+
+#[test]
+fn profile_lock_distinguishes_dead_processes_and_reused_pids() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let lock = home.join(".dotfiles-profile.lock");
+    let owner = lock.join("owner.json");
+    let acquire = || begin(home, "plan apply base");
+    let pid = std::process::id();
+    let first = acquire()?;
+    let metadata: serde_json::Value = serde_json::from_slice(&fs::read(&owner)?)?;
+    assert_eq!(metadata["pid"], pid);
+    let boot = metadata["bootTime"].as_f64().unwrap();
+    assert!(boot.is_finite() && boot > 0.0);
+    assert_eq!(acquire().err().unwrap().to_string(), "profile lock is held");
+    drop(first);
+    assert!(!lock.exists());
+
+    // An unprivileged caller may not signal PID 1. Only ESRCH proves death.
+    let owned = serde_json::json!({"pid":1,"bootTime":boot}).to_string();
+    seed_lock(&lock, &owned)?;
+    assert_eq!(acquire().err().unwrap().to_string(), "profile lock is held");
+    assert_eq!(fs::read_to_string(&owner)?, owned);
+    for stale in [
+        serde_json::json!({"pid":i32::MAX,"bootTime":boot}),
+        serde_json::json!({"pid":pid,"bootTime":0}),
+    ] {
+        seed_lock(&lock, &stale.to_string())?;
+        let tx = acquire()?;
+        let next: serde_json::Value = serde_json::from_slice(&fs::read(&owner)?)?;
+        assert_eq!(next["pid"], pid);
+        assert!(next["bootTime"].as_f64().unwrap() > 0.0);
+        assert_eq!(fs::read_dir(&lock)?.count(), 1);
+        drop(tx);
+        assert!(!lock.exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_or_invalid_ownership_never_authorizes_reclaim() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let lock = home.join(".dotfiles-profile.lock");
+    let owner = lock.join("owner.json");
+    fs::DirBuilder::new().mode(0o700).create(&lock)?;
+    assert!(begin(home, "plan apply base").is_err());
+    assert!(lock.is_dir() && !owner.exists());
+    for invalid in [
+        "not json",
+        r#"{"pid":"12","bootTime":"later"}"#,
+        r#"{"pid":-1,"bootTime":0}"#,
+        r#"{"pid":0,"bootTime":0}"#,
+    ] {
+        seed_lock(&lock, invalid)?;
+        assert!(begin(home, "plan apply base").is_err(), "{invalid}");
+        assert_eq!(fs::read_to_string(&owner)?, invalid);
+    }
+    Ok(())
 }
 
 #[test]

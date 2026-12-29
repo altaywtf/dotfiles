@@ -10,6 +10,72 @@ use std::{
 };
 
 #[test]
+fn rule_sources_stay_inside_their_marketplace() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let plugins = home.join(".claude/plugins");
+    fs::create_dir_all(&plugins)?;
+    let market = home.join("repo");
+    let catalog = market.join(".claude-plugin/marketplace.json");
+    fs::create_dir_all(catalog.parent().unwrap())?;
+    fs::write(
+        plugins.join("known_marketplaces.json"),
+        json!({"kit":{"installLocation":market}}).to_string(),
+    )?;
+    let selected = [Entry {
+        item: Plugin {
+            name: "sample".into(),
+            marketplace: "example/kit".into(),
+            marketplace_id: "kit".into(),
+        },
+        harnesses: vec![Claude],
+    }];
+    let clients = Clients {
+        claude: Some("claude".into()),
+        codex: None,
+        opencode: false,
+    };
+    let sync = |source: &std::path::Path| {
+        fs::write(
+            &catalog,
+            json!({"plugins":[{"name":"sample","source":source}]}).to_string(),
+        )?;
+        clients.claude_rules(home, &selected)
+    };
+    let link = home.join(".claude/rules/sample@kit");
+    for name in ["", "src/file", "..notes", "..cache/x"] {
+        let dir = market.join(name);
+        let rules = dir.join("rules");
+        fs::create_dir_all(&rules)?;
+        fs::write(rules.join("example.md"), "example")?;
+        sync(&dir)?;
+        assert_eq!(fs::read_link(&link)?, rules);
+    }
+    let original = fs::read_link(&link)?;
+    for dir in [
+        home.to_owned(),
+        home.join("repo-other/file"),
+        market.join("../etc/passwd"),
+        home.join("sibling"),
+    ] {
+        fs::create_dir_all(dir.join("rules"))?;
+        assert_eq!(
+            sync(&dir).unwrap_err().to_string(),
+            "Plugin source escapes marketplace"
+        );
+        assert_eq!(fs::read_link(&link)?, original);
+    }
+    let alias = market.join("alias");
+    symlink(home.join("sibling"), &alias)?;
+    assert_eq!(
+        sync(&alias).unwrap_err().to_string(),
+        "Linked plugin escapes marketplace"
+    );
+    assert_eq!(fs::read_link(link)?, original);
+    Ok(())
+}
+
+#[test]
 fn preserve_edited_rules_and_unmanaged_links() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path();
