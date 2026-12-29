@@ -11,7 +11,7 @@ Public macOS and Ubuntu bootstrap framework.
 
 - Identify the affected profile or repository-only tooling, then read its [task guide](README.md#guides).
 - Keep repository-local instructions, secrets, and services with their consumer. Linux host packages and provisioning belong to the host.
-- Pin binary-release tools in the [mise templates](chezmoi/.chezmoitemplates/mise.toml) and their OS siblings (enforced by [profiles.test.ts](verify/profiles.test.ts) and [repository_checks.rs](bootstrap/native/tests/repository_checks.rs)). [Homebrew](homebrew/) owns compiled packages, GUI apps, system services, and tools called by fixed privileged paths.
+- Pin binary-release tools in the [mise templates](chezmoi/.chezmoitemplates/mise.toml) and their OS siblings (enforced by [repository_homes.rs](bootstrap/native/tests/repository_homes.rs) and [repository_checks.rs](bootstrap/native/tests/repository_checks.rs)). [Homebrew](homebrew/) owns compiled packages, GUI apps, system services, and tools called by fixed privileged paths.
 - Keep the repository standalone; it runs without a companion workspace manager.
 - Document manual setup when automation would need opaque app-state edits or machine-specific credential juggling.
 - Prefer declarative mise configuration for tools, repositories and task dependencies. Use Rust for the [bootstrap CLI](bootstrap/native/), other automation, development tooling and tests. Validate untrusted input at each boundary.

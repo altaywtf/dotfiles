@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::{fs, io};
@@ -82,6 +82,13 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
             assert!(String::from_utf8_lossy(&out.stdout).contains(name));
         }
         assert!(out.stderr.is_empty());
+        symlink("forbidden", home.join("bin/mise"))?;
+        let with_mise = run(&home, &[flag], 0);
+        assert_eq!(with_mise.stdout, out.stdout);
+        assert!(with_mise.stderr.is_empty());
+        fs::remove_file(home.join("bin/mise"))?;
+        assert_eq!(fs::read_dir(&home)?.count(), 2);
+        assert_eq!(fs::read_dir(home.join("repo"))?.count(), 2);
     }
     for (command, code) in [("prepare", 127), ("maintain", 127), ("check", 1)] {
         let failure = run(&home, &[command], code);
@@ -138,12 +145,44 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     // A failed first download must not publish even a syntactically valid pin.
     let download = fs::read_to_string(&curl)?;
     fs::write(&curl, format!("{download}exit 22\n"))?;
-    let failure = run(&home, &["software-update", "--", "forbidden"], 22);
-    assert!(failure.stdout.is_empty());
+    let updates = home.join(".local/state/dotfiles/updates");
+    let receipt = updates.join("software-update.json");
+    let alert = updates.join("software-update-alert.json");
+    let payload = home.join("payload");
+    let args = [
+        "software-update",
+        "--",
+        "/bin/sh",
+        "-c",
+        "echo ran >> payload",
+    ];
+    let failed_slot = || {
+        let failure = run(&home, &args, 22);
+        assert!(failure.stdout.is_empty());
+        assert!(!payload.try_exists().unwrap());
+    };
+    failed_slot();
+    assert!(!receipt.try_exists()?);
+    assert!(!alert.try_exists()?);
+    fs::create_dir_all(&updates)?;
+    let previous = br#"{"state":"finished","exitCode":7}"#;
+    let notified = br#"{"failing":true}"#;
+    fs::write(&receipt, previous)?;
+    fs::write(&alert, notified)?;
+    failed_slot();
+    assert_eq!(fs::read(&receipt)?, previous);
+    assert_eq!(fs::read(&alert)?, notified);
     for revision in fs::read_dir(home.join(".cache/dotfiles/releases"))? {
         assert!(fs::read_dir(revision?.path())?.next().is_none());
     }
     fs::write(&curl, download)?;
+    run(&home, &args, 0);
+    assert_eq!(fs::read(&payload)?, b"ran\n");
+    let retried: Value = serde_json::from_slice(&fs::read(&receipt)?)?;
+    assert_eq!(retried["state"], "finished");
+    assert_eq!(retried["exitCode"], 0);
+    assert_eq!(retried["alert"], "not-configured");
+    assert_eq!(fs::read(&alert)?, notified);
     let out = run(&home, &["prepare"], 0);
     assert!(out.stdout.is_empty() && out.stderr.is_empty());
     fs::write(repo.join("README.md"), "documentation")?;
@@ -310,6 +349,46 @@ fn schedule_retries_a_missing_release_pin_through_both_launchers() -> io::Result
             baseline = Some(observed);
         }
         fs::rename(&cache, home.join(format!("cache-{i}")))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn check_profile_rejects_missing_mismatched_and_invalid_selections() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    checkout(&home, "exec \"$CLI\" \"$@\"\n")?;
+    symlink("forbidden", home.join("bin/mise"))?;
+    let marker = home.join(".config/dotfiles/profile");
+    let saved = || -> io::Result<_> {
+        if !marker.try_exists()? {
+            return Ok(None);
+        }
+        let metadata = fs::metadata(&marker)?;
+        Ok(Some((
+            fs::read(&marker)?,
+            metadata.ino(),
+            metadata.modified()?,
+        )))
+    };
+    let reject = |name: &str, code, message: &str| -> io::Result<()> {
+        let before = saved()?;
+        let out = run(&home, &["check", "--profile", name], code);
+        assert!(out.stdout.is_empty());
+        assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), message);
+        assert_eq!(saved()?, before);
+        assert!(!marker.with_file_name("profile.pending").try_exists()?);
+        assert!(!home.join(".dotfiles-profile.lock").try_exists()?);
+        Ok(())
+    };
+    let mismatch = "Expected a matching installed profile";
+    reject("base", 3, mismatch)?;
+    fs::create_dir_all(marker.parent().unwrap())?;
+    fs::write(&marker, "base personal\n")?;
+    reject("base", 3, mismatch)?;
+    reject("devbox personal", 3, mismatch)?;
+    for name in ["", "unknown", "base --personal", "base --switch-profile"] {
+        reject(name, 2, "Invalid profile")?;
     }
     Ok(())
 }

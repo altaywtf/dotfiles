@@ -15,16 +15,11 @@ fn mise_and_candidate_preserve_arguments_stdout_and_failure_status() -> io::Resu
         .tempdir()?;
     let home = tmp.path().canonicalize()?;
     let repo = home.join("checkout");
-    for dir in ["bin", "agents", "bootstrap/native"] {
+    for dir in ["bin", "bootstrap/native"] {
         fs::create_dir_all(repo.join(dir))?;
     }
     fs::copy("../../mise.toml", repo.join("mise.toml"))?;
-    // Doctor still uses Node. No scheduler shim or repository packages are present.
-    executable(&repo.join("bin/node"), "#!/bin/sh\nexec /bin/sh \"$@\"\n")?;
-    executable(
-        &repo.join("agents/doctor.ts"),
-        "#!/bin/sh\nexec ./dotfiles agents doctor \"$@\"\n",
-    )?;
+    executable(&repo.join("bin/node"), "#!/bin/sh\nexit 99\n")?;
     // Stop before scheduler control, even when this runs in a login session.
     fs::write(
         repo.join("bootstrap/native/launch.sh"),
@@ -44,6 +39,40 @@ exit 17
         (&["maintenance:disable"], &["schedule", "disable"]),
         (&["maintenance:update"], &["schedule", "run"]),
         (&["maintenance:status"], &["schedule", "status"]),
+        (&["maintenance:transcripts"], &["transcripts"]),
+        (
+            &["maintenance:transcript-health"],
+            &["transcripts", "--health"],
+        ),
+        (
+            &["maintenance:transcript-history"],
+            &["transcripts", "--history"],
+        ),
+        (&["maintenance:hygiene"], &["hygiene", "--dry-run"]),
+        (&["maintenance:clean"], &["hygiene", "--apply"]),
+        (&["verify:devbox-services"], &["devbox-services"]),
+        (
+            &["verify:bootstrap", "base personal"],
+            &["check", "--profile", "base personal"],
+        ),
+        (
+            &["dotfiles:apply", "base personal"],
+            &["files", "apply", "--profile", "base personal"],
+        ),
+        (
+            &["dotfiles:diff", "devbox managed"],
+            &["files", "diff", "--profile", "devbox managed"],
+        ),
+        (&["agents:sync"], &["agents", "sync"]),
+        (&["agents:update"], &["agents", "sync", "--update"]),
+        (&["xcode:install"], &["darwin", "apply", "xcode"]),
+        (&["xcode:check"], &["darwin", "check", "xcode"]),
+        (
+            &["audit", "repo", "--format", "json"],
+            &["audit", "repo", "--skip-mscp", "--json"],
+        ),
+        (&["audit", "mscp"], &["audit", "repo"]),
+        (&["audit", "host"], &["audit", "host"]),
         (
             &["agents:doctor", "--", "--json"],
             &["agents", "doctor", "--json"],

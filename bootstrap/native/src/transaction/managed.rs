@@ -434,16 +434,8 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     } else if let [_, _, flag, name] = args.as_slice()
         && flag == "--profile"
     {
-        let profile: Selection = serde_json::from_value(name.as_str().into())
-            .map_err(|_| (2, "Invalid file profile".to_owned()))?;
-        args.truncate(2);
-        args.extend(
-            profile
-                .name()
-                .replace(' ', " --")
-                .split_whitespace()
-                .map(String::from),
-        );
+        let profile = Selection::profile_args(name)?;
+        args.splice(2.., profile);
     }
     if !matches!(
         args.get(1).map(String::as_str),

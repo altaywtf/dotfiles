@@ -7,7 +7,7 @@ import { configureDefaults } from "../agents/codex/config.ts";
 import type { CodexProjectRoot } from "../agents/codex/config.ts";
 import { fail, runMain, toCliFailure } from "../lib/program.ts";
 
-export function codexProjectRoots(
+function codexProjectRoots(
   home: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Array<CodexProjectRoot> {

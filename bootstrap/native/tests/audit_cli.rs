@@ -72,7 +72,7 @@ fn native_entry_preserves_repo_paths_status_and_diagnostics() -> std::io::Result
         fs::create_dir_all(repo.join(dir))?;
     }
     let entry = repo.join("dotfiles");
-    fs::write(&entry, include_str!("../entry.sh"))?;
+    fs::write(&entry, include_str!("../../../dotfiles"))?;
     fs::set_permissions(&entry, fs::Permissions::from_mode(0o755))?;
     fs::write(
         repo.join("bootstrap/native/launch.sh"),
@@ -147,11 +147,12 @@ printf '%s' "$FINDINGS""#,
         "http:dotfiles-native[url=https://github.com/altaywtf/dotfiles/releases/download/v1.2.3/dotfiles-{platform}.tar.gz,checksum=sha256:{}]@1.2.3",
         "0".repeat(64)
     );
-    let invoke = |format: &str, leaks: &str, findings: &str| {
+    let audit = |args: &[&str], leaks: &str, findings: &str| {
         Command::new(&entry)
             .current_dir(&base)
             .env_clear()
             .env("HOME", &home)
+            .env("TMPDIR", &base)
             .env("PATH", &bin)
             .env("REPO", &repo)
             .env("REVISION", &revision)
@@ -159,8 +160,76 @@ printf '%s' "$FINDINGS""#,
             .env("TOOL", &tool)
             .env("LEAKS", leaks)
             .env("FINDINGS", findings)
-            .args(["audit", "repo", "--skip-mscp", format])
+            .arg("audit")
+            .args(args)
             .output()
+    };
+    stub(
+        "lynis",
+        r#"printf 'lynis_version=3.1.4\nhardening_index=72\nlynis_tests_done=191\n' > "$6"
+echo fixture > "$8""#,
+    )?;
+    stub("sw_vers", "echo 26.0")?;
+    stub(
+        "sudo",
+        r#"[ "$1" = -n ] || exit 99
+shift
+if [ "$1" = true ]; then exit 0; fi
+[ "$1" = zsh ] || exit 99
+exec zsh "$2" "$3""#,
+    )?;
+    stub("zsh", r#"exec sh "$1" "$2""#)?;
+    fs::create_dir_all(base.join("security checkout/.git"))?;
+    for (dir, label) in [(&base, "caller"), (&repo, "checkout")] {
+        let script = dir.join("check me");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\n[ \"$1\" = --check ] || exit 99\necho {label} > \"$HOME/ran\"\n"),
+        )?;
+        fs::set_permissions(script, fs::Permissions::from_mode(0o755))?;
+    }
+    for (keep, script, dest) in [
+        (
+            vec!["--keep-artifacts", "kept one"],
+            vec![
+                "--mscp-dir",
+                "security checkout",
+                "--mscp-script",
+                "check me",
+            ],
+            "kept one",
+        ),
+        (
+            vec!["--keep-artifacts=kept two"],
+            vec!["--mscp-dir=security checkout", "--mscp-script=check me"],
+            "kept two",
+        ),
+    ] {
+        let host = audit(&[&["host", "--json"][..], &keep].concat(), "0", "")?;
+        let scan = audit(&[&["repo", "--json"][..], &script].concat(), "0", "")?;
+        assert!(host.status.success(), "{host:?}");
+        assert!(scan.status.success(), "{scan:?}");
+        assert!(
+            home.join("ran").is_file(),
+            "mSCP script did not run: {scan:?}"
+        );
+        assert_eq!(
+            (
+                repo.join(dest).exists(),
+                fs::read_to_string(home.join("ran"))?
+            ),
+            (false, "caller\n".into())
+        );
+        fs::remove_file(home.join("ran"))?;
+        assert_eq!(
+            fs::read_to_string(base.join(dest).join("lynis.log"))?,
+            "fixture\n"
+        );
+        assert!(base.join(dest).join("lynis-report.dat").is_file());
+    }
+    fs::remove_file(repo.join("check me"))?;
+    let invoke = |format: &str, leaks: &str, findings: &str| {
+        audit(&["repo", "--skip-mscp", format], leaks, findings)
     };
     for (leaks, findings, code, status, failed, warnings) in [
         ("0", "", 0, "pass", 0, 0),
@@ -195,5 +264,18 @@ printf '%s' "$FINDINGS""#,
     assert_eq!(fs::read_to_string(&allowlist)?, policy);
     assert!(!home.join(".config").exists());
     assert_eq!(fs::read_dir(&repo)?.count(), 4);
+    fs::create_dir_all(home.join(".config/dotfiles"))?;
+    fs::write(home.join(".config/dotfiles/profile"), "devbox\n")?;
+    for (dir, user) in [(&base, "caller"), (&repo, "checkout")] {
+        fs::write(dir.join("local config"), format!("DEVBOX_USER={user}\n"))?;
+    }
+    for args in [
+        &["--config", "local config"][..],
+        &["--config=local config"][..],
+    ] {
+        let result = audit(&[&["devbox", "--json"][..], args].concat(), "0", "")?;
+        let summary: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(summary["devbox_user"], "caller", "{result:?}");
+    }
     Ok(())
 }

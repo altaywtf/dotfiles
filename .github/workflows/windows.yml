@@ -1,0 +1,76 @@
+name: Windows verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: "v2026.12.20"
+
+jobs:
+  verify-windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
+        with:
+          node-version-file: ".node-version"
+      - name: Apply Windows Terminal twice and check the user fonts
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node bootstrap/windows/apply.ts test-terminal
+          node bootstrap/windows/apply.ts test-terminal
+          node bootstrap/windows/apply.ts test-terminal --check
+      - name: Preserve the existing Terminal profile and repair missing registrations
+        shell: pwsh
+        working-directory: bootstrap/windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pin = Select-String -Path ../../chezmoi/.chezmoitemplates/mise.toml -Pattern '^rust = "([^"]+)"$'
+          $version = $pin.Matches[0].Groups[1].Value
+          rustup toolchain install $version --profile minimal
+          $env:RUSTUP_TOOLCHAIN = $version
+          cargo test --locked
+          cargo build --release --locked
+          $exe = '.\target\release\dotfiles-windows.exe'
+          $fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Dotfiles\terminal.json'
+          $before = (Get-FileHash $fragment).Hash
+          function MissingFonts {
+            $key = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+            $fonts = Get-Item $key -ErrorAction SilentlyContinue
+            foreach ($style in 'Regular', 'Bold', 'Italic', 'Bold Italic') {
+              if (!$fonts -or $null -eq $fonts.GetValue("OpenMono Nerd $style (TrueType)")) {
+                $style
+              }
+            }
+          }
+          $missing = @(MissingFonts)
+          if ($missing.Count) {
+            $err = Join-Path $env:RUNNER_TEMP 'registration-error.txt'
+            $probe = Start-Process $exe -ArgumentList 'test-terminal','--check' -Wait -PassThru -NoNewWindow -RedirectStandardError $err
+            if ($probe.ExitCode -ne 1 -or (Get-Content $err -Raw) -notmatch '^Missing registration:' -or
+                ($missing -join ',') -ne (@(MissingFonts) -join ',')) {
+              throw 'Expected read-only registration failure'
+            }
+          } else {
+            & $exe test-terminal --check
+          }
+          & $exe test-terminal
+          & $exe test-terminal
+          & $exe test-terminal --check
+          if ((MissingFonts) -or (Get-FileHash $fragment).Hash -ne $before) {
+            throw 'Missing font registration or changed Terminal profile'
+          }
+          node apply.ts test-terminal --check

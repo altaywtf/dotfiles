@@ -48,7 +48,8 @@ chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
 mise --no-config x "$rust" "$restic" "$recall" "$node" "$chezmoi" -- cargo test --locked --test backup_recovery -- --ignored legacy::
 ```
 
-The test caches the rendered commands for convergence and both backups. It
+The test caches the [previous template's commands](legacy-topgrade.toml.tmpl)
+for convergence and both backups. It
 runs the original transcript wrappers, advances the checkout through the
 legacy convergence command and fails maintenance. Before retrying maintenance
 it runs the same cached backup commands without the old implementation or

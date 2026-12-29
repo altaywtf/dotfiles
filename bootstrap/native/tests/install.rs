@@ -96,14 +96,13 @@ fn desktop_is_opt_in_for_mac_devbox_checks_only() -> io::Result<()> {
     Ok(())
 }
 
-#[test]
-fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().canonicalize()?;
+#[cfg(target_os = "linux")]
+#[path = "install/obsolete_repair.rs"]
+mod obsolete_repair;
+
+fn install_fixture(home: &std::path::Path) -> io::Result<impl Fn(&str, &str) -> io::Result<()>> {
     let bin = home.join("bin");
     let repo = home.join("repo");
-    let marker = home.join(".config/dotfiles/profile");
-    let pending = marker.with_file_name("profile.pending");
     for dir in [
         "agents",
         "chezmoi/.chezmoitemplates",
@@ -132,7 +131,7 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
         repo.join("agents/layers.json"),
         r#"{"base":{},"workstation":{},"devbox":{},"personal":{}}"#,
     )?;
-    let script = |name: &str, contents: &str| -> io::Result<()> {
+    let script = move |name: &str, contents: &str| -> io::Result<()> {
         let path = bin.join(name);
         fs::write(&path, format!("#!/bin/sh\nset -eu\n{contents}\n"))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
@@ -208,6 +207,18 @@ else
 fi
 test ! -f "$HOME/fail""#,
     )?;
+    Ok(script)
+}
+
+#[test]
+fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let bin = home.join("bin");
+    let repo = home.join("repo");
+    let script = install_fixture(&home)?;
+    let marker = home.join(".config/dotfiles/profile");
+    let pending = marker.with_file_name("profile.pending");
     let invoke = |command: &str, args: &[&str], code| -> io::Result<String> {
         let owner = home.join(".dotfiles-profile.lock/owner.json");
         let before = fs::read(&owner).ok();
@@ -496,7 +507,7 @@ case "$2" in
     'command -v sdkmanager') echo "$HOME/android/cmdline-tools/latest/bin/sdkmanager";;
 esac"#,
     )?;
-    let check = || {
+    let check_with = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_dotfiles"))
             .current_dir(&repo)
             .env_clear()
@@ -507,8 +518,24 @@ esac"#,
             .env("CODEX_HOME", home.join("custom-codex"))
             .env("DOTFILES_SKIP_SPOTLIGHT_CHECK", "1")
             .arg("check")
+            .args(args)
             .output()
     };
+    let check = || check_with(&[]);
+    let installed = fs::metadata(&marker)?;
+    let actions = fs::read(home.join("actions"))?;
+    let explicit = check_with(&["--profile", "base personal"])?;
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(
+        explicit.stdout,
+        b"Checked base personal files, agents, runtimes and shell\n"
+    );
+    assert_eq!(fs::read(&marker)?, b"base personal\n");
+    assert_eq!(fs::metadata(&marker)?.ino(), installed.ino());
+    assert_eq!(fs::metadata(&marker)?.modified()?, installed.modified()?);
+    assert!(!pending.try_exists()?);
+    assert!(!home.join(".dotfiles-profile.lock").try_exists()?);
+    assert_eq!(fs::read(home.join("actions"))?, actions);
     let result = check()?;
     assert!(
         result.status.success(),
@@ -541,6 +568,9 @@ esac"#,
     let result = check()?;
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("tool paths are not first"));
+    let explicit = check_with(&["--profile", "base personal"])?;
+    assert_eq!(explicit.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&explicit.stderr).contains("tool paths are not first"));
     assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 5);
     invoke("maintain", &["base"], 2)?;
     let installed = fs::metadata(&marker)?.ino();

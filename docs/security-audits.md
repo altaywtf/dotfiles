@@ -37,8 +37,8 @@ and keep it free of credentials and identity-specific values.
 ## Deeper Host Checks
 
 ```zsh
-node audit/host.ts --allow-sudo-prompt
-node audit/host.ts --keep-artifacts DIR   # keep Lynis reports; they hold hostnames, paths, and network details
+./dotfiles audit host --allow-sudo-prompt
+./dotfiles audit host --keep-artifacts DIR   # keep Lynis reports; they hold hostnames, paths, and network details
 ```
 
 The optional mSCP check needs its baseline outside this repository. Replace
@@ -56,6 +56,6 @@ PATH="$PWD/.venv/bin:$PATH" ./mscp.py --os_name macos --os_version 26 guidance \
   custom/baselines/800-53r5_moderate_macos_26.0.yaml --script --no-docs
 ```
 
-`node audit/repo.ts` runs only the script's `--check`; pass
+`./dotfiles audit repo` runs only the script's `--check`; pass
 `--mscp-script PATH` for a custom location and `--allow-sudo-prompt` for
 privileged checks. Review exceptions before any remediation.

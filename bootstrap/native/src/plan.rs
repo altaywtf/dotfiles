@@ -70,6 +70,17 @@ pub(crate) struct Plan {
 }
 
 impl Selection {
+    pub(crate) fn profile_args(name: &str) -> Result<Vec<String>, Failure> {
+        let profile: Self =
+            serde_json::from_value(name.into()).map_err(|_| (2, "Invalid profile".to_owned()))?;
+        Ok(profile
+            .name()
+            .replace(' ', " --")
+            .split_whitespace()
+            .map(String::from)
+            .collect())
+    }
+
     pub(crate) fn installation(self) -> Installation {
         self.installation_for(cfg!(target_os = "macos"))
     }

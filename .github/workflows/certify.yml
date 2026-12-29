@@ -1,0 +1,137 @@
+name: Certify held release
+
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Approved main commit (full SHA)
+        required: true
+        type: string
+      previous_sha:
+        description: Held verified commit (full SHA)
+        required: true
+        type: string
+      release_id:
+        description: Immutable release ID
+        required: true
+        type: string
+      release_tag:
+        description: Stable release tag
+        required: true
+        type: string
+      manifest_sha256:
+        description: Approved SHA-256 of the canonical seven-asset manifest
+        required: true
+        type: string
+      push_run:
+        description: Verify main push run ID
+        required: true
+        type: string
+      push_attempt:
+        description: Approved Verify attempt number
+        required: true
+        type: string
+      freeze_id:
+        description: Active main freeze ruleset ID independently checked for zero bypass actors
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  certify:
+    if: >-
+      github.repository == 'altaywtf/dotfiles' && github.ref == 'refs/heads/main' &&
+      github.actor_id == github.repository_owner_id && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Fast-forward the held branch once
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ inputs.approved_sha }}
+          OLD: ${{ inputs.previous_sha }}
+          RELEASE: ${{ inputs.release_id }}
+          TAG: ${{ inputs.release_tag }}
+          MANIFEST: ${{ inputs.manifest_sha256 }}
+          RUN: ${{ inputs.push_run }}
+          ATTEMPT: ${{ inputs.push_attempt }}
+          FREEZE: ${{ inputs.freeze_id }}
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_RUN_ATTEMPT == 1 ]] || exit 1
+          [[ $GITHUB_REPOSITORY_ID == 1235808393 && $GITHUB_REF == refs/heads/main ]] || exit 1
+          [[ $GITHUB_ACTOR_ID == "$GITHUB_REPOSITORY_OWNER_ID" && $GITHUB_SHA == "$NEW" ]] || exit 1
+          [[ $NEW =~ ^[0-9a-f]{40}$ && $OLD =~ ^[0-9a-f]{40}$ && $NEW != "$OLD" ]] || exit 1
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $MANIFEST =~ ^[0-9a-f]{64}$ ]] || exit 1
+          for id in "$RUN" "$ATTEMPT" "$RELEASE" "$FREEZE"; do
+            [[ $id =~ ^[1-9][0-9]*$ ]] || exit 1
+          done
+
+          repo="repos/$GITHUB_REPOSITORY"
+          repository_id=$(gh api "$repo" | jq -er 'select(.id==1235808393 and .default_branch=="main" and
+            (.owner.id|tostring)==env.GITHUB_ACTOR_ID) | .node_id | strings | select(length>0)')
+          ref() { gh api "$repo/git/ref/heads/$1" | jq -er 'select(.object.type=="commit") | .object.sha'; }
+          frozen() {
+            # Effective rules omit bypass lists. The owner must verify those before dispatch.
+            gh api "$repo/rules/branches/main" | jq -e '
+              [.[] | select(.ruleset_source_type=="Repository" and .ruleset_source==env.GITHUB_REPOSITORY
+                and (.ruleset_id|tostring)==env.FREEZE) | .type] | sort==["creation","deletion","update"]' >/dev/null
+          }
+          evidence() {
+            gh api "$repo/actions/runs/$RUN" | jq -e '
+              .workflow_id==275659550 and .path==".github/workflows/verify.yml" and
+              .head_repository.id==1235808393 and .repository.id==1235808393 and
+              .event=="push" and .head_branch=="main" and .head_sha==env.NEW and
+              (.id|tostring)==env.RUN and (.run_attempt|tostring)==env.ATTEMPT and
+              .status=="completed" and .conclusion=="success"' >/dev/null
+            local digest
+            digest=$(gh api "$repo/releases/latest" | jq -eSc '
+              select((.id|tostring)==env.RELEASE and .tag_name==env.TAG and .target_commitish==env.NEW
+                and .immutable==true and .draft==false and .prerelease==false)
+              | .assets | sort_by(.name)
+              | select(map(.name)==(["SHA256SUMS", (("Darwin-arm64","Linux-aarch64","Linux-x86_64")
+                  | .+".pin", "dotfiles-"+.+".tar.gz")] | sort))
+              | select(all(.[]; .state=="uploaded" and (.digest|test("^sha256:[a-f0-9]{64}$"))
+                  and (.id|type)=="number" and (.size|type)=="number" and .size>0))
+              | map({name,id,size,digest})' | shasum -a 256 | cut -d' ' -f1)
+            [[ $digest == "$MANIFEST" ]] || exit 1
+            gh api "$repo/git/ref/tags/$TAG" | jq -e '.object.type=="commit" and .object.sha==env.NEW' >/dev/null
+            frozen
+            local main verified
+            main=$(ref main)
+            verified=$(ref verified)
+            [[ $main == "$NEW" && $verified == "$OLD" ]] || exit 1
+          }
+
+          evidence
+          gh api "$repo/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" | jq -e '
+            ["verify","verify-linux","Apply base","Apply devbox --managed",
+             "Apply devbox --managed --from FETCH_HEAD","Apply workstation","Report the held verified revision",
+             ("Package CLI on "+("macos-26","ubuntu-24.04","ubuntu-24.04-arm")),
+             ("publish / "+("plan","sign","smoke (macos-26)","smoke (ubuntu-24.04)",
+               "smoke (ubuntu-24.04-arm)","prepare","attest","publish","inspect","check"))] as $names |
+            .total_count==($names|length) and ([.jobs[].name]|sort)==($names|sort) and
+            all(.jobs[]; (.run_id|tostring)==env.RUN and (.run_attempt|tostring)==env.ATTEMPT and
+              .head_sha==env.NEW and .status=="completed" and .conclusion=="success")' >/dev/null
+          gh api "$repo/compare/$OLD...$NEW" | jq -e '.status=="ahead" and .behind_by==0 and .base_commit.sha==env.OLD' >/dev/null
+          evidence
+          # A lost response can follow a successful write. Observe both refs; never retry.
+          result=0
+          # shellcheck disable=SC2016 # GraphQL variables are passed separately.
+          gh api graphql -f repo="$repository_id" -f old="$OLD" -f new="$NEW" -f query='
+            mutation($repo:ID!,$old:GitObjectID!,$new:GitObjectID!){
+              updateRefs(input:{repositoryId:$repo,clientMutationId:"cert-863",refUpdates:[{
+                name:"refs/heads/verified",beforeOid:$old,afterOid:$new,force:false
+              }]}){clientMutationId}
+            }' | jq -e '.errors==null and .data.updateRefs.clientMutationId=="cert-863"' >/dev/null || result=1
+          main=$(ref main) || result=1
+          verified=$(ref verified) || result=1
+          echo "After write attempt: main=$main verified=$verified"
+          [[ $result == 0 ]] || exit 1
+          [[ $main == "$NEW" && $verified == "$NEW" ]] || exit 1
+          frozen
