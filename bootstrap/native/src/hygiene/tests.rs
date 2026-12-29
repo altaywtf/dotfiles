@@ -75,6 +75,10 @@ fn sandbox() {
     match case.as_str() {
         "receipts" => receipts(&runner),
         "cache" => caches(&runner),
+        "retention" => retention(&runner),
+        "tools" => tools(&runner),
+        "installs" => installs(&runner),
+        "builds" => builds(&runner),
         "alias" => aliased_home(&runner),
         "git" => repositories(&runner),
         "squash" => squash(&runner),
@@ -129,7 +133,7 @@ fn state_recovers_only_from_missing_or_undecodable_records() -> io::Result<()> {
     assert_eq!(serde_json::to_value(read_state(&path, true)?)?, valid);
     assert!(read_state(tmp.path(), true).is_err());
     if !getuid().is_root() {
-        fs::set_permissions(&path, fs::Permissions::from_mode(0))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
         assert_eq!(
             read_state(&path, true).err().unwrap().kind(),
             ErrorKind::PermissionDenied
@@ -145,6 +149,288 @@ fn scheduled_receipts_and_retry() {
 #[test]
 fn cache_age_exclusions_and_timeout() {
     check("cache");
+}
+#[test]
+fn retention_uses_only_the_selected_root_and_whole_days() {
+    for setting in ["", "relative", "custom"] {
+        let tmp = fixture();
+        let mut cmd = isolated(tmp.path(), "retention");
+        if setting == "custom" {
+            cmd.env(
+                "CODEX_HOME",
+                tmp.path().canonicalize().unwrap().join("custom"),
+            );
+        } else {
+            cmd.env("CODEX_HOME", setting);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn only_idle_tagged_ignored_build_roots_are_removed() {
+    check("builds");
+}
+
+fn builds(runner: &Runner) {
+    let h = runner.home;
+    let mut kept = vec![];
+    for (repo, name, days) in [
+        (".claude/worktrees/owner/review", "target", 10),
+        ("projects/org/active", "target", 1),
+        ("projects/org/python", ".venv", 10),
+        ("projects/org/nested", "nested/target", 10),
+        ("projects/org/untagged", "target", 10),
+        ("projects/org/tracked", "target", 10),
+    ] {
+        let root = h.join(repo);
+        fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-b", "main"]);
+        if !repo.ends_with("/tracked") {
+            fs::write(root.join(".gitignore"), "target/\n.venv/\n").unwrap();
+        }
+        let dir = root.join(name);
+        let artifact = dir.join("output");
+        aged(&artifact, days);
+        if !repo.ends_with("/untagged") {
+            let tag = dir.join("CACHEDIR.TAG");
+            fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+            age(&tag);
+        }
+        age(&dir);
+        if !repo.ends_with("/review") {
+            kept.push(artifact);
+        }
+    }
+    let review = h.join(".claude/worktrees/owner/review");
+    for apply in [false, true] {
+        let (text, errors) = cache::cleanup(runner, apply, Duration::from_secs(10)).unwrap();
+        assert!(errors.is_empty(), "{text}");
+        assert!(text.contains("idle for 3 days:") && text.contains("review/target\n"));
+        assert_eq!(review.join("target").exists(), !apply);
+        assert!(review.join(".gitignore").exists());
+        for file in &kept {
+            assert!(file.exists(), "{}", file.display());
+        }
+    }
+}
+
+#[test]
+fn optional_tools_aggregate_failures_and_share_one_deadline() {
+    check("tools");
+}
+
+#[test]
+fn remote_install_cleanup_protects_unknown_processes_and_links() {
+    check("installs");
+}
+
+fn aged(path: &Path, days: u64) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "fixture").unwrap();
+    File::open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(days * 86400 + 43200))
+        .unwrap();
+}
+
+fn retention(runner: &Runner) {
+    let home = runner.home;
+    let default = home.join(".codex");
+    let custom = home.join("custom");
+    let (root, untouched) = if env::var_os("CODEX_HOME").unwrap() == custom.as_os_str() {
+        (&custom, &default)
+    } else {
+        (&default, &custom)
+    };
+    let mut removed = vec![];
+    let mut kept = vec![];
+    for (dir, days) in [
+        ("archived_sessions", 30),
+        ("sessions", 90),
+        ("visualizations", 30),
+        (".tmp", 7),
+    ] {
+        for other in [untouched.as_path(), home, &home.join("relative")] {
+            kept.push(other.join(dir).join("other"));
+        }
+        let path = root.join(dir);
+        for (name, age) in [("old/nested", days + 1), ("warm", days)] {
+            let file = path.join(name);
+            aged(&file, age);
+            if age > days {
+                removed.push(file);
+            }
+        }
+    }
+    for name in [
+        ".tmp/plugins.lock",
+        "config.toml",
+        "history.jsonl",
+        "session_index.jsonl",
+        "thread_history_1.sqlite",
+        "memories/note.md",
+        "skills/custom/SKILL.md",
+    ] {
+        kept.push(root.join(name));
+    }
+    for name in [
+        "Library/Developer/Xcode/Archives/release",
+        "Library/Developer/CoreSimulator/Devices/runtime",
+        "projects/repo/source",
+    ] {
+        kept.push(home.join(name));
+    }
+    for path in &kept {
+        aged(path, 400);
+    }
+    for (dir, days) in [
+        ("Library/Developer/Xcode/DerivedData", 30),
+        ("Library/Logs/CoreSimulator", 14),
+    ] {
+        let path = home.join(dir);
+        aged(&path.join("warm"), days);
+        aged(&path.join("old"), days + 1);
+        removed.push(path.join("old"));
+        kept.push(path.join("warm"));
+    }
+    for dir in ["archived_sessions", "sessions", "visualizations", ".tmp"] {
+        kept.push(root.join(dir).join("warm"));
+    }
+    for apply in [false, true] {
+        let (text, errors) = cache::cleanup(runner, apply, Duration::from_secs(10)).unwrap();
+        assert!(errors.is_empty(), "{text}");
+        for path in &kept {
+            assert!(path.exists(), "lost {}", path.display());
+        }
+        for path in &removed {
+            assert_eq!(path.exists(), !apply, "{}", path.display());
+        }
+    }
+    assert!(!root.join("archived_sessions/old").exists());
+    fs::remove_file(root.join("archived_sessions/warm")).unwrap();
+    aged(&root.join("archived_sessions/old/only"), 100);
+    cache::cleanup(runner, true, Duration::from_secs(10)).unwrap();
+    assert!(root.join("archived_sessions").is_dir());
+    assert!(!root.join("archived_sessions/old").exists());
+}
+
+fn tools(runner: &Runner) {
+    let h = runner.home;
+    let calls = h.join("calls");
+    let log = |name: &str, body: &str| {
+        script(
+            h,
+            name,
+            &format!("test \"$PWD\" = \"$HOME\" || exit 91\necho \"{name} $*\" >> calls\n{body}"),
+        )
+    };
+    log("df", "printf 'header\\nvol 2000000 1048576\\n'");
+    log("mise", "echo 2026.10.9");
+    for name in ["xcrun", "pnpm", "docker"] {
+        log(name, "exit 0");
+    }
+    let run = |apply| cache::cleanup(runner, apply, Duration::from_secs(10)).unwrap();
+    let read = || fs::read_to_string(&calls).unwrap();
+    assert!(run(false).1.is_empty());
+    assert!(!read().contains("prune") && !read().contains("delete"));
+    assert!(run(true).1.is_empty());
+    for action in [
+        "xcrun simctl delete unavailable",
+        "pnpm store prune",
+        "mise prune --yes",
+        "docker builder prune -f --filter until=168h",
+    ] {
+        assert!(read().lines().any(|s| s == action));
+    }
+    assert!(
+        read()
+            .lines()
+            .filter(|s| s.starts_with("docker "))
+            .all(|s| matches!(
+                s,
+                "docker info" | "docker builder prune -f --filter until=168h"
+            ))
+    );
+    fs::remove_file(h.join("bin/mise")).unwrap();
+    fs::remove_file(h.join("bin/pnpm")).unwrap();
+    log("xcrun", "exit 1");
+    log("docker", "exit 1");
+    fs::remove_file(&calls).unwrap();
+    assert!(run(true).1.is_empty());
+    assert!(!read().contains("prune") && !read().contains("delete"));
+    log("docker", "exit 0");
+    fs::create_dir_all(h.join(".gradle/daemon")).unwrap();
+    fs::remove_file(h.join("bin/find")).unwrap();
+    for (name, spawn) in [("find", true), ("find", false), ("pnpm", false)] {
+        if name == "pnpm" {
+            log("find", "exit 0");
+        }
+        if !spawn {
+            log(name, "echo fixture-error >&2; exit 1");
+        }
+        fs::remove_file(&calls).unwrap();
+        let (text, errors) = run(true);
+        assert!(!errors.is_empty());
+        for e in errors {
+            assert!(e.starts_with(name) && e.ends_with("exited 1"), "{e}");
+            let detail = if spawn {
+                "could not run:"
+            } else {
+                "fixture-error"
+            };
+            assert!(text.contains(&format!("warning: {e}: {detail}")), "{text}");
+        }
+        assert_eq!(read().matches("df ").count(), 2);
+        assert!(read().contains("docker builder") && text.contains("done used="));
+    }
+    log("find", "trap ': > cancelled; exit 0' TERM\n/bin/sleep 5");
+    fs::remove_file(&calls).unwrap();
+    let (text, errors) = cache::cleanup(runner, true, Duration::from_millis(500)).unwrap();
+    assert_eq!(errors, ["timed out after 500ms"], "{text}");
+    assert!(h.join("cancelled").exists());
+    assert_eq!(read().lines().count(), 2);
+    assert!(read().lines().last().unwrap().starts_with("find "));
+}
+
+fn installs(runner: &Runner) {
+    let h = runner.home;
+    let remote = h.join(".claude/remote");
+    let srv = remote.join("srv");
+    aged(&srv.join("old/server"), 20);
+    age(&srv.join("old"));
+    aged(&srv.join("new/server"), 1);
+    let cli = remote.join("ccd-cli");
+    aged(&cli.join("old"), 20);
+    aged(&cli.join("new"), 1);
+    aged(&cli.join("2.1 (running)"), 10);
+    script(h, "pgrep", "exit 2");
+    let run = |apply| cache::cleanup(runner, apply, Duration::from_secs(10)).unwrap();
+    assert!(!run(true).1.is_empty());
+    assert!(srv.join("old").exists() && cli.join("old").exists());
+    script(
+        h,
+        "pgrep",
+        r#"case "$2" in *'2\.1 \(running\)') exit 0;; *) exit 1;; esac"#,
+    );
+    assert!(run(false).1.is_empty());
+    assert!(srv.join("old").exists() && cli.join("old").exists());
+    assert!(run(true).1.is_empty());
+    assert!(!srv.join("old").exists() && !cli.join("old").exists());
+    assert!(
+        srv.join("new").exists() && cli.join("new").exists() && cli.join("2.1 (running)").exists()
+    );
+    let outside = h.join("outside");
+    fs::rename(&remote, &outside).unwrap();
+    symlink(&outside, &remote).unwrap();
+    aged(&cli.join("old"), 20);
+    assert!(run(true).1.is_empty());
+    assert!(outside.join("ccd-cli/old").exists());
 }
 #[test]
 fn build_cleanup_accepts_home_aliases_but_rejects_links_below_home() {
