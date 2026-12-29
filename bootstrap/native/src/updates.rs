@@ -151,6 +151,17 @@ impl Logs {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn capabilities(ioreg: &str) -> Option<u64> {
+    ioreg
+        .split_once("\"System Capabilities\" = ")?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
 #[cfg(target_os = "macos")]
 fn awake() -> bool {
     let start = std::time::SystemTime::now();
@@ -163,15 +174,7 @@ fn awake() -> bool {
             )
             .ok()
             .filter(|r| r.code == Some(0))
-            .and_then(|r| {
-                r.stdout
-                    .split_once("\"System Capabilities\" = ")?
-                    .1
-                    .split_whitespace()
-                    .next()?
-                    .parse::<u64>()
-                    .ok()
-            })
+            .and_then(|r| capabilities(&r.stdout))
         },
         || start.elapsed().unwrap_or(Duration::MAX),
         std::thread::sleep,
@@ -317,20 +320,33 @@ mod tests {
     }
 
     #[test]
+    fn system_capabilities_distinguish_graphics_from_dark_wake() {
+        assert_eq!(capabilities("   \"System Capabilities\" = 15\n"), Some(15));
+        assert_eq!(capabilities("   \"System Capabilities\" = 9\n"), Some(9));
+        assert_eq!(capabilities("unexpected layout"), None);
+        assert_eq!(capabilities("\"System Capabilities\" = invalid"), None);
+    }
+
+    #[test]
     fn dark_wake_defers_only_the_current_slot() {
-        let mut probes = [Some(1), Some(3)].into_iter();
-        let mut waited = Duration::ZERO;
-        assert!(await_wake(
-            || probes.next().unwrap(),
-            || Duration::ZERO,
-            |d| waited += d
-        ));
-        assert_eq!(waited, Duration::from_secs(60));
+        for (states, seconds) in [(vec![1, 3], 60), (vec![9, 9, 15], 120)] {
+            let mut probes = states.into_iter();
+            let mut waited = Duration::ZERO;
+            assert!(await_wake(
+                || Some(probes.next().unwrap()),
+                || Duration::ZERO,
+                |d| waited += d
+            ));
+            assert_eq!(waited, Duration::from_secs(seconds));
+            assert!(probes.next().is_none());
+        }
         assert!(!await_wake(
             || Some(0),
             || Duration::from_secs(19800),
             |_| panic!()
         ));
-        assert!(await_wake(|| None, || Duration::ZERO, |_| panic!()));
+        for elapsed in [Duration::ZERO, Duration::MAX] {
+            assert!(await_wake(|| None, || elapsed, |_| panic!()));
+        }
     }
 }
