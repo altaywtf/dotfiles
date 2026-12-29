@@ -127,10 +127,12 @@ pub(super) fn report(runner: &Runner) {
     assert_eq!(scan(later).0["status"], "dirty");
     let hidden = h.join("projects/org/.hidden");
     git(h, &["clone", "origin", hidden.to_str().unwrap()]);
+    git(h, &["clone", "origin", "projects/.direct"]);
+    git(h, &["clone", "origin", "projects/.group/repo"]);
     let names = hygiene(runner, &["--worktrees".into()], now).unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&names).unwrap()["owners"],
-        2
+        4
     );
     assert_eq!(
         repositories::discover(&h.join("projects"), 2).unwrap(),
@@ -144,6 +146,132 @@ pub(super) fn report(runner: &Runner) {
             .unwrap()
             .1
             .is_empty()
+    );
+}
+
+#[test]
+fn worktree_report_uses_physical_home_for_git_paths() {
+    check("report-alias");
+}
+
+pub(super) fn report_alias(runner: &Runner) {
+    let h = runner.home;
+    let real = h.join("physical/user");
+    fs::create_dir_all(&real).unwrap();
+    symlink(h.join("physical"), h.join("alias")).unwrap();
+    let home = h.join("alias/user");
+    Checkout::new(&real);
+    let runner = Runner {
+        home: &home,
+        signal: Arc::default(),
+    };
+    let text = repositories::report(&runner, clock()).unwrap();
+    let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(data["worktrees"][0]["location"], "projects");
+    assert_eq!(data["worktrees"][0]["landing"], "ancestor");
+}
+
+#[test]
+fn worktree_report_distinguishes_missing_history_from_git_errors() {
+    check("report-history");
+}
+
+pub(super) fn report_history(runner: &Runner) {
+    let h = runner.home;
+    Checkout::new(h);
+    fs::remove_file(h.join("bin/git")).unwrap();
+    for command in ["merge-base", "cat-file"] {
+        for code in [1, 128] {
+            script(
+                h,
+                "git",
+                &format!(
+                    "if [ \"$1\" = {command} ]; then exit {code}; fi\nexec /usr/bin/git \"$@\""
+                ),
+            );
+            let report = repositories::report(runner, clock());
+            if code == 1 {
+                let data: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+                let reason = if command == "merge-base" {
+                    "unverified history"
+                } else {
+                    "remote history unavailable locally"
+                };
+                assert_eq!(data["worktrees"][0]["status"], reason);
+            } else {
+                assert!(report.is_err(), "{command} failure went unreported");
+            }
+        }
+    }
+}
+
+#[test]
+fn worktree_report_keeps_accessible_rows_and_identifies_failed_commands() {
+    let dir = fixture();
+    let output = isolated(dir.path(), "report-errors").output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut stream = serde_json::Deserializer::from_str(&text[text.find('{').unwrap()..])
+        .into_iter::<serde_json::Value>();
+    let data = stream.next().unwrap().unwrap();
+    let errors = data["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 2);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e["target"].as_str().unwrap().ends_with("/.private"))
+    );
+    assert!(errors.iter().any(|e| {
+        let detail = e["result"].as_str().unwrap();
+        detail.contains("git ls-files failed") && detail.contains("package.json in the index")
+    }));
+    assert!(!text.contains("private diagnostic"));
+    assert_eq!(data["worktrees"].as_array().unwrap().len(), 2);
+    assert!(
+        data["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["landing"] == "ancestor")
+    );
+}
+
+pub(super) fn report_errors(runner: &Runner) {
+    let h = runner.home;
+    let Checkout { repo, tree, .. } = Checkout::new(h);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            h.join("projects/clean").to_str().unwrap(),
+        ],
+    );
+    fs::write(repo.join(".git/info/exclude"), "node_modules/\n").unwrap();
+    fs::write(tree.join("package.json"), "{}").unwrap();
+    git(&tree, &["add", "package.json"]);
+    git(&tree, &["commit", "-m", "manifest"]);
+    fs::create_dir(tree.join("node_modules")).unwrap();
+    fs::write(tree.join("node_modules/file"), "generated").unwrap();
+    fs::remove_file(h.join("bin/git")).unwrap();
+    script(
+        h,
+        "git",
+        "case \" $* \" in *' --error-unmatch '*) echo 'private diagnostic' >&2; exit 128;; esac\nexec /usr/bin/git \"$@\"",
+    );
+    let private = h.join("projects/.private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = repositories::report(runner, clock());
+    fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        report.unwrap_err().to_string(),
+        "incomplete worktree inspection"
     );
 }
 

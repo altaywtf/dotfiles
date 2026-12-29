@@ -33,7 +33,12 @@ pub(super) fn real(path: &Path) -> io::Result<bool> {
     Ok(path.canonicalize()?.as_os_str() == path.as_os_str())
 }
 
-pub(super) fn owners(root: &Path, depth: u8, include_hidden: bool) -> io::Result<Vec<PathBuf>> {
+pub(super) fn owners(
+    root: &Path,
+    depth: u8,
+    include_hidden: bool,
+    on_error: &mut impl FnMut(&Path, Error) -> io::Result<()>,
+) -> io::Result<Vec<PathBuf>> {
     if !root.try_exists()? || linked(&fs::symlink_metadata(root)?) {
         return Ok(vec![]);
     }
@@ -53,12 +58,27 @@ pub(super) fn owners(root: &Path, depth: u8, include_hidden: bool) -> io::Result
     let mut repos = Vec::new();
     if depth > 0 {
         for item in fs::read_dir(root)? {
-            let item = item?;
-            if item.file_type()?.is_dir()
-                && ((include_hidden && depth == 1)
-                    || !item.file_name().as_encoded_bytes().starts_with(b"."))
-            {
-                repos.extend(owners(&item.path(), depth - 1, include_hidden)?);
+            let item = match item {
+                Ok(item) => item,
+                Err(e) => {
+                    on_error(root, e)?;
+                    continue;
+                }
+            };
+            if !include_hidden && item.file_name().as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let path = item.path();
+            let found = item.file_type().and_then(|kind| {
+                if kind.is_dir() {
+                    owners(&path, depth - 1, include_hidden, on_error)
+                } else {
+                    Ok(vec![])
+                }
+            });
+            match found {
+                Ok(found) => repos.extend(found),
+                Err(e) => on_error(&path, e)?,
             }
         }
     }
@@ -120,13 +140,20 @@ pub(super) fn trees(text: &str) -> io::Result<Vec<Tree<'_>>> {
         .collect()
 }
 
+pub(super) fn git_command<'a>(args: &[&'a str]) -> &'a str {
+    match args {
+        ["--literal-pathspecs", name, ..] | ["-c", _, name, ..] | [name, ..] => name,
+        [] => "inspection",
+    }
+}
+
 impl Git<'_> {
     pub(super) fn bytes(&self, args: &[&str]) -> io::Result<Vec<u8>> {
         let reply = self.run(args)?;
         if !reply.status.success() {
             return Err(Error::other(format!(
                 "git {} failed; retained local work",
-                args[0]
+                git_command(args)
             )));
         }
         Ok(reply.stdout)
@@ -138,10 +165,6 @@ impl Git<'_> {
             bytes.pop();
         }
         String::from_utf8(bytes).map_err(Error::other)
-    }
-
-    pub(super) fn success(&self, args: &[&str]) -> bool {
-        self.run(args).is_ok_and(|r| r.status.success())
     }
 
     pub(super) fn unfinished(&self) -> io::Result<bool> {

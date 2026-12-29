@@ -89,6 +89,9 @@ fn sandbox() {
         "detached" => worktrees::detached(&runner),
         "landed" => worktrees::landed(&runner),
         "report" => worktrees::report(&runner),
+        "report-alias" => worktrees::report_alias(&runner),
+        "report-history" => worktrees::report_history(&runner),
+        "report-errors" => worktrees::report_errors(&runner),
         "signal" => {
             run(&home, &["--dry-run".into()]).unwrap();
         }
