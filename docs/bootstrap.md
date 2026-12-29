@@ -1,7 +1,10 @@
 # Bootstrap Guide
 
 Run commands from the repository root as the target Unix user. Choose a
-[profile](profiles.md) first.
+[profile](profiles.md) first. `./dotfiles prepare` uses mise to install and
+verify the native CLI for this checkout. It does not apply a profile, enroll
+an updater or install repository packages. Keep a full clone so the launcher
+can identify a compatible release.
 
 ## First-Time Prerequisites
 
@@ -35,13 +38,12 @@ mkdir -p ~/projects
 git clone https://github.com/altaywtf/dotfiles.git ~/projects/dotfiles
 cd ~/projects/dotfiles
 ./dotfiles prepare
-export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 ```
 
 - `workstation` profiles are macOS-only; use `base` or `devbox`.
 - [Blood](https://github.com/anomalyco/blood#get-started) needs Clang 16 or newer.
   Check `clang --version` on older Ubuntu releases. The x86-64 compiler needs AVX2 and BMI2.
-- The [sudo wrapper](../identity/devbox-sudo.ts) calls `age` by fixed path.
+- The [sudo wrapper](../bootstrap/native/src/identity/sudo.rs) calls `age` by fixed path.
 - `devbox` profiles without [`--managed`](devbox.md#managed-linux-devbox) also need Tailscale installed and joined, and systemd
   lingering: `sudo loginctl enable-linger <user>`. Without lingering the
   [maintenance timer](software-updates.md) stops at logout.
@@ -56,14 +58,13 @@ mkdir -p ~/projects
 git clone https://github.com/altaywtf/dotfiles.git ~/projects/dotfiles
 cd ~/projects/dotfiles
 ./dotfiles prepare
-export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 ```
 
 - Run Homebrew commands as the user who owns its prefix.
 - If `/usr/local/bin` is missing, run `sudo install -d -o root -g wheel -m 0755 /usr/local/bin`
   before installing the Brewfile. The Docker Desktop cask expects that directory.
-- On a Mac set up over SSH, run `configure-power.ts` from
-  [Apply a Profile](#apply-a-profile) right after `prepare`. A fresh Mac mini
+- On a Mac set up over SSH, have the administrator run
+  `./dotfiles darwin apply power` right after `prepare`. A fresh Mac mini
   idle-sleeps, and SSH sessions then time out until someone wakes it locally.
 
 ### Source Archive Without Git
@@ -90,8 +91,9 @@ new destination and keep the archive and `.release-tag` together.
 )
 ```
 
-Once Git and `gh` work, move the archive aside and clone fresh before any Git
-update or contribution.
+The commands above run in a subshell. Enter `~/projects/dotfiles` and run
+`./dotfiles prepare` to verify the release. Once Git and `gh` work, move the
+archive aside and clone fresh before any Git update or contribution.
 
 ### Rehearse a Native Release
 
@@ -104,43 +106,51 @@ change either downloaded source.
 
 ## Apply a Profile
 
-Use a role and `--personal` with `./dotfiles`, for example
-`./dotfiles apply workstation --personal`. Pass the same selection as one
-argument to internal tools: `./homebrew/brew-bundle.ts 'workstation personal'`
-and `./identity/configure-git.ts --profile 'workstation personal'`.
-For a workstation without personal settings:
+On Linux, run `mise trust`, `./dotfiles diff base` and `./dotfiles apply base`
+for a standard human account. For a Mac workstation without personal settings,
+run:
 
 ```zsh
-profile=workstation # choose your profile
-./homebrew/brew-bundle.ts "$profile" # macOS only
+profile=workstation
 mise trust
+./dotfiles darwin apply packages --profile "$profile" # macOS Homebrew owner only
 ./dotfiles diff "$profile"
 ./dotfiles apply "$profile"
-./identity/configure-git.ts --profile "$profile"
-gh auth login
 ```
 
-- Configure [Git authorship and SSH keys](identities.md#developer-git-and-ssh).
+For a personal workstation, pass `workstation --personal` to `diff`, `apply`
+and `check`. Commands with `--profile` take the whole selection as one value,
+for example `./dotfiles darwin apply packages --profile 'workstation personal'`.
+Use the [devbox guide](devbox.md) for managed Linux hosts.
+
+- After applying a human profile, configure [Git authorship and SSH keys](identities.md#developer-git-and-ssh).
+  For developer keys, supply `GIT_USER_NAME`, `GIT_USER_EMAIL`, `GIT_SIGNING_KEY`
+  and `GIT_SSH_IDENTITY_FILE` to `./dotfiles identity configure-git` for that
+  command only. Use unencrypted private keys directly under `~/.ssh`. Run
+  `gh auth login` separately for interactive GitHub access.
 - On macOS, install [the pinned Xcode](mobile-and-tv-development.md) with
-  `mise run xcode:install`.
+  `mise run xcode:install` (`./dotfiles darwin apply xcode`).
 - Use [noninteractive identity setup](identities.md#agent-setup) for managed
   Git, SSH and fnox keys.
 - Extra Homebrew packages go in a
   [local Brewfile](profiles.md#local-homebrew-additions) or
   [external capabilities](profiles.md#externally-managed-homebrew-capabilities).
 - Provisioning that applies from a clone and then deletes it sets
-  `DOTFILES_TEMPORARY_SOURCE=1` for `./dotfiles apply` and `check`; the profile then
-  renders no updater.
+  `DOTFILES_TEMPORARY_SOURCE=1` for `./dotfiles apply` and `./dotfiles check`;
+  the profile then renders no updater. If an existing job uses a persistent
+  checkout, keep it and apply from there.
 
-On macOS, run these host-wide steps once from the administrator account:
+On macOS, run these host-wide steps once from the administrator account
+in a trusted checkout:
 
 ```zsh
-./bootstrap/darwin/configure-power.ts --profile "$profile"   # no sleep on power
-mise -E spotlight bootstrap macos defaults apply             # no indexing
+./dotfiles darwin apply power                   # no sleep on power
+mise -E spotlight bootstrap macos defaults apply # no indexing
 ```
 
-Mac devbox checks fail until `configure-power.ts` has run. Profile checks fail while Spotlight indexes. To keep indexing, skip
-the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
+Mac devbox checks require the plugged-in power settings above. Profile
+checks verify the Spotlight defaults. To keep indexing, skip the Spotlight
+step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
 [`zshenv.local`](managed-files.md#local-overrides).
 
 ### Workstation Options
@@ -150,10 +160,11 @@ the Spotlight step and export `DOTFILES_SKIP_SPOTLIGHT_CHECK=1` in
   original apply command, including any `--switch-profile` flag.
   Restart Ghostty after applying. Other Mac desktops
   use Berkeley Mono Variable if installed. Both fall back to Menlo.
-- On `workstation --personal`, `./bootstrap/darwin/app-store/personal.ts`
-  removes unused bundled App Store apps; it may prompt for a password.
+- On a personal workstation, preview bundled App Store removals with
+  `./dotfiles darwin apply app-store --dry-run`. If you want those apps
+  removed, run `./dotfiles darwin apply app-store`. It may prompt for a password.
 - Helium is the primary browser. Quit it, then run
-  `./bootstrap/darwin/configure-helium.ts`; confirm the macOS default-browser
+  `./dotfiles darwin apply helium`; confirm the macOS default-browser
   prompt. Rerun it after adding a Helium profile.
   - It sets [Helium's vertical layout](https://github.com/imputnet/helium/blob/main/patches/helium/ui/layout/core.patch)
     in every profile.
@@ -174,8 +185,8 @@ and a black wallpaper. It pins Helium and Ghostty beside Finder. Confirm the
 macOS prompt to use Helium for web links. Check `duti -d http` and `duti -d https`.
 
 ```zsh
-./bootstrap/darwin/configure-desktop.ts
-./verify/bootstrap.ts --desktop
+./dotfiles darwin apply desktop
+./dotfiles check --desktop
 ```
 
 For an unattended macOS devbox, turn FileVault off and enable automatic login
@@ -187,7 +198,7 @@ Run as each intended Unix user:
 
 ```zsh
 mise run maintenance:check
-./dotfiles check "$profile"
+./dotfiles check # reuse the saved selection
 mise run audit host
 mise run audit workstation   # workstations
 ```
@@ -217,7 +228,11 @@ For package-only refreshes, use [Software updates](software-updates.md).
 
 An old updater can apply `main` by itself, so do the first update by hand:
 
-1. Run `mise run maintenance:disable` and wait for a running update to end.
+1. Record whether updates were enabled. Wait for a running update to end,
+   then disable the user job with `mise run maintenance:disable`. For an
+   obsolete job or a system daemon, see [Repair an Obsolete Updater](#repair-an-obsolete-updater).
+   Keep the old checkout, Node runtime and dependencies until no loaded job
+   or cached Topgrade command needs them.
 2. Back up `~/.zshrc`, `~/.zshenv`, `~/.gitconfig`, `~/.ssh/config`, `~/.claude`,
    `~/.codex`, `~/.config`, `Brewfile.local` and `agents/local.json`. An apply
    overwrites managed files. In `.zshrc` and `.zshenv` it keeps only
@@ -225,9 +240,11 @@ An old updater can apply `main` by itself, so do the first update by hand:
 3. Check that `mise --version` is 2026.8.13 or later; upgrade it if not.
 4. Update the checkout as above, then run `./dotfiles prepare` and
    `./dotfiles diff`. Stop if the preview removes something you need.
-5. Run `./dotfiles apply`, `./dotfiles check` and `mise run agents:doctor`.
-   Read every warning.
-6. Enable updates again only where [this is allowed](software-updates.md#enable-and-use).
+5. Run `./dotfiles apply`, `./dotfiles check` and `./dotfiles agents doctor`.
+   Read every warning. If you need to recover edits, inspect the
+   [file backups](managed-files.md#chezmoi) before another apply.
+6. Leave disabled jobs off. Re-enable updates only at the owner's request
+   and where [this is allowed](software-updates.md#enable-and-use).
 
 ### Repair an Obsolete Updater
 
@@ -244,8 +261,7 @@ have the administrator repair the daemon instead of enabling a second job.
    restore connectivity and retry. Stop if you cannot confirm the old job
    is inactive. Never create `bootstrap/native/active` by hand.
 2. Follow [After a Long Gap](#after-a-long-gap) from step 2 through the
-   profile check. On a native checkout use `./dotfiles agents doctor` for
-   diagnostics. Resolve failures before continuing.
+   profile check. Resolve failures before continuing.
 3. Inspect the installed command before enrolling. An old job may still
    point to a missing `maintenance/run.ts`. Follow
    [Recover an Older Schedule](software-updates.md#recover-an-older-schedule)
@@ -274,11 +290,11 @@ have the administrator repair the daemon instead of enabling a second job.
 
 ## Troubleshooting
 
-| Failure                                                                    | Recovery                                                                                                                                                                                                                                                   |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A systemd user service cannot find `codex`, `claude`, or another mise tool | Apply dotfiles to refresh the user manager's `PATH`, then rerun the profile check.                                                                                                                                                                         |
-| Homebrew drift                                                             | [Migrate slopwake](profiles.md#choose-a-profile) first if needed. Keep intentional extras in a [local Brewfile](profiles.md#local-homebrew-additions), then review and run `./homebrew/brew-bundle.ts --cleanup <profile>`, which removes everything else. |
-| Git dubious ownership under `/opt/homebrew`                                | Rerun `configure-git.ts` with the selected profile.                                                                                                                                                                                                        |
-| GitHub SSH authentication                                                  | Check the local key and rerun [Git configuration](identities.md#developer-git-and-ssh).                                                                                                                                                                    |
-| Secret access over SSH                                                     | Check the deployment recipient and encrypted repository policy in [Identity provisioning](identities.md).                                                                                                                                                  |
-| SSH to a new Mac times out intermittently                                  | Check `pmset -g log` for `Idle Sleep` or `Dark Wake Thermal Emergency`; wake it locally and run `configure-power.ts`.                                                                                                                                      |
+| Failure                                                                    | Recovery                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A systemd user service cannot find `codex`, `claude`, or another mise tool | Apply dotfiles to refresh the user manager's `PATH`, then rerun the profile check.                                                                                                                                                                                                |
+| Homebrew drift                                                             | [Migrate slopwake](profiles.md#choose-a-profile) first if needed. Keep intentional extras in a [local Brewfile](profiles.md#local-homebrew-additions), then review and run `./dotfiles darwin cleanup packages --profile "$(./dotfiles profile)"`, which removes everything else. |
+| Git dubious ownership under `/opt/homebrew`                                | Rerun `./dotfiles identity configure-git` with the developer settings above.                                                                                                                                                                                                      |
+| GitHub SSH authentication                                                  | Check the local key and rerun [Git configuration](identities.md#developer-git-and-ssh).                                                                                                                                                                                           |
+| Secret access over SSH                                                     | Check the deployment recipient and encrypted repository policy in [Identity provisioning](identities.md).                                                                                                                                                                         |
+| SSH to a new Mac times out intermittently                                  | Check `pmset -g log` for `Idle Sleep` or `Dark Wake Thermal Emergency`; wake it locally and run `./dotfiles darwin apply power`.                                                                                                                                                  |

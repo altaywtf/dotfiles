@@ -96,14 +96,13 @@ fn desktop_is_opt_in_for_mac_devbox_checks_only() -> io::Result<()> {
     Ok(())
 }
 
-#[test]
-fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().canonicalize()?;
+#[cfg(target_os = "linux")]
+#[path = "install/obsolete_repair.rs"]
+mod obsolete_repair;
+
+fn install_fixture(home: &std::path::Path) -> io::Result<impl Fn(&str, &str) -> io::Result<()>> {
     let bin = home.join("bin");
     let repo = home.join("repo");
-    let marker = home.join(".config/dotfiles/profile");
-    let pending = marker.with_file_name("profile.pending");
     for dir in [
         "agents",
         "chezmoi/.chezmoitemplates",
@@ -132,7 +131,7 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
         repo.join("agents/layers.json"),
         r#"{"base":{},"workstation":{},"devbox":{},"personal":{}}"#,
     )?;
-    let script = |name: &str, contents: &str| -> io::Result<()> {
+    let script = move |name: &str, contents: &str| -> io::Result<()> {
         let path = bin.join(name);
         fs::write(&path, format!("#!/bin/sh\nset -eu\n{contents}\n"))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
@@ -168,9 +167,9 @@ exec "$HOME/bin/renderer" "$@""#,
 case "$*" in
   '--no-config which chezmoi '*) echo lookup >> "$HOME/lookups"; echo "$HOME/bin/chezmoi";;
   'where node@24.0.0') exit 1;;
-  'install') test ! -f "$HOME/fail-runtime"; /bin/mkdir -p "$HOME/runtime"; echo '#!/bin/sh
-echo v24.0.0' > "$HOME/runtime/node"; /bin/chmod +x "$HOME/runtime/node";;
-  'which node') echo "$HOME/runtime/node";;
+  'install') test ! -f "$HOME/fail-runtime"; /bin/mkdir -p "$HOME/runtime/bin"; echo '#!/bin/sh
+echo v24.0.0' > "$HOME/runtime/bin/node"; /bin/chmod +x "$HOME/runtime/bin/node";;
+  'which node') echo "$HOME/runtime/bin/node";;
   'where node') echo "$HOME/runtime";;
   'run --global dotfiles:runtime-packages')
     test -f "$HOME/.scheduled"
@@ -208,6 +207,18 @@ else
 fi
 test ! -f "$HOME/fail""#,
     )?;
+    Ok(script)
+}
+
+#[test]
+fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let bin = home.join("bin");
+    let repo = home.join("repo");
+    let script = install_fixture(&home)?;
+    let marker = home.join(".config/dotfiles/profile");
+    let pending = marker.with_file_name("profile.pending");
     let invoke = |command: &str, args: &[&str], code| -> io::Result<String> {
         let owner = home.join(".dotfiles-profile.lock/owner.json");
         let before = fs::read(&owner).ok();
@@ -249,11 +260,12 @@ test ! -f "$HOME/fail""#,
     assert!(invoke("agents", &["sync"], 3)?.contains("profile lock"));
     assert!(!home.join("actions").exists());
     drop(lock);
+    // A leftover legacy runner without its dependencies must not hide native jobs.
     fs::create_dir(repo.join("maintenance"))?;
     fs::write(repo.join("maintenance/run.ts"), "")?;
     fs::write(
         repo.join("chezmoi/dot_scheduled.tmpl"),
-        "{{ if .temporarySource }}omitted{{ else }}enabled{{ end }}",
+        "{{ if .temporarySource }}omitted{{ else }}rendered{{ end }}",
     )?;
     let first = home.join("initial");
     fs::create_dir(&first)?;
@@ -263,10 +275,14 @@ test ! -f "$HOME/fail""#,
             .current_dir(&repo)
             .env_clear()
             .env("HOME", &first)
+            .env("DOTFILES_TEMPORARY_SOURCE", "1")
             .env("PATH", &bin)
             .args(args)
             .output()?;
         assert_eq!(result.status.code(), Some(code), "{result:?}");
+        if code == 1 {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("runs updates from"));
+        }
         if code == 2 && args.contains(&"--agent-source") {
             assert!(String::from_utf8_lossy(&result.stderr).contains("existing directory"));
         }
@@ -297,7 +313,19 @@ test ! -f "$HOME/fail""#,
         "devbox personal"
     };
     assert!(initial(&["apply"], 0)?.contains(&format!("Applied {role}")));
+    assert_eq!(fs::read_to_string(first.join(".scheduled"))?, "omitted");
     assert_eq!(fs::read_to_string(&initial_marker)?, format!("{role}\n"));
+    let job = first.join(".config/systemd/user/dotfiles-software-update.service");
+    fs::create_dir_all(job.parent().unwrap())?;
+    let legacy = format!(
+        "ExecStart=\"node\" \"{}/maintenance/run.ts\"",
+        repo.display()
+    );
+    fs::write(&job, &legacy)?;
+    initial(&["diff"], 1)?;
+    initial(&["apply"], 1)?;
+    assert_eq!(fs::read_to_string(&job)?, legacy);
+    fs::remove_file(job)?;
     let compare = |args: &[&str]| -> io::Result<()> {
         let actions = home.join("actions");
         fs::write(&actions, "")?;
@@ -360,11 +388,13 @@ test ! -f "$HOME/fail""#,
             expected
         );
     }
+    let disabled = home.join(".local/state/dotfiles/updates/software-update.disabled");
+    fs::create_dir_all(disabled.parent().unwrap())?;
+    fs::write(&disabled, "opt-out")?;
     compare(&[])?;
-    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "omitted");
+    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "rendered");
+    assert_eq!(fs::read(&disabled)?, b"opt-out");
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base");
-    fs::create_dir_all(repo.join("bootstrap/native"))?;
-    fs::write(repo.join("bootstrap/native/active"), "")?;
     let switch = ["base", "--personal", "--switch-profile"];
     let lookups = fs::read(home.join("lookups"))?;
     let config = marker.parent().unwrap();
@@ -435,7 +465,8 @@ test ! -f "$HOME/fail""#,
     run(&switch, 0)?;
     assert!(!pending.exists());
     run(&[], 0)?;
-    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "enabled");
+    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "rendered");
+    assert_eq!(fs::read(&disabled)?, b"opt-out");
     assert_eq!(
         fs::read_to_string(home.join(".claude/settings.json"))?,
         "{}"
@@ -487,7 +518,7 @@ test -z "${UNRELATED:-}"
 case "$2" in
     'mise doctor') if [ -e "$HOME/bad-path" ]; then echo 'tool paths are not first in PATH' >&2; fi;;
     'mise where node'|'npm config get prefix') echo "$HOME/runtime";;
-    'mise which node'|'npm exec '*) echo "$HOME/runtime/bin/node";;
+    'mise which node'|"npm exec --offline --call 'command -v node'") echo "$HOME/runtime/bin/node";;
     'npm root --global') echo "$HOME/runtime/lib/node_modules";;
     'gh auth status '*) echo 0;;
     'printf %s "$ANDROID_HOME"') echo "$HOME/android";;
@@ -496,7 +527,7 @@ case "$2" in
     'command -v sdkmanager') echo "$HOME/android/cmdline-tools/latest/bin/sdkmanager";;
 esac"#,
     )?;
-    let check = || {
+    let check_with = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_dotfiles"))
             .current_dir(&repo)
             .env_clear()
@@ -507,8 +538,24 @@ esac"#,
             .env("CODEX_HOME", home.join("custom-codex"))
             .env("DOTFILES_SKIP_SPOTLIGHT_CHECK", "1")
             .arg("check")
+            .args(args)
             .output()
     };
+    let check = || check_with(&[]);
+    let installed = fs::metadata(&marker)?;
+    let actions = fs::read(home.join("actions"))?;
+    let explicit = check_with(&["--profile", "base personal"])?;
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(
+        explicit.stdout,
+        b"Checked base personal files, agents, runtimes and shell\n"
+    );
+    assert_eq!(fs::read(&marker)?, b"base personal\n");
+    assert_eq!(fs::metadata(&marker)?.ino(), installed.ino());
+    assert_eq!(fs::metadata(&marker)?.modified()?, installed.modified()?);
+    assert!(!pending.try_exists()?);
+    assert!(!home.join(".dotfiles-profile.lock").try_exists()?);
+    assert_eq!(fs::read(home.join("actions"))?, actions);
     let result = check()?;
     assert!(
         result.status.success(),
@@ -541,6 +588,9 @@ esac"#,
     let result = check()?;
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("tool paths are not first"));
+    let explicit = check_with(&["--profile", "base personal"])?;
+    assert_eq!(explicit.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&explicit.stderr).contains("tool paths are not first"));
     assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 5);
     invoke("maintain", &["base"], 2)?;
     let installed = fs::metadata(&marker)?.ino();
@@ -667,6 +717,7 @@ if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
     );
     assert_eq!(value["localPreference"], "keep");
     initial(&["files", "apply", "--profile", role], 0)?;
+    assert_eq!(fs::read_to_string(first.join(".scheduled"))?, "omitted");
     assert_eq!(fs::read(&settings)?, settled);
     #[cfg(target_os = "linux")]
     verify_gateway_switches(&first, &bin, &repo)?;

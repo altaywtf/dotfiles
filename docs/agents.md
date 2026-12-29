@@ -1,6 +1,6 @@
 # Agent Setup
 
-The [profile resolver](../profiles/model.ts) selects layers from
+The [catalog loader](../bootstrap/native/src/transaction/catalog.rs) selects profile layers from
 [the agent catalog](../agents/layers.json).
 
 Dotfiles sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` to disable Claude Code
@@ -81,7 +81,7 @@ Workstation setup installs [Browse](https://opencode.ai/browse) at
 [Configure Helium](bootstrap.md#workstation-options) to add its extension, then
 pair Helium with `browse pair`.
 
-The [adapter](../agents/opencode.ts) owns `~/.config/opencode/opencode.jsonc`.
+The [adapter](../bootstrap/native/src/clients/opencode.rs) owns `~/.config/opencode/opencode.jsonc`.
 Move hand edits out of the generated config before
 syncing. Use `~/.config/opencode/AGENTS.md` for additional global instructions.
 Call plugin skills by directory name without the marketplace prefix.
@@ -89,7 +89,7 @@ Sign in to MCP servers through `/mcps`. If the skill catalog is stale, run `/rel
 
 ## Agent Checks
 
-`mise run agents:doctor` checks the [local setup](../agents/doctor-probes.ts)
+`mise run agents:doctor` checks the [local setup](../bootstrap/native/src/doctor.rs)
 from the home directory. It sends no prompts. Over SSH on macOS, a signed-out
 result for any Claude account shows as `unknown` because the login keychain
 may be unavailable. Run the check locally on the Mac to confirm.
@@ -122,7 +122,7 @@ Keep private settings outside the generated files:
 - `keyCommand` runs without your shell's `PATH` or working directory.
 - To keep fragments in a private checkout, run
   `./dotfiles apply PROFILE --agent-source DIR` once
-  ([agent-source.ts](../agents/agent-source.ts)). Ship that checkout's skills
+  ([fragments.rs](../bootstrap/native/src/transaction/fragments.rs)). Ship that checkout's skills
   and MCPs as a plugin in the [personal layer](../agents/layers.json).
 
 ## Marketplace Renames
@@ -158,16 +158,17 @@ mise run agents:sync
 mise run agents:update   # also updates plugins
 ```
 
-Both run [sync.ts](../agents/sync.ts). One [adapter](../agents/adapters/registry.ts)
-per harness holds its commands. A failed harness does not stop the others.
+Both run [agent sync](../bootstrap/native/src/transaction/sync.rs).
+The [client adapters](../bootstrap/native/src/clients/) run each harness's commands.
+A failed harness does not stop the others.
 After a failed sync, fix the error and rerun `mise run agents:sync` with the
-desired selection. [Recovery](../agents/recovery.ts) can remove new installs
+desired selection. [Recovery](../bootstrap/native/src/ownership/ledger.rs) can remove new installs
 that you dropped from the selection. Check each `Unconfirmed install` warning
 in the named client. Remove the item manually only if you know it is unwanted.
 
 - Ship global skills in a plugin. Keep stack-specific skills in the consuming repository.
 - Put machine-specific MCPs and plugins in a gitignored
-  `agents/local.json` ([local.ts](../agents/local.ts)). Keep credentials out
+  [`agents/local.json`](../bootstrap/native/src/transaction/catalog.rs). Keep credentials out
   of it. Omit a category to preserve its local ownership. Set it to `[]`
   to retire this checkout's entries for that category. Removing the file
   retires this checkout's entries for all categories.

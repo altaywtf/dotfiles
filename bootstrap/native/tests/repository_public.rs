@@ -1,9 +1,9 @@
 //! Keep the repository owner name confined to reviewed external coordinates.
+#[cfg(test)]
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-// The transitional TypeScript scanner checks this source too.
 const OWNER: &str = concat!("uin", "af");
 
 fn allowed(file: &str, line: &str) -> bool {
@@ -16,11 +16,7 @@ fn allowed(file: &str, line: &str) -> bool {
         "chezmoi/.chezmoitemplates/mise.toml"
         | "chezmoi/private_dot_config/mise/config.toml.tmpl"
         | "docs/software-updates.md" => &["{owner}/recall"],
-        "renovate.json" => &[
-            "{owner}/recall",
-            "{owner}/slopwake",
-            "\"github>{owner}/.github:renovate-vite-plus-versions\"",
-        ],
+        "renovate.json" => &["{owner}/recall", "{owner}/slopwake"],
         "LICENSE" => &["Copyright (c) 2026 {owner}"],
         "mise.toml" => &["identifier \"dev.{owner}.dotfiles\""],
         ".github/workflows/verify.yml" => &[
@@ -32,9 +28,6 @@ fn allowed(file: &str, line: &str) -> bool {
             "uses: {owner}/.github/.github/actions/sign-macos@",
             "identifier: dev.{owner}.dotfiles",
         ],
-        "package.json" | "pnpm-lock.yaml" => &["@{owner}/oxlint-"],
-        "pnpm-workspace.yaml" => return line.trim() == format!("- \"@{OWNER}/*\""),
-        "vite.config.ts" => &["@{owner}/oxlint-config", "\"{owner}/no-comments\""],
         _ => return false,
     };
     let mut remaining = line.to_owned();
@@ -78,17 +71,7 @@ fn scan(root: &Path) -> Vec<String> {
     }
     // Git terminates both path and line number with NUL. Never print matching contents.
     let data = git(
-        &[
-            "grep",
-            "--untracked",
-            "-z",
-            "-n",
-            "-i",
-            "-a",
-            OWNER,
-            "--",
-            ":!verify/vendor-neutral.ts",
-        ],
+        &["grep", "--untracked", "-z", "-n", "-i", "-a", OWNER, "--"],
         true,
     );
     let mut rest = data.as_slice();
@@ -154,5 +137,16 @@ fn scan_covers_untracked_paths_tracked_lines_and_mixed_content() {
         "\"a:b\\nc\":2".into(),
     ] {
         assert!(findings.contains(&expected), "{findings:?}");
+    }
+}
+
+#[cfg(not(test))]
+fn main() {
+    let findings = scan(Path::new("."));
+    if !findings.is_empty() {
+        for finding in findings {
+            eprintln!("{finding}");
+        }
+        std::process::exit(1);
     }
 }

@@ -1,0 +1,84 @@
+name: Windows verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: "v2026.12.20"
+
+jobs:
+  verify-windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Terminal repair and encrypted transcript recovery
+        shell: pwsh
+        working-directory: bootstrap/windows
+        env:
+          DOTFILES_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pin = Select-String -Path ../../chezmoi/.chezmoitemplates/mise.toml -Pattern '^rust = "([^"]+)"$'
+          $version = $pin.Matches[0].Groups[1].Value
+          rustup toolchain install $version --profile minimal
+          $env:RUSTUP_TOOLCHAIN = $version
+          cargo test --release --locked
+          cargo test --release --locked --test desktop -- --ignored
+          $zip = Join-Path $env:RUNNER_TEMP 'restic.zip'
+          Invoke-WebRequest 'https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_windows_amd64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'bba9061c3dce081701ab353ec8cb73a78be73b71a538aad560f2d1067602b7fe') { throw 'Wrong restic archive' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/restic"
+          $env:DOTFILES_TEST_RESTIC = "$env:RUNNER_TEMP/restic/restic_0.20.0_windows_amd64.exe"
+          cargo test --release --locked --test portable hosted_portable -- --ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: synthetic-restore-x64
+          path: ${{ runner.temp }}/windows-portable-v1.json
+          retention-days: 1
+          if-no-files-found: error
+
+  restore-windows:
+    needs: verify-windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: synthetic-restore-x64
+          path: ${{ runner.temp }}
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+          cache: false
+      - name: Compare the Windows restore before indexing with Recall
+        working-directory: bootstrap/windows
+        env:
+          DOTFILES_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
+          mise --no-config x "${rust:?}" "${recall:?}" -- bash -ec '
+            DOTFILES_TEST_RECALL=$(command -v recall)
+            export DOTFILES_TEST_RECALL
+            cargo test --release --locked --test portable hosted_portable -- --ignored'

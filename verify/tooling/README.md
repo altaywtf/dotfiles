@@ -20,8 +20,16 @@ individually. The [detector](inventory.rs) matches text and filenames; it cannot
 resolve dynamically constructed commands.
 
 The scanner recognizes exact Git blobs for its detector, regression tests and
-two binary assets. After reviewing changes to one of these files, use
-`git hash-object --no-filters FILE` to update its entry in `main.rs`.
+two binary assets. For reviewed profile operations, fixtures and prose,
+`reviewed_lines` in [main.rs](main.rs) also requires the exact path and line
+number. Any change to the file brings those findings back for review.
+
+Read each reported line in context. Fix stale references and investigate
+commands before updating a review. For an intentional reference, check the
+line numbers and use `git hash-object --no-filters FILE` for the blob ID.
+Run the scanner again and compare both reports. The scanner checks working
+files, so stage new files and renames before scanning.
+
 Run `cargo test --locked --test tooling` from `bootstrap/native` to exercise
 the CLI against a disposable Git checkout, including changes to the scanner
 itself. Keep the rehearsal separate from required checks during migration.

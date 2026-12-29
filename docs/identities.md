@@ -88,19 +88,16 @@ ssh-keygen -y -f ~/.ssh/developer_ed25519 > ~/.ssh/developer_ed25519.pub
 chmod 0644 ~/.ssh/developer_ed25519.pub
 ```
 
-Configure authorship and signing with explicit operator values. When testing
-the [native candidate](../CONTRIBUTING.md#test-a-native-candidate), replace
-the last line with `bootstrap/native/target/release/dotfiles identity configure-git`.
-The candidate requires a saved human profile and both unencrypted private
-keys directly under `~/.ssh`. For a managed identity, use `identity apply`.
+Configure authorship and signing after saving a human profile. Keep both
+unencrypted private keys directly under `~/.ssh`. For a managed identity,
+use `./dotfiles identity apply`.
 
 ```zsh
-profile=workstation
 GIT_USER_NAME='Developer Name' \
 GIT_USER_EMAIL='developer@example.com' \
 GIT_SIGNING_KEY="$HOME/.ssh/developer_ed25519" \
 GIT_SSH_IDENTITY_FILE="$HOME/.ssh/developer_ed25519" \
-  ./identity/configure-git.ts --profile "$profile" --non-interactive
+  ./dotfiles identity configure-git
 ```
 
 - Register public keys with GitHub separately for authentication and signing.
@@ -117,7 +114,7 @@ GIT_SSH_IDENTITY_FILE="$HOME/.ssh/developer_ed25519" \
 ### Directory Identities
 
 A second account gets its own identity under a directory. Put `includeIf`
-blocks in `~/.config/git/identities`; `configure-git.ts` never writes it.
+blocks in `~/.config/git/identities`; `identity configure-git` never writes it.
 
 ```ini
 # ~/.config/git/identities
@@ -131,7 +128,7 @@ blocks in `~/.config/git/identities`; `configure-git.ts` never writes it.
 	signingkey = ~/.ssh/work_ed25519
 ```
 
-- Rerun `configure-git.ts` after a change. It adds each identity's public key
+- Rerun `./dotfiles identity configure-git` after a change. It adds each identity's public key
   to `allowed_signers.local`, so its commits verify locally.
 - The workstation audit warns when an included file is missing.
 - Use the real path in `gitdir:` patterns; Git resolves symlinks first.

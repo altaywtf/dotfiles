@@ -88,6 +88,16 @@ fn embedded_commands_survive_removal_of_standalone_sources() {
         ("bootstrap/windows/run.ps1", "& $runtime .\\apply.ts"),
         ("maintenance.rs", r#"Command::new("pnpm")"#),
         ("mise.toml", "run = 'effect-tsgo vp check'"),
+        ("job", "process.stdout.write(result)"),
+        ("tool", "await import('fs')"),
+        ("job", "globalThis.run()"),
+        ("build", "npx prettier --check ."),
+        ("worker", "JSON.stringify(data)"),
+        ("workflow.yml", "using: node22"),
+        ("runner", r#"args = ["--loader", "worker.MJS"]"#),
+        ("renamed", "import fs from 'fs'"),
+        ("hook.tmpl", "export default async () => true"),
+        ("copy.txt", "export const main = () => true"),
     ] {
         assert_eq!(
             findings(path, command),
@@ -108,6 +118,17 @@ fn embedded_commands_survive_removal_of_standalone_sources() {
         .is_empty()
     );
     assert!(findings("src/main.rs", "let nodes = effectful();").is_empty());
+}
+
+#[test]
+fn reviewed_table_heading_does_not_hide_stale_links_or_commands() {
+    let heading = "| File      | Effect  |";
+    let page = format!("{heading}\n| [old](../old.ts) | run |\n{heading} node");
+    assert_eq!(
+        findings("docs/agents.md", &page),
+        [(2, "documentation"), (3, "documentation")]
+    );
+    assert_eq!(findings("other.md", heading), [(1, "documentation")]);
 }
 
 #[test]
@@ -197,6 +218,49 @@ fn retirement_cli_checks_the_worktree_and_its_own_sources() {
     let strict = &["--fail-on-findings"];
     run(&["--unknown"], 2);
     run(strict, 0);
+    // A path and a previously reviewed line number alone cannot clear a hit.
+    for (path, line, command, kind) in [
+        ("AGENTS.md", 19, "Run pnpm test", "documentation"),
+        (
+            ".github/workflows/verify.yml",
+            355,
+            "run: node build.mjs",
+            "repository-reference",
+        ),
+        (
+            "chezmoi/.chezmoitemplates/mise-tasks.toml",
+            6,
+            "exec node build.js",
+            "installed-reference",
+        ),
+        (
+            "bootstrap/native/src/transaction/probes.rs",
+            172,
+            "node build.ts",
+            "repository-reference",
+        ),
+        (
+            "bootstrap/native/src/audit/adapters.rs",
+            251,
+            "actual-worker.cjs",
+            "repository-reference",
+        ),
+        (
+            "verify/sandbox.sh",
+            157,
+            "node maintenance/run.ts",
+            "repository-reference",
+        ),
+    ] {
+        write(path, b"safe");
+        let file = repo.join(path);
+        fs::write(&file, format!("{}{command}", "\n".repeat(line - 1))).unwrap();
+        assert_eq!(
+            String::from_utf8(run(strict, 1).stdout).unwrap(),
+            format!("{kind}\t{path:?}:{line}\n")
+        );
+        git(&["rm", "-qf", "--", path]);
+    }
     write(
         "chezmoi/.chezmoitemplates/mise.toml",
         b"[tools]\nnode = \"26.0.1\"",
@@ -205,6 +269,24 @@ fn retirement_cli_checks_the_worktree_and_its_own_sources() {
         run(strict, 0).stdout,
         b"profile-pin\t\"chezmoi/.chezmoitemplates/mise.toml\":2\n"
     );
+    write(
+        "chezmoi/.chezmoitemplates/mise.toml",
+        b"[tools]\nnode = \"26.0.1\"\n[tasks.test]\nrun = 'node -e \"console.log(1)\"'",
+    );
+    assert_eq!(
+        run(strict, 1).stdout,
+        b"profile-pin\t\"chezmoi/.chezmoitemplates/mise.toml\":2\ninstalled-reference\t\"chezmoi/.chezmoitemplates/mise.toml\":4\n"
+    );
+    git(&["rm", "-qf", "--", "chezmoi/.chezmoitemplates/mise.toml"]);
+    write("job.js", b"export default () => 42");
+    fs::copy(repo.join("job.js"), repo.join("copy")).unwrap();
+    git(&["add", "copy"]);
+    git(&["mv", "job.js", "renamed.txt"]);
+    assert_eq!(
+        run(strict, 1).stdout,
+        b"repository-reference\t\"copy\":1\nrepository-reference\t\"renamed.txt\":1\n"
+    );
+    git(&["rm", "-qf", "--", "copy", "renamed.txt"]);
     for (path, command, kind) in [
         ("job.MTS", "", "source"),
         ("nested/package.json.tmpl", "", "tooling"),

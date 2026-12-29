@@ -57,6 +57,13 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     } else {
         false
     };
+    if let [op, flag, name] = args.as_slice()
+        && op == "check"
+        && flag == "--profile"
+    {
+        let profile = Selection::profile_args(name)?;
+        args.splice(1.., profile);
+    }
     args.insert(0, "plan".into());
     let request = Request::parse(&args)?;
     let conflict = |e: Error| (3, e.to_string());
@@ -95,7 +102,7 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     let repo = env::current_dir().map_err(fail)?;
     let source = repo.join("chezmoi").canonicalize().map_err(fail)?;
     let binary = managed::renderer(&source).map_err(fail)?;
-    let temporary = super::services::omit_updater(&repo, target).map_err(fail)?;
+    let temporary = super::services::detached();
     let mut tx = if let Some(tx) = held {
         Ok(tx)
     } else if check {

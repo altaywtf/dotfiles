@@ -388,6 +388,8 @@ fn interrupted_git_setup_reuses_keys_and_refreshes_directory_signers() {
         run(home, "apply", "needs_authorization")["completed"],
         json!(["git.configure"])
     );
+    assert!(fs::read(home.join(SIGNING)).unwrap() == key);
+    assert!(fs::read(home.join(AGE)).unwrap() == age);
     assert!(
         fs::read_to_string(home.join(".config/git/allowed_signers.local"))
             .unwrap()

@@ -366,9 +366,9 @@ if read -r extra; then exit 3; fi
 echo '# updated' > config.toml
 "#,
         )?;
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
-        let mut command = Command::new(binary);
-        command.env_clear().env("stage", stage);
+        // A concurrent fork can briefly retain a writable descriptor for the script.
+        let mut command = Command::new("/bin/sh");
+        command.arg(binary).env_clear().env("stage", stage);
         write_config(
             command,
             home,

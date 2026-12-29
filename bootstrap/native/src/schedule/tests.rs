@@ -690,6 +690,64 @@ fn timer_disable_collects_failures_and_run_never_enrolls() {
 }
 
 #[test]
+fn status_shows_manager_failure_independently_of_the_last_receipt() {
+    use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    let s = fixture(h);
+    file(h, AGENT, "");
+    fake(h, "launchctl", "echo 'last exit code = 22'");
+    fake(h, "plutil", "echo '{\"ProgramArguments\":[]}'");
+    fake(h, "loginctl", "echo yes");
+    fake(
+        h,
+        "systemctl",
+        r#"case "$2" in
+is-enabled) echo enabled ;;
+is-active) echo active ;;
+list-timers) echo tomorrow ;;
+show)
+    if test "$4" = NeedDaemonReload; then echo no
+    else
+        echo ExecMainStatus=22
+        echo ExecMainExitTimestamp=Monday
+    fi ;;
+esac"#,
+    );
+    let now = OffsetDateTime::now_utc();
+    for (age, warning) in [
+        (None, Some("no update receipt exists")),
+        (Some(1), None),
+        (Some(14), Some("update receipt is older than 13 hours")),
+    ] {
+        let receipt = age.map(|hours| {
+            let finished = (now - Duration::hours(hours)).format(&Rfc3339).unwrap();
+            let text = format!(r#"{{"state":"finished","exitCode":0,"finishedAt":"{finished}"}}"#);
+            file(h, &format!("{UPDATES}/software-update.json"), &text);
+            text
+        });
+        let linux = s.manage(Status, false).unwrap();
+        let mac = s.manage(Status, true).unwrap();
+        assert!(linux.contains("last ExecMainStatus=22\nlast ExecMainExitTimestamp=Monday"));
+        assert!(mac.contains("last exit code = 22"));
+        if let Some(text) = receipt {
+            assert!(linux.contains(&format!("receipt: {text}")));
+            assert!(mac.contains(&text));
+        } else {
+            assert!(!linux.contains("receipt:"));
+            assert!(!mac.contains("finishedAt"));
+        }
+        assert!(!linux.contains("WARNING:"));
+        if let Some(message) = warning {
+            assert!(mac.contains(&format!("WARNING: {message}")), "{mac}");
+        } else {
+            assert!(!mac.contains("WARNING:"), "{mac}");
+        }
+    }
+}
+
+#[test]
 fn timer_status_keeps_last_result_and_receipt_when_unhealthy() {
     let tmp = tempdir().unwrap();
     let h = tmp.path();

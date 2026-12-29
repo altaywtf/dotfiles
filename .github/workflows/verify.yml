@@ -19,7 +19,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      attestations: read
     outputs:
       platforms: ${{ steps.changes.outputs.platforms == 'true' || steps.preview.outputs.version != '' }}
     steps:
@@ -78,6 +77,7 @@ jobs:
           version: ${{ env.MISE_VERSION }}
           install: false
           cache: false
+      - run: mise trust && mise run check:code
       - name: Test runtime pins and release policy
         working-directory: bootstrap/native
         run: |
@@ -94,6 +94,7 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      attestations: read
     strategy:
       fail-fast: false
       matrix:
@@ -118,6 +119,33 @@ jobs:
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
+      - name: Verify the installed predecessor archive for the upgrade sandbox
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/previous"
+          test -f bootstrap/native/active
+          cmp dotfiles bootstrap/native/entry.sh
+          tag=$(sh bootstrap/native/release.sh)
+          revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$revision" HEAD
+          file="dotfiles-Linux-$(uname -m).tar.gz"
+          mkdir "$RUNNER_TEMP/predecessor"
+          git rev-parse HEAD > "$RUNNER_TEMP/predecessor/revision"
+          cd "$RUNNER_TEMP/predecessor"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p "$file"
+          gh attestation verify "$file" -R "$GITHUB_REPOSITORY" --source-digest "$revision" \
+            --source-ref refs/heads/main --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --deny-self-hosted-runners
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          name: predecessor-linux
+          path: ${{ runner.temp }}/predecessor
+          retention-days: 3
+          if-no-files-found: error
       - name: Install age and zsh for identity and shell tests
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
@@ -127,21 +155,7 @@ jobs:
           fi
           age-keygen --version
           zsh --version
-      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
-        if: runner.arch != 'ARM64' || runner.os == 'macOS'
-        with:
-          node-version-file: ".node-version"
-      - name: Package and compare the tested binary
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ARCH" = ARM64 ]; then
-            mise run package:native
-          else
-            if [ "$RUNNER_OS" = Linux ]; then
-              mkdir -p "$RUNNER_TEMP/bin"
-              ln -s "$(command -v mise)" "$RUNNER_TEMP/bin/mise"
-            fi
-            mise run package:native ::: check:codex-native ::: check:identity-native ::: check:writer-native ::: check:migration-lab
-          fi
+      - run: mise run package:native
         env:
           DOTFILES_TEST_MISE_PIN: "1"
       - name: Verify configuration against the pinned Codex app-server
@@ -154,22 +168,159 @@ jobs:
           codex=$(sed -nE 's|^"npm:@openai/codex" = "([^"]+)"$|\1|p' "$pins")
           test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
           mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
-      - name: Verify previously installed scheduled callers
+      - name: Verify installed scheduled callers and restore synthetic backups
         working-directory: bootstrap/native
-        env:
-          # Tests resolve node symlinks, so the pinned binary must precede setup-vp's shim.
-          MISE_ACTIVATE_AGGRESSIVE: "1"
         run: |
           set -euo pipefail
           pins=../../chezmoi/.chezmoitemplates/mise.toml
           rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
           chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
-          node=$(sed -nE 's/^node = "([^"]+)"$/node@\1/p' "$pins")
-          pnpm=$(sed -nE 's/^pnpm = "([^"]+)"$/pnpm@\1/p' "$pins")
-          (cd ../.. && mise --no-config x "$node" "$pnpm" -- pnpm install --prod --ignore-scripts --frozen-lockfile)
-          mise --no-config x "$rust" "$chezmoi" "$node" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_converge --test caller_install --test updates -- --include-ignored
+          restic=$(sed -nE 's/^restic = "([^"]+)"$/restic@\1/p' "$pins")
+          recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
+          mise --no-config x "${rust:?}" "${chezmoi:?}" "${restic:?}" "${recall:?}" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_install --test caller_converge --test updates --test backup_recovery --test rendered_tasks -- --include-ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ matrix.os }}
+          path: bootstrap/native/target/dotfiles-*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+      - name: Apply the candidate archive in a clean Ubuntu account
+        if: runner.os == 'Linux'
+        env:
+          SANDBOX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          archive="bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
+          if [ "$(uname -m)" = aarch64 ]; then
+            mise run verify:sandbox devbox --managed --candidate "$archive"
+            mise run verify:sandbox devbox --managed --from refs/remotes/origin/verified \
+              --previous "$RUNNER_TEMP/predecessor/dotfiles-Linux-aarch64.tar.gz" --candidate "$archive"
+          else
+            mise run verify:sandbox base --candidate "$archive"
+          fi
+      - name: Apply the candidate archive on a macOS workstation
+        if: runner.os == 'macOS'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          brew install --cask opencode-desktop
+          mkdir "$RUNNER_TEMP/bootstrap-bin"
+          ln -s "$(command -v mise)" "$RUNNER_TEMP/bootstrap-bin/mise"
+          env -i HOME="$HOME" USER="$USER" CI=true TERM=xterm \
+            PATH="$RUNNER_TEMP/bootstrap-bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+            GITHUB_TOKEN="$GITHUB_TOKEN" SANDBOX_ORIGIN="$GITHUB_WORKSPACE" \
+            SANDBOX_CANDIDATE="$PWD/bootstrap/native/target/dotfiles-Darwin-arm64.tar.gz" \
+            bash verify/sandbox.sh workstation
+
+  verify:
+    needs: scope
+    if: ${{ !cancelled() }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: verify-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install verification tools
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          brew install age chezmoi mise shellcheck
+          mise --no-config use --global "$(sed -nE 's/^"(github:jdx\/arbitre)" = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml)"
+          printf '%s\n' "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
+
+      - name: Verify repository
+        run: |
+          mise trust
+          mise run --continue-on-error verify:fast
+          test "${{ needs.scope.result }}" = success
+
+      - name: Scan
+        if: ${{ !cancelled() }}
+        uses: uinaf/.github/.github/actions/scan@298e43ad0ae5538a837fde2d30486e6906e8fb0d # v4.30.0
+
+  verify-linux:
+    needs: native
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: verify-linux-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GITHUB_TOKEN stays scoped to mise steps: unauthenticated runners exhaust
+      # the GitHub API budget. mise lives outside ~/.local/bin so the converge
+      # tests keep their PATH stub in front.
+      - name: Install mise and the verification tools
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/bin/mise" sh
+          tools=$(sed -nE 's/^"?(chezmoi|shellcheck|github:jdx\/arbitre|gitleaks)"? = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml | tr '\n' ' ')
+          # shellcheck disable=SC2086
+          "$RUNNER_TEMP/bin/mise" --no-config use --global $tools
+          printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
+          printf 'MISE_DATA_DIR=%s\nMISE_GLOBAL_CONFIG_FILE=%s\n' "$HOME/.local/share/mise" "$HOME/.config/mise/config.toml" >> "$GITHUB_ENV"
+          sudo apt-get install -y -qq age zsh >/dev/null
+
+      - name: Verify repository
+        run: mise trust && mise run --continue-on-error verify:fast
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-ubuntu-24.04
+          path: ${{ runner.temp }}
+      - name: Use the packaged CLI for account checks
+        run: |
+          mkdir -p bootstrap/native/target/release
+          tar -xzf "$RUNNER_TEMP/dotfiles-Linux-x86_64.tar.gz" -C bootstrap/native/target/release dotfiles
+      - name: Converge an isolated unattended account twice
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          trap 'rm -rf "$home"' EXIT
+          agent() {
+            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+              MISE_DATA_DIR="$home/.local/share/mise" \
+              MISE_GLOBAL_CONFIG_FILE="$home/.config/mise/config.toml" \
+              bootstrap/native/target/release/dotfiles "$@" agent
+          }
+          agent diff | grep -F 'node.install'
+          test ! -e "$home/.config/dotfiles/profile"
+          if agent check; then exit 1; fi
+          agent apply
+          env -i -C "$home" HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            "$home/.local/share/mise/shims/tear" --version | grep -E '^tear [0-9]+\.'
+          agent check | grep -Fx '{"changes":[]}'
+          agent apply | grep -Fx '{"changes":[]}'
+          rm "$home/.config/dotfiles/profile"
+          agent diff | grep -Fx '{"changes":["profile.record"]}'
+          test ! -e "$home/.config/dotfiles/profile"
+          if agent check; then exit 1; fi
+          agent apply | grep -Fx '{"changes":["profile.record"]}'
+          agent check | grep -Fx '{"changes":[]}'
+          printf 'agent\n' | cmp - "$home/.config/dotfiles/profile"
+          for path in .zshrc .zshenv .oh-my-zsh .gitconfig .ssh .agents .claude .codex .config/gh .config/opencode .local/state/dotfiles/agents; do
+            test ! -e "$home/$path" && test ! -L "$home/$path" || exit 1
+          done
+
       - name: Install and repair a dedicated account through the native CLI
-        if: matrix.os == 'ubuntu-24.04'
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
@@ -192,14 +343,13 @@ jobs:
           grep -F 'node.install' "$home/drift"
           native apply | grep -F 'node.install'
           native check | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" CI=true PATH="$data/installs/node/$version/bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            ./dotfiles check agent | grep -Fx '{"changes":[]}'
+          env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            bootstrap/native/target/release/dotfiles check agent | grep -Fx '{"changes":[]}'
           mv "$data" "$home/custom-mise"
           data="$home/custom-mise"
           native check | grep -Fx '{"changes":[]}'
 
       - name: Repair a missing human profile runtime from a minimal shell
-        if: matrix.os == 'ubuntu-24.04'
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
@@ -239,258 +389,32 @@ jobs:
           test -x "$home/tools/installs/bun/$bun/bin/bun"
 
       - name: Resolve the rendered Linux mise config
-        if: matrix.os == 'ubuntu-24.04'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
           data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
-          pin=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' chezmoi/.chezmoitemplates/mise.toml)
-          mise --no-config x "${pin:?}" -- chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
+          chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
           MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
 
-      # chezmoi resolves .chezmoi.homeDir from the real user, and systemd-analyze
-      # requires the ExecStart binary, so a stub node lives in the runner's home.
       - name: Verify the rendered systemd user units
-        if: matrix.os == 'ubuntu-24.04'
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
           units="$home/.config/systemd/user"
           data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
-          mkdir -p "$units" "$HOME/.local/share/mise/installs/node/latest/bin"
-          node="$HOME/.local/share/mise/installs/node/latest/bin/node"
-          if [ ! -e "$node" ]; then install -m 0755 /dev/null "$node"; fi
-          pin=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          mkdir -p "$units"
           for unit in dotfiles-software-update.service dotfiles-software-update.timer; do
-            rendered="$(mise --no-config x "${pin:?}" -- chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$units/$unit")"
+            rendered="$(chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$units/$unit")"
             printf '%s\n' "$rendered" > "$units/$unit"
           done
+          grep -F "ExecStart=\"$PWD/dotfiles\" software-update -- " "$units/dotfiles-software-update.service"
           systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: candidate-${{ matrix.os }}
-          path: bootstrap/native/target/dotfiles-*.tar.gz
-          if-no-files-found: error
-          retention-days: 3
-      - name: Apply the candidate archive in a clean Ubuntu account
-        if: runner.os == 'Linux'
-        env:
-          SANDBOX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          archive="bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
-          if [ "$(uname -m)" = aarch64 ]; then
-            mise run verify:sandbox devbox --managed --candidate "$archive"
-            git fetch --quiet --depth=1 origin 966a23a86c957b03331f9440f546c8b575fe8184
-            mise run verify:sandbox devbox --managed --from FETCH_HEAD --candidate "$archive"
-          else
-            mise run verify:sandbox base --candidate "$archive"
-          fi
-      - name: Apply the candidate archive on a macOS workstation
-        if: runner.os == 'macOS'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          brew install --cask opencode-desktop
-          mkdir "$RUNNER_TEMP/bootstrap-bin"
-          ln -s "$(command -v mise)" "$RUNNER_TEMP/bootstrap-bin/mise"
-          env -i HOME="$HOME" USER="$USER" CI=true TERM=xterm \
-            PATH="$RUNNER_TEMP/bootstrap-bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-            GITHUB_TOKEN="$GITHUB_TOKEN" SANDBOX_ORIGIN="$GITHUB_WORKSPACE" \
-            SANDBOX_CANDIDATE="$PWD/bootstrap/native/target/dotfiles-Darwin-arm64.tar.gz" \
-            bash verify/sandbox.sh workstation
-
-  verify:
-    needs: scope
-    if: ${{ !cancelled() }}
-    runs-on: macos-26
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    concurrency:
-      group: verify-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    env:
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Vite+
-        uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
-        with:
-          node-version-file: ".node-version"
-
-      - name: Install verification tools
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          brew install age chezmoi mise shellcheck
-          mise --no-config use --global "$(sed -nE 's/^"(github:jdx\/arbitre)" = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml)"
-          printf '%s\n' "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
-
-      - name: Verify repository
-        env:
-          PLATFORMS: ${{ needs.scope.outputs.platforms }}
-        run: |
-          mise trust
-          if [ "$PLATFORMS" = false ]; then
-            mise run --continue-on-error verify:sources
-          else
-            mise run --continue-on-error verify:portable
-          fi
-          test "${{ needs.scope.result }}" = success
-
-      - name: Scan
-        if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@298e43ad0ae5538a837fde2d30486e6906e8fb0d # v4.30.0
-
-  verify-windows:
-    needs: scope
-    if: needs.scope.outputs.platforms == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
-        with:
-          node-version-file: ".node-version"
-      - name: Apply Windows Terminal twice and check the user fonts
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          node bootstrap/windows/apply.ts test-terminal
-          node bootstrap/windows/apply.ts test-terminal
-          node bootstrap/windows/apply.ts test-terminal --check
-      - name: Preserve the existing Terminal profile and repair missing registrations
-        shell: pwsh
-        working-directory: bootstrap/windows
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $pin = Select-String -Path ../../chezmoi/.chezmoitemplates/mise.toml -Pattern '^rust = "([^"]+)"$'
-          $version = $pin.Matches[0].Groups[1].Value
-          rustup toolchain install $version --profile minimal
-          $env:RUSTUP_TOOLCHAIN = $version
-          cargo test --locked
-          cargo build --release --locked
-          $exe = '.\target\release\dotfiles-windows.exe'
-          $fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Dotfiles\terminal.json'
-          $before = (Get-FileHash $fragment).Hash
-          function MissingFonts {
-            $key = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
-            $fonts = Get-Item $key -ErrorAction SilentlyContinue
-            foreach ($style in 'Regular', 'Bold', 'Italic', 'Bold Italic') {
-              if (!$fonts -or $null -eq $fonts.GetValue("OpenMono Nerd $style (TrueType)")) {
-                $style
-              }
-            }
-          }
-          $missing = @(MissingFonts)
-          if ($missing.Count) {
-            $err = Join-Path $env:RUNNER_TEMP 'registration-error.txt'
-            $probe = Start-Process $exe -ArgumentList 'test-terminal','--check' -Wait -PassThru -NoNewWindow -RedirectStandardError $err
-            if ($probe.ExitCode -ne 1 -or (Get-Content $err -Raw) -notmatch '^Missing registration:' -or
-                ($missing -join ',') -ne (@(MissingFonts) -join ',')) {
-              throw 'Expected read-only registration failure'
-            }
-          } else {
-            & $exe test-terminal --check
-          }
-          & $exe test-terminal
-          & $exe test-terminal
-          & $exe test-terminal --check
-          if ((MissingFonts) -or (Get-FileHash $fragment).Hash -ne $before) {
-            throw 'Missing font registration or changed Terminal profile'
-          }
-          node apply.ts test-terminal --check
-
-  verify-linux:
-    needs: scope
-    if: needs.scope.outputs.platforms == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    concurrency:
-      group: verify-linux-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Vite+
-        uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
-        with:
-          node-version-file: ".node-version"
-
-      # GITHUB_TOKEN stays scoped to mise steps: unauthenticated runners exhaust
-      # the GitHub API budget. mise lives outside ~/.local/bin so the converge
-      # tests keep their PATH stub in front.
-      - name: Install mise and the verification tools
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/bin/mise" sh
-          tools=$(sed -nE 's/^"?(chezmoi|shellcheck|github:jdx\/arbitre|gitleaks)"? = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml | tr '\n' ' ')
-          # shellcheck disable=SC2086
-          "$RUNNER_TEMP/bin/mise" --no-config use --global $tools
-          printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
-          printf 'MISE_DATA_DIR=%s\nMISE_GLOBAL_CONFIG_FILE=%s\n' "$HOME/.local/share/mise" "$HOME/.config/mise/config.toml" >> "$GITHUB_ENV"
-          sudo apt-get install -y -qq age zsh >/dev/null
-
-      - name: Verify repository
-        run: mise trust && mise run --continue-on-error verify:portable
-
-      - name: Converge an isolated unattended account twice
-        run: |
-          set -euo pipefail
-          home="$(mktemp -d)"
-          # A setup-vp shim resolves relative to HOME. Keep its runtime outside the test account.
-          version=$(cat .node-version)
-          mise --no-config install "node@${version:?}"
-          node_bin="$(mise --no-config where "node@$version")/bin"
-          test "$("$node_bin/node" --version)" = "v$version"
-          agent() {
-            env -i HOME="$home" CI=true PATH="$node_bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
-              MISE_DATA_DIR="$home/.local/share/mise" \
-              MISE_GLOBAL_CONFIG_FILE="$home/.config/mise/config.toml" \
-              ./dotfiles "$@" agent
-          }
-          agent diff | grep -F 'node.install'
-          test ! -e "$home/.config/dotfiles/profile"
-          if agent check; then exit 1; fi
-          agent apply
-          env -i -C "$home" HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            "$home/.local/share/mise/shims/tear" --version | grep -E '^tear [0-9]+\.'
-          agent check | grep -Fx '{"changes":[]}'
-          agent apply | grep -Fx '{"changes":[]}'
-          rm "$home/.config/dotfiles/profile"
-          agent diff | grep -Fx '{"changes":["profile.record"]}'
-          test ! -e "$home/.config/dotfiles/profile"
-          if agent check; then exit 1; fi
-          agent apply | grep -Fx '{"changes":["profile.record"]}'
-          agent check | grep -Fx '{"changes":[]}'
-          printf 'agent\n' | cmp - "$home/.config/dotfiles/profile"
-          for path in .zshrc .zshenv .oh-my-zsh .gitconfig .ssh .agents .claude .codex .config/gh .config/opencode .local/state/dotfiles/agents; do
-            test ! -e "$home/$path" && test ! -L "$home/$path" || exit 1
-          done
-
   sandbox:
-    needs: scope
-    if: needs.scope.outputs.platforms == 'true'
     name: Apply ${{ matrix.profile }}
+    needs: native
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -498,7 +422,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [base, devbox --managed, devbox --managed --from FETCH_HEAD]
+        profile: [base, devbox --managed, upgrade]
     concurrency:
       group: sandbox-${{ matrix.profile }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -508,20 +432,40 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-ubuntu-24.04
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.profile == 'upgrade'
+        with:
+          name: predecessor-linux
+          path: ${{ runner.temp }}/predecessor
       - name: Apply the profile to a new account
         env:
           SANDBOX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROFILE: ${{ matrix.profile }}
         run: |
           set -euo pipefail
-          git fetch --quiet --depth=1 origin verified
+          case "$PROFILE" in
+            base) args=(base) ;;
+            'devbox --managed') args=(devbox --managed) ;;
+            upgrade)
+              # verified can advance while the package matrix is running.
+              previous=$(cat "$RUNNER_TEMP/predecessor/revision")
+              [[ "$previous" =~ ^[0-9a-f]{40}$ ]] || exit 2
+              git fetch --quiet --no-tags --depth=1 origin "$previous"
+              test "$(git rev-parse FETCH_HEAD)" = "$previous"
+              args=(devbox --managed --from "$previous" --previous "$RUNNER_TEMP/predecessor/dotfiles-Linux-x86_64.tar.gz") ;;
+            *) exit 2 ;;
+          esac
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/mise" sh
           "$RUNNER_TEMP/mise" trust
-          "$RUNNER_TEMP/mise" run verify:sandbox ${{ matrix.profile }}
+          "$RUNNER_TEMP/mise" run verify:sandbox "${args[@]}" --release "$RUNNER_TEMP/dotfiles-Linux-x86_64.tar.gz"
 
   sandbox-macos:
-    needs: scope
-    if: needs.scope.outputs.platforms == 'true'
     name: Apply workstation
+    needs: native
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
@@ -537,16 +481,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-macos-26
+          path: ${{ runner.temp }}
       - name: Install the prerequisites
         run: brew install mise && brew install --cask opencode-desktop
 
       - name: Apply the profile to the runner's account
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" bash verify/sandbox.sh workstation
+        run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" SANDBOX_RELEASE="$RUNNER_TEMP/dotfiles-Darwin-arm64.tar.gz" bash verify/sandbox.sh workstation
 
   eligible:
-    needs: [scope, repository, native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
+    needs: [scope, repository, native, verify, verify-linux, sandbox, sandbox-macos]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions: {}
@@ -556,33 +504,61 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           VERIFY: ${{ needs.verify.result }}
           PLATFORMS: ${{ needs.scope.outputs.platforms }}
-          RESULTS: ${{ needs.repository.result }} ${{ needs.native.result }} ${{ needs.verify-linux.result }} ${{ needs.verify-windows.result }} ${{ needs.sandbox.result }} ${{ needs.sandbox-macos.result }}
+          RESULTS: ${{ needs.repository.result }} ${{ needs.native.result }} ${{ needs.verify-linux.result }} ${{ needs.sandbox.result }} ${{ needs.sandbox-macos.result }}
         run: |
           test "$SCOPE" = success
           test "$VERIFY" = success
           case "$PLATFORMS" in
-            true) test "$RESULTS" = "skipped success success success success success" ;;
-            false) test "$RESULTS" = "success skipped skipped skipped skipped skipped" ;;
+            true) test "$RESULTS" = "skipped success success success success" ;;
+            false) test "$RESULTS" = "success skipped skipped skipped skipped" ;;
             *) exit 1 ;;
           esac
 
-  promotion-hold:
-    name: Report the held verified revision
+  promote:
+    name: Advance verified after release checks
     needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.ready == 'true' }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write
     steps:
-      - name: Record the fleet revision after release checks
+      - name: Fast-forward the existing verified branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          held=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/verified" --jq .object.sha)
-          [[ "$held" =~ ^[0-9a-f]{40}$ ]]
-          echo "::notice::Promotion on hold for $GITHUB_SHA; verified is $held"
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != 0000000000000000000000000000000000000000 ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          repository_id=$(gh api "$repo" --jq .node_id)
+          test -n "$repository_id"
+          ref() { gh api "$repo/git/ref/heads/$1" --jq .object.sha; }
+          old=$(ref verified)
+          [[ "$old" =~ ^[0-9a-f]{40}$ && "$old" != 0000000000000000000000000000000000000000 ]]
+          gh api "$repo/compare/$old...$GITHUB_SHA" | jq -se 'length == 1 and .[0].status == "ahead" and .[0].behind_by == 0'
+          verified=$(ref verified)
+          main=$(ref main)
+          test "$verified" = "$old"
+          test "$main" = "$GITHUB_SHA"
+          # A lost response is ambiguous. Read both refs even on failure; never retry the write.
+          status=0
+          # GraphQL variables are bound by gh.
+          # shellcheck disable=SC2016
+          gh api graphql -f query='mutation($repo:ID!,$old:GitObjectID!,$new:GitObjectID!){
+            updateRefs(input:{repositoryId:$repo,clientMutationId:"promote",refUpdates:[
+              {name:"refs/heads/verified",beforeOid:$old,afterOid:$new,force:false}
+            ]}){clientMutationId}
+          }' -f repo="$repository_id" -f old="$old" -f new="$GITHUB_SHA" |
+            jq -se 'length == 1 and .[0].errors == null and .[0].data.updateRefs.clientMutationId == "promote"' || status=1
+          verified=$(ref verified) || status=1
+          main=$(ref main) || status=1
+          echo "After promotion: verified=$verified main=$main"
+          test "$status" = 0
+          test "$verified" = "$GITHUB_SHA"
+          test "$main" = "$GITHUB_SHA"
 
   publish:
     needs: eligible

@@ -200,13 +200,69 @@ fn linked_parent_cannot_redirect_fragment_or_font_install() -> Result<()> {
 
 impl Fixture {
     fn run(&self, local: &Path, check: bool) -> Result<()> {
+        self.run_named(local, "my-terminal", check)
+    }
+
+    fn run_named(&self, local: &Path, name: &str, check: bool) -> Result<()> {
         let mut release = pins()?;
         release.sha256 = hex::encode(Sha256::digest(b"zip"));
         for (file, hash) in &mut release.files {
             *hash = hex::encode(Sha256::digest(file.as_bytes()));
         }
-        terminal(self, local, "my-terminal", check, &release)
+        terminal(self, local, name, check, &release)
     }
+}
+
+#[test]
+fn existing_profile_with_partial_registrations_is_repaired_in_place() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let local = root.path();
+    let windows = Fixture::default();
+    let run = |check| windows.run_named(local, "test-terminal", check);
+    run(false)?;
+    let profile = local.join(PROFILE);
+    // Existing installs compare the entire fragment, including whitespace and palette.
+    assert_eq!(
+        hex::encode(Sha256::digest(fs::read(&profile)?)),
+        "8ce26df59d885f6ca0f79cce3524dae691558e30c2d0720a99726dd328fd4f55"
+    );
+    let mut files: Vec<_> = windows.registrations.borrow().values().cloned().collect();
+    files.push(profile);
+    for file in &files {
+        fs::File::options()
+            .write(true)
+            .open(file)?
+            .set_modified(std::time::UNIX_EPOCH)?;
+    }
+    let snapshot = || {
+        files
+            .iter()
+            .map(|file| Ok((fs::read(file)?, fs::metadata(file)?.modified()?)))
+            .collect::<io::Result<Vec<_>>>()
+    };
+    let original = snapshot()?;
+    let complete = windows.registrations.borrow().clone();
+    for style in ["Bold", "Italic"] {
+        windows
+            .registrations
+            .borrow_mut()
+            .remove(&format!("OpenMono Nerd {style} (TrueType)"))
+            .unwrap();
+    }
+    let partial = windows.registrations.borrow().clone();
+    assert_eq!(
+        run(true).unwrap_err().to_string(),
+        "Missing registration: OpenMono Nerd Bold (TrueType)"
+    );
+    assert_eq!(*windows.registrations.borrow(), partial);
+    assert_eq!(snapshot()?, original);
+    for check in [false, true, false, true] {
+        run(check)?;
+        assert_eq!(*windows.registrations.borrow(), complete);
+        assert_eq!(snapshot()?, original);
+    }
+    assert_eq!(windows.downloads.get(), 1);
+    Ok(())
 }
 
 impl scenario::Installer for Fixture {

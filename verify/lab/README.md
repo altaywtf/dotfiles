@@ -34,31 +34,42 @@ mise trust and maintenance and invokes the jobs in sequence itself. It does
 not run Topgrade or install services. Keep this opt-in exercise separate from
 the [five-pair migration benchmark](../../CONTRIBUTING.md#measure-the-migration).
 
-## Cached Legacy Commands
+## Cached Native Commands
 
-Run this [transitional test](legacy.rs) separately in the same disposable
-checkout after setting the tool variables above. Only this test needs Node,
-chezmoi and the legacy checkout's production packages.
+Run the [cached command test](cached.rs) in the same disposable checkout
+after setting the tool variables above. It also needs chezmoi.
 
 ```sh
-node="node@$(cat ../../.node-version)"
-pnpm=$(sed -nE 's/^pnpm = "([^"]+)"$/pnpm@\1/p' "$pins")
 chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
-(cd ../.. && mise --no-config x "$node" "$pnpm" -- pnpm install --prod --ignore-scripts --frozen-lockfile)
-mise --no-config x "$rust" "$restic" "$recall" "$node" "$chezmoi" -- cargo test --locked --test backup_recovery -- --ignored legacy::
+mise --no-config x "$rust" "$restic" "$recall" "$chezmoi" -- cargo test --locked --test backup_recovery -- --ignored cached_native::
 ```
 
-The test caches the rendered commands for convergence and both backups. It
-runs the original transcript wrappers, advances the checkout through the
-legacy convergence command and fails maintenance. Before retrying maintenance
-it runs the same cached backup commands without the old implementation or
-its packages. It then checks health, retries convergence, checks for duplicate
-uploads and restores both generations. The launch backend and maintenance
-are fixtures. The host hygiene command is never executed.
+The test renders the [native commands](../../chezmoi/private_dot_config/topgrade.toml.tmpl)
+once and saves both backups. It advances a private checkout through the cached
+convergence command and fails maintenance with status 23. While maintenance
+remains blocked, the same cached commands must reach the updated launcher and
+save the new history and archive. The test checks health, retries convergence,
+checks for duplicate uploads and restores both generations. Both revisions use
+the same built CLI with different launch fixtures. The test never runs Topgrade
+or host hygiene.
 
-Retire `legacy.rs`, its module declaration and this section when support for
-cached Node commands ends. Run it before removing the legacy implementations
-or changing the template. Keep the native recovery test after retirement.
+## Certified Predecessor
+
+For a separate [sandbox upgrade](../sandbox.sh), use a fresh disposable account
+and a local origin with `verified` as its default branch at the certified native
+predecessor and `next` at a descendant. Both revisions must have the activation
+marker and executable `dotfiles` matching `bootstrap/native/entry.sh`. Supply
+the matching trusted archives for the runner's platform by absolute path:
+
+```sh
+SANDBOX_ORIGIN="$origin" SANDBOX_PREVIOUS="$previous" SANDBOX_CANDIDATE="$candidate" \
+  bash verify/sandbox.sh base
+```
+
+Use `workstation` on macOS. Use `SANDBOX_RELEASE` in place of
+`SANDBOX_CANDIDATE` for an uninterrupted upgrade. The sandbox applies a real
+profile to the disposable account. It uses local archive hashes and a private
+copy of the origin. Certification and signature verification happen separately.
 
 ## Recall Upload Exclusions
 

@@ -82,8 +82,7 @@ fn rendered_profiles_keep_updater_scope_schedule_and_paths() {
             assert_eq!(
                 job["ProgramArguments"],
                 json!([
-                    home.join(".local/share/mise/installs/node/latest/bin/node"),
-                    repo.join("maintenance/run.ts"),
+                    repo.join("dotfiles"),
                     "software-update",
                     "--",
                     home.join(".local/share/mise/shims/topgrade"),
