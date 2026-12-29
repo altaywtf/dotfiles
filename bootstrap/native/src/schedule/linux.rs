@@ -4,6 +4,21 @@ const TIMER: &str = "dotfiles-software-update.timer";
 const SERVICE: &str = "dotfiles-software-update.service";
 const LOG: &str = "journalctl --user -u dotfiles-software-update";
 
+fn disable(mut execute: impl FnMut(&[&str]) -> Outcome) -> Outcome {
+    let failures: Vec<_> = [
+        execute(&["disable", "--now", TIMER]),
+        execute(&["stop", SERVICE]),
+    ]
+    .into_iter()
+    .filter_map(|r| r.err().map(|(_, msg)| msg))
+    .collect();
+    if failures.is_empty() {
+        Ok(DISABLED.into())
+    } else {
+        Err(fail(failures.join("\n")))
+    }
+}
+
 fn require(command: &str, result: Reply) -> Outcome {
     if result.code == Some(0) {
         Ok(result.stdout)
@@ -52,31 +67,20 @@ impl Scheduler<'_> {
                         )));
                     }
                 }
+                super::check_job(&self.home.join(".config/systemd/user").join(SERVICE), false)?;
                 if !self.lingering()? {
                     return Err(fail(
                         "unattended maintenance needs systemd lingering; have an administrator run: sudo loginctl enable-linger $(id -un)",
                     ));
                 }
+                self.begin(b"enable")?;
                 execute(&["daemon-reload"])?;
                 execute(&["enable", "--now", TIMER])?;
                 Ok(format!(
                     "Software maintenance enabled: {TIMER} runs every six hours."
                 ))
             }
-            Action::Disable => {
-                let failures: Vec<_> = [
-                    execute(&["disable", "--now", TIMER]),
-                    execute(&["stop", SERVICE]),
-                ]
-                .into_iter()
-                .filter_map(|r| r.err().map(|(_, msg)| msg))
-                .collect();
-                if failures.is_empty() {
-                    Ok(DISABLED.into())
-                } else {
-                    Err(fail(failures.join("\n")))
-                }
-            }
+            Action::Disable => disable(execute),
             Action::Run => {
                 execute(&["start", "--no-block", SERVICE])?;
                 Ok(format!(
@@ -117,6 +121,8 @@ impl Scheduler<'_> {
         }
         lines.push(format!("log: {LOG}"));
         let report = lines.join("\n");
+        super::check_job(&self.home.join(".config/systemd/user").join(SERVICE), false)
+            .map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
         if enabled.code != Some(0) || active.code != Some(0) {
             return Err(fail(format!(
                 "{report}\n{TIMER} is {} and {}",
@@ -124,12 +130,68 @@ impl Scheduler<'_> {
                 state(&active, "not active")
             )));
         }
+        for unit in [SERVICE, TIMER] {
+            let reload = self.systemctl(&["show", "-p", "NeedDaemonReload", "--value", unit])?;
+            match (reload.code, reload.stdout.trim()) {
+                (Some(0), "no") => (),
+                (Some(0), "yes") => {
+                    return Err(fail(format!(
+                        "{report}\n{unit} changed on disk; run systemctl --user daemon-reload and check status again"
+                    )));
+                }
+                _ => {
+                    return Err(fail(format!(
+                        "{report}\nCannot read NeedDaemonReload for {unit}: {}",
+                        reload.stderr.trim()
+                    )));
+                }
+            }
+        }
         match self.lingering() {
             Ok(true) => Ok(report),
             Ok(false) => Err(fail(format!(
                 "{report}\nsystemd lingering is off; the timer stops at logout"
             ))),
             Err((code, message)) => Err((code, format!("{report}\n{message}"))),
+        }
+    }
+}
+
+#[test]
+fn disable_reports_either_failure_and_always_attempts_both_commands() {
+    let bin = tempfile::tempdir().unwrap();
+    for failure in ["disable", "stop"] {
+        for spawn_failure in [true, false] {
+            let mut calls = vec![];
+            let result = disable(|args| {
+                calls.push(args.join(" "));
+                if args[0] != failure {
+                    return Ok(String::new());
+                }
+                let mut command = if spawn_failure {
+                    std::process::Command::new(bin.path().join("missing"))
+                } else {
+                    let mut shell = std::process::Command::new("/bin/sh");
+                    shell.args(["-c", "echo denied >&2; exit 9"]);
+                    shell
+                };
+                let reply = super::capture(&mut command, "systemctl")
+                    .map_err(|e| fail(format!("spawn failed: {e}")))?;
+                require(args[0], reply)
+            });
+            let reason = if spawn_failure {
+                "spawn failed"
+            } else {
+                "exited 9: denied"
+            };
+            assert!(result.unwrap_err().1.contains(reason));
+            assert_eq!(
+                calls,
+                [
+                    "disable --now dotfiles-software-update.timer",
+                    "stop dotfiles-software-update.service",
+                ]
+            );
         }
     }
 }

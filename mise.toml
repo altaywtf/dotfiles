@@ -444,19 +444,19 @@ esac
 
 [tasks."maintenance:enable"]
 description = "Enable six-hour software updates for the current user"
-run = "node ./maintenance/schedule.ts enable"
+run = "./dotfiles schedule enable"
 
 [tasks."maintenance:disable"]
 description = "Disable scheduled software updates and stop any current run"
-run = "node ./maintenance/schedule.ts disable"
+run = "./dotfiles schedule disable"
 
 [tasks."maintenance:update"]
 description = "Request an on-demand update through the scheduled job"
-run = "node ./maintenance/schedule.ts run"
+run = "./dotfiles schedule run"
 
 [tasks."maintenance:status"]
 description = "Show the updater state, last exit code, and log location"
-run = "node ./maintenance/schedule.ts status"
+run = "./dotfiles schedule status"
 
 [tasks."dotfiles:apply"]
 description = "Apply the repo-local chezmoi source state"

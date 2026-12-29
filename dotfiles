@@ -2,6 +2,10 @@
 set -eu
 
 repo_root="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+if [ "${1:-}" = schedule ]; then
+  cd "$repo_root"
+  exec sh bootstrap/native/launch.sh "$@"
+fi
 node_version=$(cat "$repo_root/.node-version")
 pnpm_version=$(sed -n 's/^  "packageManager": "pnpm@\([^"]*\)",*$/\1/p' "$repo_root/package.json")
 if [ -z "$pnpm_version" ]; then
@@ -14,6 +18,7 @@ if [ "$#" -eq 1 ]; then
     -h|--help)
       printf '%s\n' 'Usage: ./dotfiles prepare | maintain | diff|check [ROLE [--personal|--managed]] | apply [ROLE [--personal|--managed] [--switch-profile]] [--agent-source DIR]' \
         './dotfiles identity init --from FILE | plan | apply | doctor | show [--json]' \
+        './dotfiles schedule enable|disable|run|status' \
         'prepare installs repository dependencies; maintain converges the stored profile without retiring logins.'
       exit 0
       ;;

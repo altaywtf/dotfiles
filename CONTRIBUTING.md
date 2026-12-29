@@ -2,7 +2,8 @@
 
 ## Prepare
 
-The stable [./dotfiles](dotfiles) launcher still runs TypeScript. `prepare`
+The stable [./dotfiles](dotfiles) launcher uses the published Rust CLI for
+`schedule`. Other commands still run TypeScript. `prepare`
 uses mise to install checkout dependencies with pinned Node and pnpm.
 `maintain` repeats that install before it applies the saved profile.
 
@@ -18,7 +19,8 @@ mise trust
 
 ### Test a Native Candidate
 
-For native checks alone, start in a clean checkout with mise and run `mise trust`.
+For native checks alone, start in a clean checkout with mise and age
+(`age-keygen` on PATH for the identity tests) and run `mise trust`.
 Run [`mise run check:native`](mise.toml) to test with pinned Rust and chezmoi.
 [`mise run package:native`](mise.toml) includes that check and tests the archive with temporary
 pins and a local mirror. The [native launcher](bootstrap/native/launch.sh)

@@ -73,17 +73,39 @@ mise run verify:devbox-services       # macOS only
 The [current launcher](../dotfiles) runs a frozen pnpm install on `prepare`.
 It does not write a checkout revision marker. Provisioners that cache a revision
 under `node_modules` own that marker. Keep the pinned Node path available for
-[macOS setup](bootstrap.md#apply-a-profile), `maintenance:enable` and
-`agents:doctor -- --json`. Both [mise tasks](../mise.toml) still require
-checkout packages.
+[macOS setup](bootstrap.md#apply-a-profile), scheduled updates and
+`agents:doctor -- --json`. The [maintenance tasks](../mise.toml) delegate
+to the Rust scheduler without loading checkout packages.
 
 For the [native candidate](../bootstrap/native/launch.sh), use a checkout with
 full Git history or follow [Source Archive Without Git](bootstrap.md#source-archive-without-git)
 to download a stable release and mark it with `.release-tag`. Unmarked branch
 ZIPs are unsupported. Candidate `prepare` verifies the CLI without installing
 Node or checkout packages.
-Test `schedule enable` and `agents doctor --json` separately from the mise
-tasks before migrating callers.
+
+The schedule commands work in the current launcher. Test the native doctor
+in a disposable account with the candidate installed as `./dotfiles` before
+switching a provisioner:
+
+| Current command                    | Native candidate                  |
+| ---------------------------------- | --------------------------------- |
+| `mise run maintenance:enable`      | `./dotfiles schedule enable`      |
+| `mise run maintenance:disable`     | `./dotfiles schedule disable`     |
+| `mise run maintenance:update`      | `./dotfiles schedule run`         |
+| `mise run maintenance:status`      | `./dotfiles schedule status`      |
+| `mise run agents:doctor -- --json` | `./dotfiles agents doctor --json` |
+
+Run as the profile owner. Enroll only on request, after applying the profile
+from a persistent checkout. Check status separately. If an old job still
+calls a removed script, [repair the job](bootstrap.md#repair-an-obsolete-updater).
+
+Pass a selection such as `--profile 'devbox personal'` to doctor as a flag
+and one value. Omit the mise `--` separator when calling `./dotfiles`.
+Keep stderr separate and preserve the exit status even when stdout contains
+JSON. Native doctor reports `findings`, `failed` and `unverified`; a load
+failure can return just `error` and `failed`. Exit 1 indicates failed checks
+or a configuration error, 2 invalid arguments and 3 an unavailable or
+mismatched profile. Usage errors can leave stdout empty.
 
 For a disposable clone, pass `DOTFILES_TEMPORARY_SOURCE=1` to both `apply`
 and `check` as described in [Bootstrap](bootstrap.md#apply-a-profile).

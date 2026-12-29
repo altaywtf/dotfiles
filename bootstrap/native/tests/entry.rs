@@ -146,6 +146,13 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     fs::remove_file(&curl)?;
     symlink("forbidden", &curl)?;
     run(&archive, &["prepare"], 0);
+    fs::write(
+        archive.join("repo/dotfiles"),
+        include_str!("../../../dotfiles"),
+    )?;
+    let usage = run(&archive, &["schedule", "invalid"], 2);
+    assert!(String::from_utf8_lossy(&usage.stderr).contains("Usage: ./dotfiles schedule"));
+    fs::write(archive.join("repo/dotfiles"), include_str!("../entry.sh"))?;
     let cached = archive.join(format!(".cache/dotfiles/releases/v1.2.3/{platform}.pin"));
     fs::write(
         &cached,

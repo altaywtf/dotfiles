@@ -1,4 +1,5 @@
 use super::{Request, Selection, Transaction, inspect, managed};
+use crate::plan::{Installation, Step};
 use std::{
     env,
     io::{self, Error},
@@ -68,12 +69,12 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     if check && state.recorded != Some(target) {
         return Err((3, "Expected a matching installed profile".into()));
     }
-    if target == Selection::Agent {
+    let Installation::Human(steps) = target.installation() else {
         if let Some(tx) = held {
             return crate::agent::maintain(home, tx);
         }
         return crate::agent::run(home, &args[1]);
-    }
+    };
     environment(home, target, &mut held).map_err(fail)?;
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let repo = env::current_dir().map_err(fail)?;
@@ -117,15 +118,12 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
             eprintln!("to do: Git identity: see docs/identities.md#developer-git-and-ssh");
         }
         #[cfg(target_os = "macos")]
-        {
-            if target.facts().personal_host {
-                crate::darwin::openmono(home, true).map_err(fail)?;
-            }
-            if target == Selection::Workstation {
-                crate::darwin::slopwake(home, true).map_err(fail)?;
-            }
-            if target.facts().workstation {
-                crate::darwin::browse(home, true).map_err(fail)?;
+        for step in steps {
+            match step {
+                Step::OpenMono => crate::darwin::openmono(home, true).map_err(fail)?,
+                Step::Slopwake => crate::darwin::slopwake(home, true).map_err(fail)?,
+                Step::Browse => crate::darwin::browse(home, true).map_err(fail)?,
+                Step::Files | Step::Runtimes | Step::Codex | Step::Agents => (),
             }
         }
         tx.check_shell().map_err(fail)?;
@@ -142,30 +140,32 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     if maintenance {
         crate::darwin::maintain_packages(home, &repo, target).map_err(fail)?;
     }
-    #[cfg(target_os = "macos")]
-    match target {
-        Selection::WorkstationPersonal | Selection::DevboxPersonal => {
-            crate::darwin::openmono(home, false).map_err(fail)?
+    for step in steps {
+        match step {
+            #[cfg(target_os = "macos")]
+            Step::OpenMono => crate::darwin::openmono(home, false).map_err(fail)?,
+            #[cfg(target_os = "macos")]
+            Step::Slopwake => crate::darwin::slopwake(home, false).map_err(fail)?,
+            Step::Files => {
+                tx.install_files(&source, binary.clone(), temporary)
+                    .map_err(fail)?;
+                tx.converge_services().map_err(fail)?;
+                tx.publish().map_err(fail)?;
+            }
+            Step::Runtimes => tx.converge_runtimes(true).map_err(fail)?,
+            Step::Codex => {
+                env::set_current_dir(home).map_err(fail)?;
+                crate::codex::configure(home).map_err(fail)?;
+                tx.check().map_err(fail)?;
+            }
+            #[cfg(target_os = "macos")]
+            Step::Browse => crate::darwin::browse(home, false).map_err(fail)?,
+            Step::Agents => {
+                tx.sync_agents(&repo, maintenance).map_err(fail)?;
+                tx.render_settings(&source, temporary).map_err(fail)?;
+            }
         }
-        Selection::Workstation => crate::darwin::slopwake(home, false).map_err(fail)?,
-        _ => (),
     }
-    tx.install_files(&source, binary, temporary).map_err(fail)?;
-    tx.converge_services().map_err(fail)?;
-    tx.publish().map_err(fail)?;
-    tx.converge_runtimes(true).map_err(fail)?;
-    env::set_current_dir(home).map_err(fail)?;
-    crate::codex::configure(home).map_err(fail)?;
-    tx.check().map_err(fail)?;
-    #[cfg(target_os = "macos")]
-    if matches!(
-        target,
-        Selection::Workstation | Selection::WorkstationPersonal
-    ) {
-        crate::darwin::browse(home, false).map_err(fail)?;
-    }
-    tx.sync_agents(&repo, maintenance).map_err(fail)?;
-    tx.render_settings(&source, temporary).map_err(fail)?;
     tx.finish().map_err(fail)?;
     Ok(format!("Applied {}", target.name()))
 }
