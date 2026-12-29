@@ -12,6 +12,9 @@ fn child() {
     let args: Vec<String> = serde_json::from_str(&args).unwrap();
     let dir = env::current_dir().unwrap();
     let home = dir.join("home");
+    assert_eq!(env::var_os("PATH").unwrap(), dir.join("bin").as_os_str());
+    assert_eq!(env::var_os("HOME").unwrap(), home.as_os_str());
+    assert!(dir.join("calls").is_file());
     let ctx = Context {
         home: &home,
         repo: &dir.join("repo"),
@@ -612,4 +615,52 @@ fn public_handler_usage_and_defaults() {
             2
         );
     }
+}
+
+#[test]
+fn devbox_config_and_mode_drift() {
+    let f = Fixture::local();
+    f.write("other.env", "DEVBOX_USER=other\n");
+    f.mode("other.env", 0o644);
+    f.write("home/.codex/log/session", "hidden");
+    f.mode("home/.codex/log", 0o700);
+    f.mode("home/.codex/log/session", 0o644);
+    f.write("home/package.json", "{}");
+    let result = f.json(&["devbox", "--config", "other.env"], 1);
+    assert_eq!(result["failed"], 2);
+    assert_eq!(result["warnings"], 2);
+    assert_eq!(result["devbox_user"], "other");
+    f.write("other.env", "DEVBOX_USER=../hidden\n");
+    assert_eq!(
+        f.json(&["devbox", "--config", "other.env"], 1)["devbox_user"],
+        ""
+    );
+}
+
+#[test]
+fn local_policy_and_scanner_unavailable() {
+    let f = Fixture::local();
+    f.write("repo/audit/secrets/gitleaks-policy.json", "hidden");
+    assert_eq!(f.json(&["workstation"], 1)["failed"], 1);
+    fs::remove_file(f.path("bin/gitleaks")).unwrap();
+    let (_, err) = f.run(&["workstation"], 1);
+    assert!(err.contains("gitleaks is unavailable"));
+    assert!(!f.read("calls").contains("trufflehog"));
+}
+
+#[test]
+fn history_diagnostics_never_include_raw_finding() {
+    let f = Fixture::new();
+    let loc = json!({"commit":"a".repeat(40),"file":"a.test.ts","line":7});
+    let finding = json!({"SourceMetadata":{"Data":{"Git":loc}},"DetectorName":"URI","Verified":true,"Raw":"hidden","Redacted":"hidden"});
+    f.tool("trufflehog", &format!("echo '{finding}'"));
+    let (_, err) = f.run(&["repo", "--skip-mscp"], 1);
+    assert_eq!(
+        err,
+        "FAILED: trufflehog finding: URI (verified) a.test.ts:7 in aaaaaaaaaaaa\n"
+    );
+    assert_eq!(f.json(&["repo", "--skip-mscp"], 1)["failed"], 1);
+    f.write("repo/audit/secrets/trufflehog-allowlist.json", "hidden");
+    f.tool("trufflehog", "exit 0");
+    assert_eq!(f.json(&["repo", "--skip-mscp"], 1)["failed"], 1);
 }

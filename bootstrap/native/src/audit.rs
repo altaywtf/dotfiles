@@ -86,6 +86,8 @@ impl<'a> Report<'a> {
             }
         };
         if self.format == Format::Text {
+            // Paths and configured include names can contain terminal controls or newlines.
+            let message = message.replace(char::is_control, "�");
             writeln!(stream, "{prefix} {message}")?;
         }
         Ok(())
@@ -148,7 +150,7 @@ fn scratch() -> io::Result<tempfile::TempDir> {
         .tempdir_in(root)
 }
 
-const USAGE:&str="Usage: dotfiles audit <scope> [--json | --format text|json]
+const USAGE: &str = "Usage: dotfiles audit <scope> [--json | --format text|json]
   repo [--skip-mscp] [--mscp-dir PATH] [--mscp-baseline NAME] [--mscp-script PATH] [--allow-sudo-prompt]
   host [--min-hardening-index N] [--keep-artifacts DIR] [--allow-sudo-prompt]
   workstation

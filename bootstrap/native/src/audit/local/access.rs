@@ -96,7 +96,13 @@ pub(super) fn git(
     match query(Command::new("gh").args(["auth", "status", "-h", "github.com"])) {
         Ok(o) if o.code == Some(0) => {
             report.finding(Pass, "gh auth works for github.com")?;
-            let sensitive=policy.get("GH_SENSITIVE_SCOPES").map(String::as_str).filter(|s|!s.is_empty()).unwrap_or("delete_repo workflow admin:org admin:public_key admin:repo_hook write:packages");
+            const DEFAULT_SCOPES: &str =
+                "delete_repo workflow admin:org admin:public_key admin:repo_hook write:packages";
+            let sensitive = policy
+                .get("GH_SENSITIVE_SCOPES")
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(DEFAULT_SCOPES);
             let accepted = policy
                 .get("GH_ACCEPTED_SCOPES")
                 .map(String::as_str)

@@ -1,7 +1,7 @@
 use super::*;
 use crate::audit::{command::scan, scratch};
 use std::collections::BTreeSet;
-use std::os::unix::fs::{OpenOptionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, symlink};
 
 fn skip(report: &mut Report<'_>, path: &Path) -> io::Result<()> {
     report.finding(Warn, &format!("audit coverage skipped: {}", path.display()))
@@ -154,6 +154,7 @@ pub(super) fn secrets(report: &mut Report<'_>, ctx: &Context<'_>, devbox: bool) 
     }
     let stage = scratch()?;
     let root = stage.path().join("scan");
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
     for path in &paths {
         let destination = match path.strip_prefix(ctx.home) {
             Ok(relative) => root.join("home").join(relative),

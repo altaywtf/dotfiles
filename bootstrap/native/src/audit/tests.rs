@@ -163,6 +163,7 @@ fn tool_errors_and_contradictory_reports_fail_closed() {
 #[test]
 fn malformed_policy_cannot_downgrade_findings() {
     for policy in [
+        r#"{"version":1,"defaultSeverity":"toString","failureThreshold":"high","rules":{}}"#,
         r#"{"version":2,"defaultSeverity":"low","failureThreshold":"critical","rules":{}}"#,
         r#"{"version":1,"defaultSeverity":"hidden","failureThreshold":"high","rules":{}}"#,
         r#"{"version":1,"defaultSeverity":"low","failureThreshold":"high","rules":{"generic-api-key":"hidden"}}"#,
@@ -225,4 +226,13 @@ fn locator_fallbacks_and_mixed_severity() {
     assert_eq!(summary["secret_scan_severities"], json!({"high":7,"low":1}));
     assert_eq!(summary["secret_scan_finding_count"], 8);
     assert_eq!(summary["failed"], 2);
+}
+
+#[test]
+fn text_paths_cannot_inject_diagnostic_lines() {
+    let (_, _, err) = render(Format::Text, Scope::Workstation, |r| {
+        r.finding(Finding::Warn, "file\nFAILED: forged\x1b")
+            .unwrap()
+    });
+    assert_eq!(err, "warn file�FAILED: forged�\n");
 }
