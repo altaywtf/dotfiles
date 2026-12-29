@@ -8,14 +8,17 @@ const ARCHIVED_ID: &str = "00000000-0000-4000-a000-000000000004";
 const TIME: &str = "2026-01-01T01:00:00.000Z";
 const PINS: &str = include_str!("../../../../chezmoi/.chezmoitemplates/mise.toml");
 
-fn pinned(var: &str, key: &str, tool: &str) -> PathBuf {
+fn pinned(var: &str, tool: &str) -> PathBuf {
     let path = PathBuf::from(std::env::var_os(var).expect("Supply both pinned test tools"));
     assert!(path.is_absolute());
     let pin = PINS
         .lines()
-        .find_map(|line| line.strip_prefix(&format!("{key} = \"")))
-        .unwrap()
-        .trim_end_matches('"');
+        .find_map(|line| {
+            let (key, value) = line.split_once(" = ")?;
+            let name = key.trim_matches('"').rsplit('/').next()?;
+            (name == tool).then(|| value.trim_matches('"'))
+        })
+        .unwrap();
     let output = Command::new(&path)
         .env_clear()
         .arg(if tool == "restic" {
@@ -130,8 +133,8 @@ fn check_archive(path: &Path) -> BTreeMap<String, String> {
 fn encrypted_restore_survives_recall_index_export_and_restore() {
     let f = Fixture::new();
     let root = f.dir.path();
-    let recall = pinned("DOTFILES_TEST_RECALL", "\"github:uinaf/recall\"", "recall");
-    let restic = pinned("DOTFILES_TEST_RESTIC", "restic", "restic");
+    let recall = pinned("DOTFILES_TEST_RECALL", "recall");
+    let restic = pinned("DOTFILES_TEST_RESTIC", "restic");
     let repo = Repository::init(root, restic);
     let expected = sources(&f);
     let report =
