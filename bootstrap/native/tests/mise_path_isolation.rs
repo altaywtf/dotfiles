@@ -21,6 +21,7 @@ set -eu
 [ "$MISE_CONFIG_DIR" = "${0%/*}/mise" ]
 [ "$MISE_ENV" = base ]
 [ -z "${MISE_SHELL-}${__MISE_SESSION-}${__MISE_ORIG_PATH-}${__MISE_ZSH_ACTIVATE_PATH-}" ]
+[ -z "${NODE_PATH-}${NODE_OPTIONS-}${npm_config_prefix-}${PNPM_HOME-}" ]
 case "$PATH" in
   *"${0%/*}/activated"*) exit 10 ;;
   */usr/bin:/bin:/usr/sbin:/sbin) ;;
@@ -46,6 +47,10 @@ if [ -f "$HOME/warn" ]; then echo 'mise tool paths are not first in PATH'; fi
                 .env("__MISE_SESSION", "active")
                 .env("__MISE_ORIG_PATH", "/usr/local/bin")
                 .env("__MISE_ZSH_ACTIVATE_PATH", home.join("activated"))
+                .env("NODE_PATH", home.join("node_modules"))
+                .env("NODE_OPTIONS", "--no-warnings")
+                .env("npm_config_prefix", home.join("npm"))
+                .env("PNPM_HOME", home.join("pnpm"))
                 .env(
                     "PATH",
                     env::join_paths([home.join("activated"), "/usr/bin".into(), "/bin".into()])

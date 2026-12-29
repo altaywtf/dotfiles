@@ -4,7 +4,7 @@ use dotfiles::Transaction;
 use serde_json::Value;
 use std::{
     env, fs, io,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -15,11 +15,10 @@ const PLIST: &str = "private_Library/LaunchAgents/local.dotfiles.software-update
 const SERVICE: &str = "private_dot_config/systemd/user/dotfiles-software-update.service.tmpl";
 const TIMER: &str = "private_dot_config/systemd/user/dotfiles-software-update.timer";
 const STATE: &str = ".local/state/dotfiles/updates";
-const NODE: &str = ".local/share/mise/installs/node/latest/bin/node";
 const PAYLOAD: &str = ".local/share/mise/shims/topgrade";
 
-fn render(root: &Path, home: &Path, profile: &str, native: bool) -> io::Result<Vec<String>> {
-    let source = home.join("repo/chezmoi");
+fn render(root: &Path, home: &Path, profile: &str, repo: &Path) -> io::Result<Vec<String>> {
+    let source = repo.join("chezmoi");
     for file in [".chezmoiignore.tmpl", PLIST, SERVICE, TIMER] {
         let path = source.join(file);
         fs::create_dir_all(path.parent().unwrap())?;
@@ -37,14 +36,7 @@ fn render(root: &Path, home: &Path, profile: &str, native: bool) -> io::Result<V
     // Fail closed on any extra flag, second executable or unexpected path. Never
     // hand the full rendered file (which includes automatic triggers) to a manager.
     let text = fs::read_to_string(if MAC { plist } else { service })?;
-    let mut args = if native {
-        vec![home.join("repo/dotfiles")]
-    } else {
-        vec![home.join(NODE), home.join("repo/maintenance/run.ts")]
-    }
-    .into_iter()
-    .map(|p| p.display().to_string())
-    .collect::<Vec<_>>();
+    let mut args = vec![repo.join("dotfiles").display().to_string()];
     args.extend([
         "software-update".into(),
         "--".into(),
@@ -94,21 +86,7 @@ fn render(root: &Path, home: &Path, profile: &str, native: bool) -> io::Result<V
     Ok(actual)
 }
 
-fn fixture(home: &Path, old: &Path, cli: &Path, node: &Path, profile: &str) -> io::Result<()> {
-    for file in [
-        "maintenance/run.ts",
-        "maintenance/topgrade-config.ts",
-        "package.json",
-    ] {
-        let path = home.join("repo").join(file);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::copy(old.join(file), path)?;
-    }
-    fs::create_dir_all(home.join("repo/bootstrap/native"))?;
-    fs::write(home.join("repo/bootstrap/native/active"), "")?;
-    fs::copy(cli, home.join("repo/dotfiles"))?;
-    fs::create_dir_all(home.join(NODE).parent().unwrap())?;
-    symlink(node, home.join(NODE))?;
+fn fixture(home: &Path, profile: &str) -> io::Result<()> {
     fs::create_dir_all(home.join(".config/dotfiles"))?;
     fs::write(
         home.join(".config/dotfiles/profile"),
@@ -163,19 +141,17 @@ fn receipt(home: &Path, args: &[String]) -> io::Result<String> {
 }
 
 fn main() -> io::Result<()> {
-    let [_, mode, old, new, node]: [String; 5] = env::args()
+    let [_, mode, source]: [String; 3] = env::args()
         .collect::<Vec<_>>()
         .try_into()
-        .expect("MODE OLD NEW NODE");
+        .expect("MODE SOURCE");
     assert!(!rustix::process::getuid().is_root());
     let parent = match mode.as_str() {
         "offline" => env::temp_dir(),
         "hosted" => managers::hosted()?,
         _ => panic!("expected offline or hosted"),
     };
-    let old = PathBuf::from(old).canonicalize()?;
-    let new = PathBuf::from(new).canonicalize()?;
-    let node = PathBuf::from(node).canonicalize()?;
+    let source = PathBuf::from(source).canonicalize()?;
     let cli = env::current_exe()?.with_file_name("dotfiles");
     assert!(cli.symlink_metadata()?.is_file());
     let profile = if MAC {
@@ -195,7 +171,7 @@ fn main() -> io::Result<()> {
                 .iter()
                 .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(c))
         );
-        fixture(&home, &old, &cli, &node, profile)?;
+        fixture(&home, profile)?;
         let marker = home.join(STATE).join("software-update.disabled");
         let record = home.join(STATE).join("software-update.json");
         if disabled {
@@ -207,8 +183,11 @@ fn main() -> io::Result<()> {
             None
         };
         let mut previous = None;
-        for (root, native) in [(&old, false), (&new, true)] {
-            let args = render(root, &home, profile, native)?;
+        for checkout in ["initial", "replacement"] {
+            let repo = home.join(checkout);
+            fs::create_dir(&repo)?;
+            fs::copy(&cli, repo.join("dotfiles"))?;
+            let args = render(&source, &home, profile, &repo)?;
             assert_eq!(marker.try_exists()?, disabled);
             assert!(
                 !home
@@ -224,9 +203,8 @@ fn main() -> io::Result<()> {
                 println!("{profile}: disabled; caller left unloaded");
                 continue;
             }
-            if native {
-                fs::remove_file(home.join(NODE))?;
-                fs::remove_file(home.join("repo/maintenance/run.ts"))?;
+            if previous.is_some() {
+                fs::remove_file(home.join("initial/dotfiles"))?;
                 for path in [
                     record.clone(),
                     home.join("running"),

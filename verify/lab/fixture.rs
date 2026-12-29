@@ -49,6 +49,16 @@ fn tool(name: &str) -> io::Result<PathBuf> {
         .canonicalize()
 }
 
+pub fn version(name: &str) -> &'static str {
+    include_str!("../../chezmoi/.chezmoitemplates/mise.toml")
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix(&format!("{name} = \""))?
+                .strip_suffix('"')
+        })
+        .unwrap()
+}
+
 fn digest(path: &Path) -> io::Result<String> {
     let mut cmd = if cfg!(target_os = "macos") {
         let mut cmd = Command::new("shasum");
@@ -160,22 +170,13 @@ impl Lab {
             launch: include_str!("../../bootstrap/native/launch.sh").into(),
         };
 
-        // Keep the real Node binary and mise's install/force-install paths, but
-        // take the public registry and npm package downloads out of every sample.
-        let version = |name: &str| {
-            include_str!("../../chezmoi/.chezmoitemplates/mise.toml")
-                .lines()
-                .find_map(|line| {
-                    line.strip_prefix(&format!("{name} = \""))?
-                        .strip_suffix('"')
-                })
-                .unwrap()
-        };
+        // Both CLIs require a version probe at mise's profile Node path.
+        // Archive the same native probe once for every install and repair.
         let node = version("node");
         let chezmoi = version("chezmoi");
         let runtime = tmp.join("node.tar");
         fs::create_dir_all(tmp.join("runtime/bin"))?;
-        fs::copy(tool("node")?, tmp.join("runtime/bin/node"))?;
+        fs::copy(env::current_exe()?, tmp.join("runtime/bin/node"))?;
         output(
             Command::new("tar")
                 .env("COPYFILE_DISABLE", "1")
@@ -248,7 +249,8 @@ run = 'test "$MISE_ENV" = base && node --version >> "$HOME/runs"'
             "backup changed on repair",
         )?;
         require(
-            text(install.command(&node).arg("--version"))? == format!("v{}", self.node),
+            digest(&node)? == digest(&install.home.join("missing"))?
+                && text(install.command(&node).arg("--version"))? == format!("v{}", self.node),
             "wrong repaired runtime",
         )?;
         install.invoke(&["runtimes", "check"], 0, false)?;

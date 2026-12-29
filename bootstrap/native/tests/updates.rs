@@ -6,12 +6,12 @@ use std::{
     process::Command,
 };
 
-// Retire only after the last installed run.ts job and its cached command have migrated.
+#[path = "support/script.rs"]
+mod script;
+
 #[test]
-#[ignore = "transitional: requires pinned Node and legacy checkout dependencies"]
-fn installed_runner_selects_legacy_or_execs_the_launcher_without_packages() -> io::Result<()> {
-    use std::os::unix::{fs::symlink, process::ExitStatusExt};
-    use std::path::Path;
+fn installed_update_exec_preserves_pid_signal_and_arguments() -> io::Result<()> {
+    use std::os::unix::process::ExitStatusExt;
     use std::process::Stdio;
     use std::time::Duration;
     use wait_timeout::ChildExt;
@@ -19,32 +19,20 @@ fn installed_runner_selects_legacy_or_execs_the_launcher_without_packages() -> i
     let home = tmp.path().canonicalize()?;
     let repo = home.join("checkout with spaces");
     let launcher = repo.join("dotfiles");
-    let marker = repo.join("bootstrap/native/active");
-    let runner = repo.join("maintenance/run.ts");
-    fs::create_dir_all(marker.parent().unwrap())?;
-    fs::create_dir_all(runner.parent().unwrap())?;
-    for file in ["maintenance/run.ts", "maintenance/topgrade-config.ts"] {
-        fs::copy(Path::new("../..").join(file), repo.join(file))?;
-    }
-    fs::write(&marker, "")?;
-    fs::write(
-        &launcher,
-        "#!/bin/sh\nprintf '%s\\n' \"$$\" \"$PWD\" \"$HOME\" \"$0\" \"$@\"\nexit 37\n",
-    )?;
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
-    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join("node"))
-        .find(|p| p.is_file())
-        .unwrap()
-        .canonicalize()?;
+    let launch = repo.join("bootstrap/native/launch.sh");
+    fs::create_dir_all(launch.parent().unwrap())?;
+    fs::create_dir(home.join("bin"))?;
+    script::executable(&home.join("bin/mise"), "#!/bin/sh\nexit 91\n")?;
+    script::executable(&launcher, include_str!("../../../dotfiles"))?;
+    fs::write(&launch, "exec \"$CLI\" \"$@\"\n")?;
     let invoke = |args: &[&str]| -> io::Result<_> {
-        let mut child = Command::new(&node)
-            .arg(&runner)
+        let mut child = Command::new(&launcher)
             .args(args)
             .current_dir(&home)
             .env_clear()
+            .env("CLI", env!("CARGO_BIN_EXE_dotfiles"))
             .env("HOME", &home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", format!("{}/bin:/usr/bin:/bin", home.display()))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
@@ -56,7 +44,15 @@ fn installed_runner_selects_legacy_or_execs_the_launcher_without_packages() -> i
         }
         Ok((pid, child.wait_with_output()?))
     };
-    assert_eq!(invoke(&["apply"])?.1.status.code(), Some(2));
+    assert_eq!(invoke(&["software-update", "--"])?.1.status.code(), Some(2));
+    let failed = invoke(&["software-update", "--", "/bin/sh", "-c", "exit 19"])?.1;
+    assert_eq!(failed.status.code(), Some(19), "{failed:?}");
+    fs::write(
+        &launch,
+        r#"printf '%s\n' "$$" "$PWD" "$HOME" "$0" "$@"
+exit 37
+"#,
+    )?;
     let args = [
         "software-update",
         "--",
@@ -72,23 +68,16 @@ fn installed_runner_selects_legacy_or_execs_the_launcher_without_packages() -> i
         format!(
             "{pid}\n{0}\n{0}\n{1}\n{2}\n",
             home.display(),
-            launcher.display(),
+            launch.display(),
             args.join("\n")
         )
     );
-    fs::write(&launcher, "#!/bin/sh\nkill -TERM $$\n")?;
+    fs::write(&launch, "kill -TERM $$\n")?;
     assert_eq!(
         invoke(&args)?.1.status.signal(),
         Some(signal_hook::consts::SIGTERM)
     );
     assert!(!repo.join("node_modules").exists());
-    fs::remove_file(&marker)?;
-    symlink(
-        Path::new("../../maintenance/run-legacy.ts").canonicalize()?,
-        repo.join("maintenance/run-legacy.ts"),
-    )?;
-    let legacy = invoke(&["software-update", "--", "/bin/sh", "-c", "exit 19"])?.1;
-    assert_eq!(legacy.status.code(), Some(19), "{legacy:?}");
     Ok(())
 }
 

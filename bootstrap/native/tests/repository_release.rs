@@ -285,11 +285,7 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
             .unwrap()
             .keys()
             .collect::<Vec<_>>(),
-        ["LEGACY_VERIFIED", "MISE_VERSION"]
-    );
-    assert_eq!(
-        verify["env"]["LEGACY_VERIFIED"],
-        "f4d4f616e4d9f5ecb7758000803a73aa1db5f5f1"
+        ["MISE_VERSION"]
     );
     assert!(verify.get("defaults").is_none());
     assert_eq!(publish["uses"], "$/.github/workflows/release.yml");
@@ -312,7 +308,7 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
         let digest = Sha256::digest(fs::read(manual).unwrap());
         assert_eq!(
             hex::encode(digest),
-            "aedac43c9633fcaaf22135c0f4572d94b6e8d664c28d623ee4fc5f008416c0e1"
+            "ad9f10c24a74082abbb0a01245151f69e7a0365ffb4c92b5ec77600018dc5932"
         );
     }
     for entry in fs::read_dir(workflows).unwrap() {

@@ -44,6 +44,10 @@ fn run() -> io::Result<ExitCode> {
         return Err(Error::other("expected a fresh absolute output path"));
     }
     let lab = fixture::Lab::prepare(&tmp)?;
+    println!(
+        "Runtime fixture: native version probe for profile Node {}",
+        lab.node
+    );
     let mut samples = [[[0; 5]; 4]; 2];
     for i in 0..5 {
         // Alternate which executable goes first on this runner.
@@ -114,6 +118,14 @@ fn run() -> io::Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    let mut args = std::env::args_os();
+    if PathBuf::from(args.next().unwrap()).ends_with("node") {
+        if args.eq(["--version"]) {
+            println!("v{}", fixture::version("node"));
+            return ExitCode::SUCCESS;
+        }
+        return ExitCode::FAILURE;
+    }
     run().unwrap_or_else(|e| {
         eprintln!("BEHAVIOR or setup failed: {e}");
         ExitCode::FAILURE

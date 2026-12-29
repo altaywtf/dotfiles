@@ -102,7 +102,7 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     let repo = env::current_dir().map_err(fail)?;
     let source = repo.join("chezmoi").canonicalize().map_err(fail)?;
     let binary = managed::renderer(&source).map_err(fail)?;
-    let temporary = super::services::omit_updater(&repo, target).map_err(fail)?;
+    let temporary = super::services::detached();
     let mut tx = if let Some(tx) = held {
         Ok(tx)
     } else if check {

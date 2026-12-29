@@ -10,8 +10,8 @@ use std::{
 #[path = "portable/recall.rs"]
 mod recall;
 
-#[path = "portable/legacy.rs"]
-mod legacy;
+#[path = "portable/staging.rs"]
+mod staging;
 
 const DB: &str = ".local/share/opencode/opencode.db";
 const CLAUDE: &str = ".claude/projects/p/one.jsonl";

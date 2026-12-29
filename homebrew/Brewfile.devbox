@@ -1,4 +1,4 @@
-# Run through brew-bundle.ts to include the shared Brewfile first.
+# The native installer applies the shared Brewfile before this one.
 
 # Remote devbox CLIs
 brew "tailscale"

@@ -21,7 +21,7 @@ if [ -f "$HOME/reject" ]; then
 fi
 case "$2" in
   'mise where node'|'npm config get prefix') echo "$HOME/node" ;;
-  'mise which node'|'npm exec '*) echo "$HOME/node/bin/node" ;;
+  'mise which node'|"npm exec --offline --call 'command -v node'") echo "$HOME/node/bin/node" ;;
   'npm root --global') echo "$HOME/node/lib/node_modules" ;;
   'gh auth status '*) echo 0 ;;
   'printf %s "$ANDROID_HOME"') echo "$HOME/android" ;;
@@ -87,6 +87,8 @@ fn observe_selection(selection: &str) -> io::Result<()> {
     )?;
     tx.select_initial()?;
     fs::create_dir(home.join("android"))?;
+    fs::create_dir_all(home.join("node/bin"))?;
+    fs::copy("/bin/sh", home.join("node/bin/node"))?;
     let mac = cfg!(target_os = "macos");
     let devbox = selection.starts_with("devbox");
     let workstation = selection.starts_with("workstation");

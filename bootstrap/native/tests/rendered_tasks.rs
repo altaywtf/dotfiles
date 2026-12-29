@@ -1,72 +1,85 @@
-//! Unix diagnostic with chezmoi and Node on PATH:
+//! Non-root Unix diagnostic with chezmoi on PATH:
 //! cargo test --locked --test rendered_tasks -- --ignored
 #![cfg(unix)]
 
-use std::env;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
 
-fn render(home: &Path, repo: &Path, template: &str) -> toml::Table {
-    let source = repo.join("chezmoi");
-    let target = home.join(".config/topgrade.toml");
-    fs::copy(
-        template,
-        source.join("private_dot_config/topgrade.toml.tmpl"),
+fn install_checkout(repo: &Path, revision: &str, failure: i32) {
+    fs::create_dir_all(repo.join("bootstrap/native")).unwrap();
+    fs::copy("../../dotfiles", repo.join("dotfiles")).unwrap();
+    fs::write(
+        repo.join("bootstrap/native/launch.sh"),
+        format!(
+            r#"printf '%s\0' '{revision}' "$PWD" "$@" >> "$HOME/trace"
+if test "$FAIL" = yes; then exit {failure}; fi
+"#
+        ),
     )
     .unwrap();
-    let output = Command::new("chezmoi")
+}
+
+fn render(home: &Path, repo: &Path) -> toml::Table {
+    let target = home.join(".config/topgrade.toml");
+    let out = Command::new("chezmoi")
         .env_clear()
         .env("HOME", home)
-        .env("PATH", env::var_os("PATH").unwrap())
+        .env("PATH", std::env::var_os("PATH").unwrap())
         .arg("--source")
-        .arg(source)
+        .arg(repo.join("chezmoi"))
         .arg("--destination")
         .arg(home)
         .args(["--override-data", r#"{"temporarySource":false}"#, "cat"])
         .arg(&target)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    fs::write(&target, output.stdout).unwrap();
-    fs::read_to_string(target).unwrap().parse().unwrap()
+    assert!(out.status.success(), "{out:?}");
+    fs::write(&target, out.stdout).unwrap();
+    let config: toml::Table = fs::read_to_string(target).unwrap().parse().unwrap();
+    config["commands"].as_table().unwrap().clone()
+}
+
+fn exercise(home: &Path, repo: &Path, commands: &toml::Table, revision: &str, failure: i32) {
+    let trace = home.join("trace");
+    assert_eq!(commands.len(), 4);
+    for (name, args) in [
+        ("Managed dotfiles", "converge"),
+        ("Codex history", "transcripts\0--history\0--scheduled"),
+        ("Transcript archive", "transcripts\0--scheduled"),
+        ("Host hygiene", "hygiene\0--apply\0--scheduled"),
+    ] {
+        for (fail, code) in [("no", 0), ("yes", failure)] {
+            fs::write(&trace, "").unwrap();
+            let out = Command::new("/bin/sh")
+                .args(["-c", commands[name].as_str().unwrap()])
+                .current_dir(home)
+                .env_clear()
+                .env("HOME", home)
+                .env("PATH", home.join("bin"))
+                .env("FAIL", fail)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{revision} {name}: {out:?}");
+            assert_eq!(
+                fs::read(&trace).unwrap(),
+                format!("{revision}\0{}\0{args}\0", repo.display()).as_bytes(),
+                "{revision} {name}"
+            );
+        }
+    }
 }
 
 #[test]
-#[ignore = "requires chezmoi and Node with process.execve on a disposable Unix runner"]
-fn fresh_and_cached_commands_reach_the_checkout_and_preserve_exit_status() {
+#[ignore = "requires chezmoi and a disposable non-root Unix runner"]
+fn captured_commands_resolve_the_replacement_checkout_at_execution_time() {
     assert!(!rustix::process::geteuid().is_root());
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().canonicalize().unwrap();
-    // Node's ESM loader rejects literal backslashes in the cached script path.
-    let repo = home.join(r#"Ada's $HOME & "tools" `printf expanded` ; [old]"#);
+    let repo = home.join(r#"Ada's $HOME & "tools" \ `printf expanded` ; [old]"#);
     let bin = home.join("bin");
-    for dir in [
-        bin.clone(),
-        home.join(".config"),
-        repo.join("chezmoi/private_dot_config"),
-        repo.join("bootstrap/native"),
-        repo.join("maintenance"),
-    ] {
-        fs::create_dir_all(dir).unwrap();
-    }
-    let cached = render(&home, &repo, "../../verify/lab/legacy-topgrade.toml.tmpl");
-
-    // Simulate an upgrade while an existing runner still holds the old table.
-    for file in ["installed-task", "converge", "transcripts", "hygiene"] {
-        let path = format!("maintenance/{file}.ts");
-        fs::copy(Path::new("../..").join(&path), repo.join(path)).unwrap();
-    }
-    fs::copy("../../dotfiles", repo.join("dotfiles")).unwrap();
-    fs::write(repo.join("bootstrap/native/active"), "").unwrap();
-    fs::write(
-        repo.join("bootstrap/native/launch.sh"),
-        r#"printf '%s\0' "$PWD" "$@" >> "$HOME/trace"
-exit "$RESULT"
-"#,
-    )
-    .unwrap();
+    fs::create_dir(&bin).unwrap();
     for (tool, path) in [
         ("sh", "/bin/sh"),
         ("readlink", "/usr/bin/readlink"),
@@ -75,48 +88,24 @@ exit "$RESULT"
     ] {
         symlink(path, bin.join(tool)).unwrap();
     }
-    let fresh = render(
-        &home,
-        &repo,
+    fs::create_dir(home.join(".config")).unwrap();
+    let source = repo.join("chezmoi/private_dot_config");
+    fs::create_dir_all(&source).unwrap();
+    fs::copy(
         "../../chezmoi/private_dot_config/topgrade.toml.tmpl",
-    );
-    let trace = home.join("trace");
-    for (kind, config) in [("fresh", fresh), ("cached", cached)] {
-        if kind == "cached" {
-            let node = env::split_paths(&env::var_os("PATH").unwrap())
-                .map(|dir| dir.join("node"))
-                .find(|path| path.is_file())
-                .expect("put Node on PATH");
-            symlink(node.canonicalize().unwrap(), bin.join("node")).unwrap();
-        }
-        let commands = config["commands"].as_table().unwrap();
-        assert_eq!(commands.len(), 4);
-        for (name, args) in [
-            ("Managed dotfiles", "converge"),
-            ("Codex history", "transcripts\0--history\0--scheduled"),
-            ("Transcript archive", "transcripts\0--scheduled"),
-            ("Host hygiene", "hygiene\0--apply\0--scheduled"),
-        ] {
-            let command = commands[name].as_str().unwrap();
-            assert_eq!(command.starts_with("node "), kind == "cached", "{name}");
-            for code in [0, 37] {
-                fs::write(&trace, "").unwrap();
-                let out = Command::new("/bin/sh")
-                    .args(["-c", command])
-                    .current_dir(&home)
-                    .env_clear()
-                    .env("HOME", &home)
-                    .env("PATH", &bin)
-                    .env("RESULT", code.to_string())
-                    .output()
-                    .unwrap();
-                assert_eq!(out.status.code(), Some(code), "{kind} {name}: {out:?}");
-                assert_eq!(
-                    fs::read(&trace).unwrap(),
-                    format!("{}\0{args}\0", repo.display()).as_bytes(),
-                    "{kind} {name}"
-                );
-            }
-        }
-    }
+        source.join("topgrade.toml.tmpl"),
+    )
+    .unwrap();
+    install_checkout(&repo, "original", 37);
+    let captured = render(&home, &repo);
+    exercise(&home, &repo, &captured, "original", 37);
+
+    // Keep both launchers runnable. Re-reading the installed config would
+    // now select the old checkout, while the captured path selects its successor.
+    let previous = home.join("previous checkout");
+    fs::rename(&repo, &previous).unwrap();
+    install_checkout(&repo, "replacement", 43);
+    let redirected = render(&home, &previous);
+    assert_ne!(redirected, captured);
+    exercise(&home, &repo, &captured, "replacement", 43);
 }

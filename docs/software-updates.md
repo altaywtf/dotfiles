@@ -24,10 +24,9 @@ or `run` (`maintenance:update`). Replace direct calls to the removed
 full `verified` checkout or a [marked release archive](bootstrap.md#source-archive-without-git).
 The first invocation at each new checkout revision needs mise and network
 access to verify the release. Unpublished native changes can prevent startup.
-New user jobs call `./dotfiles software-update`. Older jobs may still use
-`maintenance/run.ts` and their installed Node runtime. Keep those files until
-you [verify the loaded command](#recover-an-older-schedule) and the current
-Topgrade run finishes. Leave disabled jobs off.
+User jobs call `./dotfiles software-update`. Before upgrading an older
+checkout, let the current Topgrade run finish and
+[check the loaded command](#recover-an-older-schedule). Leave disabled jobs off.
 
 If a change is in progress, wait for it to finish before checking status
 again. If status reports an incomplete change, the scheduler may already
@@ -87,49 +86,39 @@ if you want to resume updates, run `./dotfiles schedule enable` and then
 For a system LaunchDaemon, ask the administrator to refresh and reload
 the job through host provisioning instead of enrolling a user agent.
 
-#### Checkouts With the TypeScript Runner
-
-If Topgrade rejects `--no-self-update` or the runner cannot import checkout
-packages, work from the enrolled checkout as its owner. On a TypeScript
-checkout, run:
-
-```sh
-./dotfiles prepare
-node maintenance/converge.ts
-```
-
-On a native checkout (`bootstrap/native/active` exists), run
-`./dotfiles converge` instead. Native `prepare` only verifies the CLI.
-
-Check that convergence reports the updated revision. If it skipped local
-changes, preserve your work and retry from a clean default branch. If the
-updated checkout still uses the TypeScript launcher, restore its dependencies
-and refresh the schedule from that revision:
-
-```sh
-mise exec -- pnpm install --frozen-lockfile
-./dotfiles maintain
-mise run maintenance:status
-```
-
-If macOS reports `Reload required`, wait for the job to finish. For a user
-agent, run `mise run maintenance:disable` then `mise run maintenance:enable`.
-For a system daemon, have the host administrator reload it through host
-provisioning. Run `mise run maintenance:status` again to confirm the loaded
-arguments match. If the job was disabled, leave it off unless you want to
-[enable updates](#enable-and-use).
+If macOS reports `Reload required`, compare the arguments in
+`launchctl print "gui/$(id -u)/local.dotfiles.software-update"` with the
+plist. On Linux, use `systemctl --user show dotfiles-software-update.service
+-p ExecStart`. A stale loaded command still needs the repair above, even
+when the file on disk is current.
 
 Avoid running Topgrade directly with the obsolete `no_self_update` setting:
 Topgrade 18 can ignore the configured step list and run unrelated updates.
 
 ## Portable Windows Transcript Sources
 
-On Windows with Node 26, run `node maintenance/portable-sources.ts NEW_DIRECTORY`
-as the enrolled user. Choose a new directory inside private, encrypted storage.
+Build the [Windows executable](../bootstrap/windows/README.md#build).
+As the enrolled user, run this from the checkout root in PowerShell 7.
+Replace `NEW_DIRECTORY` with a new directory outside the source trees in
+private, encrypted storage. It inherits the parent directory's permissions.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+.\bootstrap\windows\target\release\dotfiles-windows.exe --portable-sources NEW_DIRECTORY
+```
+
+For an existing backup job, keep the working command and its checkout
+available until you verify a separate backup and restore with the new
+executable. Then update only the staging command to use the executable's
+absolute path and `--portable-sources`. Keep the same enrollment, encrypted
+repository, snapshot tag and retention policy. Preserve previous snapshots.
+
 The command stages OpenCode sessions, messages and parts, Claude project JSONL,
 Codex rollouts (including archived sessions) and any Codex thread history
 databases with a project map. It excludes the OpenCode account and credential
-tables. Transcript text can itself be sensitive. This job requires all three
+tables and strips top-level `native` and `credentialID` from OpenCode messages
+and parts. Transcript text can itself be sensitive. This job requires all three
 clients at their default locations so a missing source cannot silently pass.
 Review `unavailable` (unreadable Codex state databases) and `unmapped`
 (threads without a unique project) before relying on project associations.
@@ -159,7 +148,7 @@ dir="$HOME/.local/state/dotfiles/transcripts"
 touch "$dir/enabled"
 ```
 
-[The job](../maintenance/transcripts.ts) indexes the local agents with
+[The job](../bootstrap/native/src/transcripts.rs) indexes the local agents with
 [Recall](https://github.com/uinaf/recall) and exports one verified archive to
 `recall/` in that directory. Use separate OS accounts for separate archives.
 Remove the `enabled` marker to stop scheduled collection. Manual runs always

@@ -4,30 +4,8 @@ use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::process::Command;
 
-fn detached() -> bool {
+pub(super) fn detached() -> bool {
     std::env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1")
-}
-
-pub(super) fn omit_updater(repo: &Path, target: Selection) -> io::Result<bool> {
-    if detached() {
-        return Ok(true);
-    }
-    if target != Selection::DevboxManaged
-        && !repo.join("bootstrap/native/active").try_exists()?
-        && repo.join("maintenance/run.ts").try_exists()?
-        && ![
-            "node_modules/effect/package.json",
-            "node_modules/@effect/platform-node/package.json",
-        ]
-        .iter()
-        .all(|file| repo.join(file).is_file())
-    {
-        eprintln!(
-            "Scheduled updates omitted: restore updater dependencies with `mise exec -- pnpm install --frozen-lockfile`, then run `./dotfiles maintain`"
-        );
-        return Ok(true);
-    }
-    Ok(false)
 }
 
 pub(super) fn temporary(home: &Path) -> io::Result<()> {

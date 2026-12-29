@@ -1,38 +1,57 @@
 # Profile runtime pins live in chezmoi/.chezmoitemplates/mise.toml.
 
-# Tasks take Node from .node-version and pnpm from package.json. mise strips
-# undeclared tool install paths from the inherited PATH, so a task cannot rely
-# on the caller's Node before a profile declares one globally.
 [settings]
-idiomatic_version_file_enable_tools = ["node", "pnpm"]
-# Native tasks must work before contributor setup installs Node and pnpm.
 task.run_auto_install = false
 
 [tasks.verify]
 description = "Run every repository check, then scan Git history for secrets"
-depends = ["verify:fast"]
-run = "node ./audit/repo.ts --skip-mscp"
+depends = ["verify:fast", "check:code", "check:names", "check:codex-native"]
+run = "./bootstrap/native/target/release/dotfiles audit repo --skip-mscp"
 
 [tasks."verify:fast"]
-description = "Run every repository check"
-depends = ["check:*"]
+description = "Run repository checks without compiling Rust"
+depends = ["check:files", "check:format", "check:shell", "check:unused", "check:static", "check:workflows"]
+
+[tasks."check:format"]
+description = "Check Markdown, JSON and YAML formatting"
+run = "mise --no-config x dprint@0.50.2 -- dprint check"
+
+[tasks."check:unused"]
+description = "Check direct Cargo dependencies without building either executable"
+run = "mise --no-config x github:bnjbvr/cargo-machete@0.9.1 -- cargo-machete bootstrap/native bootstrap/windows"
+
+[tasks."check:code"]
+description = "Check Rust formatting, source coverage and standalone verification tools"
+run = '''
+set -eu
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+test -n "$rust"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/tooling/quality.rs -o "$tmp/quality"
+mise --no-config x "$rust" -- "$tmp/quality"
+mise --no-config x "$rust" -- clippy-driver --edition 2024 -D warnings --emit metadata verify/tooling/main.rs -o "$tmp/tooling.rmeta"
+mise --no-config x "$rust" -- clippy-driver --edition 2024 -D warnings --emit metadata verify/lab/main.rs -o "$tmp/lab.rmeta"
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/main.rs -o "$tmp/lab-tests"
+"$tmp/lab-tests"
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/published.rs -o "$tmp/published-tests"
+"$tmp/published-tests"
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/promotion.rs -o "$tmp/promotion-tests"
+"$tmp/promotion-tests"
+'''
 
 [tasks."check:codex-native"]
-description = "Exercise native configuration against the installed Codex app-server"
+description = "Exercise native configuration against the pinned Codex app-server"
 depends = ["check:native"]
 dir = "bootstrap/native"
 run = '''
-if command -v codex >/dev/null; then
-  rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
-  mise --no-config x "${rust:?}" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
-else
-  echo 'Codex is unavailable; skipping app-server integration tests'
-fi
+set -eu
+pins=../../chezmoi/.chezmoitemplates/mise.toml
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+codex=$(sed -nE 's|^"npm:@openai/codex" = "([^"]+)"$|\1|p' "$pins")
+test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
+mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
 '''
-
-[tasks."check:code"]
-description = "Check formatting, lint and types"
-run = "pnpm check"
 
 [tasks."check:native"]
 description = "Check and exercise the native CLI without a runtime on PATH"
@@ -45,7 +64,7 @@ mise --no-config x "$rust" -- cargo fmt --check
 mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
 chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
 test -n "$chezmoi"
-mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi
+mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi --no-fail-fast
 if [ "${DOTFILES_TEST_MISE_PIN:-0}" = 1 ]; then
   mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi --test mise_delegation -- --ignored
 fi
@@ -53,7 +72,7 @@ fi
 
 [tasks."package:native"]
 description = "Install the candidate archive into a disposable home with mise"
-depends = ["check:native"]
+depends = ["check:code", "check:names", "check:native"]
 dir = "bootstrap/native"
 run = '''
 set -eu
@@ -226,17 +245,29 @@ compare
 dot status --missing
 '''
 
-[tasks."check:test"]
-description = "Run every test; pass paths to focus"
-run = "pnpm exec vp test run"
-
-[tasks."check:unused"]
-description = "Find unused files, exports and dependencies"
-run = "pnpm exec knip"
-
 [tasks."check:names"]
-description = "Keep owner names to external coordinates"
-run = "node ./verify/vendor-neutral.ts"
+description = "Keep owner names to reviewed external coordinates"
+run = '''
+set -eu
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+test -n "$rust"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings bootstrap/native/tests/repository_public.rs -o "$tmp/names"
+"$tmp/names"
+'''
+
+[tasks."verify:retirement"]
+description = "Report remaining runtime references, including embedded commands"
+run = '''
+set -eu
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+test -n "$rust"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/tooling/main.rs -o "$tmp/tooling"
+"$tmp/tooling" --fail-on-findings
+'''
 
 [tasks."check:shell"]
 description = "Lint shell sources"
@@ -272,7 +303,6 @@ flag "--control <fault>" help="Plant a failure in the candidate" {
 '''
 run = '''
 set -eu
-# verify:fast expands check:* including aliases and hidden tasks.
 if [ -z "${MIGRATION_LAB_OUTPUT:-}" ] && [ -z "${usage_control:-}" ]; then
   echo "Skipping opt-in lab; set MIGRATION_LAB_OUTPUT to run"
   exit 0
@@ -280,17 +310,15 @@ fi
 pins=chezmoi/.chezmoitemplates/mise.toml
 rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
 chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
-node=$(sed -nE 's/^node = "([^"]+)"$/node@\1/p' "$pins")
 test -n "$rust"
 test -n "$chezmoi"
-test -n "$node"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mise --no-config x "$rust" -- cargo build --locked --release --manifest-path bootstrap/native/Cargo.toml --target-dir bootstrap/native/target
 mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/main.rs -o "$tmp/tests"
 "$tmp/tests"
 mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/lab/main.rs -o "$tmp/lab"
-mise --no-config x "$chezmoi" "$node" -- "$tmp/lab" "$tmp" "${usage_control:-}"
+mise --no-config x "$chezmoi" -- "$tmp/lab" "$tmp" "${usage_control:-}"
 '''
 
 [tasks."verify:sandbox"]
@@ -349,14 +377,9 @@ rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
 inputs=(origin.git sandbox.sh)
 if [ -n "${usage_from:-}" ]; then
-  if [ "$from" != f4d4f616e4d9f5ecb7758000803a73aa1db5f5f1 ]; then
-    : "${usage_previous:?native --from needs --previous with a verified archive}"
-    cp -- "$usage_previous" "$work/previous.tar.gz"
-    inputs+=(previous.tar.gz)
-  elif [ -n "${usage_previous:-}" ]; then
-    echo "The held legacy revision cannot use --previous" >&2
-    exit 2
-  fi
+  : "${usage_previous:?--from needs --previous with a verified native archive}"
+  cp -- "$usage_previous" "$work/previous.tar.gz"
+  inputs+=(previous.tar.gz)
 elif [ -n "${usage_previous:-}" ]; then
   echo "--previous requires --from" >&2
   exit 2

@@ -51,11 +51,10 @@ struct Checkout {
     home: PathBuf,
     repo: PathBuf,
     origin: PathBuf,
-    legacy: bool,
 }
 
 impl Checkout {
-    fn new(legacy: bool) -> io::Result<Self> {
+    fn new() -> io::Result<Self> {
         let tmp = tempfile::Builder::new()
             .prefix("scheduled caller ")
             .tempdir()?;
@@ -95,22 +94,6 @@ if test -f "$HOME/.config/dotfiles/agent-source"; then
 fi
 "#,
         )?;
-        if legacy {
-            for file in [
-                "maintenance/converge.ts",
-                "maintenance/installed-task.ts",
-                "maintenance/converge-legacy.ts",
-                "lib/lock.ts",
-                "lib/diagnostics.ts",
-                "package.json",
-            ] {
-                let path = origin.join(file);
-                fs::create_dir_all(path.parent().unwrap())?;
-                fs::copy(Path::new("../..").join(file), path)?;
-            }
-        } else {
-            fs::write(origin.join("bootstrap/native/active"), "")?;
-        }
         git(&origin, &["init", "-b", "main"]);
         git(&origin, &["add", "."]);
         git(&origin, &["commit", "-m", "first"]);
@@ -121,7 +104,6 @@ fi
             home,
             repo,
             origin,
-            legacy,
         })
     }
 
@@ -130,19 +112,8 @@ fi
         if owner.try_exists()? {
             fs::remove_file(&owner)?;
         }
-        let mut command = if self.legacy {
-            let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-                .map(|dir| dir.join("node"))
-                .find(|p| p.is_file())
-                .expect("put pinned Node on PATH");
-            let mut command = Command::new(node);
-            command.arg(self.repo.join("maintenance/converge.ts"));
-            command
-        } else {
-            let mut command = Command::new(self.repo.join("dotfiles"));
-            command.arg("converge");
-            command
-        };
+        let mut command = Command::new(self.repo.join("dotfiles"));
+        command.arg("converge");
         let mut child = command
             .current_dir(&self.home)
             .env_clear()
@@ -179,7 +150,7 @@ fi
     }
 }
 
-fn local_work(legacy: bool) -> io::Result<()> {
+fn local_work() -> io::Result<()> {
     for state in [
         "dirty",
         "untracked",
@@ -189,7 +160,7 @@ fn local_work(legacy: bool) -> io::Result<()> {
         "diverged",
         "rebase",
     ] {
-        let f = Checkout::new(legacy)?;
+        let f = Checkout::new()?;
         if state != "ahead" {
             f.promote(&advance(&f.origin)?);
         }
@@ -219,8 +190,8 @@ fn local_work(legacy: bool) -> io::Result<()> {
             warning.contains("convergence skipped"),
             "{state}: {warning}"
         );
-        if legacy && matches!(state, "ahead" | "diverged") {
-            assert!(warning.contains("not on origin/verified"));
+        if matches!(state, "ahead" | "diverged") {
+            assert!(warning.contains("local commits outside the update branch"));
         }
         assert_eq!(head(repo), before, "{state}");
         assert_eq!(fs::read(policy)?, content, "{state}");
@@ -232,8 +203,8 @@ fn local_work(legacy: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn promotion_and_recovery(legacy: bool) -> io::Result<()> {
-    let f = Checkout::new(legacy)?;
+fn promotion_and_recovery() -> io::Result<()> {
+    let f = Checkout::new()?;
     let lock = f.repo.join(".git/dotfiles-converge.lock");
     fs::create_dir(&lock)?;
     fs::write(
@@ -266,9 +237,7 @@ fn promotion_and_recovery(legacy: bool) -> io::Result<()> {
     f.promote(&original);
     let warning = f.run(0)?;
     assert!(warning.contains("convergence skipped"));
-    if legacy {
-        assert!(warning.contains("not on origin/verified"));
-    }
+    assert!(warning.contains("local commits outside the update branch"));
     assert_eq!(head(&f.repo), next);
     assert_eq!(fs::read_to_string(actions)?, applied);
     Ok(())
@@ -276,20 +245,13 @@ fn promotion_and_recovery(legacy: bool) -> io::Result<()> {
 
 #[test]
 fn native_convergence_keeps_local_work_and_refuses_rollbacks() -> io::Result<()> {
-    local_work(false)?;
-    promotion_and_recovery(false)
-}
-
-#[test]
-#[ignore = "transitional: requires installed Node"]
-fn legacy_convergence_keeps_local_work_and_refuses_rollbacks() -> io::Result<()> {
-    local_work(true)?;
-    promotion_and_recovery(true)
+    local_work()?;
+    promotion_and_recovery()
 }
 
 #[test]
 fn saved_profile_and_tracking_must_be_valid_before_maintenance() -> io::Result<()> {
-    let f = Checkout::new(false)?;
+    let f = Checkout::new()?;
     let profile = f.home.join(".config/dotfiles/profile");
     let before = head(&f.repo);
     let next = advance(&f.origin)?;
@@ -310,9 +272,9 @@ fn saved_profile_and_tracking_must_be_valid_before_maintenance() -> io::Result<(
     Ok(())
 }
 
-fn agent_origin(legacy: bool, state: &str) -> io::Result<()> {
-    let f = Checkout::new(legacy)?;
-    let rules = Checkout::new(false)?;
+fn agent_origin(state: &str) -> io::Result<()> {
+    let f = Checkout::new()?;
+    let rules = Checkout::new()?;
     let config = f.home.join(".config/dotfiles");
     let policy = rules.repo.join("policy");
     symlink(&policy, config.join("claude-settings.json"))?;
@@ -340,14 +302,7 @@ fn agent_origin(legacy: bool, state: &str) -> io::Result<()> {
         assert_eq!(fs::read(notes)?, b"keep\n");
     }
     if state == "unreachable" {
-        assert!(
-            report.contains(if legacy {
-                "agent source checkouts not updated"
-            } else {
-                "Agent source update failed"
-            }),
-            "{report}"
-        );
+        assert!(report.contains("Agent source update failed"), "{report}");
     }
     assert_eq!(
         head(&rules.repo),
@@ -367,33 +322,27 @@ fn agent_origin(legacy: bool, state: &str) -> io::Result<()> {
 
 #[test]
 fn private_source_follows_its_own_default_branch_before_maintenance() -> io::Result<()> {
-    agent_origin(false, "clean")?;
-    agent_origin(false, "dirty")
+    agent_origin("clean")?;
+    agent_origin("dirty")
 }
 
 #[test]
-#[ignore = "transitional: requires installed Node"]
-fn legacy_private_source_uses_the_same_order_and_permissions() -> io::Result<()> {
-    agent_origin(true, "clean")?;
-    agent_origin(true, "dirty")
-}
-
-#[test]
-#[ignore = "transitional: installed Node and two real fetch retry delays"]
 fn unreachable_agent_origin_fails_after_maintenance() -> io::Result<()> {
-    agent_origin(true, "unreachable")
+    agent_origin("unreachable")
 }
 
 #[test]
-#[ignore = "transitional: installed Node and two real fetch retry delays"]
 fn missing_verified_never_falls_back_to_main() -> io::Result<()> {
-    let f = Checkout::new(true)?;
+    let f = Checkout::new()?;
     let before = head(&f.repo);
     advance(&f.origin)?;
     git(&f.origin, &["branch", "-D", "verified"]);
-    // The legacy CLI propagates Git's fatal fetch status.
-    let report = f.run(128)?;
-    for text in ["verified", "retrying in 5s", "retrying in 20s"] {
+    let report = f.run(1)?;
+    for text in [
+        "git fetch origin/verified failed",
+        "retrying in 5s",
+        "retrying in 20s",
+    ] {
         assert!(report.contains(text), "{report}");
     }
     assert_eq!(head(&f.repo), before);
@@ -402,9 +351,8 @@ fn missing_verified_never_falls_back_to_main() -> io::Result<()> {
 }
 
 #[test]
-#[ignore = "transitional: installed Node and one real fetch retry delay"]
-fn legacy_transient_fetch_recovers_once_and_stays_current() -> io::Result<()> {
-    let f = Checkout::new(true)?;
+fn transient_fetch_recovers_once_and_stays_current() -> io::Result<()> {
+    let f = Checkout::new()?;
     let next = advance(&f.origin)?;
     f.promote(&next);
     // Make just the initial fetch use a nonexistent local origin.

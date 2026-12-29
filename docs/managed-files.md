@@ -84,9 +84,7 @@ mise run verify:devbox-services       # macOS only
 The [native launcher](../bootstrap/native/launch.sh) needs mise. Use a full
 Git clone or a stable [source archive](bootstrap.md#source-archive-without-git)
 marked with `.release-tag`. `./dotfiles prepare` verifies the executable
-without installing Node or checkout packages. It writes no revision marker
-under `node_modules`. Update provisioners that depended on the old frozen
-pnpm install. Profiles can still install Node for applications.
+without installing checkout packages. Profiles can still install Node for applications.
 
 Test the native doctor in a disposable account before switching a provisioner.
 Use the [mise tasks](../mise.toml) or call the CLI directly:
@@ -113,19 +111,14 @@ mismatched profile. Usage errors can leave stdout empty.
 
 For a disposable clone, pass `DOTFILES_TEMPORARY_SOURCE=1` to both `apply`
 and `check` as described in [Bootstrap](bootstrap.md#apply-a-profile).
-Keep persistent checkouts in place while installed jobs still reference
-`maintenance/run.ts` or cached Topgrade commands.
+Keep persistent checkouts in place while installed jobs reference them.
 
 ### Scheduled Command Handoff
 
 Topgrade reads its command list before convergence can advance the checkout.
-Wait for the current run to finish before retiring any referenced script.
-Updating the file on disk affects the next run. Ship the
-[native entry point](../bootstrap/native/entry.sh) as `./dotfiles` and
-`bootstrap/native/active` in the same revision. Never create the marker by hand.
-Installed bridges use it to choose the launcher. Keep the old Node runtime,
-checkout dependencies and scripts available while a loaded job or cached
-command still calls them.
+Wait for the current run to finish before upgrading an older checkout.
+Updating the file on disk affects the next run. If the loaded job uses
+a removed script, [repair the schedule](software-updates.md#recover-an-older-schedule).
 
 After applying from a persistent checkout, check all four commands in
 `~/.config/topgrade.toml` against the [template](../chezmoi/private_dot_config/topgrade.toml.tmpl).
@@ -171,8 +164,7 @@ installed inside runtimes, the GitHub CLI extension and the Oh My Zsh pin.
 
 - The [Linux agent](../bootstrap/native/src/agent.rs) reads its Node and pnpm
   pins from the profile template. [Windows Terminal](profiles.md#windows-terminal)
-  still uses [.node-version](../.node-version), [package.json](../package.json)
-  and a separate `pnpm install --frozen-lockfile`.
+  uses a separate Rust executable.
 - Run `./dotfiles converge` to fast-forward a clean default branch to
   `verified` and maintain the saved profile. Check for a skipped update or
   failure before assuming the new pins are installed.

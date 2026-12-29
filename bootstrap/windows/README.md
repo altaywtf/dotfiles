@@ -1,11 +1,31 @@
-# Windows Candidate
+# Windows
 
-The [desktop installer](../../docs/profiles.md#windows-terminal) stays in use.
-This separate Rust executable embeds the [font pins](../openmono.json) and
+The Windows executable supports [Terminal setup](../../docs/profiles.md#windows-terminal)
+and [portable transcript staging](../../docs/software-updates.md#portable-windows-transcript-sources).
+
+## Build
+
+Install rustup with the native MSVC toolchain, the Visual Studio C++ build
+tools and the Windows SDK. From the checkout root in PowerShell 7:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$pin = Select-String -Path chezmoi/.chezmoitemplates/mise.toml -Pattern '^rust = "([^"]+)"$'
+$version = $pin.Matches[0].Groups[1].Value
+rustup toolchain install $version --profile minimal
+cargo "+$version" build --release --locked --manifest-path bootstrap/windows/Cargo.toml
+```
+
+The build produces `bootstrap\windows\target\release\dotfiles-windows.exe`.
+Building it makes no changes to Terminal or backup jobs. Rebuild after
+updating the checkout.
+
+Terminal setup embeds the [font pins](../openmono.json) and
 [fragment](src/terminal.json.tmpl). It needs PowerShell 7, `curl.exe` and
 `tar.exe`. It reads `LOCALAPPDATA` and the current user's font registrations.
 Redirecting `LOCALAPPDATA` alone **does not isolate the registry**.
-The candidate refuses linked directories and reparse points along the
+The installer refuses linked directories and reparse points along the
 fragment and font paths starting at `LOCALAPPDATA`. Review these paths
 before applying on a machine with redirected storage.
 
@@ -20,34 +40,12 @@ cargo test --locked
 ```
 
 The tests use temporary files, `tar` and simulated downloads and registrations.
-On Windows the junction test also needs PowerShell 7. While the legacy
-backup command ships, Windows tests need the [pinned Node version](../../.node-version)
-for the [compatibility test](tests/portable/legacy.rs). On Linux run that
-comparison with `cargo test --locked --test portable legacy_portable -- --ignored`.
-It uses a synthetic home and checks both staging commands against the same
-expected reports, database rows, files and rejection cases. The Rust command
-also strips top-level `credentialID` from OpenCode parts; the legacy filter
-only removes that field on messages.
-
-For real downloads and registry writes, run [verify.ps1](verify.ps1) on fresh GitHub-hosted
-Windows runners after checkout and the same Node setup as
-[Windows verification](../../.github/workflows/windows.yml). From the checkout
-root in a `pwsh` step with `matrix.first: [Rust, Node]`:
-
-```powershell
-./bootstrap/windows/verify.ps1 -First '${{ matrix.first }}' -RunnerEnvironment '${{ runner.environment }}'
-```
-
-Each job starts with a clean account, checks both installers against the
-same files, removes one registration and verifies read-only detection and
-repair. The drift control plants a private invalid font before installation.
-The Node-first run checks and repairs any missing legacy registrations.
-Never run this harness on a workstation.
+On Windows the junction tests also need PowerShell 7.
 
 ### Native Windows CI
 
-Run the [release executable test](tests/desktop.rs) in a separate fresh
-GitHub-hosted Windows job with read-only checkout and no Node setup.
+Run the [release executable test](tests/desktop.rs) in a fresh
+GitHub-hosted Windows job with read-only checkout.
 Use `pwsh` from `bootstrap/windows`:
 
 ```powershell
@@ -57,13 +55,12 @@ $pin = Select-String -Path ../../chezmoi/.chezmoitemplates/mise.toml -Pattern '^
 $version = $pin.Matches[0].Groups[1].Value
 rustup toolchain install $version --profile minimal
 $env:RUSTUP_TOOLCHAIN = $version
-cargo test --release --locked -- --skip legacy::
+cargo test --release --locked
 $env:DOTFILES_RUNNER_ENVIRONMENT = '${{ runner.environment }}'
 cargo test --release --locked --test desktop -- --ignored
 ```
 
-The first Cargo command excludes only the transitional Node comparison,
-which still runs in both installer orders above. The second uses a private
+The second Cargo command uses a private
 `LOCALAPPDATA` under `RUNNER_TEMP` and the disposable runner's **real HKCU**
 font key. It checks both drift modes before registering fonts, installs
 twice, removes only its own Regular registration and verifies detection
@@ -75,7 +72,7 @@ in the ordinary Rust suite.
 
 ## Portable Sources
 
-The candidate command is `dotfiles-windows.exe --portable-sources NEW_DIRECTORY`.
+Run `dotfiles-windows.exe --portable-sources NEW_DIRECTORY` as the enrolled user.
 Use a new directory in private, encrypted storage outside the source trees.
 Windows inherits its permissions from the parent. The command prints counts
 only after staging succeeds. Discard failed attempts and retry in a new
@@ -103,11 +100,11 @@ DOTFILES_TEST_RECALL="$(command -v recall)" DOTFILES_TEST_RESTIC="$(command -v r
 ```
 
 The test checks both versions and creates two synthetic snapshots in a
-temporary local repository. It indexes the second restore with Recall,
+temporary local repository. It restores both by ID and compares every
+file to the original bytes. It indexes the second restore with Recall,
 verifies the exported archive and restores it to a separate index. It checks
 the identities of all four messages and sessions across OpenCode, Claude
-and active and archived Codex rollouts. Finally it restores the first
-snapshot by ID and compares every file to the original bytes.
+and active and archived Codex rollouts.
 
 ### Hosted Windows Backup and Linux Restore
 

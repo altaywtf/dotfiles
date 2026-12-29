@@ -1,28 +1,22 @@
 # Installed Update Job Rehearsal
 
-Use [installed.rs](installed.rs) on a disposable non-root account. Start at the
-checkout root with mise and a native build toolchain. Use reviewed sources only:
-the old bridge, templates and candidate CLI execute code. The base `b058073c`
-still installs Node jobs. Supply `CANDIDATE` as the absolute checkout path of the
-reviewed native templates, or use `$PWD` once those templates land. Build the
-CLI from the revision under test. A local template preview alone does not prove
-that a published release or a platform manager works.
+Run [installed.rs](installed.rs) after fleet enrollment has moved to the native
+launcher and any in-flight older commands have finished. The lab verifies a
+native job reload across two checkout paths. It cannot establish fleet readiness.
 
 ## Build and Run Offline
 
-Use Bash. The old revision must be available locally. The build needs public
-downloads; the rehearsal itself requires no network, secrets or account setup.
+Use Bash on a disposable non-root account with mise and a native build toolchain.
+Start at the checkout root. Only run reviewed commits: the templates and CLI
+execute code. The build needs public downloads. The rehearsal runs without
+network access, credentials, repository packages or an application runtime.
 
 ```bash
 set -euo pipefail
 umask 077
-: "${CANDIDATE:?set the native template checkout path}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/old"
-git archive b058073cd9aebf043062b153fec2974e1dccbfc8 chezmoi maintenance/run.ts \
-  maintenance/topgrade-config.ts package.json | tar -x -C "$work/old"
-tools=('rust[profile=default]@1.101.0' "node@$(cat .node-version)" chezmoi@2.75.0)
+tools=('rust[profile=default]@1.101.0' chezmoi@2.75.0)
 run() { mise --no-config x "${tools[@]}" -- "$@"; }
 export CARGO_BUILD_JOBS=3
 mkdir "$work/source"
@@ -38,8 +32,8 @@ export RUSTFLAGS=-Dwarnings
 run cargo test --locked --manifest-path "$manifest" --bin installed-lab
 run cargo build --locked --manifest-path "$manifest" --bin installed-lab --bin dotfiles
 d="$work/source/bootstrap/native/target/debug"
-trial() { run "$d/installed-lab" "$1" "$work/old" "$2" "$(run sh -c 'command -v node')"; }
-trial offline "$CANDIDATE"
+trial() { run "$d/installed-lab" "$1" "$work/source"; }
+trial offline
 ```
 
 Each trial uses fresh private homes. `Transaction::begin(plan maintain)` reads
@@ -49,13 +43,12 @@ has the real `software-update.disabled` preference before both renders. It must
 stay unloaded and produce no invocation or receipt. This models the operator's
 decision to leave updates off; it does not call the production enrollment CLI.
 
-The enabled home first runs the actual Node bridge against an active candidate.
-The fixture places the built CLI directly at the checkout's `dotfiles` path to
-avoid release downloads. Only a shell recorder exists at the absolute Topgrade
-path. It captures the running receipt and payload arguments. After unloading,
-the lab removes the old entrypoint, Node link and previous evidence before
-running the new caller. Both runs need matching running and finished receipts,
-exit zero and exactly one full payload invocation.
+The enabled home runs the built CLI at the first checkout's `dotfiles` path.
+After unloading, the lab renders the same templates from a second checkout,
+removes the first executable and deletes the previous evidence. It checks the
+new path before running again. A shell recorder at the absolute Topgrade path
+captures the running receipt and arguments. Both calls need matching running
+and finished receipts, distinct start times, exit zero and one full invocation.
 
 ## Hosted Manager Pass
 
@@ -67,7 +60,7 @@ Run the previous block and the following in the **same Bash step**:
 
 ```bash
 export LAB_DISPOSABLE=installed-jobs-only
-trial hosted "$CANDIDATE"
+trial hosted
 ```
 
 [Manager guards](managers.rs) require the dispatch context, runner image,
@@ -86,11 +79,17 @@ persistence, a system daemon, or the release launcher.
 
 ## Controls
 
-The parser test checks stale and truncated arguments on both platforms without
-calling a manager. In the same offline shell, substitute the old templates for
-the candidate and require the specific refusal:
+The parser test rejects stale native checkout paths and truncated argument lists
+for both platforms without calling a manager. In the same Bash step, plant a
+stale path in the disposable source after the positive runs. The lab must refuse
+it before starting the payload:
 
 ```bash
-if trial offline "$work/old" >"$work/stale" 2>&1; then exit 1; fi
+for template in "$work/source/chezmoi/private_dot_config/systemd/user/dotfiles-software-update.service.tmpl" \
+  "$work/source/chezmoi/private_Library/LaunchAgents/local.dotfiles.software-update.plist.tmpl"; do
+  sed 's|}}/dotfiles|}}/obsolete|g' "$template" >"$template.bad"
+  mv "$template.bad" "$template"
+done
+if trial offline >"$work/stale" 2>&1; then exit 1; fi
 grep 'unexpected installed caller' "$work/stale"
 ```

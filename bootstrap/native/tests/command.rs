@@ -134,3 +134,18 @@ fn sigterm_finishes_the_update_and_its_child_without_a_diagnostic() -> io::Resul
     assert_eq!(record(lines[2]), receipt);
     Ok(())
 }
+
+#[test]
+fn unreadable_renderer_pins_report_the_os_failure() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let pins = home.path().join("chezmoi/.chezmoitemplates/mise.toml");
+    fs::create_dir_all(&pins)?;
+    let failure = fs::read_to_string(&pins).unwrap_err();
+    let output = cli(home.path())
+        .args(["files", "verify", "base"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, format!("{failure}\n").as_bytes());
+    Ok(())
+}
