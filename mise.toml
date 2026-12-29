@@ -39,6 +39,9 @@ mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
 chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
 test -n "$chezmoi"
 mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi
+if [ "${DOTFILES_TEST_MISE_PIN:-0}" = 1 ]; then
+  mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi --test mise_delegation -- --ignored
+fi
 """
 
 [tasks."package:native"]
