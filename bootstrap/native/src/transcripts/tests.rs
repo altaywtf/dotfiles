@@ -84,6 +84,10 @@ if test "$1" = snapshots; then
   exec /bin/cat snapshots
 fi
 test "$1 $2" = "backup --tag"
+if test "$3" = transcripts; then
+  test "$#" = 4
+  test "$4" = "$HOME/.local/state/dotfiles/transcripts/recall"
+fi
 echo "$3" >> calls
 if test "$3" = codex-history; then
   (shift 3; printf '%s\n' "$@") > paths
@@ -452,6 +456,37 @@ fn scheduled_upload_requires_successful_verification_after_failure() {
     assert_eq!(
         f.calls(),
         "index\nexport\nverify\nverify\nverify\ntranscripts\n"
+    );
+}
+
+#[test]
+fn manual_export_without_remote_stays_local_until_both_opt_ins() {
+    let f = Fixture::new();
+    let config = f.home.join(".config/fnox/transcripts.toml");
+    fs::remove_file(&config).unwrap();
+    assert_eq!(f.run("--scheduled").unwrap(), "");
+    assert!(!f.home.join("calls").exists());
+    assert!(
+        f.run("")
+            .unwrap()
+            .contains("1 conversations and 2 messages")
+    );
+    assert!(f.dir.join("recall/recall-1.jsonl").is_file());
+    assert_eq!(f.run("--scheduled").unwrap(), "");
+    f.enable("enabled");
+    assert_eq!(f.run("--scheduled").unwrap(), "");
+    assert_eq!(f.calls(), "index\nexport\nverify\n");
+    assert!(!f.dir.join("uploaded").exists());
+    fs::write(config, "").unwrap();
+    fs::write(f.home.join("fail-upload"), "").unwrap();
+    assert!(f.run("--scheduled").is_err());
+    assert!(!f.dir.join("uploaded").exists());
+    fs::remove_file(f.home.join("fail-upload")).unwrap();
+    f.run("--scheduled").unwrap();
+    f.run("--scheduled").unwrap();
+    assert_eq!(
+        f.calls(),
+        "index\nexport\nverify\ntranscripts\ntranscripts\n"
     );
 }
 
