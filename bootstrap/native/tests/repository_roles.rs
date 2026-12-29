@@ -17,7 +17,7 @@ set -eu
 printf '%s %s\n' "$1" "$2" >> "$HOME/commands"
 if [ -f "$HOME/reject" ]; then
     read -r reject < "$HOME/reject"
-    case "$2" in *"$reject"*) exit 23 ;; esac
+    if [ "$2" = "$reject" ]; then exit 23; fi
 fi
 case "$2" in
   'mise where node'|'npm config get prefix') echo "$HOME/node" ;;
@@ -91,13 +91,22 @@ fn observe_selection(selection: &str) -> io::Result<()> {
     let devbox = selection.starts_with("devbox");
     let workstation = selection.starts_with("workstation");
     let personal = matches!(selection, "devbox personal" | "workstation personal");
-    for variable in ["COLORTERM", "PROMPT"] {
-        if variable == "PROMPT" && !devbox {
+    let prompt = r#"[[ "$PROMPT" == *"%n@%m"* && -d "$ZSH" ]]"#;
+    for (command, expected) in [
+        (
+            r#"[[ "$COLORTERM" = truecolor ]]"#,
+            "interactive zsh does not set COLORTERM=truecolor for Ghostty SSH sessions",
+        ),
+        (
+            prompt,
+            "devbox shells do not show user@host in PROMPT with oh-my-zsh installed",
+        ),
+    ] {
+        if command == prompt && !devbox {
             continue;
         }
-        fs::write(home.join("reject"), format!("{variable}\n"))?;
-        let error = tx.check_shell().unwrap_err().to_string();
-        assert!(error.contains(variable) && error.contains("zsh"), "{error}");
+        fs::write(home.join("reject"), format!("{command}\n"))?;
+        assert_eq!(tx.check_shell().unwrap_err().to_string(), expected);
         fs::remove_file(home.join("reject"))?;
         fs::write(home.join("commands"), "")?;
     }
@@ -154,13 +163,12 @@ fn observe_selection(selection: &str) -> io::Result<()> {
         );
         common.retain(|line| line != &probe);
     }
+    let remote = format!("-ic {prompt}");
     assert_eq!(
-        log.lines().any(|line| line.starts_with("-ic ")
-            && line.contains("%n@%m")
-            && line.contains("$ZSH")),
-        devbox
+        common.iter().filter(|line| **line == remote).count(),
+        usize::from(devbox)
     );
-    common.retain(|line| !line.contains("%n@%m"));
+    common.retain(|line| line != &remote);
     println!("common={}", serde_json::to_string(&common).unwrap());
     Ok(())
 }
