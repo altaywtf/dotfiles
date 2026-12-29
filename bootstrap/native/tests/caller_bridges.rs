@@ -17,12 +17,12 @@ fn bridge(home: &Path, files: &[&str]) -> io::Result<PathBuf> {
     fs::create_dir_all(repo.join("maintenance"))?;
     fs::create_dir_all(repo.join("bootstrap/native"))?;
     fs::create_dir_all(home.join(".local/share/mise/installs/node/latest/bin"))?;
-    let node = Command::new("node")
-        .args(["-p", "process.execPath"])
-        .output()?;
-    assert!(node.status.success(), "{node:?}");
+    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("node"))
+        .find(|path| path.is_file())
+        .expect("put the installed Node binary on PATH");
     symlink(
-        String::from_utf8(node.stdout).unwrap().trim(),
+        node.canonicalize()?,
         home.join(".local/share/mise/installs/node/latest/bin/node"),
     )?;
     for file in files {
@@ -72,8 +72,7 @@ fn installed_jobs_retry_downloads_and_repair_old_configs() -> io::Result<()> {
         let home = tmp.path().canonicalize()?;
         let repo = bridge(&home, &["run", "topgrade-config", "repair-topgrade"])?;
         fs::copy("../../package.json", repo.join("package.json"))?;
-        let marker = repo.join("bootstrap/native/active");
-        fs::write(&marker, "")?;
+        fs::write(repo.join("bootstrap/native/active"), "")?;
         let launcher = repo.join("dotfiles");
         executable(
             &launcher,
@@ -148,44 +147,120 @@ exec "$@"
             }
             assert_eq!(fs::read_to_string(home.join("trace"))?, expected);
         }
-        fs::write(&config, "[misc]\nno_self_update = true\n")?;
-        executable(
-            &launcher,
-            r#"#!/bin/sh
-if test "$1" = software-update; then shift 2; exec "$@"; fi
-test "$1" = converge || exit 91
-echo converge
-"#,
-        )?;
-        let skipped = slot(1)?;
+        executable(&launcher, REPAIR_LAUNCHER)?;
+        let skipped = repair_cases(&home, slot)?;
         assert_eq!(skipped.stdout, b"converge\n");
-        assert!(String::from_utf8_lossy(&skipped.stderr).contains("still needs repair"));
-        fs::remove_file(marker)?;
-        fs::write(
-            repo.join("maintenance/run-legacy.ts"),
-            "export function main(args) { process.execve(args[2], args.slice(2), process.env); }",
-        )?;
-        let converge = repo.join("maintenance/converge.ts");
-        fs::write(&converge, "process.exit(0)")?;
-        slot(1)?;
-        fs::remove_file(&config)?;
-        let missing = slot(1)?;
-        let error = String::from_utf8_lossy(&missing.stderr);
-        assert!(
-            error.lines().any(
-                |line| line.contains("still needs repair") && line.contains("./dotfiles apply")
-            )
-        );
-        assert!(!error.contains("at readFileSync"));
-        fs::write(&converge, "process.exit(37)")?;
-        slot(37)?;
-        fs::write(
-            converge,
-            r#"import {writeFileSync} from "node:fs";
-writeFileSync(process.env.HOME + "/.config/topgrade.toml", '[misc]\nonly = ["custom_commands"]\n');"#,
-        )?;
-        slot(0)?;
     }
+    Ok(())
+}
+
+const REPAIR_LAUNCHER: &str = r#"#!/bin/sh
+if test "$1" = software-update; then shift 2; exec "$@"; fi
+if test -f "${0%/*}/bootstrap/native/active"; then
+    test "$1" = converge || exit 91
+else
+    test "$1" = maintain || exit 91
+fi
+echo "$1"
+if test -f "$HOME/fail"; then exit 37; fi
+if test -f "$HOME/repair"; then
+    printf '%s\n' '[misc]' 'only = ["custom_commands"]' > "$HOME/.config/topgrade.toml"
+fi
+"#;
+
+fn repair_cases(home: &Path, repair: impl Fn(i32) -> io::Result<Output>) -> io::Result<Output> {
+    let config = home.join(".config/topgrade.toml");
+    fs::write(&config, "[misc]\nno_self_update = true\n")?;
+    let skipped = repair(1)?;
+    assert!(String::from_utf8_lossy(&skipped.stderr).contains("still needs repair"));
+    fs::remove_file(&config)?;
+    let missing = repair(1)?;
+    let error = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        error
+            .lines()
+            .any(|s| s.contains("still needs repair") && s.contains("./dotfiles apply"))
+    );
+    assert!(!error.contains("at readFileSync"));
+    fs::write(home.join("fail"), "")?;
+    repair(37)?;
+    fs::remove_file(home.join("fail"))?;
+    fs::write(home.join("repair"), "")?;
+    repair(0)?;
+    assert_eq!(
+        fs::read_to_string(config)?,
+        "[misc]\nonly = [\"custom_commands\"]\n"
+    );
+    Ok(skipped)
+}
+
+#[test]
+#[ignore = "requires the installed Node runtime, outside native packaging"]
+fn unmarked_repair_runs_legacy_convergence_and_rechecks_the_config() -> io::Result<()> {
+    let tmp = tempfile::Builder::new().prefix("legacy user ").tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let repo = bridge(
+        &home,
+        &[
+            "repair-topgrade",
+            "topgrade-config",
+            "converge",
+            "installed-task",
+            "converge-legacy",
+        ],
+    )?;
+    fs::create_dir(repo.join("lib"))?;
+    for file in ["lib/lock.ts", "lib/diagnostics.ts", "package.json"] {
+        fs::copy(Path::new("../..").join(file), repo.join(file))?;
+    }
+    fs::write(repo.join("mise.toml"), "")?;
+    fs::create_dir_all(home.join(".local/bin"))?;
+    executable(
+        &home.join(".local/bin/mise"),
+        "#!/bin/sh\ntest \"$1\" = trust && test \"$2\" = \"$PWD/mise.toml\"\n",
+    )?;
+    executable(&repo.join("dotfiles"), REPAIR_LAUNCHER)?;
+    let git = |args: &[&str]| -> io::Result<()> {
+        let out = Command::new("git")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(&repo)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+            ])
+            .args(args)
+            .output()?;
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        Ok(())
+    };
+    git(&["init", "-b", "main"])?;
+    git(&["add", "."])?;
+    git(&["commit", "-m", "fixture"])?;
+    git(&["branch", "verified"])?;
+    git(&["remote", "add", "origin", "."])?;
+    git(&["fetch", "origin"])?;
+    git(&["remote", "set-head", "origin", "main"])?;
+    git(&["branch", "--set-upstream-to=origin/main"])?;
+    // run.test.ts covers selection of run-legacy.ts. Start at its child command
+    // here so the real repair and convergence scripts need no checkout packages.
+    let repair = |code| {
+        run(
+            &home,
+            Command::new("node").arg(repo.join("maintenance/repair-topgrade.ts")),
+            code,
+        )
+    };
+    fs::create_dir(home.join(".config"))?;
+    let skipped = repair_cases(&home, repair)?;
+    assert!(
+        String::from_utf8_lossy(&skipped.stdout)
+            .lines()
+            .any(|s| s == "maintain")
+    );
     Ok(())
 }
 
