@@ -128,7 +128,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
             &[48, 49, 89, 98, 108, 122, 124],
         ),
         // Audit fixtures, history locations, user caches and their cleanup.
-        ".gitignore" => ("b6ccb511f5d28b6a39c9de4ddaa48064d7c4b63b", &[4, 15]),
+        ".gitignore" => ("732c69594f0d4b1d6ab08e94ef87d72fd6ca1829", &[4]),
         "audit/secrets/trufflehog-allowlist.json" => {
             ("89972c305903370d0c2ac000e132f7d904b5f027", &[6, 13, 20])
         }
@@ -220,15 +220,15 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
         "verify/lab/published.rs" => ("9e3d2687f4751c42b0c23fb9fcb312006a8e678e", &[172, 180]),
         "verify/release.sh" => ("39bbfb5266e4805b26378ddbc178bce759773e99", &[31, 43]),
         "verify/sandbox.sh" => (
-            "436e68711314e2a44b65f7352ec84b33f217b915",
+            "ff46f1d8323c4a1535cf966286fc0ef0d566492e",
             &[
-                149, 159, 163, 192, 271, 287, 320, 321, 322, 326, 332, 345, 359, 372, 374,
+                166, 189, 193, 221, 303, 319, 352, 353, 354, 358, 364, 377, 391, 403, 405,
             ],
         ),
         // Profile guidance, historical recovery notes and ordinary prose.
         "AGENTS.md" => ("5ab7682f4fd80438e6d9ff0fb060d4677d5c78bb", &[19]),
         "CONTRIBUTING.md" => (
-            "2bdb80202a06a5eb85735a715ed81bad34594b2e",
+            "f4317afcb1fc92966e8d072dbbc45272ba441c55",
             &[62, 64, 65, 69],
         ),
         "chezmoi/.chezmoitemplates/zshenv" => ("80a9e7908679f02908a853348540718dd112df12", &[1]),
@@ -237,7 +237,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
             "7324bc2c83258a40a377b4cfaaf16ee51cf27e98",
             &[87, 137, 153, 154, 165, 181],
         ),
-        "docs/software-updates.md" => ("821a22fc4ce9cab5024ef9c6ae1251a41b64c5e3", &[23, 65]),
+        "docs/software-updates.md" => ("6a20e4eecf82fe365942a1fe78d7545ad88e7d78", &[23, 67]),
         "verify/lab/PUBLISHED.md" => ("dbd5b7cdfb9f3ed68088a7745c08c3b2f890176e", &[81]),
         _ => return Ok(&[]),
     };

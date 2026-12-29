@@ -44,7 +44,7 @@ Before you trust a pass, break the behavior that you changed, run again, and exp
 ## Not Covered
 
 - macOS: `./dotfiles check`, Homebrew packages, app settings, launchd. Use the [live checks](../../../docs/managed-files.md#mise) on a matching Mac.
-- Upgrades from before the `verified` branch. Pass an older `--from` to try one.
+- Upgrades from before native activation. `--from` requires an activated revision and its matching `--previous` archive.
 - systemd services, sudo, Tailscale, sign-ins and real identities.
 
 ## When It Fails

@@ -134,6 +134,10 @@ The `check:*` tasks in [mise.toml](mise.toml) are the checks; run one with
 `mise run check:shell`. Put integration tests in
 [bootstrap/native/tests](bootstrap/native/tests) so Cargo discovers them.
 
+The formatting and unused-dependency tasks fetch dprint and cargo-machete
+on demand. Update their inline versions in [mise.toml](mise.toml) manually
+and run `mise run verify:fast` in a clean checkout after either change.
+
 History cannot drop a committed false positive. After review, pin it by commit,
 file, line, and detector in
 [trufflehog-allowlist.json](audit/secrets/trufflehog-allowlist.json) and tag the

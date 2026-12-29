@@ -20,8 +20,8 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 
 The mise tasks call `./dotfiles schedule` with `enable`, `disable`, `status`
 or `run` (`maintenance:update`). Replace direct calls to the removed
-`maintenance/schedule.ts` and platform scripts with these commands. Use a
-full `verified` checkout or a [marked release archive](bootstrap.md#source-archive-without-git).
+`maintenance/schedule.ts` and platform scripts with these commands. Enroll a
+full checkout on local `main` tracking `origin/main` at the approved revision.
 The first invocation at each new checkout revision needs mise and network
 access to verify the release. Unpublished native changes can prevent startup.
 User jobs call `./dotfiles software-update`. Before upgrading an older
@@ -48,8 +48,10 @@ have acted. Retry the same command to finish recording the result, or run
 [`./dotfiles converge`](../bootstrap/native/src/transaction/converge.rs) requires an existing `verified`
 branch on `origin`. During the [migration](https://github.com/altaywtf/dotfiles/issues/863),
 [CI](../.github/workflows/verify.yml) publishes and inspects releases while
-`verified` stays on the last approved revision. Keep enrolled machines on
-that branch until the new release passes its canaries.
+`verified` stays on the last approved revision. The updater fast-forwards
+local `main` only to `origin/verified`. Checking out `verified` directly
+skips convergence because it is not the default branch. A
+[marked archive](bootstrap.md#source-archive-without-git) cannot follow Git updates.
 
 It skips a checkout that is dirty, detached, diverged or ahead of `verified`, with
 only a warning. Preserve local work; a pushed commit applies once it reaches `verified`.

@@ -133,6 +133,16 @@ check_backup() {
   printf 'local login settings\n' | cmp - "${backups[0]}"
 }
 
+check_upgrade() {
+  test "$(git symbolic-ref HEAD)" = refs/heads/main
+  test "$(git rev-parse --symbolic-full-name '@{upstream}')" = refs/remotes/origin/main
+  test "$(git symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/main
+  test "$(git -C "$HOME/upgrade.git" symbolic-ref HEAD)" = refs/heads/main
+  test "$(git rev-parse HEAD)" = "$1"
+  printf '%s\n' "${profile[*]/--/}" | cmp - ~/.config/dotfiles/profile
+  test ! -e ~/.config/dotfiles/profile.pending
+}
+
 apply_previous() {
   : "${SANDBOX_PREVIOUS:?supply the certified native predecessor archive}"
   : "${input:?supply the new release or candidate archive}"
@@ -140,19 +150,39 @@ apply_previous() {
   git merge-base --is-ancestor HEAD "$next"
   mirror 0.0.0 "$SANDBOX_PREVIOUS"
   local_release "$PWD" 0.0.0
+  cmp "$HOME/v0.0.0/$platform.pin" "bootstrap/native/$platform.pin"
   git add -f bootstrap/native/launch.sh "bootstrap/native/$platform.pin"
   git -c user.name=sandbox -c user.email=sandbox@localhost commit -qm 'Mirror predecessor locally'
+  baseline="$(git rev-parse HEAD)"
+  git branch -m main
+  git push -qu origin main
+  git -C "$HOME/upgrade.git" symbolic-ref HEAD refs/heads/main
+  git remote set-head origin main
   # Parent the exact next tree on the mirrored baseline for a clean fast-forward.
   next="$(git -c user.name=sandbox -c user.email=sandbox@localhost commit-tree "$next^{tree}" -p HEAD -m next)"
+  test "$(git rev-parse "$next^")" = "$baseline"
   git worktree add -q --detach "$HOME/release" "$next"
   activated "$HOME/release"
   test ! -e node_modules
   ./dotfiles prepare
   printf 'local login settings\n' > ~/.zprofile
   ./dotfiles apply "${profile[@]}"
+  check_upgrade "$baseline"
   check_backup
   cmp chezmoi/dot_zprofile ~/.zprofile
   printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
+}
+
+publish_upgrade() {
+  revision="$(git -C "$HOME/release" rev-parse HEAD)"
+  git merge-base --is-ancestor "$next" "$revision"
+  # An updater following the default branch would consume this extra commit.
+  git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit --allow-empty -qm unapproved
+  git -C "$HOME/release" push -q origin "$revision:refs/heads/verified" HEAD:refs/heads/main
+  git worktree remove "$HOME/release"
+  test "$(git rev-parse origin/verified)" = "$revision"
+  test "$(git rev-parse origin/main^)" = "$revision"
+  check_upgrade "$baseline"
 }
 
 if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
@@ -176,12 +206,11 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     git -C "$HOME/release" push -q "$HOME/tags.git" HEAD:refs/tags/v0.0.1
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit --allow-empty -qm 'docs: skip release'
     git -C "$HOME/release" push -q "$HOME/tags.git" HEAD:refs/tags/v0.0.2-rc.1
-    revision="$(git -C "$HOME/release" rev-parse HEAD)"
-    git -C "$HOME/release" push -q origin HEAD:verified
-    git worktree remove "$HOME/release"
+    publish_upgrade
+    test "$(git -C "$HOME/tags.git" rev-parse refs/tags/v0.0.1)" = "$(git rev-parse "$revision^")"
     mv "$archive" "$archive.offline"
     if ./dotfiles converge > ~/upgrade.log 2>&1; then exit 1; fi
-    test "$(git rev-parse HEAD)" = "$revision"
+    check_upgrade "$revision"
     grep -qF "dotfiles-$platform.tar.gz" ~/upgrade.log
     cached_pin="$HOME/.cache/dotfiles/releases/$revision/$platform.pin"
     cmp "$HOME/$platform.pin" "$cached_pin"
@@ -215,6 +244,7 @@ TASKS
     chmod 755 "$HOME/fixture-tasks"
     slot() { scheduled "$HOME/fixture-tasks"; }
     if slot > ~/retry.log 2>&1; then exit 1; fi
+    check_upgrade "$revision"
     grep -qF "dotfiles-$platform.tar.gz" ~/retry.log
     test ! -e "$receipt"
     check_backup
@@ -226,6 +256,7 @@ TASKS
     test "$status" -eq 23
     grep -qF '"exitCode":23,' "$receipt"
     scheduled "$HOME/update" converge 2>&1 | tee ~/first-slot.log
+    check_upgrade "$revision"
     grep -F "Dotfiles converged at $revision" ~/first-slot.log
     ./dotfiles files verify
     check_backup
@@ -251,6 +282,7 @@ TASKS
       ./update hygiene --apply --scheduled | grep -F 'next run is not due'
       if [ "$(uname)" = Darwin ]; then ./dotfiles/dotfiles files check; else ./dotfiles/dotfiles check; fi
     )
+    check_upgrade "$revision"
     awk '/"exitCode":0,/ { successes++ } END { exit successes != 2 }' \
       "$logs"/software-update-history-*.log
     snapshot > ~/after
@@ -351,14 +383,13 @@ if [ -n "$next" ]; then
   local_release "$HOME/release"
   git -C "$HOME/release" add -f bootstrap/native/launch.sh "bootstrap/native/$platform.pin"
   git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm 'Use local release archive'
-  next="$(git -C "$HOME/release" rev-parse HEAD)"
-  git -C "$HOME/release" push -q origin HEAD:verified
-  git worktree remove "$HOME/release"
+  publish_upgrade
   ./dotfiles converge
+  check_upgrade "$revision"
+  cmp "$HOME/$platform.pin" "bootstrap/native/$platform.pin"
   check_backup
   test ! -e node_modules
   export PATH="$HOME/.local/share/mise/shims:$PATH"
-  test "$(git rev-parse HEAD)" = "$next"
   activated "$PWD"
   ./dotfiles prepare
   grep -qx 'export MINE=1' ~/.zshrc
