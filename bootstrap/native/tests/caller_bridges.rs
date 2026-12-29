@@ -245,7 +245,7 @@ fn unmarked_repair_runs_legacy_convergence_and_rechecks_the_config() -> io::Resu
     git(&["fetch", "origin"])?;
     git(&["remote", "set-head", "origin", "main"])?;
     git(&["branch", "--set-upstream-to=origin/main"])?;
-    // run.test.ts covers selection of run-legacy.ts. Start at its child command
+    // tests/updates.rs covers selection of run-legacy.ts. Start at its child command
     // here so the real repair and convergence scripts need no checkout packages.
     let repair = |code| {
         run(
