@@ -303,8 +303,10 @@ mise run maintenance:disable
 ```
 
 If the launcher cannot start or the command fails, check the service manager
-directly. As the job owner, use the commands for your platform. Wait for
-running work to finish first if you need it to complete.
+directly. Wait for any enrollment change to finish and keep other operators
+from changing enrollment while you stop the job. As the job owner, run each
+command separately, even if an earlier command fails. Wait for running work
+to finish first if you need it to complete.
 
 On Linux, disable the timer and stop the service. Check both even if a
 command fails. Expect a disabled, inactive timer and an inactive service.
@@ -328,6 +330,7 @@ launchctl disable "$job"
 launchctl bootout "$job"
 launchctl print-disabled "$domain"
 launchctl print "$job"
+launchctl print "system/local.dotfiles.software-update.$(id -un)"
 ```
 
 These commands leave the checkout's enrollment records unchanged. Once the
