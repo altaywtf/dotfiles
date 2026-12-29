@@ -8,12 +8,12 @@ import { writeFileAtomicEffect } from "../../lib/atomic-write.ts";
 import { CommandRunner } from "../../lib/command.ts";
 import { fail, runMain } from "../../lib/program.ts";
 
-export const heliumBundleId = "net.imput.helium";
+const heliumBundleId = "net.imput.helium";
 const verticalLayout = 2;
-export const disabledFlags = ["helium-noise-canvas@2", "helium-noise-audio@2"] as const;
-export const extensionProxy = "https://services.helium.imput.net/ext";
+const disabledFlags = ["helium-noise-canvas@2", "helium-noise-audio@2"] as const;
+const extensionProxy = "https://services.helium.imput.net/ext";
 
-export const extensions = {
+const extensions = {
   aeblfdkhhhdcdjpifhhbdiojplfjncoa: "1Password",
   mfnicocicmmlkpjnaffgihfjhdgjkdjg: "OpenCode Browse",
 } as const;
@@ -143,7 +143,7 @@ export const configureDefaultBrowser = Effect.fn("configureDefaultBrowser")(func
   );
 });
 
-export const configureHelium = Effect.fn("configureHelium")(function* (
+const configureHelium = Effect.fn("configureHelium")(function* (
   root: string,
   skipRunning = false,
 ) {

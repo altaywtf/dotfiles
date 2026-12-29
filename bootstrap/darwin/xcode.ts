@@ -226,14 +226,7 @@ const installRelease = Effect.fn("installXcodeRelease")(function* (pin: XcodePin
   yield* Console.log(`Installing Xcode ${describeRelease(target)}`);
 
   const install = yield* runXcodes(
-    [
-      "install",
-      target.version,
-      "--update",
-      "--experimental-unxip",
-      "--no-superuser",
-      "--no-color",
-    ],
+    ["install", target.version, "--update", "--experimental-unxip", "--no-superuser", "--no-color"],
     { output: "inherit", stdin: "inherit" },
   );
 
