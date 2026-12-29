@@ -29,8 +29,9 @@ root in a `pwsh` step with `matrix.first: [Rust, Node]`:
 
 Each job starts with a clean account, checks both installers against the
 same files, removes one registration and verifies read-only detection and
-repair. The final drift control intentionally leaves a modified font on
-the disposable runner. Never run this harness on a workstation.
+repair. The drift control plants a private invalid font before installation.
+The Node-first run checks and repairs any missing legacy registrations.
+Never run this harness on a workstation.
 
 ## Portable Sources
 

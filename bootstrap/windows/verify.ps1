@@ -29,12 +29,17 @@ $exe = (Resolve-Path "target/$hostTriple/release/dotfiles-windows.exe").Path
 
 $key = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
 $label = 'OpenMono Nerd Regular (TrueType)'
-$fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Dotfiles\terminal.json'
-$directory = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
+$fragmentPath = 'Microsoft\Windows Terminal\Fragments\Dotfiles\terminal.json'
+$fontPath = 'Microsoft\Windows\Fonts'
+$fragment = Join-Path $env:LOCALAPPDATA $fragmentPath
+$directory = Join-Path $env:LOCALAPPDATA $fontPath
 $regular = Join-Path $directory 'OpenMonoNerd-Regular.ttf'
+$settings = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
 $files = @($fragment)
 $fonts = Get-Item $key -ErrorAction SilentlyContinue
-foreach ($style in 'Regular', 'Bold', 'Italic', 'Bold Italic') {
+$labels = @()
+foreach ($style in 'Bold', 'Bold Italic', 'Italic', 'Regular') {
+    $labels += "OpenMono Nerd $style (TrueType)"
     if ($fonts -and $null -ne $fonts.GetValue("OpenMono Nerd $style (TrueType)")) {
         throw 'Expected a clean user registry'
     }
@@ -51,12 +56,52 @@ function Get-InstalledState {
     }
 }
 
+function Get-SettingsState {
+    if (Test-Path -LiteralPath $settings) {
+        (Get-FileHash -LiteralPath $settings).Hash
+    }
+}
+
+function Get-FontState([switch]$Unrelated) {
+    $registry = Get-Item $key -ErrorAction SilentlyContinue
+    if ($registry) {
+        foreach ($name in ($registry.GetValueNames() | Sort-Object)) {
+            if ($Unrelated -and $name -in $labels) { continue }
+            "$name|$($registry.GetValueKind($name))|$($registry.GetValue($name))"
+        }
+    }
+}
+
 function Assert-Rejected([string[]]$Arguments, [string]$Expected) {
     $err = Join-Path $env:RUNNER_TEMP 'terminal-error.txt'
     $probe = Start-Process $exe -ArgumentList $Arguments -Wait -PassThru -NoNewWindow -RedirectStandardError $err
     if ($probe.ExitCode -ne 1 -or (Get-Content $err -Raw) -notmatch $Expected) {
         throw "Expected failure: $Expected"
     }
+}
+
+# A registered font may be locked by Windows. Exercise both modes before
+# registering anything, with a private fragment and the first font in pin order.
+$unrelated = @(Get-FontState -Unrelated) -join "`n"
+$originalSettings = Get-SettingsState
+$local = $env:LOCALAPPDATA
+try {
+    $env:LOCALAPPDATA = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'font-drift')).FullName
+    $testFragment = Join-Path $env:LOCALAPPDATA $fragmentPath
+    $testFont = Join-Path $env:LOCALAPPDATA "$fontPath\OpenMonoNerd-Bold.ttf"
+    [IO.Directory]::CreateDirectory((Split-Path $testFragment)) | Out-Null
+    [IO.Directory]::CreateDirectory((Split-Path $testFont)) | Out-Null
+    $template = [IO.File]::ReadAllText((Resolve-Path 'src/terminal.json.tmpl').Path)
+    [IO.File]::WriteAllText($testFragment, $template.Replace("`r`n", "`n").Replace('@NAME@', 'test-terminal'))
+    [IO.File]::WriteAllText($testFont, 'synthetic drift')
+    $drift = (Get-FileHash $testFont).Hash
+    Assert-Rejected @('test-terminal', '--check') 'failed SHA-256 verification'
+    Assert-Rejected @('test-terminal') 'failed SHA-256 verification'
+    if ((Get-FileHash $testFont).Hash -ne $drift -or (@(Get-FontState) -join "`n") -cne $unrelated) {
+        throw 'Drift probe changed the font or registry'
+    }
+} finally {
+    $env:LOCALAPPDATA = $local
 }
 
 if ($First -eq 'Rust') {
@@ -67,6 +112,17 @@ if ($First -eq 'Rust') {
 $before = @(Get-InstalledState)
 if ($First -eq 'Node') {
     node apply.ts test-terminal
+    $registry = Get-Item $key -ErrorAction SilentlyContinue
+    $missing = @($labels | Where-Object { !$registry -or $null -eq $registry.GetValue($_) })
+    if ($missing.Count) {
+        Write-Host "Legacy installer omitted: $($missing -join ', ')"
+        $legacy = @(Get-FontState) -join "`n"
+        Assert-Rejected @('test-terminal', '--check') ('^Missing registration: ' + [regex]::Escape($missing[0]))
+        if ((@(Get-FontState) -join "`n") -cne $legacy) {
+            throw 'Read-only probe changed legacy registrations'
+        }
+        & $exe test-terminal
+    }
 }
 & $exe test-terminal --check
 node apply.ts test-terminal --check
@@ -92,8 +148,7 @@ if (Compare-Object $before @(Get-InstalledState) -SyncWindow 0) {
     throw 'Registration repair changed installed files'
 }
 
-[IO.File]::AppendAllText($regular, 'synthetic drift')
-$drift = (Get-FileHash $regular).Hash
-Assert-Rejected @('test-terminal', '--check') 'failed SHA-256 verification'
-Assert-Rejected @('test-terminal') 'failed SHA-256 verification'
-if ((Get-FileHash $regular).Hash -ne $drift) { throw 'Changed font overwritten' }
+if ((@(Get-FontState -Unrelated) -join "`n") -cne $unrelated) {
+    throw 'Unrelated font registrations changed'
+}
+if ((Get-SettingsState) -cne $originalSettings) { throw 'Terminal settings changed' }

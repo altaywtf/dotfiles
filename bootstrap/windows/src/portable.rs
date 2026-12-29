@@ -271,9 +271,9 @@ pub(super) fn stage(target: &Path) -> Result<()> {
         }
     }
     let target = std::path::absolute(target)?;
-    let mut dir = fs::DirBuilder::new();
+    let dir = &mut fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+    std::os::unix::fs::DirBuilderExt::mode(dir, 0o700);
     if let Err(error) = dir.create(&target) {
         if error.kind() == io::ErrorKind::AlreadyExists {
             return Err("Staging directory already exists".into());
