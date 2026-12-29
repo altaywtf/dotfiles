@@ -22,7 +22,8 @@ The mise tasks call `./dotfiles schedule` with `enable`, `disable`, `status`
 or `run` (`maintenance:update`). Replace direct calls to the removed
 `maintenance/schedule.ts` and platform scripts with these commands. Use a
 full `verified` checkout or a [marked release archive](bootstrap.md#source-archive-without-git).
-The first invocation needs mise and network access to verify the release.
+The first invocation at each new checkout revision needs mise and network
+access to verify the release. Unpublished native changes can prevent startup.
 Existing jobs still use `maintenance/run.ts` and their installed Node runtime.
 Switching the command leaves enrollment and disabled preferences unchanged.
 
@@ -43,13 +44,14 @@ have acted. Retry the same command to finish recording the result, or run
 
 ## Dotfiles Convergence
 
-[converge.ts](../maintenance/converge.ts) updates to the `verified` branch, which
-[CI](../.github/workflows/verify.yml) moves to each `main` commit that passes on
-macOS, Linux and the profile sandboxes. Without that branch on `origin` it fails, so a fork must run the
-workflow on `main` first.
+[converge.ts](../maintenance/converge.ts) requires an existing `verified`
+branch on `origin`. During the [migration](https://github.com/altaywtf/dotfiles/issues/863),
+[CI](../.github/workflows/verify.yml) publishes and inspects releases while
+`verified` stays on the last approved revision. Keep enrolled machines on
+that branch until the new release passes its canaries.
 
 It skips a checkout that is dirty, detached, diverged or ahead of `verified`, with
-only a warning. Push or discard local work; a pushed commit applies once CI passes.
+only a warning. Preserve local work; a pushed commit applies once it reaches `verified`.
 [Agent source](agents.md#local-settings) checkouts get the same checks but follow
 their default branch.
 
@@ -299,6 +301,38 @@ sends nothing; check `maintenance:status` for freshness.
 mise run maintenance:status
 mise run maintenance:disable
 ```
+
+If the launcher cannot start or the command fails, check the service manager
+directly. As the job owner, use the commands for your platform. Wait for
+running work to finish first if you need it to complete.
+
+On Linux, disable the timer and stop the service. Check both even if a
+command fails. Expect a disabled, inactive timer and an inactive service.
+
+```sh
+systemctl --user disable --now dotfiles-software-update.timer
+systemctl --user stop dotfiles-software-update.service
+systemctl --user is-enabled dotfiles-software-update.timer
+systemctl --user is-active dotfiles-software-update.timer dotfiles-software-update.service
+```
+
+On macOS, disable the user agent and boot it out if loaded. Confirm that
+`print-disabled` lists the label as disabled and `print` reports that the
+service cannot be found. A [system daemon](#headless-devbox-updates)
+requires the administrator to stop it separately.
+
+```sh
+domain="gui/$(id -u)"
+job="$domain/local.dotfiles.software-update"
+launchctl disable "$job"
+launchctl bootout "$job"
+launchctl print-disabled "$domain"
+launchctl print "$job"
+```
+
+These commands leave the checkout's enrollment records unchanged. Once the
+release and state directory are accessible, run `./dotfiles schedule disable`
+again to record the preference. Leave backups and receipts in place.
 
 - macOS: to reload changed plists, wait for idle, disable, apply dotfiles, then
   enable. Keep the standard process class so transcript indexing can read
