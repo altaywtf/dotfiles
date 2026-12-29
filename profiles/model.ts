@@ -84,7 +84,7 @@ function compose(name: Selection): ProfileConfig {
   };
 }
 
-export const profiles = Records.fromIterableWith(selections, (name) => [name, compose(name)]);
+const profiles = Records.fromIterableWith(selections, (name) => [name, compose(name)]);
 
 export function requireProfile(name: string): ProfileConfig {
   if (!Schema.is(Selection)(name)) {
