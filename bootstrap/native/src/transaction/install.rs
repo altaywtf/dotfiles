@@ -38,8 +38,17 @@ fn environment(home: &Path, profile: Selection, held: &mut Option<Transaction>) 
         .exec())
 }
 
+fn fail(e: Error) -> (u8, String) {
+    let code = e
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<super::services::ServiceFailure>())
+        .and_then(|failure| failure.status.code())
+        .and_then(|status| u8::try_from(status).ok())
+        .unwrap_or(1);
+    (code, e.to_string())
+}
+
 pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
-    let fail = |e: Error| (1, e.to_string());
     let desktop = if args[0] == "check"
         && let Some(i) = args.iter().position(|a| a == "--desktop")
     {
@@ -61,7 +70,13 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         Some(tx) => tx.expected,
         None => inspect(home).map_err(conflict)?,
     };
+    let agent_source = request.source.clone();
     let target = request.decide(state)?.target;
+    if let Some(source) = agent_source.as_deref() {
+        // Reject invalid input before provisioning the renderer or installing macOS apps.
+        // The file transaction validates again while holding the profile lock.
+        super::fragments::directories(home, Some(source)).map_err(|e| (2, e.to_string()))?;
+    }
     if desktop && !(cfg!(target_os = "macos") && target.facts().devbox) {
         return Err((2, "--desktop requires a macOS devbox".into()));
     }
@@ -123,7 +138,11 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
                 Step::OpenMono => crate::darwin::openmono(home, true).map_err(fail)?,
                 Step::Slopwake => crate::darwin::slopwake(home, true).map_err(fail)?,
                 Step::Browse => crate::darwin::browse(home, true).map_err(fail)?,
-                Step::Files | Step::Runtimes | Step::Codex | Step::Agents => (),
+                Step::Files { .. }
+                | Step::Runtimes
+                | Step::Codex
+                | Step::Agents
+                | Step::RenderSettings => (),
             }
         }
         tx.check_shell().map_err(fail)?;
@@ -140,32 +159,245 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
     if maintenance {
         crate::darwin::maintain_packages(home, &repo, target).map_err(fail)?;
     }
-    for step in steps {
-        match step {
-            #[cfg(target_os = "macos")]
-            Step::OpenMono => crate::darwin::openmono(home, false).map_err(fail)?,
-            #[cfg(target_os = "macos")]
-            Step::Slopwake => crate::darwin::slopwake(home, false).map_err(fail)?,
-            Step::Files => {
-                tx.install_files(&source, binary.clone(), temporary)
-                    .map_err(fail)?;
-                tx.converge_services().map_err(fail)?;
-                tx.publish().map_err(fail)?;
-            }
-            Step::Runtimes => tx.converge_runtimes(true).map_err(fail)?,
-            Step::Codex => {
-                env::set_current_dir(home).map_err(fail)?;
-                crate::codex::configure(home).map_err(fail)?;
-                tx.check().map_err(fail)?;
-            }
-            #[cfg(target_os = "macos")]
-            Step::Browse => crate::darwin::browse(home, false).map_err(fail)?,
-            Step::Agents => {
-                tx.sync_agents(&repo, maintenance).map_err(fail)?;
-                tx.render_settings(&source, temporary).map_err(fail)?;
-            }
-        }
-    }
+    install(
+        &steps,
+        &mut Setup {
+            tx: &mut tx,
+            source: &source,
+            repo: &repo,
+            binary: &binary,
+            temporary,
+            maintenance,
+        },
+    )?;
     tx.finish().map_err(fail)?;
     Ok(format!("Applied {}", target.name()))
+}
+
+trait Actions {
+    fn openmono(&mut self) -> io::Result<()>;
+    fn slopwake(&mut self) -> io::Result<()>;
+    fn files(&mut self) -> io::Result<()>;
+    fn photos(&mut self) -> Result<(), (u8, String)>;
+    fn services(&mut self) -> io::Result<()>;
+    fn publish(&mut self) -> io::Result<()>;
+    fn runtimes(&mut self) -> io::Result<()>;
+    fn codex(&mut self) -> io::Result<()>;
+    fn browse(&mut self) -> io::Result<()>;
+    fn agents(&mut self) -> io::Result<()>;
+    fn render_settings(&mut self) -> io::Result<()>;
+}
+
+fn install(steps: &[Step], actions: &mut impl Actions) -> Result<(), (u8, String)> {
+    for step in steps {
+        match step {
+            Step::OpenMono => actions.openmono(),
+            Step::Slopwake => actions.slopwake(),
+            Step::Files { photos } => {
+                actions.files().map_err(fail)?;
+                if *photos {
+                    actions.photos()?;
+                }
+                actions.services().map_err(fail)?;
+                actions.publish()
+            }
+            Step::Runtimes => actions.runtimes(),
+            Step::Codex => actions.codex(),
+            Step::Browse => actions.browse(),
+            Step::Agents => actions.agents(),
+            Step::RenderSettings => actions.render_settings(),
+        }
+        .map_err(fail)?;
+    }
+    Ok(())
+}
+
+struct Setup<'a> {
+    tx: &'a mut Transaction,
+    repo: &'a Path,
+    source: &'a Path,
+    binary: &'a Path,
+    temporary: bool,
+    maintenance: bool,
+}
+
+impl Actions for Setup<'_> {
+    fn openmono(&mut self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        return crate::darwin::openmono(&self.tx.home, false);
+        #[cfg(not(target_os = "macos"))]
+        Err(Error::other("OpenMono requires macOS"))
+    }
+    fn slopwake(&mut self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        return crate::darwin::slopwake(&self.tx.home, false);
+        #[cfg(not(target_os = "macos"))]
+        Err(Error::other("slopwake requires macOS"))
+    }
+    fn browse(&mut self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        return crate::darwin::browse(&self.tx.home, false);
+        #[cfg(not(target_os = "macos"))]
+        Err(Error::other("Browse requires macOS"))
+    }
+    fn files(&mut self) -> io::Result<()> {
+        self.tx
+            .install_files(self.source, self.binary.to_owned(), self.temporary)
+    }
+    fn photos(&mut self) -> Result<(), (u8, String)> {
+        #[cfg(target_os = "macos")]
+        return crate::darwin::apply_photos(self.tx.target());
+        #[cfg(not(target_os = "macos"))]
+        Err((1, "Photos analysis requires macOS".into()))
+    }
+    fn services(&mut self) -> io::Result<()> {
+        self.tx.converge_services()
+    }
+    fn publish(&mut self) -> io::Result<()> {
+        self.tx.publish()
+    }
+    fn runtimes(&mut self) -> io::Result<()> {
+        self.tx.converge_runtimes(true)
+    }
+    fn codex(&mut self) -> io::Result<()> {
+        env::set_current_dir(&self.tx.home)?;
+        crate::codex::configure(&self.tx.home)?;
+        self.tx.check()
+    }
+    fn agents(&mut self) -> io::Result<()> {
+        self.tx.sync_agents(self.repo, self.maintenance)
+    }
+    fn render_settings(&mut self) -> io::Result<()> {
+        self.tx.render_settings(self.source, self.temporary)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Observed {
+        calls: Vec<&'static str>,
+        reject_photos: bool,
+    }
+
+    impl Actions for Observed {
+        fn openmono(&mut self) -> io::Result<()> {
+            self.calls.push("install-openmono");
+            Ok(())
+        }
+        fn slopwake(&mut self) -> io::Result<()> {
+            self.calls.push("install-slopwake");
+            Ok(())
+        }
+        fn browse(&mut self) -> io::Result<()> {
+            self.calls.push("install-browse");
+            Ok(())
+        }
+        fn files(&mut self) -> io::Result<()> {
+            self.calls.push("apply-dotfiles");
+            Ok(())
+        }
+        fn photos(&mut self) -> Result<(), (u8, String)> {
+            self.calls.push("disable-photo-analysis");
+            if self.reject_photos {
+                return Err((91, "launchctl rejected the policy".into()));
+            }
+            Ok(())
+        }
+        fn services(&mut self) -> io::Result<()> {
+            self.calls.push("services");
+            Ok(())
+        }
+        fn publish(&mut self) -> io::Result<()> {
+            self.calls.push("publish");
+            Ok(())
+        }
+        fn runtimes(&mut self) -> io::Result<()> {
+            self.calls.push("install-runtimes");
+            Ok(())
+        }
+        fn codex(&mut self) -> io::Result<()> {
+            self.calls.push("configure-codex");
+            Ok(())
+        }
+        fn agents(&mut self) -> io::Result<()> {
+            self.calls.push("sync-agents");
+            Ok(())
+        }
+        fn render_settings(&mut self) -> io::Result<()> {
+            self.calls.push("render-settings");
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn preview_matches_dispatched_actions_on_both_platforms() {
+        use Selection::*;
+        assert!(matches!(Agent.installation(), Installation::AgentRuntime));
+        for (macos, target, first, browse) in [
+            (false, Base, None, false),
+            (false, BasePersonal, None, false),
+            (false, Devbox, None, false),
+            (false, DevboxManaged, None, false),
+            (false, DevboxPersonal, None, false),
+            (true, Base, None, false),
+            (true, BasePersonal, None, false),
+            (true, Devbox, None, false),
+            (true, DevboxPersonal, Some("install-openmono"), false),
+            (true, Workstation, Some("install-slopwake"), true),
+            (true, WorkstationPersonal, Some("install-openmono"), true),
+        ] {
+            let mut expected = Vec::from_iter(first);
+            expected.push("apply-dotfiles");
+            let photos = macos && matches!(target, Devbox | DevboxPersonal);
+            if photos {
+                expected.push("disable-photo-analysis");
+            }
+            expected.extend(["services", "publish", "install-runtimes", "configure-codex"]);
+            if browse {
+                expected.push("install-browse");
+            }
+            expected.extend(["sync-agents", "render-settings"]);
+            let Installation::Human(steps) = target.installation_for(macos) else {
+                panic!()
+            };
+            let preview = Step::preview(&steps);
+            let mut observed = Observed::default();
+            install(&steps, &mut observed).unwrap();
+            assert_eq!(observed.calls, expected, "{target:?}, macos={macos}");
+            observed
+                .calls
+                .retain(|name| !matches!(*name, "services" | "publish"));
+            assert_eq!(
+                preview,
+                observed.calls.join("\n"),
+                "{target:?}, macos={macos}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejected_photos_stops_before_services_and_publication() {
+        for target in [Selection::Devbox, Selection::DevboxPersonal] {
+            let Installation::Human(steps) = target.installation_for(true) else {
+                panic!()
+            };
+            let mut observed = Observed {
+                reject_photos: true,
+                ..Default::default()
+            };
+            let mut expected = vec![];
+            if target == Selection::DevboxPersonal {
+                expected.push("install-openmono");
+            }
+            expected.extend(["apply-dotfiles", "disable-photo-analysis"]);
+            assert_eq!(
+                install(&steps, &mut observed),
+                Err((91, "launchctl rejected the policy".into()))
+            );
+            assert_eq!(observed.calls, expected);
+        }
+    }
 }

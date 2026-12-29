@@ -79,7 +79,7 @@ const download = Effect.fnUntraced(function* (target: string, binary: string) {
   }).pipe(Effect.ensuring(Effect.ignore(runChecked("rm", ["-rf", directory]))));
 });
 
-export const ensureBrowse = Effect.fn("ensureBrowse")(function* (
+const ensureBrowse = Effect.fn("ensureBrowse")(function* (
   home: string,
   checkOnly: boolean,
   arch: string = process.arch,

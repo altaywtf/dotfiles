@@ -10,7 +10,7 @@ type Result = { status: number; stdout: string };
 
 export type Runner = (cwd: string, command: string, args: Array<string>) => Result;
 
-export type Worktree = {
+type Worktree = {
   path: string;
   branch: string;
   head: string;
@@ -148,7 +148,7 @@ function unfinished(repo: string, runner: Runner): boolean {
 const longLived = (branch: string) =>
   /^refs\/heads\/(main|master|develop|dev|production|staging|release)(\/|$)/.test(branch);
 
-export function candidates(
+function candidates(
   repo: string,
   roots: ReadonlyArray<string>,
   openPaths: ReadonlyArray<string>,
@@ -516,7 +516,7 @@ export function cleanRepository(
   return { entries, candidates: next };
 }
 
-export function lastChanged(root: string): number {
+function lastChanged(root: string): number {
   const pending = [root];
   let latest = 0;
   let visited = 0;

@@ -3,14 +3,14 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { CliFailure, fail } from "./program.ts";
 
-export class CommandError extends Schema.TaggedError<
-  CommandError,
-  { readonly brand: unique symbol }
->()("CommandError", {
-  command: Schema.NonEmptyString,
-  message: Schema.String,
-  cause: Schema.optionalKey(Schema.Defect()),
-}) {}
+class CommandError extends Schema.TaggedError<CommandError, { readonly brand: unique symbol }>()(
+  "CommandError",
+  {
+    command: Schema.NonEmptyString,
+    message: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}
 
 export type CommandResult = {
   readonly status: number;

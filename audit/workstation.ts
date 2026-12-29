@@ -54,7 +54,7 @@ export function compromisedRoots(systemRoot: string) {
   ] as const;
 }
 
-export const workstationPolicy = (systemRoot = "/") =>
+const workstationPolicy = (systemRoot = "/") =>
   ({
     name: "workstation-security",
     summary: "workstation security audit summary",

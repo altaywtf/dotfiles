@@ -10,6 +10,72 @@ use std::{
 };
 
 #[test]
+fn rule_sources_stay_inside_their_marketplace() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let plugins = home.join(".claude/plugins");
+    fs::create_dir_all(&plugins)?;
+    let market = home.join("repo");
+    let catalog = market.join(".claude-plugin/marketplace.json");
+    fs::create_dir_all(catalog.parent().unwrap())?;
+    fs::write(
+        plugins.join("known_marketplaces.json"),
+        json!({"kit":{"installLocation":market}}).to_string(),
+    )?;
+    let selected = [Entry {
+        item: Plugin {
+            name: "sample".into(),
+            marketplace: "example/kit".into(),
+            marketplace_id: "kit".into(),
+        },
+        harnesses: vec![Claude],
+    }];
+    let clients = Clients {
+        claude: Some("claude".into()),
+        codex: None,
+        opencode: false,
+    };
+    let sync = |source: &std::path::Path| {
+        fs::write(
+            &catalog,
+            json!({"plugins":[{"name":"sample","source":source}]}).to_string(),
+        )?;
+        clients.claude_rules(home, &selected)
+    };
+    let link = home.join(".claude/rules/sample@kit");
+    for name in ["", "src/file", "..notes", "..cache/x"] {
+        let dir = market.join(name);
+        let rules = dir.join("rules");
+        fs::create_dir_all(&rules)?;
+        fs::write(rules.join("example.md"), "example")?;
+        sync(&dir)?;
+        assert_eq!(fs::read_link(&link)?, rules);
+    }
+    let original = fs::read_link(&link)?;
+    for dir in [
+        home.to_owned(),
+        home.join("repo-other/file"),
+        market.join("../etc/passwd"),
+        home.join("sibling"),
+    ] {
+        fs::create_dir_all(dir.join("rules"))?;
+        assert_eq!(
+            sync(&dir).unwrap_err().to_string(),
+            "Plugin source escapes marketplace"
+        );
+        assert_eq!(fs::read_link(&link)?, original);
+    }
+    let alias = market.join("alias");
+    symlink(home.join("sibling"), &alias)?;
+    assert_eq!(
+        sync(&alias).unwrap_err().to_string(),
+        "Linked plugin escapes marketplace"
+    );
+    assert_eq!(fs::read_link(link)?, original);
+    Ok(())
+}
+
+#[test]
 fn preserve_edited_rules_and_unmanaged_links() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path();
@@ -125,5 +191,178 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
     )?;
     assert!(clients.claude_rules(home, &selected).is_err());
     assert_eq!(fs::read_link(link)?, dir);
+    Ok(())
+}
+
+#[test]
+fn claude_links_retire_only_after_all_selected_paths_are_safe() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let market = home.join(".claude/plugins/marketplaces/fixture");
+    let source = market.join("rules");
+    let rules = home.join(".claude/rules");
+    for path in [&source, &rules, &market.join(".claude-plugin")] {
+        fs::create_dir_all(path)?;
+    }
+    fs::write(
+        market.join(".claude-plugin/marketplace.json"),
+        r#"{"plugins":[{"name":"kit","source":"./"}]}"#,
+    )?;
+    fs::write(
+        home.join(".claude/plugins/known_marketplaces.json"),
+        json!({"fixture":{"installLocation":market}}).to_string(),
+    )?;
+    let text = source.join("comms.md");
+    fs::write(&text, "## Comms\n")?;
+    let link = rules.join("kit@fixture");
+    let old = rules.join("dropped@fixture");
+    symlink(&source, &old)?;
+    fs::write(rules.join("mine.md"), "## Mine\n")?;
+    symlink(&text, rules.join("my-rule.md"))?;
+    let selected = [Entry {
+        item: Plugin {
+            name: "kit".into(),
+            marketplace: "example/fixture".into(),
+            marketplace_id: "fixture".into(),
+        },
+        harnesses: vec![Claude],
+    }];
+    let clients = Clients {
+        claude: Some("claude".into()),
+        codex: None,
+        opencode: false,
+    };
+    let sync = || clients.claude_rules(home, &selected);
+    fs::create_dir(&link)?;
+    assert!(sync().unwrap_err().to_string().contains("not a link"));
+    assert_eq!(fs::read_link(&old)?, source);
+    fs::remove_dir(&link)?;
+    symlink(home, &link)?;
+    assert!(sync().unwrap_err().to_string().contains("Unmanaged"));
+    assert_eq!(fs::read_link(&link)?, home);
+    assert_eq!(fs::read_link(&old)?, source);
+    fs::remove_file(&link)?;
+    sync()?;
+    sync()?;
+    assert_eq!(fs::read_dir(&rules)?.count(), 3);
+    assert!(!old.is_symlink());
+    assert_eq!(fs::read_link(&link)?, source);
+    let moved = home.join("missing");
+    fs::rename(&market, &moved)?;
+    sync()?;
+    assert_eq!(fs::read_link(&link)?, source);
+    fs::rename(moved, &market)?;
+    clients.claude_rules(home, &[])?;
+    assert_eq!(fs::read_dir(&rules)?.count(), 2);
+    assert_eq!(fs::read_link(rules.join("my-rule.md"))?, text);
+    assert_eq!(fs::read_to_string(text)?, "## Comms\n");
+    assert_eq!(fs::read_to_string(rules.join("mine.md"))?, "## Mine\n");
+    Ok(())
+}
+
+#[test]
+fn codex_rule_receipts_follow_two_syncs_and_a_profile_switch() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let bin = home.join("bin");
+    let codex = home.join(".codex");
+    let profile = home.join(".config/dotfiles/profile");
+    let rules = codex.join("AGENTS.md");
+    let auth = codex.join("auth.json");
+    let lock = home.join(".local/state/dotfiles/agents/plugins.lock.json");
+    for path in [".config/dotfiles", "agents", "bin", ".codex"] {
+        fs::create_dir_all(home.join(path))?;
+    }
+    fs::write(&auth, "fixture login")?;
+    fs::write(&profile, "devbox\n")?;
+    let plugins=["extra","kit"].map(|name|json!({"name":name,"marketplace":format!("example/{name}-market"),"harnesses":["codex"]}));
+    fs::write(
+        home.join("agents/layers.json"),
+        json!({"base":{},"devbox":{"plugins":plugins},"workstation":{},"personal":{}}).to_string(),
+    )?;
+    let cli = bin.join("codex");
+    fs::write(
+        &cli,
+        r#"#!/bin/sh
+set -eu
+test "$PWD" -ef "$HOME"
+case "$*" in
+ 'plugin list --json') echo '{"installed":[]}' ;;
+ 'plugin list --marketplace extra-market --json')
+    version=1
+    if [ -f "$HOME/escape" ]; then version=../../..; fi
+    echo '{"installed":[{"name":"extra","marketplaceName":"extra-market","installed":true,"version":"'"$version"'"}]}' ;;
+ 'plugin list --marketplace kit-market --json')
+    if [ -f "$HOME/missing" ]; then echo '{"installed":[]}'
+    else echo '{"installed":[{"name":"kit","marketplaceName":"kit-market","installed":true,"version":"1"}]}'; fi ;;
+ 'plugin marketplace add example/'*|'plugin add '*|'plugin remove '*) ;;
+ *) exit 2 ;;
+esac
+"#,
+    )?;
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700))?;
+    let sync = |expected| -> io::Result<String> {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", &bin)
+            .current_dir(home)
+            .args(["agents", "sync"])
+            .output()?;
+        let message = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert_eq!(result.status.code(), Some(expected), "{message}");
+        assert_eq!(fs::read_to_string(&auth)?, "fixture login");
+        Ok(message)
+    };
+    let cache = codex.join("plugins/cache");
+    for (name, filename, text) in [
+        ("kit", "b.md", "## Delivery\n\nShip it.\n"),
+        ("kit", "a.md", "\r\n## Comms\r\n"),
+        ("extra", "extra.md", "---\n\n## Extra\n"),
+    ] {
+        let dir = cache.join(format!("{name}-market/{name}/1/rules"));
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join(filename), text)?;
+    }
+    fs::write(home.join("escape"), "")?;
+    assert!(sync(1)?.contains("Invalid plugin cache path"));
+    assert!(!rules.exists() && !lock.exists());
+    fs::remove_file(home.join("escape"))?;
+    symlink("../missing/AGENTS.md", &rules)?;
+    sync(0)?;
+    assert_eq!(
+        fs::read_link(&rules)?,
+        std::path::Path::new("../missing/AGENTS.md")
+    );
+    fs::remove_file(&rules)?;
+    fs::write(&rules, "unmanaged rules\n")?;
+    sync(0)?;
+    assert_eq!(fs::read_to_string(&rules)?, "unmanaged rules\n");
+    fs::remove_file(&rules)?;
+    let expected = "---\n\n## Extra\n\n## Comms\n\n## Delivery\n\nShip it.\n";
+    sync(0)?;
+    assert_eq!(fs::read_to_string(&rules)?, expected);
+    let before = fs::read(&lock)?;
+    assert_eq!(fs::metadata(&rules)?.permissions().mode() & 0o777, 0o600);
+    fs::set_permissions(&rules, fs::Permissions::from_mode(0o644))?;
+    sync(0)?;
+    assert_eq!(fs::metadata(&rules)?.permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read(&lock)?, before);
+    fs::write(home.join("missing"), "")?;
+    assert!(sync(0)?.contains("missing kit@kit-market"));
+    assert_eq!(fs::read_to_string(&rules)?, expected);
+    fs::remove_file(home.join("missing"))?;
+    fs::write(&profile, "base\n")?;
+    fs::rename(&cli, home.join("offline"))?;
+    sync(0)?;
+    assert_eq!(fs::read_to_string(&rules)?, expected);
+    assert_eq!(fs::read(&lock)?, before);
+    fs::rename(home.join("offline"), &cli)?;
+    fs::write(&rules, "local edit\n")?;
+    assert!(sync(0)?.contains("Kept modified"));
+    assert_eq!(fs::read_to_string(&rules)?, "local edit\n");
+    fs::write(&rules, expected)?;
+    sync(0)?;
+    assert!(!rules.exists());
     Ok(())
 }

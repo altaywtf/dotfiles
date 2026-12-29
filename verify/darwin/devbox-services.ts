@@ -43,11 +43,7 @@ const readConfig = Effect.fn("readDevboxVerificationConfig")(function* () {
   return config;
 });
 
-export const checkUpdater = Effect.fn("checkUpdater")(function* (
-  home: string,
-  uid: number,
-  user: string,
-) {
+const checkUpdater = Effect.fn("checkUpdater")(function* (home: string, uid: number, user: string) {
   const fs = yield* FileSystem.FileSystem;
   const { label, service: system, plist } = yield* systemUpdater(user);
 

@@ -1,15 +1,12 @@
 use serde_json::Value;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use std::{fs, io};
 use wait_timeout::ChildExt;
 
-fn executable(path: &Path, script: &str) -> io::Result<()> {
-    fs::write(path, script)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-}
+#[path = "support/script.rs"]
+mod script;
+use script::executable;
 
 #[test]
 fn mise_and_candidate_preserve_arguments_stdout_and_failure_status() -> io::Result<()> {
@@ -168,6 +165,92 @@ exit 0
     }
     let status = run("./dotfiles", &["schedule", "status"])?;
     assert!(status.status.success(), "{status:?}");
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn obsolete_service_requires_repair_and_explicit_reload_before_resuming() -> io::Result<()> {
+    let tmp = tempfile::Builder::new().prefix("old job ").tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let repo = home.join("persistent checkout");
+    let units = home.join(".config/systemd/user");
+    let bin = home.join("bin");
+    for dir in [&units, &bin, &repo.join("bootstrap/native")] {
+        fs::create_dir_all(dir)?;
+    }
+    executable(&repo.join("dotfiles"), include_str!("../entry.sh"))?;
+    fs::write(
+        repo.join("bootstrap/native/launch.sh"),
+        "PATH=\"$HOME/bin\" exec \"$NATIVE\" \"$@\"\n",
+    )?;
+    let service = units.join("dotfiles-software-update.service");
+    fs::write(units.join("dotfiles-software-update.timer"), "[Timer]\n")?;
+    fs::write(
+        &service,
+        format!(
+            "ExecStart=\"node\" \"{}/maintenance/run.ts\" software-update -- topgrade\n",
+            repo.display()
+        ),
+    )?;
+    executable(&bin.join("loginctl"), "#!/bin/sh\necho yes\n")?;
+    executable(
+        &bin.join("systemctl"),
+        r#"#!/bin/sh
+set -eu
+case "$2" in
+  disable|stop|daemon-reload|enable|start) echo "$*" >> "$HOME/actions" ;;
+  show)
+    if test "$4" = NeedDaemonReload; then
+      if test -f "$HOME/reloaded"; then echo no; else echo yes; fi
+    fi ;;
+  is-active|is-enabled|list-timers) ;;
+  *) exit 99 ;;
+esac
+if test "$2" = daemon-reload; then : > "$HOME/reloaded"; fi
+"#,
+    )?;
+    let run = |action: &str, code| -> io::Result<String> {
+        let out = Command::new(repo.join("dotfiles"))
+            .current_dir(&home)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("NATIVE", env!("CARGO_BIN_EXE_dotfiles"))
+            .args(["schedule", action])
+            .output()?;
+        assert_eq!(out.status.code(), Some(code), "{action}: {out:?}");
+        Ok(String::from_utf8(out.stderr).unwrap())
+    };
+    for action in ["status", "enable"] {
+        assert!(run(action, 1)?.contains("recover-an-older-schedule"));
+    }
+    let actions = home.join("actions");
+    assert!(!actions.try_exists()?);
+    run("disable", 0)?;
+    let disabled = home.join(".local/state/dotfiles/updates/software-update.disabled");
+    assert!(disabled.is_file());
+    fs::write(
+        &service,
+        format!(
+            "ExecStart=\"{}/dotfiles\" software-update -- topgrade\n",
+            repo.display()
+        ),
+    )?;
+    let stopped = "--user disable --now dotfiles-software-update.timer\n--user stop dotfiles-software-update.service\n";
+    assert_eq!(fs::read_to_string(&actions)?, stopped);
+    assert!(disabled.is_file());
+    run("enable", 0)?;
+    assert_eq!(
+        fs::read_to_string(&actions)?,
+        format!(
+            "{stopped}--user daemon-reload\n--user enable --now dotfiles-software-update.timer\n"
+        )
+    );
+    assert!(!disabled.try_exists()?);
+    run("status", 0)?;
+    fs::remove_file(home.join("reloaded"))?;
+    assert!(run("status", 1)?.contains("daemon-reload"));
     Ok(())
 }
 

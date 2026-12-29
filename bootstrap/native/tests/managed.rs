@@ -4,6 +4,140 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+#[test]
+fn base_files_cli_preserves_chezmoi_bytes_and_modes_including_updater() -> std::io::Result<()> {
+    use std::{env, process::Command};
+    let temp = tempfile::Builder::new()
+        .prefix("writer parity ")
+        .tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let home = root.join("home");
+    let bin = root.join("bin");
+    let source = Path::new("../../chezmoi").canonicalize()?;
+    symlink(&source, root.join("chezmoi"))?;
+    fs::create_dir(&bin)?;
+    let renderer = env::split_paths(&env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("chezmoi"))
+        .find(|file| file.is_file())
+        .unwrap();
+    let mise = bin.join("mise");
+    fs::write(&mise, "#!/bin/sh\necho \"$RENDERER\"\n")?;
+    fs::set_permissions(mise, fs::Permissions::from_mode(0o755))?;
+    let paths = [
+        ".zshrc",
+        ".zshenv",
+        ".claude/settings.json",
+        ".config/mise/config.toml",
+        ".ssh/config",
+        ".config/topgrade.toml",
+        #[cfg(target_os = "macos")]
+        "Library/LaunchAgents/local.dotfiles.software-update.plist",
+        #[cfg(target_os = "linux")]
+        ".config/systemd/user/dotfiles-software-update.service",
+        #[cfg(target_os = "linux")]
+        ".config/systemd/user/dotfiles-software-update.timer",
+    ];
+    let apply = |native: bool| -> std::io::Result<Vec<_>> {
+        for (name, text) in [
+            (
+                ".zshrc",
+                "# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n",
+            ),
+            (".zshenv", "previous\n"),
+            (".ssh/config", "Host example\n"),
+            (".claude/settings.json", r#"{"env":{"KEEP":"1"}}"#),
+            (
+                ".config/dotfiles/claude-settings.json",
+                r#"{"model":"local"}"#,
+            ),
+        ] {
+            let path = home.join(name);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(&path, text)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        }
+        let mut command = Command::new("/bin/sh");
+        command
+            .current_dir(&root)
+            .env_clear()
+            .env("HOME", &home)
+            .env("RENDERER", &renderer)
+            .env(
+                "PATH",
+                env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+            )
+            .args(["-c", "umask 022; exec \"$@\"", "writer"]);
+        if native {
+            command.args([env!("CARGO_BIN_EXE_dotfiles"), "files", "apply", "base"]);
+        } else {
+            command.arg(&renderer).arg("--source").arg(&source).arg("--destination").arg(&home)
+                .args(["--override-data",r#"{"temporarySource":false,"profile":{"agent":false,"devbox":false,"workstation":false,"managed":false,"personal":false,"personalHost":false,"tailscale":false}}"#, "--force","apply"]);
+        }
+        let result = command.output()?;
+        assert!(result.status.success(), "{result:?}");
+        paths
+            .iter()
+            .map(|name| {
+                let path = home.join(name);
+                let info = path.symlink_metadata()?;
+                assert!(info.is_file() && info.len() > 0, "{name}");
+                Ok((info.permissions().mode() & 0o777, fs::read(path)?))
+            })
+            .collect()
+    };
+    let reference = apply(false)?;
+    fs::rename(&home, root.join("reference"))?;
+    let actual = apply(true)?;
+    for ((name, expected), observed) in paths.iter().zip(reference).zip(actual) {
+        assert_eq!(observed.0, expected.0, "mode: {name}");
+        assert!(observed.1 == expected.1, "bytes: {name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_managed_query_reports_status_and_stderr_before_writing() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let bin = home.join("bin");
+    fs::create_dir(&bin)?;
+    for (name, script) in [
+        ("mise", r#"echo "$HOME/bin/chezmoi""#),
+        (
+            "chezmoi",
+            r#"
+case "$*" in
+  *' state dump') echo '{"entryState":{}}';;
+  *' managed --include files --path-style absolute')
+    echo 'chezmoi: fixture template error' >&2; exit 9;;
+  *) echo "$*" >> "$HOME/unexpected"; exit 32;;
+esac"#,
+        ),
+    ] {
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    fs::write(home.join(".zprofile"), "local")?;
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+        .current_dir("../..")
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", &bin)
+        .args(["files", "apply", "base"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let detail = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        detail.contains("chezmoi managed failed (exit status: 9): chezmoi: fixture template error"),
+        "{detail}"
+    );
+    assert!(!home.join("unexpected").exists());
+    assert_eq!(fs::read(home.join(".zprofile"))?, b"local");
+    assert!(backups(&home, ".zprofile").is_empty());
+    Ok(())
+}
+
 fn backups(home: &Path, name: &str) -> Vec<PathBuf> {
     fs::read_dir(home)
         .unwrap()
@@ -115,7 +249,11 @@ fn edited_empty_and_linked_targets_survive_unattended_apply() {
     assert_eq!(backups(home, ".zprofile"), saved);
     let broken = "# >>> mine (managed) >>>\nexport MINE=1\n";
     fs::write(&rc, broken).unwrap();
-    assert!(tx.apply_managed(&source, false).is_err());
+    let error = tx.apply_managed(&source, false).unwrap_err().to_string();
+    assert!(
+        error.contains("without its") && error.contains("end"),
+        "{error}"
+    );
     assert_eq!(fs::read_to_string(rc).unwrap(), broken);
     assert_eq!(fs::read(&backups(home, ".zshrc")[0]).unwrap(), b"");
 }

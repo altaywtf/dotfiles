@@ -65,6 +65,26 @@ fn cleanup_resumes_and_preserves_local_preferences() {
 }
 
 #[test]
+fn changing_gateway_credentials_preserves_the_old_settings_and_the_new_source() {
+    let h = setup();
+    let home = h.path();
+    let config = home.join(".config/dotfiles/gatewai.json");
+    let changed = r#"{"keyCommand":"changed","baseUrl":"https://example.test/v1"}"#;
+    fs::write(&config, changed).unwrap();
+    switch(home)
+        .cleanup_personal(Path::new("../../chezmoi"))
+        .unwrap();
+    assert_eq!(fs::read_to_string(config).unwrap(), changed);
+    let settings = fs::read(home.join(".claude/settings.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&settings).unwrap(),
+        json!({
+            "apiKeyHelper":"fixture","env":{"ANTHROPIC_BASE_URL":"https://example.test","KEEP":"yes"}
+        })
+    );
+}
+
+#[test]
 fn unsafe_or_invalid_settings_keep_switch_pending() {
     let h = setup();
     let home = h.path();

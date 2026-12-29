@@ -36,8 +36,15 @@ depends = [
 [tasks."check:codex-native"]
 description = "Exercise native configuration against the installed Codex app-server"
 depends = ["check:native"]
-env.DOTFILES_TEST_NATIVE = "1"
-run = "pnpm exec vp test run bootstrap/configure-codex.test.ts"
+dir = "bootstrap/native"
+run = '''
+if command -v codex >/dev/null; then
+  rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
+  mise --no-config x "${rust:?}" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
+else
+  echo 'Codex is unavailable; skipping app-server integration tests'
+fi
+'''
 
 [tasks."check:code"]
 description = "Check formatting, lint and types"
@@ -55,6 +62,9 @@ mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
 chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
 test -n "$chezmoi"
 mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi
+if [ "${DOTFILES_TEST_MISE_PIN:-0}" = 1 ]; then
+  mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi --test mise_delegation -- --ignored
+fi
 """
 
 [tasks."package:native"]

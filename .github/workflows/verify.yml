@@ -41,7 +41,8 @@ jobs:
              git diff --quiet --no-renames "$base" HEAD -- . \
                ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' \
                ':(exclude,glob).github/workflows/*.yml' \
-               ':(exclude)verify/runtime-pins.test.ts'; then
+               ':(exclude)bootstrap/native/tests/repository_checks.rs' \
+               ':(exclude)bootstrap/native/tests/repository_release.rs'; then
             platforms=false
           fi
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
@@ -59,6 +60,31 @@ jobs:
           wax plan-track stable "$GITHUB_WORKSPACE"
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # Full runs already exercise these suites when packaging each archive.
+  repository:
+    needs: scope
+    if: needs.scope.outputs.platforms == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+          cache: false
+      - name: Test runtime pins and release policy
+        working-directory: bootstrap/native
+        run: |
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+          mise --no-config x "${rust:?}" "${chezmoi:?}" -- cargo test --locked --features test-chezmoi --test repository_checks --test repository_release --test repository_public
 
   native:
     needs: scope
@@ -92,29 +118,53 @@ jobs:
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
+      - name: Install age and zsh for identity and shell tests
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y -qq age zsh
+          elif ! command -v age-keygen >/dev/null; then
+            brew install age
+          fi
+          age-keygen --version
+          zsh --version
       - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         if: runner.arch != 'ARM64' || runner.os == 'macOS'
         with:
           node-version-file: ".node-version"
       - name: Package and compare the tested binary
         run: |
-          if ! command -v age-keygen >/dev/null; then
-            case "$RUNNER_OS" in
-              Linux) sudo apt-get install -y -qq age ;;
-              macOS) brew install age ;;
-            esac
-          fi
-          age-keygen --version
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ARCH" = ARM64 ]; then
             mise run package:native
           else
             if [ "$RUNNER_OS" = Linux ]; then
-              sudo apt-get install -y -qq zsh
               mkdir -p "$RUNNER_TEMP/bin"
               ln -s "$(command -v mise)" "$RUNNER_TEMP/bin/mise"
             fi
-            mise run package:native ::: check:codex-native ::: check:identity-native ::: check:writer-native
+            mise run package:native ::: check:codex-native ::: check:identity-native ::: check:writer-native ::: check:migration-lab
           fi
+        env:
+          DOTFILES_TEST_MISE_PIN: "1"
+      - name: Verify configuration against the pinned Codex app-server
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: bootstrap/native
+        run: |
+          set -euo pipefail
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          codex=$(sed -nE 's|^"npm:@openai/codex" = "([^"]+)"$|\1|p' "$pins")
+          test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
+          mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
+      - name: Verify previously installed scheduled callers
+        working-directory: bootstrap/native
+        run: |
+          set -euo pipefail
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+          node=$(sed -nE 's/^node = "([^"]+)"$/node@\1/p' "$pins")
+          pnpm=$(sed -nE 's/^pnpm = "([^"]+)"$/pnpm@\1/p' "$pins")
+          (cd ../.. && mise --no-config x "$node" "$pnpm" -- pnpm install --prod --ignore-scripts --frozen-lockfile)
+          mise --no-config x "$rust" "$chezmoi" "$node" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_converge --test caller_install --test updates -- --include-ignored
       - name: Install and repair a dedicated account through the native CLI
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -132,13 +182,14 @@ jobs:
           test "$(native apply)" = "$cold"
           native check | grep -Fx '{"changes":[]}'
           native apply | grep -Fx '{"changes":[]}'
+          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
           env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            mise --no-config uninstall "node@$(cat .node-version)"
+            mise --no-config uninstall "node@${version:?}"
           if native check > "$home/drift"; then exit 1; fi
           grep -F 'node.install' "$home/drift"
           native apply | grep -F 'node.install'
           native check | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" CI=true PATH="$(dirname "$(node -p process.execPath)"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
+          env -i HOME="$home" CI=true PATH="$data/installs/node/$version/bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
             ./dotfiles check agent | grep -Fx '{"changes":[]}'
           mv "$data" "$home/custom-mise"
           data="$home/custom-mise"
@@ -150,7 +201,8 @@ jobs:
           set -euo pipefail
           home="$(mktemp -d)"
           trap 'rm -rf "$home"' EXIT
-          version="$(cat .node-version)"
+          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          test -n "$version"
           mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
           printf 'base personal\n' > "$home/.config/dotfiles/profile"
           bun=$(sed -nE 's/^bun = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
@@ -182,6 +234,37 @@ jobs:
           native apply
           native check
           test -x "$home/tools/installs/bun/$bun/bin/bun"
+
+      - name: Resolve the rendered Linux mise config
+        if: matrix.os == 'ubuntu-24.04'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
+          pin=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          mise --no-config x "${pin:?}" -- chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
+          MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
+
+      # chezmoi resolves .chezmoi.homeDir from the real user, and systemd-analyze
+      # requires the ExecStart binary, so a stub node lives in the runner's home.
+      - name: Verify the rendered systemd user units
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          set -euo pipefail
+          home="$(mktemp -d)"
+          units="$home/.config/systemd/user"
+          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
+          mkdir -p "$units" "$HOME/.local/share/mise/installs/node/latest/bin"
+          node="$HOME/.local/share/mise/installs/node/latest/bin/node"
+          if [ ! -e "$node" ]; then install -m 0755 /dev/null "$node"; fi
+          pin=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          for unit in dotfiles-software-update.service dotfiles-software-update.timer; do
+            rendered="$(mise --no-config x "${pin:?}" -- chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$units/$unit")"
+            printf '%s\n' "$rendered" > "$units/$unit"
+          done
+          systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -253,7 +336,7 @@ jobs:
         run: |
           mise trust
           if [ "$PLATFORMS" = false ]; then
-            mise run --continue-on-error verify:sources ::: check:test verify/runtime-pins.test.ts
+            mise run --continue-on-error verify:sources
           else
             mise run --continue-on-error verify:portable
           fi
@@ -371,7 +454,11 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          node_bin="$(dirname "$(node -p process.execPath)")"
+          # A setup-vp shim resolves relative to HOME. Keep its runtime outside the test account.
+          version=$(cat .node-version)
+          mise --no-config install "node@${version:?}"
+          node_bin="$(mise --no-config where "node@$version")/bin"
+          test "$("$node_bin/node" --version)" = "v$version"
           agent() {
             env -i HOME="$home" CI=true PATH="$node_bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
               MISE_DATA_DIR="$home/.local/share/mise" \
@@ -396,32 +483,6 @@ jobs:
           for path in .zshrc .zshenv .oh-my-zsh .gitconfig .ssh .agents .claude .codex .config/gh .config/opencode .local/state/dotfiles/agents; do
             test ! -e "$home/$path" && test ! -L "$home/$path" || exit 1
           done
-
-      - name: Resolve the rendered Linux mise config
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          home="$(mktemp -d)"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
-          chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
-          MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
-
-      # chezmoi resolves .chezmoi.homeDir from the real user, and systemd-analyze
-      # requires the ExecStart binary, so a stub node lives in the runner's home.
-      - name: Verify the rendered systemd user units
-        run: |
-          set -euo pipefail
-          home="$(mktemp -d)"
-          units="$home/.config/systemd/user"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
-          mkdir -p "$units" "$HOME/.local/share/mise/installs/node/latest/bin"
-          install -m 0755 /dev/null "$HOME/.local/share/mise/installs/node/latest/bin/node"
-          for unit in dotfiles-software-update.service dotfiles-software-update.timer; do
-            rendered="$(chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$units/$unit")"
-            printf '%s\n' "$rendered" > "$units/$unit"
-          done
-          systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
 
   sandbox:
     needs: scope
@@ -482,7 +543,7 @@ jobs:
         run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" bash verify/sandbox.sh workstation
 
   eligible:
-    needs: [scope, native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
+    needs: [scope, repository, native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions: {}
@@ -492,13 +553,13 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           VERIFY: ${{ needs.verify.result }}
           PLATFORMS: ${{ needs.scope.outputs.platforms }}
-          RESULTS: ${{ needs.native.result }} ${{ needs.verify-linux.result }} ${{ needs.verify-windows.result }} ${{ needs.sandbox.result }} ${{ needs.sandbox-macos.result }}
+          RESULTS: ${{ needs.repository.result }} ${{ needs.native.result }} ${{ needs.verify-linux.result }} ${{ needs.verify-windows.result }} ${{ needs.sandbox.result }} ${{ needs.sandbox-macos.result }}
         run: |
           test "$SCOPE" = success
           test "$VERIFY" = success
           case "$PLATFORMS" in
-            true) test "$RESULTS" = "success success success success success" ;;
-            false) test "$RESULTS" = "skipped skipped skipped skipped skipped" ;;
+            true) test "$RESULTS" = "skipped success success success success success" ;;
+            false) test "$RESULTS" = "success skipped skipped skipped skipped skipped" ;;
             *) exit 1 ;;
           esac
 

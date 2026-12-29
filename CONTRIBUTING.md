@@ -141,12 +141,13 @@ live line `trufflehog:ignore`.
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
 - Every PR needs the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
   It runs `mise run verify:portable` and the secret scan independently of platform builds.
-  When platform jobs are skipped, it keeps all source checks and focuses the
-  test suite on `verify/runtime-pins.test.ts`, which reads the guides and workflows.
+  When platform jobs are skipped, it runs `verify:sources` and the scan.
+  A separate Linux job tests runtime pins, release policy and public names in Rust.
 - Run `mise run verify` before a direct push. CI compares the proposed merge with
   its base on PRs and the whole outstanding change since `verified` on main.
-  Only root Markdown, Markdown under `docs/`, workflow YAML and the runtime pin
-  test qualify for skipping platform jobs. Unknown ranges run all jobs.
+  Only root Markdown, Markdown under `docs/`, workflow `.yml` files and the
+  `repository_checks.rs` and `repository_release.rs` tests qualify for skipping
+  platform jobs. Unknown ranges run all platform jobs.
   On main, Wax previews eligible skips. A planned release always builds
   all platforms. Publication plans again under the release lock.
 - Other changes exercise Windows, Linux, profile sandboxes and native archives

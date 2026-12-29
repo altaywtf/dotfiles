@@ -236,18 +236,41 @@ checkout, logs and backups. Record whether updates were enabled. Wait for
 any running update to finish. For a [headless Mac](software-updates.md#headless-devbox-updates),
 have the administrator repair the daemon instead of enabling a second job.
 
-1. From the persistent checkout, run `./dotfiles --help`. If it lists
-   `schedule`, run `./dotfiles schedule status`
-   and `./dotfiles schedule disable` as the job owner. Otherwise use the
-   [current maintenance tasks](software-updates.md#disable-reload-and-recover).
-   Stop if you cannot confirm the old job is inactive.
+1. From the persistent checkout, run `./dotfiles --help`. Both launchers
+   can list `schedule`. If present, run `./dotfiles schedule status` and
+   `./dotfiles schedule disable` as the job owner. Otherwise use the
+   [maintenance tasks](software-updates.md#disable-reload-and-recover).
+   Status can fail for an obsolete job. If the release is unavailable,
+   restore connectivity and retry. Stop if you cannot confirm the old job
+   is inactive. Never create `bootstrap/native/active` by hand.
 2. Follow [After a Long Gap](#after-a-long-gap) from step 2 through the
    profile check. On a native checkout use `./dotfiles agents doctor` for
    diagnostics. Resolve failures before continuing.
-3. Leave disabled jobs off. If the owner wants updates restored, follow
+3. Inspect the installed command before enrolling. An old job may still
+   point to a missing `maintenance/run.ts`. Follow
+   [Recover an Older Schedule](software-updates.md#recover-an-older-schedule)
+   if it does. Leave disabled jobs off and stop here. If the owner wants
+   updates restored, follow
    [the enrollment instructions](software-updates.md#enable-and-use) using
-   the [commands for this checkout](managed-files.md#provisioning). Confirm
-   status and check the next run's logs.
+   the [commands for this checkout](managed-files.md#provisioning). Enabling
+   can start an update immediately.
+4. After enabling, run `./dotfiles schedule status`. On Linux, confirm the
+   timer is enabled and active. Check that both units report `no`:
+
+   ```sh
+   systemctl --user show -p NeedDaemonReload \
+     dotfiles-software-update.service dotfiles-software-update.timer
+   ```
+
+   On macOS, look for confirmation that loaded arguments and environment
+   match the plist. A successful exit can still include a reload warning.
+   For a user agent, check the working directory and schedule separately:
+
+   ```sh
+   launchctl print "gui/$(id -u)/local.dotfiles.software-update"
+   ```
+
+   Check the next run's [logs and receipt](software-updates.md#logs-and-alerts).
 
 ## Troubleshooting
 

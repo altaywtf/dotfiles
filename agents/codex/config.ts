@@ -114,7 +114,7 @@ function codexHomePath(): string {
   return resolve(process.env.CODEX_HOME || join(process.env.HOME || "", ".codex"));
 }
 
-export async function writeConfigEdits(
+async function writeConfigEdits(
   edits: ReadonlyArray<ConfigEdit> | PlanEdits,
   timeoutMs = 120_000,
 ): Promise<string> {

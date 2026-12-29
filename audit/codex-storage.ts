@@ -4,7 +4,7 @@ import { Option } from "effect";
 import type { AuditReport } from "./report.ts";
 import { walkFiles } from "./paths.ts";
 
-export function sqlitePageStats(path: string): [number, number, number] {
+function sqlitePageStats(path: string): [number, number, number] {
   const header = Buffer.alloc(100);
   const descriptor = openSync(path, "r");
   let bytesRead: number;

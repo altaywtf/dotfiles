@@ -12,7 +12,7 @@ const commands = globSync("**/*.ts", {
 );
 
 export default {
-  entry: commands,
+  entry: [...commands, "maintenance/portable-sources.ts"],
   project: ["**/*.ts", "!chezmoi/**"],
   includeEntryExports: true,
   ignoreDependencies: ["@effect/language-service", "vite"],

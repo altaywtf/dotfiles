@@ -112,6 +112,36 @@ and `check` as described in [Bootstrap](bootstrap.md#apply-a-profile).
 Keep persistent checkouts in place while installed jobs still reference
 [`maintenance/run.ts`](../maintenance/run.ts) or cached Topgrade commands.
 
+### Scheduled Command Handoff
+
+Topgrade reads its command list before convergence can advance the checkout.
+Wait for the current run to finish before retiring any referenced script.
+Updating the file on disk affects the next run. For a native cutover, ship
+the [candidate entry point](../bootstrap/native/entry.sh) as `./dotfiles`
+and `bootstrap/native/active` in the same revision. The installed bridges
+use the marker to choose the launcher. Keep the old Node runtime available
+while a loaded job or cached command still calls it.
+
+After activation, check all four commands in `~/.config/topgrade.toml`
+against the [template](../chezmoi/private_dot_config/topgrade.toml.tmpl).
+The native equivalents, relative to the persistent checkout, are:
+
+| Topgrade step      | Native command                                 |
+| ------------------ | ---------------------------------------------- |
+| Managed dotfiles   | `./dotfiles converge`                          |
+| Codex history      | `./dotfiles transcripts --history --scheduled` |
+| Transcript archive | `./dotfiles transcripts --scheduled`           |
+| Host hygiene       | `./dotfiles hygiene --apply --scheduled`       |
+
+Keep `--scheduled` so transcript collection respects the owner's opt-in.
+When changing the [user service](../chezmoi/private_dot_config/systemd/user/dotfiles-software-update.service.tmpl)
+or [LaunchAgent](../chezmoi/private_Library/LaunchAgents/local.dotfiles.software-update.plist.tmpl),
+replace the Node executable and runner together with the absolute path to
+`dotfiles`. Preserve `software-update --`, the Topgrade executable and
+arguments, the home working directory and the job environment. Verify the
+[loaded job](bootstrap.md#repair-an-obsolete-updater) before retiring the
+old runner. Host provisioning owns the separate system LaunchDaemon.
+
 ### Blood
 
 Use the [mise pin](../chezmoi/.chezmoitemplates/mise.toml) for Blood.

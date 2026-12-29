@@ -101,6 +101,8 @@ impl Scheduler<'_> {
             "ExecMainStatus",
             "-p",
             "ExecMainExitTimestamp",
+            "-p",
+            "ExecStart",
             SERVICE,
         ])?;
         let state = |reply: &Reply, fallback: &str| {
@@ -115,13 +117,24 @@ impl Scheduler<'_> {
         if !next.stdout.trim().is_empty() {
             lines.push(format!("next: {}", next.stdout.trim()));
         }
-        lines.extend(last.stdout.trim().lines().map(|s| format!("last {s}")));
+        // Keep command arguments out of the status report.
+        let mut loaded = None;
+        for line in last.stdout.trim().lines() {
+            if let Some(command) = line.strip_prefix("ExecStart=") {
+                loaded = command
+                    .strip_prefix("{ path=")
+                    .and_then(|s| s.split_once(" ; argv[]=").map(|(path, _)| path));
+            } else {
+                lines.push(format!("last {line}"));
+            }
+        }
         if let Some(receipt) = self.receipt()? {
             lines.push(format!("receipt: {}", receipt.trim()));
         }
         lines.push(format!("log: {LOG}"));
         let report = lines.join("\n");
         super::check_job(&self.home.join(".config/systemd/user").join(SERVICE), false)
+            .and_then(|()| super::check_runner(loaded))
             .map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
         if enabled.code != Some(0) || active.code != Some(0) {
             return Err(fail(format!(

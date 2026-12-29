@@ -37,15 +37,13 @@ struct Pins {
 }
 
 fn pins(root: &Path) -> io::Result<Pins> {
-    let package: serde_json::Value = serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
+    let source = root.join("chezmoi");
     let agent: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("bootstrap/agent.json"))?)?;
     Ok(Pins {
-        node: pin(Some(fs::read_to_string(root.join(".node-version"))?.trim()))?,
-        tear: tool_pin(&root.join("chezmoi"), "github:anomalyco/tear")?,
-        pnpm: pin(package["packageManager"]
-            .as_str()
-            .and_then(|s| s.strip_prefix("pnpm@")))?,
+        node: tool_pin(&source, "node")?,
+        tear: tool_pin(&source, "github:anomalyco/tear")?,
+        pnpm: tool_pin(&source, "pnpm")?,
         summarize: pin(agent["@steipete/summarize"].as_str())?,
     })
 }
@@ -296,6 +294,48 @@ fn execute(home: &Path, action: &str, mut tx: Option<Transaction>) -> Result<Str
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn only_versioned_profile_tools_can_supply_agent_pins() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        fs::create_dir(root.join("bootstrap"))?;
+        fs::write(
+            root.join("bootstrap/agent.json"),
+            r#"{"@steipete/summarize":"1.0.0"}"#,
+        )?;
+        let dir = root.join("chezmoi/.chezmoitemplates");
+        fs::create_dir_all(&dir)?;
+        let template = dir.join("mise.toml");
+        let write = |tools: &str| {
+            fs::write(
+                &template,
+                format!("[tools]\n'github:anomalyco/tear'='1.0.0'\n{tools}"),
+            )
+        };
+        write("node='24.0.0'\npnpm='10.0.0'")?;
+        assert_eq!(pins(root)?.node, "24.0.0");
+        fs::write(root.join(".node-version"), "18.0.0")?;
+        fs::write(
+            root.join("package.json"),
+            r#"{"packageManager":"pnpm@8.0.0"}"#,
+        )?;
+        let current = pins(root)?;
+        assert_eq!(
+            (current.node.as_str(), current.pnpm.as_str()),
+            ("24.0.0", "10.0.0")
+        );
+        for invalid in [
+            "node='24.0.0'",
+            "pnpm='10.0.0'",
+            "node='latest'\npnpm='10.0.0'",
+            "node='24.0.0'\npnpm='10'",
+        ] {
+            write(invalid)?;
+            assert!(pins(root).is_err(), "{invalid}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_cold_plan_does_not_write_and_rejects_unrelated_configuration() {

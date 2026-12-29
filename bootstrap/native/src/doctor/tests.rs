@@ -187,6 +187,13 @@ fn helper_must_be_executable_and_configured_before_probe() {
             .clone()
     };
     assert!(detail().ends_with("is missing"));
+    let missing = diagnose(&rt, home, None).unwrap();
+    assert_eq!(missing.failed, 1);
+    assert!(
+        missing
+            .render(false)
+            .contains("repair: create an executable")
+    );
     fs::write(home.join("helper"), "").unwrap();
     assert!(detail().ends_with("is not executable"));
     fake(home, "helper", "echo ran > unexpected");
@@ -198,6 +205,7 @@ fn helper_must_be_executable_and_configured_before_probe() {
     )
     .unwrap();
     assert_eq!(detail(), "connected via headers helper");
+    assert_eq!(diagnose(&rt, home, None).unwrap().failed, 0);
     assert!(!home.join("unexpected").exists());
 }
 
@@ -325,14 +333,23 @@ fn retained_plugin_settings_keep_managed_probes() {
         "opencode",
         r#"case "$*" in
         'service status') echo 'http://localhost:4000' ;;
-        'api get /api/skill') echo '{"data":[]}' ;;
+        'api get /api/skill') read -r data < live; printf '%s\n' "$data" ;;
         'api get /api/model') echo '{"data":[{"providerID":"example","enabled":true,"status":"active"}]}' ;;
         'auth list --format json') echo '[]' ;;
-        'api get /api/mcp') echo '{"data":[{"name":"retained","status":{"status":"connected"}}]}' ;;
+        'api get /api/mcp') echo '{"data":[{"name":"retained","status":{"status":"connected"}},{"name":"unrelated","status":{"status":"failed","error":"private-value"}}]}' ;;
         *) exit 1 ;;
     esac"#,
     );
+    let skill = root.join("skills/demo/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    let content =
+        "---\nname: demo\ndescription: Demo\ndisable-model-invocation: true\n---\nprivate body";
+    fs::write(&skill, content).unwrap();
+    let live = home.join("live");
+    fs::write(&live,json!({"data":[{"path":skill,"name":"demo","description":"Demo","content":"private body\n","autoinvoke":false}]}).to_string()).unwrap();
     let report = diagnose(&rt, &home, None).unwrap();
+    assert!(!report.render(true).contains("unrelated"));
+    assert!(!report.render(true).contains("private"));
     assert_eq!(report.failed, 0, "{}", report.render(false));
     for check in ["configuration", "skills", "retained"] {
         assert!(
@@ -342,6 +359,26 @@ fn retained_plugin_settings_keep_managed_probes() {
                 .any(|r| r.check == check && r.status == Status::Ok)
         );
     }
+    fs::write(&skill, content.replace("Demo", "private revision")).unwrap();
+    let stale = diagnose(&rt, &home, None).unwrap();
+    assert_eq!(stale.failed, 1);
+    assert!(
+        stale
+            .findings
+            .iter()
+            .any(|r| r.check == "skills" && r.status == Status::Failed)
+    );
+    assert!(!stale.render(true).contains("private"));
+    fs::write(&live, "private malformed response").unwrap();
+    let unknown = diagnose(&rt, &home, None).unwrap();
+    assert_eq!(unknown.failed, 0);
+    assert!(
+        unknown
+            .findings
+            .iter()
+            .any(|r| r.check == "skills" && r.status == Status::Unknown)
+    );
+    assert!(!unknown.render(true).contains("private"));
     fs::write(home.join("agents/local.json"), r#"{"plugins":[]}"#).unwrap();
     let retired = diagnose(&rt, &home, None).unwrap();
     assert!(
@@ -394,6 +431,22 @@ fn paper_only_initializes_the_managed_relay() {
     assert_eq!(check(true, home.join(path)), "Paper relay initialized");
     let request: Value = serde_json::from_slice(&fs::read(home.join("requests")).unwrap()).unwrap();
     assert_eq!(request["method"], "initialize");
+    for reply in [
+        "exit 0",
+        r#"echo '{"id":1,"error":{"message":"private-value"}}'"#,
+    ] {
+        fake(home, path, reply);
+        assert_eq!(
+            check(true, home.join(path)),
+            "Paper relay did not initialize"
+        );
+        assert!(
+            !diagnose(&rt, home, None)
+                .unwrap()
+                .render(true)
+                .contains("private-value")
+        );
+    }
     fake(home, path, "echo '{}'");
     assert_eq!(
         check(true, home.join(path)),
@@ -504,7 +557,12 @@ fn service_versions_browser_accounts_and_provider_redaction() {
         rows[9].repair.as_deref(),
         Some("Open /mcps and sign in to paper")
     );
+    assert_eq!(rows[9].status, Status::NeedsLogin);
     assert_eq!(rows[10].detail, "missing");
+    assert_eq!(
+        rows[5].repair.as_deref(),
+        Some("Quit and reopen OpenCode when idle")
+    );
     assert_eq!(rows[12].repair.as_deref(), Some("claude auth login"));
     assert_eq!(rows[15].repair.as_deref(), Some("codex login"));
     rt.remote_mac = true;
@@ -513,6 +571,16 @@ fn service_versions_browser_accounts_and_provider_redaction() {
     let ssh = diagnose(&rt, home, None).unwrap();
     assert_eq!(ssh.findings[2].detail, "disconnected");
     assert_eq!(ssh.findings[5].detail, "cannot compare versions");
+    assert_eq!(ssh.findings[5].status, Status::Unknown);
+    fake(
+        home,
+        ".local/bin/browse",
+        r#"echo '{"relay":{"running":false}}'"#,
+    );
+    assert_eq!(
+        diagnose(&rt, home, None).unwrap().findings[2].status,
+        Status::Failed
+    );
     assert_eq!(
         ssh.render(false).matches("cannot verify over SSH").count(),
         2
@@ -575,8 +643,9 @@ fn malformed_catalog_and_missing_connections_are_distinct() {
     let malformed = check(json!({"data":[{"providerID":"private"}]}));
     assert_eq!(malformed.findings[3].detail, "catalog unavailable");
     assert!(!home.join("calls").exists());
-    let disabled =
-        check(json!({"data":[{"providerID":"private","enabled":true,"status":"deprecated"}]}));
+    let disabled = check(
+        json!({"data":[{"providerID":"private","enabled":true,"status":"deprecated"},{"providerID":"private","enabled":false,"status":"active"}]}),
+    );
     assert_eq!(disabled.findings[3].detail, "no enabled chat models");
     assert_eq!(disabled.findings[4].status, Status::Unknown);
     let external = check(json!({"data":[{"providerID":"other","enabled":true,"status":"active"}]}));
@@ -637,4 +706,139 @@ fn command_output_and_exit_codes() {
     );
     fs::write(home.join("agents/layers.json"), "private").unwrap();
     assert_eq!(check(1), error);
+}
+
+#[test]
+fn managed_sessions_report_connections_unknowns_and_expired_logins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let rt = fixture(
+        home,
+        "base",
+        json!({"mcps":[{"name":"shared","url":"https://example.org"}]}),
+    );
+    fake(
+        home,
+        "claude",
+        r#"case "$*" in
+        'auth status --json') echo '{"loggedIn":true}' ;;
+        'mcp get shared') read -r status < status; echo "Status: $status" ;;
+        *) exit 1 ;;
+    esac"#,
+    );
+    fake(
+        home,
+        "codex",
+        r#"case "$*" in
+        'login status') echo 'Logged in using ChatGPT' >&2 ;;
+        'mcp list --json') echo '[{"name":"shared","auth_status":"o_auth"}]' ;;
+        *) exit 1 ;;
+    esac"#,
+    );
+    let probe = |status: &str| {
+        fs::write(home.join("status"), status).unwrap();
+        diagnose(&rt, home, None).unwrap()
+    };
+    let healthy = probe("✔ Connected");
+    assert_eq!((healthy.failed, healthy.unverified), (0, 1));
+    let text = healthy.render(false);
+    assert!(text.contains("ok    Claude Code: shared - connected"));
+    assert!(text.contains("?     Codex: shared - o_auth"));
+    assert!(!text.contains("repair:"));
+    let expired = probe("! Needs authentication");
+    assert_eq!(expired.failed, 1);
+    assert!(expired.render(false).contains(
+        "LOGIN Claude Code: shared - authentication required\n      repair: claude mcp login shared"
+    ));
+}
+
+#[test]
+fn unit_recovery_follows_manager_state_and_config_root() {
+    let start = "systemctl --user start dotfiles-opencode.service";
+    let fallback = "opencode service start";
+    for (state, custom, installed, expected) in [
+        ("not-found", false, false, fallback),
+        ("loaded", false, true, start),
+        ("", false, true, fallback),
+        ("loaded", true, false, start),
+        ("unreachable", true, true, start),
+        ("not-found", true, true, fallback),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let mut rt = fixture(home, "devbox personal", json!({}));
+        if custom {
+            rt.config = home.join("custom");
+        }
+        if installed {
+            let unit = rt.config.join("systemd/user/dotfiles-opencode.service");
+            fs::create_dir_all(unit.parent().unwrap()).unwrap();
+            fs::write(unit, "[Service]\n").unwrap();
+        }
+        if !state.is_empty() {
+            fake(
+                home,
+                "systemctl",
+                &format!(
+                    r#"[ "$*" = '--user show --property=LoadState --value dotfiles-opencode.service' ] || exit 2
+                echo {state}
+                test {state} != unreachable"#
+                ),
+            );
+        }
+        assert_eq!(
+            service::stopped(&rt, false).repair.as_deref(),
+            Some(expected),
+            "{state}"
+        );
+    }
+}
+
+#[test]
+fn default_and_extra_logins_agree_locally_and_over_ssh() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let mut rt = fixture(home, "workstation personal", json!({}));
+    fake(
+        home,
+        "claude",
+        r#"[ "$*" = 'auth status --json' ] || exit 2
+        echo "${CLAUDE_CONFIG_DIR:-default}" >> calls
+        read -r signed < signed
+        echo "{\"loggedIn\":$signed}"
+        test "$signed" = true"#,
+    );
+    for (signed, remote, status) in [
+        (true, false, Status::Ok),
+        (true, true, Status::Ok),
+        (false, false, Status::NeedsLogin),
+        (false, true, Status::Unknown),
+    ] {
+        rt.remote_mac = remote;
+        fs::write(home.join("signed"), signed.to_string()).unwrap();
+        fs::write(home.join("calls"), "").unwrap();
+        let mut rows = vec![];
+        harness::accounts(
+            &rt,
+            &["~/.claude".into(), "~/.claude-other".into()],
+            &mut rows,
+        );
+        harness::collect(&rt, &[], &mut rows);
+        assert_eq!(
+            fs::read_to_string(home.join("calls")).unwrap(),
+            format!("{}/.claude-other\ndefault\n", home.display())
+        );
+        assert_eq!(rows[0].check, "claude account ~/.claude-other");
+        assert_eq!(rows[0].status, status);
+        assert_eq!(rows[2].status, status);
+        assert_eq!(rows[0].detail, rows[2].detail);
+        assert_eq!(
+            rows[2].repair.as_deref(),
+            (status == Status::NeedsLogin).then_some("claude auth login")
+        );
+        assert_eq!(
+            Report::new(Selection::WorkstationPersonal, rows).failed,
+            if status == Status::NeedsLogin { 2 } else { 0 }
+        );
+    }
 }

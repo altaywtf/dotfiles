@@ -165,7 +165,9 @@ impl Clients {
                     "Codex",
                 )?;
                 if reply.code != Some(0) {
-                    return Err(Error::other("Cannot list Codex plugins"));
+                    return Err(
+                        reply.failure(&format!("Codex plugin list --marketplace {market} --json"))
+                    );
                 }
                 let list: Installed = serde_json::from_str(&reply.stdout)
                     .map_err(|_| Error::other("Invalid Codex plugin list"))?;

@@ -18,7 +18,7 @@ const bootSkewMs = 300_000;
 const initialRetryDelayMs = 5000;
 const maxRetryDelayMs = 60_000;
 
-export type LockProbe = {
+type LockProbe = {
   readonly now?: () => number;
   readonly uptimeMs?: () => number;
   readonly processAlive?: (pid: number) => boolean;
@@ -33,7 +33,7 @@ export type LockOptions = LockProbe & {
 const hasErrorCode = (cause: unknown, code: string) =>
   cause instanceof Error && "code" in cause && cause.code === code;
 
-export function processAlive(pid: number): boolean {
+function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
 

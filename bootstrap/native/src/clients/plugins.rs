@@ -93,29 +93,21 @@ impl Clients {
     }
     fn plugin_command(&self, h: Harness, args: &[&str]) -> io::Result<()> {
         let reply = self.run(h, args)?;
-        if reply.code == Some(0)
-            || (h == Harness::Claude
-                && args.get(1) == Some(&"uninstall")
-                && [&reply.stdout, &reply.stderr].iter().any(|s| {
-                    s.contains("not found in installed plugins")
-                        || s.contains("is not installed in user scope")
-                }))
-        {
+        if reply.code == Some(0) {
             return Ok(());
         }
-        let diagnostic = format!("{}\n{}", reply.stderr, reply.stdout).to_ascii_lowercase();
-        let reason = [
-            "repository not found",
-            "permission denied",
-            "authentication failed",
-            "connection refused",
-            "timed out",
-            "not installed",
-            "not found",
-        ]
-        .into_iter()
-        .find(|s| diagnostic.contains(s))
-        .unwrap_or("client command failed");
+        if h == Harness::Claude
+            && args.get(1) == Some(&"uninstall")
+            && [&reply.stdout, &reply.stderr].iter().any(|s| {
+                s.contains("not found in installed plugins")
+                    || s.contains("is not installed in user scope")
+            })
+        {
+            if let Some(key) = args.last() {
+                println!("Claude Code: {key} is already uninstalled");
+            }
+            return Ok(());
+        }
         let action = if let ["plugin", "marketplace", verb, source] = args {
             let target = if source.contains(':') || source.starts_with('/') {
                 "configured source"
@@ -126,12 +118,7 @@ impl Clients {
         } else {
             args[1..].join(" ")
         };
-        let code = reply
-            .code
-            .map_or_else(|| "signal".into(), |c| c.to_string());
-        Err(Error::other(format!(
-            "{h:?} plugin {action} (exit {code}): {reason}"
-        )))
+        Err(reply.failure(&format!("{h:?} plugin {action}")))
     }
 
     pub fn plugins(

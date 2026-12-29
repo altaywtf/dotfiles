@@ -2,7 +2,6 @@ use crate::clients::capture;
 use serde::Deserialize;
 use std::{
     env, fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -38,25 +37,36 @@ fn pin(repo: &Path) -> Result<Pin> {
     Ok(pin)
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct Release<'a> {
     version: &'a str,
     build: &'a str,
     selected: bool,
+    installed: bool,
+    path: Option<&'a Path>,
 }
 
 fn catalog(text: &str) -> impl Iterator<Item = Release<'_>> {
     text.lines().filter_map(|line| {
-        let row = line.split('\t').next()?.trim();
+        let mut fields = line.trim().split('\t');
+        let row = fields.next()?.trim();
+        let path = fields
+            .next()
+            .filter(|value| !value.is_empty())
+            .map(Path::new);
         let (label, suffix) = row.split_once(") [")?;
         let (arch, flags) = suffix.split_once(']')?;
         if !matches!(arch, "Apple Silicon" | "Intel" | "Universal") {
             return None;
         }
         let (version, build) = label.rsplit_once(" (")?;
+        let selected = flags.contains("(Selected)") || flags.contains("(Installed, Selected)");
         Some(Release {
             version,
             build,
-            selected: flags.contains("(Selected)") || flags.contains("(Installed, Selected)"),
+            selected,
+            installed: selected || flags.contains("(Installed)") || path.is_some(),
+            path,
         })
     })
 }
@@ -72,7 +82,25 @@ fn selected(installed: &str) -> Result<Option<Release<'_>>> {
 
 fn verify(pin: &Pin, installed: &str) -> Result<String> {
     let Some(row) = selected(installed)? else {
-        return Err((1, "no Xcode is selected; run mise run xcode:install".into()));
+        // Only use catalog paths for diagnostics. Selection always uses the validated pin.
+        let detail = catalog(installed)
+            .find(|row| row.installed && row.version == pin.release && row.build == pin.build)
+            .map(|row| {
+                let location = row
+                    .path
+                    .filter(|path| path.is_absolute())
+                    .map(|path| format!(" at {path:?}"))
+                    .unwrap_or_default();
+                format!(
+                    " Xcode {} ({}) is installed{location};",
+                    row.version, row.build
+                )
+            })
+            .unwrap_or_default();
+        return Err((
+            1,
+            format!("no Xcode is selected;{detail} run mise run xcode:install"),
+        ));
     };
     if row.version != pin.release || row.build != pin.build {
         return Err((
@@ -123,29 +151,39 @@ fn read(command: &mut Command, label: &str) -> Result<String> {
     Ok(reply.stdout)
 }
 
-fn owned_xcodes() -> Result<PathBuf> {
-    let output = read(Command::new("brew").arg("--prefix"), "brew --prefix")?;
-    let prefix = Path::new(output.trim());
-    if !prefix.is_absolute() || !prefix.is_dir() {
-        return Err((1, "Invalid Homebrew prefix".into()));
-    }
-    let owner = prefix.metadata().map_err(|e| (1, e.to_string()))?.uid();
-    if owner != rustix::process::getuid().as_raw() {
-        return Err((
-            1,
-            format!("Homebrew mutations must run as prefix owner (uid {owner})"),
-        ));
-    }
-    Ok(prefix.join("bin/xcodes"))
+fn privileged(home: &Path, program: &Path, args: &[&str]) -> Result<()> {
+    let configured = crate::identity::sudo::configured(home, program, args)?;
+    finish_privileged(program, args, configured, || {
+        let mut cmd = Command::new("/usr/bin/sudo");
+        for variable in [
+            "SUDO_ASKPASS",
+            "SUDO_PASSWORD_AGE",
+            "SUDO_AGE_BIN",
+            "SUDO_AGE_CIPHERTEXT_FILE",
+            "SUDO_AGE_IDENTITY_FILE",
+        ] {
+            cmd.env_remove(variable);
+        }
+        cmd.arg("-n").arg(program).args(args);
+        #[cfg(test)]
+        {
+            apply_tests::fake_sudo(&cmd)
+        }
+        #[cfg(not(test))]
+        cmd.status()
+    })
 }
 
-fn privileged(program: &Path, args: &[&str]) -> Result<()> {
-    let status = Command::new("sudo")
-        .arg("-n")
-        .arg(program)
-        .args(args)
-        .status()
-        .map_err(|e| (1, format!("sudo: {e}")))?;
+fn finish_privileged(
+    program: &Path,
+    args: &[&str],
+    configured: Option<std::process::ExitStatus>,
+    fallback: impl FnOnce() -> std::io::Result<std::process::ExitStatus>,
+) -> Result<()> {
+    let status = match configured {
+        Some(status) => status,
+        None => fallback().map_err(|e| (1, format!("sudo: {e}")))?,
+    };
     if !status.success() {
         let status = code(status.code());
         return Err((
@@ -160,12 +198,14 @@ fn privileged(program: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(repo: &Path, check: bool) -> Result<String> {
+pub(super) fn run(home: &Path, repo: &Path, check: bool) -> Result<String> {
     let pin = pin(repo)?;
     let binary = if check {
         PathBuf::from("xcodes")
     } else {
-        owned_xcodes()?
+        super::brew::owned_prefix()
+            .map_err(|e| (1, e.to_string()))?
+            .join("bin/xcodes")
     };
     let query = |arg: &str| {
         read(
@@ -209,15 +249,103 @@ pub(super) fn run(repo: &Path, check: bool) -> Result<String> {
             return Err((1, "xcodes did not install the pinned release".into()));
         }
     }
-    privileged(&binary, &["select", "--no-color", &pin.release])?;
+    privileged(home, &binary, &["select", "--no-color", &pin.release])?;
     let selected = verify(&pin, &query("installed")?)?;
-    privileged(Path::new("/usr/bin/xcodebuild"), &["-license", "accept"])?;
+    privileged(
+        home,
+        Path::new("/usr/bin/xcodebuild"),
+        &["-license", "accept"],
+    )?;
     Ok(selected)
 }
 
 #[cfg(test)]
+mod apply_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_sudo_is_never_retried() {
+        use std::os::unix::process::ExitStatusExt;
+        for code in [0, 17] {
+            let status = std::process::ExitStatus::from_raw(code << 8);
+            let result = finish_privileged(
+                Path::new("/usr/bin/xcodebuild"),
+                &["-license", "accept"],
+                Some(status),
+                || panic!("must not retry sudo"),
+            );
+            assert_eq!(
+                result.err().map(|e| e.0),
+                if code == 0 { None } else { Some(17) }
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_separates_installed_paths_from_selection_flags() {
+        let text = "26.6 (17F113) [Apple Silicon] (Selected)\t/Applications/Xcode-26.6.0.app\r\n\
+                    26.7 (17F114) [Intel]\t/Applications/Xcode (Selected).app\n\
+                    26.8 (17F115) [Universal] (Installed)\n\
+                    27.0 (27A300) [Apple Silicon] (Installed, Selected)\n\
+                    27.1 (27A301) [Universal]\n";
+        let rows: Vec<_> = catalog(text).collect();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(
+            rows[0],
+            Release {
+                version: "26.6",
+                build: "17F113",
+                selected: true,
+                installed: true,
+                path: Some(Path::new("/Applications/Xcode-26.6.0.app"))
+            }
+        );
+        assert_eq!(
+            rows[1],
+            Release {
+                version: "26.7",
+                build: "17F114",
+                selected: false,
+                installed: true,
+                path: Some(Path::new("/Applications/Xcode (Selected).app"))
+            }
+        );
+        assert!(rows[2].installed && !rows[2].selected && rows[2].path.is_none());
+        assert!(rows[3].installed && rows[3].selected && rows[3].path.is_none());
+        assert!(!rows[4].installed && !rows[4].selected && rows[4].path.is_none());
+    }
+
+    #[test]
+    fn only_the_exact_numbered_release_is_a_stable_target() {
+        let pin = Pin {
+            version: 1,
+            release: "27.0".into(),
+            build: "27A300".into(),
+        };
+        for label in [
+            "26.6",
+            "27.0 Release Candidate",
+            "27.0 Beta 6",
+            "27.0 GM",
+            "27.0.1",
+        ] {
+            assert!(
+                !present(&pin, &format!("{label} (27A300) [Apple Silicon]")).unwrap(),
+                "{label}"
+            );
+        }
+        assert!(
+            present(
+                &pin,
+                "27.0 Beta 6 (27A266a) [Apple Silicon]\n27.0 (27A300) [Universal]"
+            )
+            .unwrap()
+        );
+        assert!(present(&pin, "27.0 (27A300) [Universal]\n27.0 (27A301) [Intel]").is_err());
+    }
 
     #[test]
     fn require_selected_build() {

@@ -4,6 +4,13 @@ use std::process::Command;
 fn invalid_usage_and_missing_local_app_data_fail_before_install() {
     for (args, code, message) in [
         (vec![], 2, "Usage:"),
+        (vec!["--portable-sources"], 2, "NEW_DIRECTORY"),
+        (vec!["--portable-sources", ""], 2, "NEW_DIRECTORY"),
+        (
+            vec!["--portable-sources", "new", "extra"],
+            2,
+            "NEW_DIRECTORY",
+        ),
         (vec!["profile", "--apply"], 2, "Usage:"),
         (vec!["profile", "--check", "extra"], 2, "Usage:"),
         (vec!["profile", "--check"], 1, "LOCALAPPDATA"),

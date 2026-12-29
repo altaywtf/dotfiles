@@ -3,7 +3,7 @@ import { CommandRunner } from "../../lib/command.ts";
 
 const graphicsCapability = 0x2;
 
-export function parseFullWake(ioreg: string): boolean | undefined {
+function parseFullWake(ioreg: string): boolean | undefined {
   const match = /"System Capabilities" = (\d+)/.exec(ioreg);
 
   return match ? (Number(match[1]) & graphicsCapability) !== 0 : undefined;

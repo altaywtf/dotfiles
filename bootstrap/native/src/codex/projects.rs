@@ -132,3 +132,143 @@ pub(super) fn protect(root: &Path, report: &mut String) -> io::Result<()> {
     }
     protect_files(root, 2, report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn discover_only_visible_checkouts_and_opt_in_worktrees() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("projects");
+        let mut paths = Vec::new();
+        discover(&root, false, 2, &mut paths)?;
+        assert!(paths.is_empty());
+        for name in [
+            "solo/.git",
+            "owner/repo/.git",
+            "owner/repo/nested/.git",
+            ".hidden/.git",
+            "owner/plain",
+            "owner/worktree",
+        ] {
+            fs::create_dir_all(root.join(name))?;
+        }
+        fs::write(root.join("owner/worktree/.git"), "gitdir: elsewhere\n")?;
+        symlink(root.join("owner/repo"), root.join("owner/alias"))?;
+        for worktrees in [false, true] {
+            paths.clear();
+            discover(&root, worktrees, 2, &mut paths)?;
+            paths.sort();
+            let mut wanted = vec![root.join("owner/repo"), root.join("solo")];
+            if worktrees {
+                wanted.insert(1, root.join("owner/worktree"));
+            }
+            assert_eq!(paths, wanted);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn trust_keeps_existing_choices_and_prunes_only_missing_checkout_paths() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        let root = home.join("custom-codex");
+        let projects = home.join("projects");
+        symlink(home.join("sources"), &projects)?;
+        for name in ["kept", "empty", "new", r#""quoted""#] {
+            fs::create_dir_all(home.join("sources/owner").join(name).join(".git"))?;
+        }
+        symlink(projects.join("owner/new"), projects.join("alias"))?;
+        for tree in [
+            home.join(".worktrees/lane"),
+            root.join("worktrees/lane"),
+            projects.join("worktree"),
+        ] {
+            fs::create_dir_all(&tree)?;
+            fs::write(tree.join(".git"), "gitdir: elsewhere\n")?;
+        }
+        let mut existing = Map::new();
+        for name in [
+            "",
+            "projects",
+            "projects/owner/gone",
+            "projects/owner/gone/deeper/still",
+            "elsewhere",
+            "other/projects/repo",
+        ] {
+            existing.insert(
+                home.join(name).display().to_string(),
+                json!({"trust_level":"trusted"}),
+            );
+        }
+        existing.insert(
+            projects.join("owner/kept").display().to_string(),
+            json!({"trust_level":"untrusted"}),
+        );
+        existing.insert(
+            projects.join("owner/empty").display().to_string(),
+            json!({}),
+        );
+        let mut edits = Vec::new();
+        trust(home, &root, &existing, &mut edits)?;
+        let add = |path: PathBuf| json!({"keyPath":format!("projects.\"{}\".trust_level",path.display()),"value":"trusted","mergeStrategy":"upsert"});
+        assert_eq!(
+            edits,
+            [
+                add(projects.join("owner/new")),
+                json!({"keyPath":format!("projects.\"{}/owner/gone\"",projects.display()),"value":null,"mergeStrategy":"replace"}),
+                add(home.join(".worktrees/lane")),
+                add(root.join("worktrees/lane"))
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn protect_repairs_loose_state_once_and_leaves_skills_and_links_alone() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join(".codex");
+        let mut report = String::new();
+        protect(&root, &mut report)?;
+        assert!(report.is_empty());
+        for dir in [
+            "",
+            "sessions",
+            "sessions/2026",
+            "shell_snapshots",
+            "log",
+            "skills",
+        ] {
+            fs::create_dir_all(root.join(dir))?;
+            fs::set_permissions(root.join(dir), fs::Permissions::from_mode(0o755))?;
+        }
+        let private = [
+            "state_5.sqlite",
+            "log/codex-tui.log",
+            "sessions/2026/deep.sqlite",
+            "state.db-wal",
+        ];
+        for name in private.into_iter().chain(["skills/SKILL.md"]) {
+            fs::write(root.join(name), "")?;
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o644))?;
+        }
+        symlink(root.join("skills/SKILL.md"), root.join("link.db"))?;
+        protect(&root, &mut report)?;
+        let mode = |name: &str| fs::metadata(root.join(name)).unwrap().mode() & 0o777;
+        for name in ["", "sessions", "shell_snapshots", "log"] {
+            assert_eq!(mode(name), 0o700, "{name}");
+        }
+        for name in private {
+            assert_eq!(mode(name), 0o600, "{name}");
+            assert!(report.contains(name));
+        }
+        assert_eq!(mode("skills"), 0o755);
+        assert_eq!(mode("skills/SKILL.md"), 0o644);
+        report.clear();
+        protect(&root, &mut report)?;
+        assert!(report.is_empty());
+        Ok(())
+    }
+}

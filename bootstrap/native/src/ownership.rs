@@ -128,13 +128,16 @@ mod tests {
         }
     }
 
-    fn entries(bits: u8) -> Vec<Entry<u8>> {
-        (0..2)
+    fn entries(bits: u8, width: usize) -> Vec<Entry<u8>> {
+        (0..(6 / width) as u8)
             .filter_map(|item| {
                 let harnesses: Vec<_> = [Claude, Codex, Opencode]
                     .into_iter()
+                    .take(width)
                     .enumerate()
-                    .filter_map(|(i, h)| (bits & (1 << (item as usize * 3 + i)) != 0).then_some(h))
+                    .filter_map(|(i, h)| {
+                        (bits & (1 << (item as usize * width + i)) != 0).then_some(h)
+                    })
                     .collect();
                 (!harnesses.is_empty()).then_some(Entry { item, harnesses })
             })
@@ -150,13 +153,21 @@ mod tests {
 
     #[test]
     fn every_pair_survives_deferral_and_retry() {
+        // Six bits: three names across two clients, then two names across three.
+        for width in [2, 3] {
+            check_matrix(width);
+        }
+    }
+
+    fn check_matrix(width: usize) {
+        let entries = |bits| entries(bits, width);
         for before in 0..64 {
             let previous = entries(before);
             for after in 0..64 {
                 let mut selected = entries(after);
                 selected.reverse();
                 let stale = pairs(&entries(before & !after));
-                for mask in 0..8 {
+                for mask in 0..1 << width {
                     let available = entries(mask).pop().map(|e| e.harnesses).unwrap_or_default();
                     let mut delay = before & !after;
                     loop {
@@ -164,7 +175,18 @@ mod tests {
                         let plan = Plan::new(&previous, &selected, &available).unwrap();
                         assert_eq!(pairs(plan.removals()), stale);
                         let lock = plan.next_lock(&deferred).unwrap();
-                        let wanted = after & (before | mask | mask << 3);
+                        let present = (0..6)
+                            .step_by(width)
+                            .fold(0, |bits, _| (bits << width) | mask);
+                        let wanted = after & (before | present);
+                        assert_eq!(
+                            lock.len(),
+                            lock.iter().map(|e| e.item).collect::<BTreeSet<_>>().len()
+                        );
+                        assert_eq!(
+                            pairs(&lock).len(),
+                            lock.iter().map(|e| e.harnesses.len()).sum::<usize>()
+                        );
                         assert_eq!(pairs(&lock), pairs(&entries(wanted | delay)));
                         let retry = Plan::new(&lock, &selected, &available).unwrap();
                         assert_eq!(pairs(retry.removals()), deferred);

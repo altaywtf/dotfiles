@@ -488,6 +488,23 @@ fn last_changed(root: &Path) -> io::Result<i64> {
     Ok(latest)
 }
 
+#[test]
+fn last_change_ignores_links_and_requires_a_readable_root() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("tree");
+    fs::create_dir(&root)?;
+    let outside = tmp.path().join("outside");
+    let future = std::time::SystemTime::now() + Duration::from_secs(86400);
+    File::create(&outside)?.set_modified(future)?;
+    std::os::unix::fs::symlink(outside, root.join("link"))?;
+    assert!(last_changed(&root)? < future.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64);
+    assert_eq!(
+        last_changed(&root.join("missing")).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    Ok(())
+}
+
 pub(super) fn clean(
     runner: &Runner,
     repo: &Path,

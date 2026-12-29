@@ -115,7 +115,7 @@ export function mergeLockEntries<H extends string, T extends HarnessOwned<H>>(
 
 type OwnershipPlan<T> = { removals: Array<T>; nextLock: (deferred: ReadonlyArray<T>) => Array<T> };
 
-export function planOwnership<H extends string, T extends HarnessOwned<H>>(options: {
+function planOwnership<H extends string, T extends HarnessOwned<H>>(options: {
   order: ReadonlyArray<H>;
   previous: ReadonlyArray<T>;
   selected: ReadonlyArray<T>;
