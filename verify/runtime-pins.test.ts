@@ -74,7 +74,7 @@ test("main pushes queue before planning and report the held revision after relea
     workflow,
     /promotion-hold:\n +name: Report the held verified revision\n +needs: publish\n +if: .*needs.publish.outputs.ready == 'true'/,
   );
-  assert.doesNotMatch(workflow, /^  promote:|write-all|refs\/heads\/verified/m);
+  assert.doesNotMatch(workflow, /^ +promote:|write-all|refs\/heads\/verified/m);
   assert.equal(workflow.match(/contents: write/g)?.length, 1);
   assert.match(caller, /contents: write/);
   assert.ok(workflow.includes('gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/verified"'));
