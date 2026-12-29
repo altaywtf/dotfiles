@@ -2,7 +2,8 @@
 
 Topgrade updates installed software and applies the enrolled profile, on a
 launchd agent (macOS) or systemd user timer (Linux).
-[schedule.ts](../maintenance/schedule.ts) routes the commands below;
+The [Rust scheduler](../bootstrap/native/src/schedule.rs) handles enrollment,
+status and on-demand requests;
 the [Topgrade config](../chezmoi/private_dot_config/topgrade.toml.tmpl) selects
 steps.
 
@@ -16,6 +17,19 @@ mise run maintenance:enable
 mise run maintenance:status
 mise run maintenance:update   # starts a run; check status and logs for the result
 ```
+
+The mise tasks call `./dotfiles schedule` with `enable`, `disable`, `status`
+or `run` (`maintenance:update`). Replace direct calls to the removed
+`maintenance/schedule.ts` and platform scripts with these commands. Use a
+full `verified` checkout or a [marked release archive](bootstrap.md#source-archive-without-git).
+The first invocation needs mise and network access to verify the release.
+Existing jobs still use `maintenance/run.ts` and their installed Node runtime.
+Switching the command leaves enrollment and disabled preferences unchanged.
+
+If a change is in progress, wait for it to finish before checking status
+again. If status reports an incomplete change, the scheduler may already
+have acted. Retry the same command to finish recording the result, or run
+`./dotfiles schedule disable` to keep updates off. Check status again.
 
 - Linux needs systemd lingering (`sudo loginctl enable-linger <user>`), or the
   timer stops at logout.
@@ -47,7 +61,7 @@ mise trust, dependency preparation and independent Topgrade tasks can still run.
 
 If the checkout advanced and maintenance failed after `maintenance/run.ts`
 was removed, the old job cannot repair itself. From the persistent checkout
-as its owner, confirm that `./dotfiles` uses the native launcher. Run
+as its owner, confirm that `bootstrap/native/active` exists. Run
 `./dotfiles prepare` and then `./dotfiles schedule status`. Note whether
 updates were enabled before the failure. Status can exit nonzero for a
 disabled, obsolete or interrupted job.
@@ -68,10 +82,6 @@ if you want to resume updates, run `./dotfiles schedule enable` and then
 `./dotfiles schedule status`. Enabling can start an update immediately.
 For a system LaunchDaemon, ask the administrator to refresh and reload
 the job through host provisioning instead of enrolling a user agent.
-
-If status reports an incomplete change, the scheduler may already have
-acted. Retry the same command to finish recording the result, or run
-`./dotfiles schedule disable` to keep updates off. Check status again.
 
 #### Checkouts With the TypeScript Runner
 

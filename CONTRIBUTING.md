@@ -2,7 +2,8 @@
 
 ## Prepare
 
-The stable [./dotfiles](dotfiles) launcher still runs TypeScript. `prepare`
+The stable [./dotfiles](dotfiles) launcher uses the published Rust CLI for
+`schedule`. Other commands still run TypeScript. `prepare`
 uses mise to install checkout dependencies with pinned Node and pnpm.
 `maintain` repeats that install before it applies the saved profile.
 

@@ -237,7 +237,7 @@ any running update to finish. For a [headless Mac](software-updates.md#headless-
 have the administrator repair the daemon instead of enabling a second job.
 
 1. From the persistent checkout, run `./dotfiles --help`. If it lists
-   `schedule`, run `./dotfiles prepare`, then `./dotfiles schedule status`
+   `schedule`, run `./dotfiles schedule status`
    and `./dotfiles schedule disable` as the job owner. Otherwise use the
    [current maintenance tasks](software-updates.md#disable-reload-and-recover).
    Stop if you cannot confirm the old job is inactive.

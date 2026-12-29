@@ -18,22 +18,16 @@ fn mise_and_candidate_preserve_arguments_stdout_and_failure_status() -> io::Resu
         .tempdir()?;
     let home = tmp.path().canonicalize()?;
     let repo = home.join("checkout");
-    for dir in ["bin", "agents", "maintenance", "bootstrap/native"] {
+    for dir in ["bin", "agents", "bootstrap/native"] {
         fs::create_dir_all(repo.join(dir))?;
     }
     fs::copy("../../mise.toml", repo.join("mise.toml"))?;
-    executable(&repo.join("dotfiles"), include_str!("../entry.sh"))?;
-    // Normalize the current task targets until mise delegates to ./dotfiles.
+    // Doctor still uses Node. No scheduler shim or repository packages are present.
     executable(&repo.join("bin/node"), "#!/bin/sh\nexec /bin/sh \"$@\"\n")?;
-    for (file, command) in [
-        ("maintenance/schedule.ts", "schedule"),
-        ("agents/doctor.ts", "agents doctor"),
-    ] {
-        executable(
-            &repo.join(file),
-            &format!("#!/bin/sh\nexec ./dotfiles {command} \"$@\"\n"),
-        )?;
-    }
+    executable(
+        &repo.join("agents/doctor.ts"),
+        "#!/bin/sh\nexec ./dotfiles agents doctor \"$@\"\n",
+    )?;
     // Stop before scheduler control, even when this runs in a login session.
     fs::write(
         repo.join("bootstrap/native/launch.sh"),
@@ -50,6 +44,9 @@ exit 17
     .unwrap();
     for (task, args) in [
         (&["maintenance:enable"][..], &["schedule", "enable"][..]),
+        (&["maintenance:disable"], &["schedule", "disable"]),
+        (&["maintenance:update"], &["schedule", "run"]),
+        (&["maintenance:status"], &["schedule", "status"]),
         (
             &["agents:doctor", "--", "--json"],
             &["agents", "doctor", "--json"],
@@ -65,7 +62,15 @@ exit 17
             &["agents", "doctor", "--profile", "devbox personal", "--json"],
         ),
     ] {
-        for via_mise in [true, false] {
+        let mut entries = vec![include_str!("../entry.sh")];
+        if args[0] == "schedule" {
+            entries.push(include_str!("../../../dotfiles"));
+        }
+        for (entrypoint, via_mise) in entries
+            .into_iter()
+            .flat_map(|entry| [(entry, true), (entry, false)])
+        {
+            executable(&repo.join("dotfiles"), entrypoint)?;
             let mut command = if via_mise {
                 let mut mise = Command::new("mise");
                 mise.current_dir(&repo).arg("run").args(task);
@@ -100,6 +105,69 @@ exit 17
             fs::remove_file(record)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn mise_recovers_interrupted_native_enrollment_in_both_directions() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let repo = home.join("checkout");
+    let bin = home.join("bin");
+    let units = home.join(".config/systemd/user");
+    let state = home.join(".local/state/dotfiles/updates");
+    for dir in [repo.join("bootstrap/native"), bin.clone(), units.clone()] {
+        fs::create_dir_all(dir)?;
+    }
+    for suffix in ["timer", "service"] {
+        fs::write(units.join(format!("dotfiles-software-update.{suffix}")), "")?;
+    }
+    fs::copy("../../mise.toml", repo.join("mise.toml"))?;
+    executable(&repo.join("dotfiles"), include_str!("../../../dotfiles"))?;
+    // Keep the real scheduler isolated even if the test runner has a user bus.
+    fs::write(
+        repo.join("bootstrap/native/launch.sh"),
+        "PATH=\"$HOME/bin\"; export PATH; exec \"$NATIVE\" \"$@\"\n",
+    )?;
+    executable(&bin.join("loginctl"), "#!/bin/sh\necho yes\n")?;
+    executable(
+        &bin.join("systemctl"),
+        r#"#!/bin/sh
+case "$2" in
+  enable|disable) if test -f "$HOME/interrupt"; then exit 17; fi ;;
+  show) if test "$4" = NeedDaemonReload; then echo no; fi ;;
+esac
+exit 0
+"#,
+    )?;
+    let run = |program: &str, args: &[&str]| {
+        Command::new(program)
+            .current_dir(&repo)
+            .args(args)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("NATIVE", env!("CARGO_BIN_EXE_dotfiles"))
+            .env("MISE_TRUSTED_CONFIG_PATHS", &repo)
+            .env("MISE_OFFLINE", "1")
+            .output()
+    };
+    let pending = state.join("software-update.pending");
+    let disabled = state.join("software-update.disabled");
+    for action in ["disable", "enable"] {
+        fs::write(home.join("interrupt"), "")?;
+        let interrupted = run("./dotfiles", &["schedule", action])?;
+        assert!(!interrupted.status.success());
+        assert_eq!(fs::read_to_string(&pending)?, action);
+        fs::remove_file(home.join("interrupt"))?;
+        let recovered = run("mise", &["run", &format!("maintenance:{action}")])?;
+        assert!(recovered.status.success(), "{recovered:?}");
+        assert!(!pending.try_exists()?);
+        assert_eq!(disabled.try_exists()?, action == "disable");
+    }
+    let status = run("./dotfiles", &["schedule", "status"])?;
+    assert!(status.status.success(), "{status:?}");
     Ok(())
 }
 

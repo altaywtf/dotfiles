@@ -73,9 +73,9 @@ mise run verify:devbox-services       # macOS only
 The [current launcher](../dotfiles) runs a frozen pnpm install on `prepare`.
 It does not write a checkout revision marker. Provisioners that cache a revision
 under `node_modules` own that marker. Keep the pinned Node path available for
-[macOS setup](bootstrap.md#apply-a-profile), `maintenance:enable` and
-`agents:doctor -- --json`. Both [mise tasks](../mise.toml) still require
-checkout packages.
+[macOS setup](bootstrap.md#apply-a-profile), scheduled updates and
+`agents:doctor -- --json`. The [maintenance tasks](../mise.toml) delegate
+to the Rust scheduler without loading checkout packages.
 
 For the [native candidate](../bootstrap/native/launch.sh), use a checkout with
 full Git history or follow [Source Archive Without Git](bootstrap.md#source-archive-without-git)
@@ -83,12 +83,15 @@ to download a stable release and mark it with `.release-tag`. Unmarked branch
 ZIPs are unsupported. Candidate `prepare` verifies the CLI without installing
 Node or checkout packages.
 
-In a disposable account with the candidate installed as `./dotfiles`, test
-these replacements before switching a provisioner:
+The schedule commands work in the current launcher. Test the native doctor
+in a disposable account with the candidate installed as `./dotfiles` before
+switching a provisioner:
 
 | Current command                    | Native candidate                  |
 | ---------------------------------- | --------------------------------- |
 | `mise run maintenance:enable`      | `./dotfiles schedule enable`      |
+| `mise run maintenance:disable`     | `./dotfiles schedule disable`     |
+| `mise run maintenance:update`      | `./dotfiles schedule run`         |
 | `mise run maintenance:status`      | `./dotfiles schedule status`      |
 | `mise run agents:doctor -- --json` | `./dotfiles agents doctor --json` |
 
