@@ -21,7 +21,6 @@ fn allowed(file: &str, line: &str) -> bool {
             "{owner}/slopwake",
             "\"github>{owner}/.github:renovate-vite-plus-versions\"",
         ],
-        "verify/profiles.test.ts" => &[r"{owner}\/recall"],
         "LICENSE" => &["Copyright (c) 2026 {owner}"],
         "mise.toml" => &["identifier \"dev.{owner}.dotfiles\""],
         ".github/workflows/verify.yml" => &["uses: {owner}/.github/.github/actions/scan@"],

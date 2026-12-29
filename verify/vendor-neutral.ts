@@ -32,8 +32,6 @@ function allowed(file: string, content: string): boolean {
         "uinaf/slopwake",
         '"github>uinaf/.github:renovate-vite-plus-versions"',
       ]);
-    case "verify/profiles.test.ts":
-      return content.includes(String.raw`uinaf\/recall`);
     case "LICENSE":
       return content.includes("Copyright (c) 2026 uinaf");
     case "mise.toml":

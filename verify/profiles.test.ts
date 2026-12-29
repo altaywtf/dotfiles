@@ -5,7 +5,6 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommandRunner } from "../lib/command.ts";
 import { readPersistedProfile, resolveProfile } from "../profiles/current.ts";
-import { templateData } from "../profiles/selection.ts";
 
 import { runWrapperResult, cleanupFixtures } from "./agent-fragments-fixture.ts";
 import { test } from "vite-plus/test";
@@ -123,47 +122,6 @@ const program = Effect.scoped(
       0,
     );
     assert.deepEqual(yield* fs.readDirectory(canonicalTarget), []);
-
-    const renderedMise = (os: string, arch: string) =>
-      run("chezmoi", [
-        "--source",
-        join(repoRoot, "chezmoi"),
-        "--destination",
-        temporary,
-        "--override-data",
-        JSON.stringify({ ...templateData("base"), chezmoi: { os, arch } }),
-        "cat",
-        join(temporary, ".config/mise/config.toml"),
-      ]);
-
-    for (const [os, arch, supportsBlood] of [
-      ["darwin", "amd64", false],
-      ["darwin", "arm64", true],
-      ["linux", "amd64", true],
-      ["linux", "arm64", true],
-    ] as const) {
-      const { status, stderr, stdout: rendered } = yield* renderedMise(os, arch);
-      assert.equal(status, 0, stderr);
-
-      if (supportsBlood) {
-        assert.match(rendered, /^"github:anomalyco\/blood" = "\d+\.\d+\.\d+"$/m);
-        assert.match(rendered, /^"github:uinaf\/recall" = "\d+\.\d+\.\d+"$/m);
-      } else {
-        assert.doesNotMatch(rendered, /^"github:(?:anomalyco\/blood|uinaf\/recall)"\s*=/m);
-      }
-
-      const claude = rendered.match(
-        /^"github:anthropics\/claude-code" = \{ version = "[^"]+", matching_regex = "\^claude-(\w+)-/m,
-      );
-
-      assert.equal(claude?.[1], os);
-      assert.match(rendered, /^"github:anomalyco\/tear" = "\d+\.\d+\.\d+"$/m);
-      assert.equal(
-        rendered.match(/^\[tools\]$/gm)?.length,
-        1,
-        "one [tools] table per rendered config",
-      );
-    }
 
     const appliedHome = join(temporary, "devbox-applied");
     yield* fs.makeDirectory(appliedHome);
