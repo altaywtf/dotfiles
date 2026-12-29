@@ -52,7 +52,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
     let (expected, lines): (&str, &[usize]) = match path {
         // Profile package installation, runtime repair and their assertions.
         ".github/workflows/verify.yml" => (
-            "71945dd6f8ad8a4027ebfaae95b1e6a427db497c",
+            "9cd0a839e2c3a326beef6a6f55f6bd444e09907f",
             &[
                 48, 49, 96, 228, 258, 263, 265, 267, 268, 281, 285, 286, 287, 290, 301, 305, 310,
                 314,
