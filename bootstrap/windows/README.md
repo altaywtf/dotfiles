@@ -5,6 +5,9 @@ This separate Rust executable embeds the [font pins](../openmono.json) and
 [fragment](src/terminal.json.tmpl). It needs PowerShell 7, `curl.exe` and
 `tar.exe`. It reads `LOCALAPPDATA` and the current user's font registrations.
 Redirecting `LOCALAPPDATA` alone **does not isolate the registry**.
+The candidate refuses linked directories and reparse points along the
+fragment and font paths starting at `LOCALAPPDATA`. Review these paths
+before applying on a machine with redirected storage.
 
 ## Verify
 

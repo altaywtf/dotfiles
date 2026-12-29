@@ -1,6 +1,10 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
+const PERSONAL: &str = "{ \"defaultProfile\": \"custom\" } // personal\r\n";
+const SETTINGS: &str = "Microsoft/Windows Terminal/settings.json";
+const PROFILE: &str = "Microsoft/Windows Terminal/Fragments/Dotfiles/terminal.json";
+
 #[derive(Default)]
 struct Fixture {
     registrations: RefCell<BTreeMap<String, PathBuf>>,
@@ -9,6 +13,7 @@ struct Fixture {
     corrupt_archive: bool,
     corrupt_font: bool,
     interrupt: Cell<bool>,
+    pending_fragment: Option<PathBuf>,
 }
 
 impl Windows for Fixture {
@@ -55,6 +60,9 @@ impl Windows for Fixture {
     }
 
     fn register(&self, name: &str, path: &Path) -> Result<()> {
+        if let Some(fragment) = &self.pending_fragment {
+            assert!(!fragment.try_exists()?);
+        }
         assert!(path.is_file());
         if self.interrupt.replace(false) {
             return Err("interrupted".into());
@@ -67,6 +75,124 @@ impl Windows for Fixture {
         );
         Ok(())
     }
+}
+
+#[test]
+fn invalid_profile_names_never_start_installation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let local = dir.path();
+    let settings = local.join(SETTINGS);
+    fs::create_dir_all(settings.parent().unwrap())?;
+    fs::write(&settings, PERSONAL)?;
+    let windows = Fixture::default();
+    for name in ["../bad", r"..\bad", r"C:\bad", "name:stream", "a/b", "a\0b"] {
+        for check in [false, true] {
+            let error = terminal(&windows, local, name, check, &pins()?).unwrap_err();
+            assert!(error.to_string().contains("profile name"));
+            assert!(!local.join(PROFILE).try_exists()?);
+            assert!(!local.join(FONTS).try_exists()?);
+            assert_eq!(fs::read_to_string(&settings)?, PERSONAL);
+        }
+    }
+    assert_eq!(windows.downloads.get(), 0);
+    assert!(windows.registrations.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn installed_fragment_is_published_after_registration_and_matches_profile() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let local = dir.path();
+    let path = local.join(PROFILE);
+    let windows = Fixture {
+        pending_fragment: Some(path.clone()),
+        ..Fixture::default()
+    };
+    let settings = local.join(SETTINGS);
+    fs::create_dir_all(settings.parent().unwrap())?;
+    fs::write(&settings, PERSONAL)?;
+    assert!(windows.run(local, true).is_err());
+    assert!(!path.try_exists()?);
+    assert_eq!(fs::read_to_string(&settings)?, PERSONAL);
+    windows.run(local, false)?;
+    let text = fs::read_to_string(&path)?;
+    for field in [
+        r#""name": "my-terminal""#,
+        r#""commandline": "pwsh.exe""#,
+        r#""face": "OpenMono Nerd""#,
+        r#""size": 16"#,
+        r#""colorScheme": "Dotfiles GitHub Dark High Contrast""#,
+        r##""background": "#000000""##,
+    ] {
+        assert!(text.contains(field), "Missing installed field: {field}");
+    }
+    assert_eq!(windows.registrations.borrow().len(), 4);
+    assert_eq!(fs::read_to_string(settings)?, PERSONAL);
+    Ok(())
+}
+
+#[test]
+fn malformed_destinations_are_preserved_before_any_install() -> Result<()> {
+    for path in [
+        "Microsoft/Windows Terminal/Fragments",
+        "Microsoft/Windows Terminal/Fragments/Dotfiles",
+        PROFILE,
+        FONTS,
+        "Microsoft/Windows/Fonts/OpenMonoNerd-Regular.ttf",
+    ] {
+        let dir = tempfile::tempdir()?;
+        let local = dir.path();
+        let windows = Fixture::default();
+        let settings = local.join(SETTINGS);
+        fs::create_dir_all(settings.parent().unwrap())?;
+        fs::write(&settings, PERSONAL)?;
+        let obstacle = local.join(path);
+        let marker = if path.ends_with(".json") || path.ends_with(".ttf") {
+            obstacle.join("keep")
+        } else {
+            obstacle
+        };
+        fs::create_dir_all(marker.parent().unwrap())?;
+        fs::write(&marker, "keep")?;
+        for check in [false, true] {
+            assert!(windows.run(local, check).is_err(), "Accepted {path}");
+            assert_eq!(fs::read_to_string(&marker)?, "keep");
+            assert_eq!(fs::read_to_string(&settings)?, PERSONAL);
+            assert_eq!(windows.downloads.get(), 0);
+            assert!(windows.registrations.borrow().is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn linked_parent_cannot_redirect_fragment_or_font_install() -> Result<()> {
+    for path in ["Microsoft/Windows Terminal/Fragments", FONTS] {
+        let dir = tempfile::tempdir()?;
+        let local = dir.path().join("local");
+        let settings = local.join(SETTINGS);
+        fs::create_dir_all(settings.parent().unwrap())?;
+        fs::write(&settings, PERSONAL)?;
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside)?;
+        let link = local.join(path);
+        fs::create_dir_all(link.parent().unwrap())?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link)?;
+        #[cfg(windows)]
+        run(pwsh("New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_SOURCE -ErrorAction Stop | Out-Null")
+            .env("LINK_PATH", &link).env("LINK_SOURCE", &outside))?;
+        let windows = Fixture::default();
+        for check in [false, true] {
+            assert!(windows.run(&local, check).is_err(), "Followed {path}");
+            assert_eq!(fs::read_dir(&outside)?.count(), 0);
+            assert_eq!(fs::read_to_string(&settings)?, PERSONAL);
+            assert_eq!(link.canonicalize()?, outside.canonicalize()?);
+            assert_eq!(windows.downloads.get(), 0);
+            assert!(windows.registrations.borrow().is_empty());
+        }
+    }
+    Ok(())
 }
 
 impl Fixture {
@@ -112,9 +238,9 @@ fn repeat_apply_and_check_preserve_settings_and_reject_edits() -> Result<()> {
     let windows = Fixture::default();
     assert!(windows.run(local, true).is_err());
     assert_eq!(fs::read_dir(local)?.count(), 0);
-    let settings = local.join("Microsoft/Windows Terminal/settings.json");
+    let settings = local.join(SETTINGS);
     fs::create_dir_all(settings.parent().unwrap())?;
-    fs::write(&settings, "// personal")?;
+    fs::write(&settings, PERSONAL)?;
     windows.run(local, false)?;
     let target = local.join(FRAGMENT);
     assert_eq!(fs::read_to_string(&target)?, fragment("my-terminal")?);
@@ -134,6 +260,8 @@ fn repeat_apply_and_check_preserve_settings_and_reject_edits() -> Result<()> {
         .set_modified(std::time::UNIX_EPOCH)?;
     let before = fs::metadata(&target)?.modified()?;
     windows.run(local, false)?;
+    assert_eq!(fs::metadata(&target)?.modified()?, before);
+    assert_eq!(fs::read_to_string(&settings)?, PERSONAL);
     windows.run(local, true)?;
     assert_eq!(fs::metadata(&target)?.modified()?, before);
     fs::write(&target, "{}")?;
@@ -146,10 +274,12 @@ fn repeat_apply_and_check_preserve_settings_and_reject_edits() -> Result<()> {
                 .to_string()
                 .contains("differs")
         );
+        assert_eq!(fs::read_to_string(&target)?, "{}");
+        assert_eq!(fs::read_to_string(&settings)?, PERSONAL);
     }
     assert_eq!(windows.downloads.get(), 1);
     assert_eq!(fs::read_to_string(target)?, "{}");
-    assert_eq!(fs::read_to_string(settings)?, "// personal");
+    assert_eq!(fs::read_to_string(settings)?, PERSONAL);
     Ok(())
 }
 
