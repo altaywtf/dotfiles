@@ -7,6 +7,15 @@ use std::{fs, io};
 
 const CLI: &str = env!("CARGO_BIN_EXE_dotfiles");
 
+fn platform() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("Darwin-arm64"),
+        ("linux", "aarch64") => Some("Linux-aarch64"),
+        ("linux", "x86_64") => Some("Linux-x86_64"),
+        _ => None,
+    }
+}
+
 #[test]
 fn launcher_and_installed_task_marker_switch_together() -> io::Result<()> {
     let marker = Path::new("active");
@@ -52,6 +61,7 @@ fn run(home: &Path, args: &[&str], code: i32) -> Output {
         .env_clear()
         .env("HOME", home)
         .env("CLI", CLI)
+        .env("MISE_OFFLINE", "1")
         .env("PATH", path)
         .output()
         .unwrap();
@@ -78,11 +88,8 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
         assert!(String::from_utf8_lossy(&failure.stderr).contains("mise is required"));
     }
 
-    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "Darwin-arm64",
-        ("linux", "aarch64") => "Linux-aarch64",
-        ("linux", "x86_64") => "Linux-x86_64",
-        _ => return Ok(()),
+    let Some(platform) = platform() else {
+        return Ok(());
     };
     let hash = hex::encode(Sha256::digest(fs::read(CLI)?));
     let repo = home.join("repo");
@@ -201,6 +208,109 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     git(&["commit", "-qm", "unreleased"]);
     let failure = run(&home, &["prepare"], 1);
     assert!(String::from_utf8_lossy(&failure.stderr).contains("Unreleased bootstrap inputs"));
+    Ok(())
+}
+
+#[test]
+fn schedule_retries_a_missing_release_pin_through_both_launchers() -> io::Result<()> {
+    let Some(platform) = platform() else {
+        return Ok(());
+    };
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    // Keep launch.sh's normal cache path: a file:// base bypasses pin resolution.
+    let launch = include_str!("../launch.sh")
+        .replace("\"$base/", "\"file://$HOME/mirror/")
+        .replace("'=https'", "'=file'");
+    assert!(!launch.contains("$base/"));
+    checkout(&home, &launch)?;
+    let repo = home.join("repo");
+    fs::write(repo.join(".release-tag"), "v1.2.3\n")?;
+    fs::write(
+        repo.join("bootstrap/native/release.sh"),
+        include_str!("../release.sh"),
+    )?;
+    let mise = Command::new("/bin/sh")
+        .args(["-c", "command -v mise"])
+        .output()?;
+    assert!(mise.status.success());
+    symlink(
+        String::from_utf8(mise.stdout).unwrap().trim(),
+        home.join("bin/mise"),
+    )?;
+    for (name, reply) in [
+        (
+            "systemctl",
+            "if test \"$4\" = NeedDaemonReload; then echo no; fi",
+        ),
+        ("loginctl", "echo yes"),
+        ("launchctl", "echo 'state = waiting'"),
+    ] {
+        let path = home.join("bin").join(name);
+        fs::write(
+            &path,
+            format!("#!/bin/sh\necho \"$0 $*\" >> \"$HOME/probes\"\n{reply}\n"),
+        )?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    let mirror = home.join("mirror/v1.2.3");
+    fs::create_dir_all(&mirror)?;
+    let archive = mirror.join(format!("dotfiles-{platform}.tar.gz"));
+    assert!(
+        Command::new("tar")
+            .env("COPYFILE_DISABLE", "1")
+            .current_dir(Path::new(CLI).parent().unwrap())
+            .args(["-czf"])
+            .arg(&archive)
+            .arg("dotfiles")
+            .status()?
+            .success()
+    );
+    let pin = format!(
+        "1.2.3 {} {}\n",
+        hex::encode(Sha256::digest(fs::read(&archive)?)),
+        hex::encode(Sha256::digest(fs::read(CLI)?))
+    );
+    let published = mirror.join(format!("{platform}.pin"));
+    let cache = home.join(".cache/dotfiles/releases/v1.2.3");
+    let probes = home.join("probes");
+    let mut baseline = None;
+    for (i, entry) in [
+        include_str!("../../../dotfiles"),
+        include_str!("../entry.sh"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        fs::write(repo.join("dotfiles"), entry)?;
+        let args = ["schedule", "status"];
+        let miss = run(&home, &args, 37);
+        assert!(miss.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&miss.stderr).contains(&format!("{platform}.pin")));
+        assert!(fs::read_dir(&cache)?.next().is_none());
+        assert!(!probes.try_exists()?);
+        fs::write(&published, &pin)?;
+        let retry = run(&home, &args, 0);
+        assert_eq!(
+            fs::read_to_string(cache.join(format!("{platform}.pin")))?,
+            pin
+        );
+        let calls = fs::read(&probes)?;
+        assert!(!calls.is_empty());
+        fs::remove_file(&probes)?;
+        fs::remove_file(&published)?;
+        let cached = run(&home, &args, 0);
+        assert_eq!(cached.stdout, retry.stdout);
+        assert_eq!(fs::read(&probes)?, calls);
+        fs::remove_file(&probes)?;
+        let observed = (miss, retry.stdout, calls);
+        if let Some(previous) = &baseline {
+            assert_eq!(&observed, previous);
+        } else {
+            baseline = Some(observed);
+        }
+        fs::rename(&cache, home.join(format!("cache-{i}")))?;
+    }
     Ok(())
 }
 
