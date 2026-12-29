@@ -1,84 +1,27 @@
 use super::*;
 use std::{collections::HashSet, os::unix::fs::MetadataExt, time::UNIX_EPOCH};
 
+mod inventory;
+mod report;
 pub(super) fn discover(root: &Path, depth: u8) -> io::Result<Vec<PathBuf>> {
-    if !root.try_exists()? || fs::symlink_metadata(root)?.is_symlink() {
-        return Ok(vec![]);
-    }
-    let git = root.join(".git");
-    if git.try_exists()? {
-        return if fs::symlink_metadata(git)?.is_dir() {
-            Ok(vec![root.canonicalize()?])
+    owners(root, depth, false)
+}
+use inventory::*;
+
+pub(super) fn report(runner: &Runner, now: i64) -> io::Result<String> {
+    let paths = Git::open_paths(runner)?;
+    report::scan(runner, &paths, |path, meta| {
+        let changed = last_changed(path)?.max(last_changed(meta)?);
+        Ok(if now.saturating_sub(changed) < INTERVAL {
+            "recent"
         } else {
-            Ok(vec![])
-        };
-    }
-    let mut repos = Vec::new();
-    if depth > 0 {
-        for item in fs::read_dir(root)? {
-            let item = item?;
-            if item.file_type()?.is_dir() && !item.file_name().as_encoded_bytes().starts_with(b".")
-            {
-                repos.extend(discover(&item.path(), depth - 1)?);
-            }
-        }
-    }
-    repos.sort();
-    Ok(repos)
-}
-
-fn hash(s: &str) -> bool {
-    matches!(s.len(), 40 | 64)
-        && s.bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
-
-fn long_lived(branch: &str) -> bool {
-    matches!(
-        branch
-            .strip_prefix("refs/heads/")
-            .and_then(|s| s.split('/').next()),
-        Some("main" | "master" | "develop" | "dev" | "production" | "staging" | "release")
-    )
-}
-
-struct Tree<'a> {
-    path: &'a Path,
-    head: &'a str,
-    branch: &'a str,
-    locked: bool,
-}
-
-fn trees(text: &str) -> io::Result<Vec<Tree<'_>>> {
-    text.split("\0\0")
-        .filter(|s| !s.is_empty())
-        .map(|block| {
-            let field = |prefix: &str| {
-                block
-                    .split('\0')
-                    .find_map(|s| s.strip_prefix(prefix))
-                    .unwrap_or("")
-            };
-            let path = Path::new(field("worktree "));
-            let head = field("HEAD ");
-            let branch = field("branch ");
-            let locked = block
-                .split('\0')
-                .any(|s| matches!(s.split(' ').next(), Some("locked" | "prunable")));
-            if !path.is_absolute()
-                || !hash(head)
-                || (!branch.is_empty() && !branch.starts_with("refs/heads/"))
-            {
-                return Err(Error::other("invalid worktree inventory"));
-            }
-            Ok(Tree {
-                path,
-                head,
-                branch,
-                locked,
-            })
+            "review"
         })
-        .collect()
+    })
+}
+
+fn owned(path: &Path) -> io::Result<bool> {
+    Ok(fs::symlink_metadata(path)?.uid() == getuid().as_raw())
 }
 
 struct Git<'a> {
@@ -88,56 +31,21 @@ struct Git<'a> {
 }
 
 impl Git<'_> {
+    fn at<'a>(runner: &'a Runner<'a>, repo: &'a Path) -> Git<'a> {
+        Git {
+            runner,
+            repo,
+            objects: None,
+        }
+    }
     fn run(&self, args: &[&str]) -> io::Result<Output> {
         let mut command = self.runner.command(self.repo, "git", args);
+        command.env("GIT_NO_LAZY_FETCH", "1");
         if let Some(objects) = self.objects {
             command.env("GIT_OBJECT_DIRECTORY", objects);
         }
         self.runner
             .capture(command, Instant::now() + Duration::from_secs(60))
-    }
-
-    fn bytes(&self, args: &[&str]) -> io::Result<Vec<u8>> {
-        match self.run(args) {
-            Ok(reply) if reply.status.success() => Ok(reply.stdout),
-            _ => Err(Error::other(format!(
-                "git {} failed; retained local work",
-                args[0]
-            ))),
-        }
-    }
-
-    fn get(&self, args: &[&str]) -> io::Result<String> {
-        let mut bytes = self.bytes(args)?;
-        if bytes.last() == Some(&b'\n') {
-            bytes.pop();
-        }
-        String::from_utf8(bytes).map_err(Error::other)
-    }
-
-    fn success(&self, args: &[&str]) -> bool {
-        self.run(args).is_ok_and(|r| r.status.success())
-    }
-
-    fn unfinished(&self) -> io::Result<bool> {
-        for name in [
-            "MERGE_HEAD",
-            "CHERRY_PICK_HEAD",
-            "REVERT_HEAD",
-            "rebase-merge",
-            "rebase-apply",
-            "sequencer",
-            "index.lock",
-        ] {
-            if self
-                .repo
-                .join(self.get(&["rev-parse", "--git-path", name])?)
-                .try_exists()?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     fn patches(&self, revisions: &[&str]) -> Vec<String> {
@@ -245,10 +153,9 @@ impl Git<'_> {
         })
     }
 
-    fn inspect(&self) -> io::Result<Inventory> {
-        let home = self.runner.home;
-        let probe = self.runner.execute(
-            home,
+    fn open_paths(runner: &Runner) -> io::Result<Vec<PathBuf>> {
+        let probe = runner.execute(
+            runner.home,
             "lsof",
             &[
                 "-w",
@@ -268,7 +175,7 @@ impl Git<'_> {
         let paths: Vec<_> = output
             .split('\0')
             .filter_map(|s| s.trim_start_matches('\n').strip_prefix('n'))
-            .map(Path::new)
+            .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .collect();
         if paths.is_empty() {
@@ -276,30 +183,25 @@ impl Git<'_> {
                 "process activity unavailable; retained local work",
             ));
         }
+        Ok(paths)
+    }
+
+    fn inspect(&self) -> io::Result<Inventory> {
+        let paths = Self::open_paths(self.runner)?;
         let busy = |path: &Path| paths.iter().any(|p| p.starts_with(path));
         let inside = |path: &Path| {
             ROOTS.iter().any(|root| {
-                let root = home.join(root);
+                let root = self.runner.home.join(root);
                 path != root && path.starts_with(root)
             })
         };
-        if Path::new(&self.get(&["rev-parse", "--show-toplevel"])?) != self.repo.canonicalize()?
-            || !fs::symlink_metadata(self.repo.join(".git"))?.is_dir()
-        {
-            return Err(Error::other("standalone owning checkout required"));
-        }
         let mut result = Inventory::default();
-        let policy = self.run(&["config", "--local", "--get", "dotfiles.hygiene"])?;
-        match policy.status.code() {
-            Some(0) if str::from_utf8(&policy.stdout).map_err(Error::other)?.trim() == "skip" => {
-                result.kept.push(Entry::new(
-                    self.repo,
-                    "excluded by local dotfiles.hygiene=skip",
-                ));
-                return Ok(result);
-            }
-            Some(0 | 1) => (),
-            _ => return Err(Error::other("local hygiene policy unavailable")),
+        if self.excluded()? {
+            result.kept.push(Entry::new(
+                self.repo,
+                "excluded by local dotfiles.hygiene=skip",
+            ));
+            return Ok(result);
         }
         let inventory = self.get(&["worktree", "list", "--porcelain", "-z"])?;
         let trees = trees(&inventory)?;
@@ -328,20 +230,11 @@ impl Git<'_> {
             return Ok(result);
         }
         let remote = self.get(&["ls-remote", "--symref", "origin", "HEAD", "refs/heads/*"])?;
-        let default = remote
-            .lines()
-            .find_map(|line| {
-                line.strip_prefix("ref: refs/heads/")?
-                    .strip_suffix("\tHEAD")
-            })
-            .filter(|s| !s.is_empty());
-        let target = remote
-            .lines()
-            .find_map(|line| line.strip_suffix("\tHEAD").filter(|s| hash(s)));
-        let (Some(default), Some(target)) = (default, target) else {
-            return Err(Error::other("remote default branch unavailable"));
-        };
-        let default = format!("refs/heads/{default}");
+        let Remote {
+            default,
+            target,
+            heads,
+        } = Remote::parse(&remote)?;
         if !self.success(&["cat-file", "-e", &format!("{target}^{{commit}}")]) {
             result.kept.push(Entry::new(
                 self.repo,
@@ -349,12 +242,6 @@ impl Git<'_> {
             ));
             return Ok(result);
         }
-        let heads = remote
-            .lines()
-            .filter_map(|line| line.split_once("\trefs/heads/"))
-            .filter(|(id, _)| hash(id))
-            .map(|(_, name)| name)
-            .collect();
         for tree in trees.iter().skip(1) {
             let path = tree.path;
             let git = Git {
@@ -512,11 +399,7 @@ pub(super) fn clean(
     now: i64,
     apply: bool,
 ) -> io::Result<(Vec<Entry>, Candidates)> {
-    let git = Git {
-        runner,
-        repo,
-        objects: None,
-    };
+    let git = Git::at(runner, repo);
     let Inventory { eligible, mut kept } = git.inspect()?;
     if apply && !eligible.is_empty() {
         git.get(&["remote", "prune", "origin"])?;

@@ -34,6 +34,120 @@ fn clock() -> i64 {
 }
 
 #[test]
+fn worktree_report_is_read_only_even_for_protected_and_external_trees() {
+    check("report");
+}
+
+pub(super) fn report(runner: &Runner) {
+    let h = runner.home;
+    let Checkout { repo, tree, .. } = Checkout::new(h);
+    let other = h.join(".local/share/opencode/worktree/example/review");
+    let path = other.to_str().unwrap();
+    git(&repo, &["worktree", "add", "--detach", path]);
+    git(&repo, &["fetch", "origin"]);
+    git(&tree, &["branch", "--set-upstream-to=origin/main"]);
+    fs::write(
+        repo.join(".git/info/exclude"),
+        "target/\nnode_modules/\n.env\n",
+    )
+    .unwrap();
+    for name in ["Cargo.toml", "Cargo.lock", "package.json", "pnpm-lock.yaml"] {
+        fs::write(tree.join("nested").join(name), "").unwrap();
+    }
+    git(&tree, &["add", "nested"]);
+    git(&tree, &["commit", "-m", "manifests"]);
+    git(&repo, &["merge", "--ff-only", "done"]);
+    git(&repo, &["push", "origin", "main"]);
+    for name in ["target", "node_modules"] {
+        fs::create_dir(tree.join("nested").join(name)).unwrap();
+    }
+    let tag = tree.join("nested/target/CACHEDIR.TAG");
+    fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+    fs::write(tree.join("nested/node_modules/file"), "installed").unwrap();
+    let now = OffsetDateTime::now_utc();
+    let scan = |at| {
+        let text = hygiene(runner, &["--worktrees".into()], at).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let rows = data["worktrees"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let row = |p: &Path| {
+            rows.iter()
+                .find(|r| r["path"] == p.to_str().unwrap())
+                .unwrap()
+                .clone()
+        };
+        (row(&tree), row(&other))
+    };
+    let (tracked, external) = scan(now);
+    assert_eq!(tracked["upstream"], "refs/remotes/origin/main");
+    assert_eq!(tracked["landing"], "ancestor");
+    assert_eq!(tracked["status"], "recent");
+    assert_eq!(tracked["outputs"].as_array().unwrap().len(), 2);
+    assert_eq!(external["location"], "opencode");
+    let later = now + time::Duration::days(4);
+    assert_eq!(scan(later).0["status"], "review");
+    script(
+        h,
+        "lsof",
+        "printf 'n%s/nested/file\\0' \"$HOME/projects/org/project-stray\"",
+    );
+    assert_eq!(scan(later).0["status"], "active process or open file");
+    script(h, "lsof", "printf 'n/idle\\0'");
+    fs::remove_file(&tag).unwrap();
+    symlink(tree.join("nested/file"), &tag).unwrap();
+    assert_eq!(scan(later).0["status"], "other ignored files");
+    fs::remove_file(&tag).unwrap();
+    fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+    fs::write(tree.join("nested/file"), "landed\n").unwrap();
+    git(&tree, &["commit", "-am", "feature"]);
+    assert_eq!(scan(later).0["status"], "unverified history");
+    fs::write(repo.join("nested/file"), "landed\n").unwrap();
+    fs::write(repo.join("extra"), "another feature\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "combined"]);
+    git(&repo, &["push", "origin", "main"]);
+    let combined = scan(later).0;
+    assert_eq!(combined["landing"], "combined");
+    assert_eq!(
+        combined["matchingCommit"],
+        git(&repo, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(combined["status"], "review");
+    fs::write(tree.join("another"), "unpublished\n").unwrap();
+    git(&tree, &["add", "."]);
+    git(&tree, &["commit", "-m", "unpublished"]);
+    assert_eq!(scan(later).0["status"], "unverified history");
+    git(&repo, &["worktree", "lock", path]);
+    fs::write(tree.join(".env"), "local").unwrap();
+    let (tracked, external) = scan(later);
+    assert_eq!(tracked["status"], "other ignored files");
+    assert_eq!(external["status"], "locked or missing");
+    fs::remove_file(tree.join(".env")).unwrap();
+    fs::write(tree.join("nested/file"), "editing").unwrap();
+    assert_eq!(scan(later).0["status"], "dirty");
+    let hidden = h.join("projects/org/.hidden");
+    git(h, &["clone", "origin", hidden.to_str().unwrap()]);
+    let names = hygiene(runner, &["--worktrees".into()], now).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&names).unwrap()["owners"],
+        2
+    );
+    assert_eq!(
+        repositories::discover(&h.join("projects"), 2).unwrap(),
+        std::slice::from_ref(&repo)
+    );
+    assert!(run(h, &["--worktrees".into(), "--apply".into()]).is_err());
+    assert!(!h.join(".local/state/dotfiles").exists());
+    assert!(tag.exists() && other.exists());
+    assert!(
+        repositories::clean(runner, &repo, &Candidates::new(), clock(), false)
+            .unwrap()
+            .1
+            .is_empty()
+    );
+}
+
+#[test]
 fn process_and_checkout_guards_precede_remote_access() {
     check("guards");
 }

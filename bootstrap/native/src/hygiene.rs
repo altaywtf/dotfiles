@@ -304,6 +304,9 @@ fn hygiene(runner: &Runner, args: &[String], start: OffsetDateTime) -> io::Resul
     let dir = home.join(".local/state/dotfiles");
     let path = dir.join("hygiene.json");
     let now = (start.unix_timestamp_nanos() / 1_000_000) as i64;
+    if args == ["--worktrees"] {
+        return repositories::report(runner, now);
+    }
     let due =
         |state: &State| !scheduled || !(0..INTERVAL).contains(&now.saturating_sub(state.last_run));
     let skip = || Ok("Host hygiene: next run is not due.".into());
@@ -427,13 +430,14 @@ pub fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
     if getuid().is_root()
         || !home.is_absolute()
         || home == Path::new("/")
-        || args
-            .iter()
-            .any(|a| !matches!(a.as_str(), "--apply" | "--dry-run" | "--scheduled"))
+        || (args != ["--worktrees"]
+            && args
+                .iter()
+                .any(|a| !matches!(a.as_str(), "--apply" | "--dry-run" | "--scheduled")))
     {
         return Err((
             1,
-            "Usage (as the owning user): ./dotfiles hygiene [--apply] [--scheduled] [--dry-run]"
+            "Usage (as the owning user): ./dotfiles hygiene [--apply] [--scheduled] [--dry-run] | ./dotfiles hygiene --worktrees"
                 .into(),
         ));
     }

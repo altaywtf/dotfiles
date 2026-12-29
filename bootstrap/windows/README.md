@@ -1,7 +1,7 @@
 # Windows
 
-The Windows executable supports [Terminal setup](../../docs/profiles.md#windows-terminal)
-and [portable transcript staging](../../docs/software-updates.md#portable-windows-transcript-sources).
+The Windows executable supports [Terminal setup](../../docs/profiles.md#windows-terminal),
+[worktree reports](#worktree-report) and [portable transcript staging](../../docs/software-updates.md#portable-windows-transcript-sources).
 
 ## Build
 
@@ -28,6 +28,15 @@ Redirecting `LOCALAPPDATA` alone **does not isolate the registry**.
 The installer refuses linked directories and reparse points along the
 fragment and font paths starting at `LOCALAPPDATA`. Review these paths
 before applying on a machine with redirected storage.
+
+## Worktree Report
+
+Run `dotfiles-windows.exe hygiene --worktrees` as the owning user with Git
+on `PATH`. The [read-only report](../../docs/software-updates.md#host-hygiene)
+starts at `%USERPROFILE%\projects`. It skips junctions and other reparse points.
+Windows reports `activity unknown` when Git checks pass because it cannot
+confirm the absence of open files with `lsof`. Check active sessions manually.
+The executable accepts no hygiene apply or scheduling flags.
 
 ## Verify
 

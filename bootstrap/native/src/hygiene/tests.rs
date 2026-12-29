@@ -88,6 +88,7 @@ fn sandbox() {
         "remote" => worktrees::remote(&runner),
         "detached" => worktrees::detached(&runner),
         "landed" => worktrees::landed(&runner),
+        "report" => worktrees::report(&runner),
         "signal" => {
             run(&home, &["--dry-run".into()]).unwrap();
         }

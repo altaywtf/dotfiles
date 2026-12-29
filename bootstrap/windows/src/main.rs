@@ -1,3 +1,4 @@
+mod hygiene;
 mod portable;
 
 use serde::Deserialize;
@@ -260,6 +261,11 @@ fn execute(name: &str, check: bool) -> Result<()> {
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     let result = match args.as_slice() {
+        [cmd, flag] if cmd == "hygiene" && flag == "--worktrees" => hygiene::run(),
+        [cmd, ..] if cmd == "hygiene" => {
+            eprintln!("Usage: dotfiles-windows hygiene --worktrees");
+            return ExitCode::from(2);
+        }
         [flag, target] if flag == "--portable-sources" && !target.is_empty() => {
             portable::stage(Path::new(target))
         }
