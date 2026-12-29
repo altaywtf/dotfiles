@@ -138,12 +138,44 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     // A failed first download must not publish even a syntactically valid pin.
     let download = fs::read_to_string(&curl)?;
     fs::write(&curl, format!("{download}exit 22\n"))?;
-    let failure = run(&home, &["software-update", "--", "forbidden"], 22);
-    assert!(failure.stdout.is_empty());
+    let updates = home.join(".local/state/dotfiles/updates");
+    let receipt = updates.join("software-update.json");
+    let alert = updates.join("software-update-alert.json");
+    let payload = home.join("payload");
+    let args = [
+        "software-update",
+        "--",
+        "/bin/sh",
+        "-c",
+        "echo ran >> payload",
+    ];
+    let failed_slot = || {
+        let failure = run(&home, &args, 22);
+        assert!(failure.stdout.is_empty());
+        assert!(!payload.try_exists().unwrap());
+    };
+    failed_slot();
+    assert!(!receipt.try_exists()?);
+    assert!(!alert.try_exists()?);
+    fs::create_dir_all(&updates)?;
+    let previous = br#"{"state":"finished","exitCode":7}"#;
+    let notified = br#"{"failing":true}"#;
+    fs::write(&receipt, previous)?;
+    fs::write(&alert, notified)?;
+    failed_slot();
+    assert_eq!(fs::read(&receipt)?, previous);
+    assert_eq!(fs::read(&alert)?, notified);
     for revision in fs::read_dir(home.join(".cache/dotfiles/releases"))? {
         assert!(fs::read_dir(revision?.path())?.next().is_none());
     }
     fs::write(&curl, download)?;
+    run(&home, &args, 0);
+    assert_eq!(fs::read(&payload)?, b"ran\n");
+    let retried: Value = serde_json::from_slice(&fs::read(&receipt)?)?;
+    assert_eq!(retried["state"], "finished");
+    assert_eq!(retried["exitCode"], 0);
+    assert_eq!(retried["alert"], "not-configured");
+    assert_eq!(fs::read(&alert)?, notified);
     let out = run(&home, &["prepare"], 0);
     assert!(out.stdout.is_empty() && out.stderr.is_empty());
     fs::write(repo.join("README.md"), "documentation")?;

@@ -293,9 +293,43 @@ journalctl --user -u dotfiles-software-update   # Linux; other logs in ~/.local/
   `~/.local/state/dotfiles/updates/diagnostics/software-update-timeout.json`.
 
 For Telegram failure alerts on always-on hosts, provision an owner-only
-`~/.config/dotfiles/update-alerts.json` through the host's secret owner. `AlertConfig` in [run-legacy.ts](../maintenance/run-legacy.ts) owns
-its fields. A scheduler that never starts, or a sleeping or powered-off host,
-sends nothing; check `maintenance:status` for freshness.
+`~/.config/dotfiles/update-alerts.json` through the host's secret owner.
+The [alert destination](../bootstrap/native/src/updates/alerts.rs) requires
+`botToken` and `chatId` strings. A scheduler that never starts, or a sleeping or powered-off host,
+sends nothing.
+
+### Inspect a Failed Launch
+
+Receipts and Telegram alerts start inside the verified CLI. If mise is
+missing or the launcher cannot download or verify the release, the job can
+exit before Topgrade starts. It sends no alert and leaves any previous
+receipt and alert state unchanged. A recent success can belong to an earlier
+run. `maintenance:status` uses the same launcher and can fail too.
+
+As the job owner, check the last exit and logs directly. An active timer or
+loaded job alone does not tell you whether the last update succeeded.
+
+Linux:
+
+```sh
+systemctl --user show dotfiles-software-update.service -p Result -p ExecMainStatus -p ExecMainExitTimestamp
+journalctl --user -u dotfiles-software-update.service -n 80 --no-pager
+```
+
+On macOS, inspect the login agent or, for a headless devbox, the system
+daemon. Look for `last exit code` and check the log for launcher errors.
+
+```sh
+launchctl print "gui/$(id -u)/local.dotfiles.software-update"
+launchctl print "system/local.dotfiles.software-update.$(id -un)"
+tail -n 80 ~/Library/Logs/dotfiles/software-update.log
+```
+
+Compare the latest attempt with `startedAt` and `finishedAt` in
+`~/.local/state/dotfiles/updates/software-update.json`. The file can be
+missing if the first launch failed. Once the cause is fixed, run
+`./dotfiles prepare` from the enrolled checkout and check for a fresh
+receipt after the next scheduled run.
 
 ## Disable, Reload, and Recover
 
