@@ -249,18 +249,28 @@ have the administrator repair the daemon instead of enabling a second job.
 3. Inspect the installed command before enrolling. An old job may still
    point to a missing `maintenance/run.ts`. Follow
    [Recover an Older Schedule](software-updates.md#recover-an-older-schedule)
-   if it does. Leave disabled jobs off. If the owner wants updates restored, follow
+   if it does. Leave disabled jobs off and stop here. If the owner wants
+   updates restored, follow
    [the enrollment instructions](software-updates.md#enable-and-use) using
    the [commands for this checkout](managed-files.md#provisioning). Enabling
    can start an update immediately.
-4. Run `./dotfiles schedule status`. On Linux, confirm the timer is enabled
-   and active and that `systemctl --user show -p NeedDaemonReload
-   dotfiles-software-update.{service,timer}` reports `no` for both units.
+4. After enabling, run `./dotfiles schedule status`. On Linux, confirm the
+   timer is enabled and active. Check that both units report `no`:
+
+   ```sh
+   systemctl --user show -p NeedDaemonReload \
+     dotfiles-software-update.service dotfiles-software-update.timer
+   ```
+
    On macOS, look for confirmation that loaded arguments and environment
    match the plist. A successful exit can still include a reload warning.
-   Check the working directory and schedule separately with `launchctl print
-   "gui/$(id -u)/local.dotfiles.software-update"` for a user agent. Check
-   the next run's [logs and receipt](software-updates.md#logs-and-alerts).
+   For a user agent, check the working directory and schedule separately:
+
+   ```sh
+   launchctl print "gui/$(id -u)/local.dotfiles.software-update"
+   ```
+
+   Check the next run's [logs and receipt](software-updates.md#logs-and-alerts).
 
 ## Troubleshooting
 

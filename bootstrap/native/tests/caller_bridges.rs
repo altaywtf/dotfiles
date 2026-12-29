@@ -189,6 +189,143 @@ writeFileSync(process.env.HOME + "/.config/topgrade.toml", '[misc]\nonly = ["cus
     Ok(())
 }
 
+const TOPGRADE: &str = "private_dot_config/topgrade.toml.tmpl";
+
+fn render(home: &Path, repo: &Path, template: &str, temporary: bool) -> io::Result<String> {
+    let source = repo.join("chezmoi");
+    fs::create_dir_all(&source)?;
+    fs::copy(
+        Path::new("../../chezmoi").join(template),
+        source.join("job.tmpl"),
+    )?;
+    let rendered = Command::new("chezmoi")
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .arg("--source")
+        .arg(source)
+        .arg("--destination")
+        .arg(home)
+        .arg("--override-data")
+        .arg(serde_json::json!({"temporarySource": temporary}).to_string())
+        .arg("cat")
+        .arg(home.join("job"))
+        .output()?;
+    assert!(rendered.status.success(), "{rendered:?}");
+    Ok(String::from_utf8(rendered.stdout).unwrap())
+}
+
+#[test]
+#[cfg(feature = "test-chezmoi")]
+fn both_schedulers_and_topgrade_use_the_same_checkout_and_runtime() -> io::Result<()> {
+    let tmp = tempfile::Builder::new().prefix("home & user ").tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let repo = home.join("checkout & tools");
+    let service = render(
+        &home,
+        &repo,
+        "private_dot_config/systemd/user/dotfiles-software-update.service.tmpl",
+        false,
+    )?;
+    let plist = render(
+        &home,
+        &repo,
+        "private_Library/LaunchAgents/local.dotfiles.software-update.plist.tmpl",
+        false,
+    )?;
+    let args = plist
+        .split_once("<key>ProgramArguments</key>")
+        .unwrap()
+        .1
+        .split_once("</array>")
+        .unwrap()
+        .0
+        .split("<string>")
+        .skip(1)
+        .map(|s| {
+            quick_xml::escape::unescape(s.split_once("</string>").unwrap().0)
+                .unwrap()
+                .into_owned()
+        })
+        .collect::<Vec<_>>();
+    let config: toml::Table = render(&home, &repo, TOPGRADE, false)?.parse().unwrap();
+    let temporary: toml::Table = render(&home, &repo, TOPGRADE, true)?.parse().unwrap();
+    assert!(!temporary.contains_key("commands"));
+    let commands = config["commands"].as_table().unwrap();
+    assert_eq!(commands.len(), 4);
+    let native = args[0] == repo.join("dotfiles").to_str().unwrap();
+    let prefix = if native {
+        assert!(
+            Path::new("active").is_file(),
+            "activate the launcher before switching jobs"
+        );
+        vec![repo.join("dotfiles")]
+    } else {
+        vec![
+            home.join(".local/share/mise/installs/node/latest/bin/node"),
+            repo.join("maintenance/run.ts"),
+        ]
+    };
+    let mut expected: Vec<_> = prefix.iter().map(|p| p.display().to_string()).collect();
+    expected.extend(["software-update", "--"].map(String::from));
+    expected.push(
+        home.join(".local/share/mise/shims/topgrade")
+            .display()
+            .to_string(),
+    );
+    expected.push("--config".into());
+    expected.push(home.join(".config/topgrade.toml").display().to_string());
+    expected.extend(["--no-tmux", "--no-ask-retry", "--only"].map(String::from));
+    let brew_at = expected.len();
+    expected.extend(
+        [
+            "github_cli_extensions",
+            "custom_commands",
+            "--notify-end",
+            "on_failure",
+            "--yes",
+        ]
+        .map(String::from),
+    );
+    let linux = expected
+        .iter()
+        .map(|s| {
+            if s.starts_with('/') {
+                format!("\"{s}\"")
+            } else {
+                s.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        service
+            .lines()
+            .filter_map(|s| s.strip_prefix("ExecStart="))
+            .collect::<Vec<_>>(),
+        [linux]
+    );
+    expected.splice(
+        brew_at..brew_at,
+        ["brew_formula", "brew_cask"].map(String::from),
+    );
+    assert_eq!(args, expected);
+    for (name, action, flags) in [
+        ("Managed dotfiles", "converge", ""),
+        ("Codex history", "transcripts", " --history --scheduled"),
+        ("Transcript archive", "transcripts", " --scheduled"),
+        ("Host hygiene", "hygiene", " --apply --scheduled"),
+    ] {
+        let command = if native {
+            format!("\"{}/dotfiles\" {action}{flags}", repo.display())
+        } else {
+            format!("node \"{}\"/maintenance/{action}.ts{flags}", repo.display())
+        };
+        assert_eq!(commands[name].as_str(), Some(command.as_str()), "{name}");
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires installed Node and chezmoi, outside native packaging"]
 fn cached_topgrade_commands_follow_the_new_launcher_after_upgrade() -> io::Result<()> {
@@ -198,26 +335,7 @@ fn cached_topgrade_commands_follow_the_new_launcher_after_upgrade() -> io::Resul
         &home,
         &["installed-task", "converge", "transcripts", "hygiene"],
     )?;
-    let source = repo.join("chezmoi");
-    fs::create_dir_all(source.join("private_dot_config"))?;
-    let template = "private_dot_config/topgrade.toml.tmpl";
-    fs::copy(
-        Path::new("../../chezmoi").join(template),
-        source.join(template),
-    )?;
-    let rendered = Command::new("chezmoi")
-        .env_clear()
-        .env("HOME", &home)
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .arg("--source")
-        .arg(source)
-        .arg("--destination")
-        .arg(&home)
-        .args(["--override-data", r#"{"temporarySource":false}"#, "cat"])
-        .arg(home.join(".config/topgrade.toml"))
-        .output()?;
-    assert!(rendered.status.success(), "{rendered:?}");
-    let config: toml::Table = String::from_utf8(rendered.stdout).unwrap().parse().unwrap();
+    let config: toml::Table = render(&home, &repo, TOPGRADE, false)?.parse().unwrap();
     let cached = config["commands"].as_table().unwrap();
     assert_eq!(cached.len(), 4);
 
