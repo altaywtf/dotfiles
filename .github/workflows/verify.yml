@@ -44,15 +44,15 @@ jobs:
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
-      - name: Install age for identity tests
+      - name: Install age and zsh for identity and shell tests
         run: |
-          if ! command -v age-keygen >/dev/null; then
-            case "$RUNNER_OS" in
-              Linux) sudo apt-get install -y -qq age ;;
-              macOS) brew install age ;;
-            esac
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y -qq age zsh
+          elif ! command -v age-keygen >/dev/null; then
+            brew install age
           fi
           age-keygen --version
+          zsh --version
       - run: mise run package:native
         env:
           DOTFILES_TEST_MISE_PIN: "1"
