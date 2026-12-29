@@ -48,10 +48,8 @@ fn receipts_survive_failed_updates_and_broken_history() -> io::Result<()> {
     writeln!(live, "old")?;
     fs::write(dir.join("software-update-2000-01-01.log"), "old")?;
     fs::write(dir.join("other-2000-01-01.log"), "keep")?;
-    assert_eq!(
-        run("/bin/sh", &["-c", "exit 23"], 23)?["alert"],
-        "not-configured"
-    );
+    let failed = run("/bin/sh", &["-c", "exit 23"], 23)?;
+    assert_eq!(failed["alert"], "not-configured");
     writeln!(live, "new")?;
     assert_eq!(fs::read_to_string(&log)?, "new\n");
     assert!(!dir.join("software-update-2000-01-01.log").exists());
@@ -73,9 +71,33 @@ fn receipts_survive_failed_updates_and_broken_history() -> io::Result<()> {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["state"], "running");
     assert_eq!(rows[1]["startedAt"], rows[0]["startedAt"]);
+    assert_eq!(rows[1], failed);
+    assert_eq!(history.metadata()?.permissions().mode() & 0o777, 0o600);
     fs::remove_file(&history)?;
     fs::create_dir(&history)?;
     run("/missing-update-command", &[], 127)?;
+    for previous in [
+        "invalid",
+        r#"{"cleanupComplete":false}"#,
+        r#"{"state":"running"}"#,
+    ] {
+        fs::write(&receipt, previous)?;
+        run("/bin/sh", &["-c", "echo once >> attempts"], 0)?;
+    }
+    fs::remove_file(&receipt)?;
+    fs::create_dir(&receipt)?;
+    run(
+        "/bin/sh",
+        &[
+            "-c",
+            "rmdir .local/state/dotfiles/updates/software-update.json || exit 7; echo once >> attempts",
+        ],
+        0,
+    )?;
+    assert_eq!(
+        fs::read_to_string(home.join("attempts"))?,
+        "once\n".repeat(4)
+    );
     let settings = home.join(".config/dotfiles");
     fs::create_dir_all(&settings)?;
     fs::write(settings.join("update-alerts.json"), "invalid")?;
