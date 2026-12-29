@@ -16,7 +16,7 @@ rust = "1.101.0"
 # Coding agents share one pin on every platform.
 "npm:@openai/codex" = "0.180.0"
 
-"github:uinaf/recall" = "0.7.4"
+"github:uinaf/recall" = "0.7.5"
 "github:jdx/arbitre" = "3.2.0"
 gh = "2.108.0"
 jq = "1.8.2"
