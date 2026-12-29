@@ -82,6 +82,13 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
             assert!(String::from_utf8_lossy(&out.stdout).contains(name));
         }
         assert!(out.stderr.is_empty());
+        symlink("forbidden", home.join("bin/mise"))?;
+        let with_mise = run(&home, &[flag], 0);
+        assert_eq!(with_mise.stdout, out.stdout);
+        assert!(with_mise.stderr.is_empty());
+        fs::remove_file(home.join("bin/mise"))?;
+        assert_eq!(fs::read_dir(&home)?.count(), 2);
+        assert_eq!(fs::read_dir(home.join("repo"))?.count(), 2);
     }
     for (command, code) in [("prepare", 127), ("maintain", 127), ("check", 1)] {
         let failure = run(&home, &[command], code);
