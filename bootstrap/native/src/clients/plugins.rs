@@ -103,19 +103,6 @@ impl Clients {
         {
             return Ok(());
         }
-        let diagnostic = format!("{}\n{}", reply.stderr, reply.stdout).to_ascii_lowercase();
-        let reason = [
-            "repository not found",
-            "permission denied",
-            "authentication failed",
-            "connection refused",
-            "timed out",
-            "not installed",
-            "not found",
-        ]
-        .into_iter()
-        .find(|s| diagnostic.contains(s))
-        .unwrap_or("client command failed");
         let action = if let ["plugin", "marketplace", verb, source] = args {
             let target = if source.contains(':') || source.starts_with('/') {
                 "configured source"
@@ -126,12 +113,7 @@ impl Clients {
         } else {
             args[1..].join(" ")
         };
-        let code = reply
-            .code
-            .map_or_else(|| "signal".into(), |c| c.to_string());
-        Err(Error::other(format!(
-            "{h:?} plugin {action} (exit {code}): {reason}"
-        )))
+        Err(reply.failure(&format!("{h:?} plugin {action}")))
     }
 
     pub fn plugins(

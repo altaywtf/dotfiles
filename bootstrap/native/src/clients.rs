@@ -47,25 +47,41 @@ impl Clients {
     }
 }
 
-pub(crate) fn recall(binary: &std::path::Path, target: &str) -> io::Result<()> {
-    let reply = execute(binary, &["skill", target, "--install"], "recall")?;
-    if reply.code != Some(0) {
-        let code = reply
+impl Reply {
+    fn failure(&self, action: &str) -> Error {
+        let code = self
             .code
             .map_or_else(|| "signal".into(), |code| code.to_string());
-        // Only report known reasons; either stream may contain credentials.
-        let reason = ["conflict", "permission denied", "not found"]
-            .into_iter()
-            .find(|reason| reply.stdout.contains(reason) || reply.stderr.contains(reason))
-            .unwrap_or("installation failed");
-        let detail = if reply.stderr.contains("token=") {
+        // Either stream may contain credentials. Never echo arbitrary client text.
+        let diagnostic = format!("{}\n{}", self.stderr, self.stdout).to_ascii_lowercase();
+        let reason = [
+            "repository not found",
+            "permission denied",
+            "authentication failed",
+            "connection refused",
+            "timed out",
+            "not installed",
+            "not found",
+            "conflict",
+            "add failed",
+            "remove failed",
+        ]
+        .into_iter()
+        .find(|reason| diagnostic.contains(reason))
+        .unwrap_or("client command failed");
+        let detail = if diagnostic.contains("token=") {
             "; token=[REDACTED]"
         } else {
             ""
         };
-        return Err(Error::other(format!(
-            "recall skill {target} (exit {code}): {reason}{detail}"
-        )));
+        Error::other(format!("{action} (exit {code}): {reason}{detail}"))
+    }
+}
+
+pub(crate) fn recall(binary: &std::path::Path, target: &str) -> io::Result<()> {
+    let reply = execute(binary, &["skill", target, "--install"], "recall")?;
+    if reply.code != Some(0) {
+        return Err(reply.failure(&format!("recall skill {target}")));
     }
     Ok(())
 }

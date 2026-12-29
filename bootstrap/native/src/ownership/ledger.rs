@@ -81,7 +81,8 @@ impl<T: Item> Ledger<T> {
         overlay: &Overlay,
         available: &[Harness],
     ) -> io::Result<Self> {
-        let invalid = || Error::other("Invalid managed agent lock");
+        let label = if T::KIND == "mcps" { "MCP" } else { "plugin" };
+        let invalid = || Error::other(format!("Invalid managed {label} lock"));
         let checkout = repo.canonicalize()?;
         let path = dir.join(format!("{}.lock.json", T::KIND));
         if !checked(dir, true)? || !selected.iter().all(T::valid) {
@@ -96,14 +97,18 @@ impl<T: Item> Ledger<T> {
             if data["version"] != 1 {
                 return Err(invalid());
             }
-            previous = serde_json::from_value(data[T::KIND].take()).map_err(|_| invalid())?;
+            previous = serde_json::from_value(data[T::KIND].take()).map_err(|_| Error::other(format!("Invalid managed {label} lock: expected valid entries with explicit harness membership")))?;
             for entry in &mut previous {
                 entry.harnesses.sort_unstable();
                 if !T::valid(entry) {
-                    return Err(invalid());
+                    return Err(Error::other(format!(
+                        "Invalid managed {label} lock: expected safe names, sources and supported harnesses"
+                    )));
                 }
             }
-            index(&previous).map_err(Error::other)?;
+            index(&previous).map_err(|reason| {
+                Error::other(format!("Invalid managed {label} lock: {reason}"))
+            })?;
             if let Some(value) = data.get_mut("overlays") {
                 owners = serde_json::from_value(value.take()).map_err(|_| invalid())?;
                 if owners.keys().any(|p| !p.is_absolute()) {
@@ -211,6 +216,13 @@ impl<T: Item> Ledger<T> {
         if self.initial && !self.available.iter().any(|h| T::CLIENTS.contains(h)) {
             return Ok(());
         }
+        let label = if T::KIND == "mcps" { "MCP" } else { "plugin" };
+        if self.initial {
+            println!(
+                "Initializing managed {label} lock without removing existing {}",
+                T::KIND
+            );
+        }
         let mut deferred = BTreeSet::new();
         let mut failure = None;
         for entry in self.plan.removals() {
@@ -219,6 +231,7 @@ impl<T: Item> Ledger<T> {
                     continue;
                 }
                 if !self.available.contains(&h) {
+                    println!("Skipping {h:?} {label} removal: client is not installed");
                     deferred.insert((entry.item.key(), h));
                     continue;
                 }

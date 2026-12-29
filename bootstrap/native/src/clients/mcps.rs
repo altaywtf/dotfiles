@@ -186,7 +186,7 @@ impl Clients {
             self.run(h, &["mcp", "remove", name])?
         };
         if reply.code != Some(0) {
-            return Err(Error::other(format!("{h:?} failed to remove {name}")));
+            return Err(reply.failure(&format!("{h:?}: mcp remove {name}")));
         }
         Ok(())
     }
@@ -253,6 +253,7 @@ impl Clients {
         let name = &server.name;
         let before = if let Some(existing) = self.lookup_server(h, name)? {
             if matches(home, h, server, &existing)? {
+                println!("{h:?}: {name} is already configured");
                 return Ok(());
             }
             Presence::Present
@@ -271,7 +272,7 @@ impl Clients {
                 self.remove_server(h, name)?;
                 let failure = match self.add_server(h, home, server) {
                     Ok(reply) if reply.code == Some(0) => return Ok(()),
-                    Ok(_) => Error::other(format!("Claude failed to replace {name}")),
+                    Ok(reply) => reply.failure(&format!("Claude: mcp replace {name}")),
                     Err(e) => e,
                 };
                 if claude_entry(home, name)?.is_none() {
@@ -280,7 +281,8 @@ impl Clients {
                 }
                 return Err(failure);
             }
-            if self.add_server(h, home, server)?.code == Some(0) {
+            let added = self.add_server(h, home, server)?;
+            if added.code == Some(0) {
                 return Ok(());
             }
             if h == Harness::Codex
@@ -290,7 +292,7 @@ impl Clients {
                 eprintln!("Configured {name}; if login is required, run codex mcp login {name}");
                 return Ok(());
             }
-            Err(Error::other(format!("{h:?} failed to add {name}")))
+            Err(added.failure(&format!("{h:?}: mcp add {name}")))
         })
     }
 
@@ -315,17 +317,21 @@ impl Clients {
         let ledger = Ledger::open(dir, repo, &selected, &category.overlay, &available)?;
         ledger.reconcile(
             |ledger| {
-                let mut failure = None;
+                let mut failures = Vec::new();
                 for h in available {
                     for entry in &category.entries {
                         if entry.harnesses.contains(&h)
                             && let Err(e) = self.ensure_server(home, h, &entry.item, ledger)
                         {
-                            failure.get_or_insert(e);
+                            failures.push(e.to_string());
                         }
                     }
                 }
-                failure.map_or(Ok(()), Err)
+                if failures.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Error::other(failures.join("\n")))
+                }
             },
             |item, h| {
                 // A failed cleanup leaves the old lock, including successful removals.

@@ -101,6 +101,15 @@ impl Transaction {
         let opencode = config("XDG_CONFIG_HOME", home.join(".config"))?.join("opencode");
         let clients = Clients::discover(home);
         println!("Profile: {}", self.target.name());
+        let layers = |overlay: &catalog::Overlay| {
+            let mut names = catalog.layers.clone();
+            if matches!(overlay, catalog::Overlay::Replace(_)) {
+                names.push("local");
+            }
+            names.join(", ")
+        };
+        println!("Plugin layers: {}", layers(&catalog.plugins.overlay));
+        println!("MCP layers: {}", layers(&catalog.mcps.overlay));
         if catalog.ignored_skills {
             eprintln!(
                 "Ignoring skills in agents/local.json: ship them in a plugin instead. Installed copies stay but no longer update."

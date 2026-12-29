@@ -69,6 +69,7 @@ pub struct Category<T> {
 
 pub struct Catalog {
     pub(super) ignored_skills: bool,
+    pub(super) layers: Vec<&'static str>,
     pub plugins: Category<Plugin>,
     pub mcps: Category<Server>,
 }
@@ -322,6 +323,7 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
         entries: Vec::new(),
         overlay: Overlay::Absent,
     };
+    let mut selected_layers = Vec::new();
     for (key, enabled) in [
         ("base", true),
         ("devbox", facts.devbox),
@@ -339,6 +341,7 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
             return Err(context("unsupported keys; expected mcps, plugins"));
         }
         if enabled {
+            selected_layers.push(key);
             plugins.add(p)?;
             mcps.add(m)?;
         }
@@ -388,5 +391,6 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
         plugins,
         mcps,
         ignored_skills,
+        layers: selected_layers,
     })
 }

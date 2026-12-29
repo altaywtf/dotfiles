@@ -321,7 +321,7 @@ fn stage_failures_are_redacted_and_do_not_block_mcp_sync() -> io::Result<()> {
         2,
         "{err}"
     );
-    assert!(err.contains("Plugin sync failed: Invalid managed agent lock"));
+    assert!(err.contains("Plugin sync failed: Invalid managed plugin lock"));
     assert!(fs::read_to_string(home.join("log"))?.contains("claude mcp get shared"));
     assert!(state.join("mcps.lock.json").exists());
     assert_eq!(
