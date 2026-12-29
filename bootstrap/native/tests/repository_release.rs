@@ -177,11 +177,53 @@ fn platform_checks_run_on_main_and_dispatch_without_delaying_prs() {
     let jobs = &verify["jobs"];
     assert!(jobs["verify"].get("needs").is_none());
     assert!(jobs["verify"].get("if").is_none());
-    assert_eq!(jobs["native"]["if"], "github.event_name != 'pull_request'");
-    for job in ["verify-linux", "sandbox", "sandbox-macos"] {
-        assert_eq!(jobs[job]["needs"], "native");
-        assert!(jobs[job].get("if").is_none());
+    for (producer, consumers) in [
+        ("native", &["candidate", "verify-linux", "sandbox"][..]),
+        ("native-arm64", &["candidate-arm64"][..]),
+        ("native-macos", &["candidate-macos", "sandbox-macos"][..]),
+    ] {
+        let package = &jobs[producer];
+        assert_eq!(package["if"], "github.event_name != 'pull_request'");
+        assert!(package.get("needs").is_none());
+        read_only(package);
+        let platform = package["runs-on"].as_str().unwrap();
+        assert_eq!(package["env"]["PLATFORM"], platform);
+        for &job in consumers {
+            let check = &jobs[job];
+            assert_eq!(check["needs"], producer, "{job}");
+            assert!(check.get("if").is_none());
+            read_only(check);
+            assert!(
+                check["steps"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|step| { step["with"]["name"] == format!("candidate-{platform}") }),
+                "{job}"
+            );
+        }
     }
+}
+
+#[test]
+fn native_finishes_at_upload_and_candidate_splits_arm_upgrades() {
+    let verify = workflow("verify");
+    let jobs = &verify["jobs"];
+    let steps = jobs["native"]["steps"].as_array().unwrap();
+    let upload = steps.last().unwrap();
+    assert!(
+        upload["uses"]
+            .as_str()
+            .unwrap()
+            .starts_with("actions/upload-artifact@")
+    );
+    assert_eq!(upload["with"]["name"], "candidate-${{ env.PLATFORM }}");
+    assert_eq!(jobs["native-arm64"]["steps"], jobs["native"]["steps"]);
+    assert_eq!(jobs["native-macos"]["steps"], jobs["native"]["steps"]);
+    assert_eq!(
+        jobs["candidate-arm64"]["strategy"]["matrix"]["scenario"],
+        serde_json::json!(["clean", "upgrade"])
+    );
 }
 
 // Match the entire privileged job, including its environment and all steps.
@@ -291,15 +333,27 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
     let verify = workflow("verify");
     let jobs = verify["jobs"].as_object().unwrap();
     let publish = &jobs["publish"];
+    let mut needs: Vec<_> = publish["needs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|job| job.as_str().unwrap())
+        .collect();
+    needs.sort_unstable();
     assert_eq!(
-        publish["needs"],
-        serde_json::json!([
+        needs,
+        [
+            "candidate",
+            "candidate-arm64",
+            "candidate-macos",
             "native",
-            "verify",
-            "verify-linux",
+            "native-arm64",
+            "native-macos",
             "sandbox",
-            "sandbox-macos"
-        ])
+            "sandbox-macos",
+            "verify",
+            "verify-linux"
+        ]
     );
     assert_eq!(publish["permissions"]["contents"], "write");
     assert_eq!(

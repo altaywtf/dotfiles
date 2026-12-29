@@ -156,6 +156,6 @@ live line `trufflehog:ignore`.
   gh workflow run windows.yml --ref <branch>  # Windows tests and restore
   ```
 
-- Run `mise run verify` before a direct push. Each push to `main` runs every platform check in `verify.yml` before it publishes the archives they tested. Windows runs separately and does not block publication.
+- Run `mise run verify` before a direct push. On `main`, each platform starts its sandbox checks when its archive is ready. Linux ARM64 runs clean installation and upgrade in parallel. Publication waits for every check in `verify.yml` and uses the tested archives. Windows runs separately and does not block publication.
 - After a merge, follow the `main` run. If it fails or never starts, `verified` stays put until a later push passes; a re-run can publish but not advance it.
 - A new workflow blocks merges only after you add it to the ruleset.
