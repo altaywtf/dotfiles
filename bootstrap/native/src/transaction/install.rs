@@ -69,7 +69,13 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         Some(tx) => tx.expected,
         None => inspect(home).map_err(conflict)?,
     };
+    let agent_source = request.source.clone();
     let target = request.decide(state)?.target;
+    if let Some(source) = agent_source.as_deref() {
+        // Reject invalid input before provisioning the renderer or installing macOS apps.
+        // The file transaction validates again while holding the profile lock.
+        super::fragments::directories(home, Some(source)).map_err(|e| (2, e.to_string()))?;
+    }
     if desktop && !(cfg!(target_os = "macos") && target.facts().devbox) {
         return Err((2, "--desktop requires a macOS devbox".into()));
     }

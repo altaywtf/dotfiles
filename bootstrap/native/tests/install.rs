@@ -163,7 +163,7 @@ exec "$HOME/bin/renderer" "$@""#,
         "mise",
         r#"
 case "$*" in
-  '--no-config which chezmoi '*) echo "$HOME/bin/chezmoi";;
+  '--no-config which chezmoi '*) echo lookup >> "$HOME/lookups"; echo "$HOME/bin/chezmoi";;
   'where node@24.0.0') exit 1;;
   'install') /bin/mkdir -p "$HOME/runtime"; echo '#!/bin/sh
 echo v24.0.0' > "$HOME/runtime/node"; /bin/chmod +x "$HOME/runtime/node";;
@@ -196,7 +196,11 @@ echo '{"id":1,"result":{}}'"#,
         r#"
 test -f "$HOME/.dotfiles-profile.lock/owner.json"
 echo sync-agents >> "$HOME/actions"
-echo 'plugin' > "$HOME/.claude/settings.json"
+if [ -e "$HOME/enable-plugin" ]; then
+    echo '{"enabledPlugins":{"kit@kit":true},"localPreference":"keep"}' > "$HOME/.claude/settings.json"
+else
+    echo 'plugin' > "$HOME/.claude/settings.json"
+fi
 test ! -f "$HOME/fail""#,
     )?;
     let invoke = |command: &str, args: &[&str], code| -> io::Result<String> {
@@ -256,13 +260,18 @@ test ! -f "$HOME/fail""#,
             .args(args)
             .output()?;
         assert_eq!(result.status.code(), Some(code), "{result:?}");
+        if code == 2 && args.contains(&"--agent-source") {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("existing directory"));
+        }
         Ok(String::from_utf8(result.stdout).unwrap())
     };
     let initial_marker = first.join(".config/dotfiles/profile");
     let stop = first.join("fail-policy");
     fs::write(&stop, "")?;
-    initial(&["apply", "devbox", "--agent-source", "missing"], 1)?;
+    initial(&["apply", "devbox", "--agent-source", "missing"], 2)?;
     assert!(!initial_marker.exists());
+    assert!(!first.join("lookups").exists());
+    assert!(!initial_marker.with_file_name("agent-source").exists());
     assert!(!initial(&["apply", "devbox"], 91)?.contains("Applied"));
     assert_eq!(fs::read(&initial_marker)?, b"devbox\n");
     assert!(!initial_marker.with_file_name("profile.pending").exists());
@@ -270,7 +279,7 @@ test ! -f "$HOME/fail""#,
     initial(&["apply", "base"], 2)?;
     fs::remove_file(stop)?;
     assert!(initial(&["apply"], 0)?.contains("Applied devbox"));
-    assert_eq!(fs::read(initial_marker)?, b"devbox\n");
+    assert_eq!(fs::read(&initial_marker)?, b"devbox\n");
     let compare = |args: &[&str]| -> io::Result<()> {
         let actions = home.join("actions");
         fs::write(&actions, "")?;
@@ -551,5 +560,32 @@ if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
             }
         }
     }
+    let claude = repo.join("chezmoi/private_dot_claude");
+    fs::remove_file(claude.join("settings.json"))?;
+    fs::copy(
+        "../../chezmoi/private_dot_claude/modify_private_settings.json",
+        claude.join("modify_private_settings.json"),
+    )?;
+    fs::copy(
+        "../../chezmoi/.chezmoitemplates/fragment",
+        repo.join("chezmoi/.chezmoitemplates/fragment"),
+    )?;
+    fs::write(first.join("enable-plugin"), "")?;
+    initial(&["apply", "--agent-source", repo.to_str().unwrap()], 0)?;
+    assert_eq!(
+        fs::read_to_string(initial_marker.with_file_name("agent-source"))?,
+        format!("{}\n", repo.display())
+    );
+    assert_eq!(fs::read(initial_marker)?, b"devbox\n");
+    let settings = first.join(".claude/settings.json");
+    let settled = fs::read(&settings)?;
+    let value: serde_json::Value = serde_json::from_slice(&settled)?;
+    assert_eq!(
+        value["enabledPlugins"],
+        serde_json::json!({"kit@kit":true,"kit@inline":false})
+    );
+    assert_eq!(value["localPreference"], "keep");
+    initial(&["files", "apply", "devbox"], 0)?;
+    assert_eq!(fs::read(settings)?, settled);
     Ok(())
 }
