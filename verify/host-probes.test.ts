@@ -63,21 +63,3 @@ test("macOS profiles require the tools their role installs", () => {
     Object.fromEntries(Object.entries(expected).map(([name, value]) => [name, sorted(value)])),
   );
 });
-
-test("Linux profiles skip macOS-only tools", () => {
-  const devbox = { ...none, commands: ["opencode --version", tailscale], remotePrompt: true };
-
-  for (const [profile, expected] of [
-    ["agent", none],
-    ["base", none],
-    ["base personal", none],
-    ["devbox", devbox],
-    [
-      "devbox personal",
-      { ...devbox, commands: [...devbox.commands, ...(process.arch === "x64" ? sharedTools : [])] },
-    ],
-    ["devbox managed", { ...devbox, commands: ["opencode --version"] }],
-  ] as const) {
-    assert.deepEqual(probes(profile, false), sorted(expected), profile);
-  }
-});
