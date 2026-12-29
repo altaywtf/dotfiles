@@ -187,3 +187,25 @@ fn asks_once_for_linked_schemes() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn validates_extensions_before_writes_and_keeps_unrelated_settings() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("External Extensions");
+    fs::create_dir(&dir)?;
+    let extension = dir.join(format!("{}.json", EXTENSIONS[1]));
+    fs::write(&extension, "[]")?;
+    assert!(preferences(root.path(), Some(1), false).is_err());
+    assert!(!root.path().join("Default").exists());
+    assert!(!root.path().join("Local State").exists());
+    assert_eq!(fs::read_dir(&dir)?.count(), 1);
+    fs::write(&extension, r#"{"keep":true,"external_update_url":"old"}"#)?;
+    fs::set_permissions(&extension, fs::Permissions::from_mode(0o640))?;
+    preferences(root.path(), Some(1), false)?;
+    assert_eq!(
+        read(&extension),
+        json!({"keep":true,"external_update_url":"https://services.helium.imput.net/ext"})
+    );
+    assert_eq!(mode(&extension), 0o640);
+    Ok(())
+}

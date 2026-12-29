@@ -94,8 +94,21 @@ fn defaults_command(repo: &Path, baseline: &str, check: bool) -> Command {
 }
 
 fn defaults(repo: &Path, baseline: &str) -> io::Result<()> {
-    let status = output(&mut defaults_command(repo, baseline, true))?;
-    if status.trim().is_empty() {
+    let reply = capture(
+        &mut defaults_command(repo, baseline, true),
+        "mise macOS defaults",
+    )?;
+    check_defaults_result(baseline, reply)
+}
+
+fn check_defaults_result(baseline: &str, reply: crate::clients::Reply) -> io::Result<()> {
+    if reply.code != Some(0) {
+        return Err(Error::other(format!(
+            "{baseline} settings check failed; inspect with mise -E {baseline} bootstrap macos defaults status --missing: {}",
+            reply.stderr.trim()
+        )));
+    }
+    if reply.stdout.trim().is_empty() {
         return Err(Error::other(format!("mise loaded no {baseline} settings")));
     }
     Ok(())
@@ -205,6 +218,23 @@ mod tests {
         assert!(install_wallpaper(&source, &index).is_err());
         assert!(index.is_symlink());
         Ok(())
+    }
+
+    #[test]
+    fn defaults_need_a_loaded_baseline_and_successful_status() {
+        for (code, stdout, valid) in [
+            (Some(0), "indexing false", true),
+            (Some(1), "indexing false", false),
+            (None, "indexing false", false),
+            (Some(0), " \n", false),
+        ] {
+            let reply = crate::clients::Reply {
+                code,
+                stdout: stdout.into(),
+                stderr: String::new(),
+            };
+            assert_eq!(check_defaults_result("spotlight", reply).is_ok(), valid);
+        }
     }
 
     #[test]

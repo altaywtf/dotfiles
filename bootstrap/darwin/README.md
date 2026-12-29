@@ -7,3 +7,9 @@ Run the native candidate from the checkout root. The [bootstrap guide](../../doc
 - Quit Helium before `darwin apply helium`. `--skip-running` defers profile edits while Helium is open. Confirm any default-browser prompt.
 - On a personal workstation, review `darwin apply app-store --dry-run` before removing the listed apps with `darwin apply app-store`.
 - `darwin check xcode` compares the selected release and build to the pin. `darwin apply xcode` leaves Trash intact, including discarded Xcode downloads. Review those files yourself if disk space is low. Setup never asks `xcodes` to empty Trash because that could delete unrelated files.
+
+## Homebrew
+
+Pass the selection as a single argument, for example `darwin check packages --profile 'devbox personal'`. Review the composed cleanup plan and add intentional extras to `Brewfile.local` before removing anything. The [profile guide](../../docs/profiles.md#local-homebrew-additions) covers local file ownership and permissions.
+
+`darwin apply packages --profile PROFILE` installs the layers in order. `darwin cleanup packages --profile PROFILE` also removes packages outside those layers and the optional local file. Cleanup requires the saved profile and refuses a pending switch. Maintenance only installs missing declarations and never requests cleanup.
