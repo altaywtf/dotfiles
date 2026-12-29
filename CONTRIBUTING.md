@@ -19,7 +19,11 @@ mise trust
 For native checks alone, start in a clean checkout with mise and age
 (`age-keygen` on PATH for the identity tests) and run `mise trust`.
 Run [`mise run check:native`](mise.toml) to test with pinned Rust and chezmoi.
-[`mise run package:native`](mise.toml) includes that check and tests the archive with temporary
+Cargo compiles the release CLI and test targets once. Mise then runs unit tests,
+doctests and three groups of integration tests in parallel. On disposable CI
+runners, `check:scheduled` uses the same build to test installed callers and
+restore synthetic backups. Both checks must pass before CI uploads the archive.
+[`mise run package:native`](mise.toml) includes `check:native` and tests the archive with temporary
 pins and a local mirror. The [native launcher](bootstrap/native/launch.sh)
 uses `prepare` to verify the executable without running it.
 

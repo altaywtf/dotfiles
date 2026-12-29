@@ -83,29 +83,14 @@ jobs:
           fi
           age-keygen --version
           zsh --version
-      - run: mise run package:native
+      - name: Package the CLI, verify scheduled callers and restore synthetic backups
         env:
           DOTFILES_TEST_MISE_PIN: "1"
-      - name: Verify configuration against the pinned Codex app-server
-        if: env.PLATFORM == 'ubuntu-24.04'
-        working-directory: bootstrap/native
         run: |
           set -euo pipefail
-          pins=../../chezmoi/.chezmoitemplates/mise.toml
-          rust=$(mise --no-config config get -f "$pins" tools.rust)
-          codex=$(mise --no-config config get -f "$pins" 'tools."npm:@openai/codex"')
-          test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
-          mise --no-config x "rust[profile=default]@${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
-      - name: Verify installed scheduled callers and restore synthetic backups
-        working-directory: bootstrap/native
-        run: |
-          set -euo pipefail
-          pins=../../chezmoi/.chezmoitemplates/mise.toml
-          rust=$(mise --no-config config get -f "$pins" tools.rust)
-          chezmoi=$(mise --no-config config get -f "$pins" tools.chezmoi)
-          restic=$(mise --no-config config get -f "$pins" tools.restic)
-          recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
-          mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "restic@${restic:?}" "${recall:?}" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_install --test caller_converge --test updates --test backup_recovery --test rendered_tasks -- --include-ignored
+          tasks=(package:native ::: check:scheduled)
+          if [ "$PLATFORM" = ubuntu-24.04 ]; then tasks+=(::: check:codex-native); fi
+          mise run --continue-on-error "${tasks[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ env.PLATFORM }}
