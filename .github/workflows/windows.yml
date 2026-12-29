@@ -43,6 +43,13 @@ jobs:
           $env:DOTFILES_TEST_RESTIC = "$env:RUNNER_TEMP/restic/restic_0.20.0_windows_amd64.exe"
           cargo test --release --locked --test portable hosted_portable -- --ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: dotfiles-windows-x64
+          path: bootstrap/windows/target/release/dotfiles-windows.exe
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: synthetic-restore-x64
           path: ${{ runner.temp }}/windows-portable-v1.json

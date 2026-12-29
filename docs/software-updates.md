@@ -295,6 +295,29 @@ project map as a live state database.
 
 ## Host Hygiene
 
+Run `./dotfiles hygiene --worktrees` on macOS or Linux, or
+`dotfiles-windows.exe hygiene --worktrees` on [Windows](../bootstrap/windows/README.md#worktree-report).
+This prints private JSON without starting a grace period, changing refs or
+running cache cleanup. The command rejects `--apply` and `--scheduled`.
+
+The report starts from owning clones under `~/projects` and follows Git's
+registrations, including OpenCode, Codex, Claude and `~/.worktrees`. It lists
+other locations without entering them. A local `dotfiles.hygiene=skip` excludes
+an owner. Each row shows the branch, upstream when checked, and what held the
+checkout. Missing local history stays unknown until the next normal sync.
+An incomplete inspection returns a failure; check `errors` in the JSON.
+
+`ancestor` means the remote default branch contains the commit. `squash` and
+`combined` mean the full change matches all or part of a single commit among
+the last 512 non-merge commits since the common base. The comparison includes
+paths, file modes and both blob IDs. `outputs` lists ignored dependency and
+tagged Cargo directories beside tracked manifests and lockfiles.
+
+On Unix, `review` means the checkout passed those checks and appears idle for
+three days. This can include branches tracking `origin/main`. Check session
+activity, unpublished history and ignored evidence before removing anything.
+The report never authorizes deletion or expands scheduled cleanup roots.
+
 Preview before deleting anything:
 
 ```sh
@@ -302,8 +325,11 @@ mise run maintenance:hygiene
 mise run maintenance:clean # apply with the updater idle
 ```
 
-Cleanup removes merged and squash-merged branches and worktrees after three
-days without changes. The hygiene log names the commit of each removed
+Scheduled hygiene runs at most once every three days after a successful run.
+The first eligible scan starts a separate three-day grace period. A changed
+HEAD or lost eligibility restarts it. Recent checkout or Git metadata changes
+also defer removal. Scheduled cleanup protects live upstreams and retains
+worktrees with ignored files outside `node_modules`. The hygiene log names the commit of each removed
 squash-merged branch; restore it with `git branch <name> <commit>`.
 
 Read-only activity may leave no timestamps, so lock active work or exclude an
