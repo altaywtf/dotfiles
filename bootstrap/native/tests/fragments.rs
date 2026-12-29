@@ -393,3 +393,43 @@ echo '{"id":1,"result":{}}'
         Ok(())
     }
 }
+
+#[test]
+fn unsafe_fragment_diagnostics_explain_the_rejected_target() -> std::io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let config = home.join(".config/dotfiles");
+    fs::create_dir_all(&config)?;
+    let link = config.join("claude-settings.json");
+    let reject = |reason: &str| {
+        let error = begin(home, &["plan", "apply"])
+            .prepare_fragments()
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("local agent fragment {reason}: {}", link.display())
+        );
+        assert!(!config.join("profile").exists());
+    };
+    for mode in [0o660, 0o602] {
+        fs::write(&link, "private-value")?;
+        fs::set_permissions(&link, fs::Permissions::from_mode(mode))?;
+        reject("must not grant group or other write access");
+        assert_eq!(fs::metadata(&link)?.permissions().mode() & 0o777, mode);
+        fs::remove_file(&link)?;
+    }
+    for (target, reason) in [
+        (home.join("missing"), "link is broken"),
+        (home.to_owned(), "must resolve to a regular file"),
+    ] {
+        symlink(target, &link)?;
+        reject(reason);
+        fs::remove_file(&link)?;
+    }
+    if !rustix::process::getuid().is_root() {
+        symlink("/usr/bin/true", &link)?;
+        reject("must be owned by the current user");
+    }
+    Ok(())
+}

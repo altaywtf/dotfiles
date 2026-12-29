@@ -427,3 +427,45 @@ fn concurrent_switch_cannot_publish_during_skill_install() -> io::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn environment_cannot_select_an_agent_profile_or_replace_a_missing_marker() -> io::Result<()> {
+    let t = Fixture::new(&[])?;
+    let home = t.0.path();
+    let marker = home.join(".config/dotfiles/profile");
+    let alternate = home.join("alternate");
+    fs::write(&alternate, "base\n")?;
+    for (action, redirect) in [
+        ("sync", false),
+        ("sync", true),
+        ("doctor", false),
+        ("doctor", true),
+    ] {
+        fs::write(&marker, "devbox personal\n")?;
+        let run = |value: &str| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotfiles"));
+            cmd.env_clear();
+            if redirect {
+                cmd.env("DOTFILES_PROFILE_FILE", &alternate);
+            }
+            cmd.env("HOME", home)
+                .env("PATH", home.join("bin"))
+                .env("DOTFILES_PROFILE", value)
+                .current_dir(home)
+                .args(["agents", action])
+                .output()
+        };
+        let result = run("base")?;
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("Profile: devbox personal"),
+            "{result:?}"
+        );
+        fs::remove_file(&marker)?;
+        for value in ["base", "", "invalid"] {
+            let result = run(value)?;
+            assert_eq!(result.status.code(), Some(3), "{result:?}");
+            assert!(!marker.exists());
+        }
+    }
+    Ok(())
+}
