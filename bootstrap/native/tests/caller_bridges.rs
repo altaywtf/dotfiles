@@ -404,7 +404,9 @@ fn both_schedulers_and_topgrade_use_the_same_checkout_and_runtime() -> io::Resul
 #[test]
 #[ignore = "requires installed Node and chezmoi, outside native packaging"]
 fn cached_topgrade_commands_follow_the_new_launcher_after_upgrade() -> io::Result<()> {
-    let tmp = tempfile::Builder::new().prefix("cached tasks ").tempdir()?;
+    let tmp = tempfile::Builder::new()
+        .prefix("cached $HOME & `` tasks ")
+        .tempdir()?;
     let home = tmp.path().canonicalize()?;
     let repo = bridge(
         &home,
@@ -443,6 +445,53 @@ exit 37
         assert_eq!(
             out.stdout,
             format!("{}\n{args}\n", repo.display()).as_bytes()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-chezmoi")]
+fn topgrade_keeps_checkout_names_literal() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let repo = home.join(r#"Ada's $HOME & "tools" \ marks `` ; [old]"#);
+    let config: toml::Table = render(&home, &repo, TOPGRADE, false)?.parse().unwrap();
+    for (name, task, flags) in [
+        ("Managed dotfiles", "converge", &[][..]),
+        (
+            "Codex history",
+            "transcripts",
+            &["--history", "--scheduled"],
+        ),
+        ("Transcript archive", "transcripts", &["--scheduled"]),
+        ("Host hygiene", "hygiene", &["--apply", "--scheduled"]),
+    ] {
+        // Inspect shell words without running the command or any updater.
+        let command = config["commands"][name].as_str().unwrap();
+        let words = Command::new("/bin/sh")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &home)
+            .current_dir(&home)
+            .arg("-c")
+            .arg(format!("printf '%s\\0' {command}"))
+            .output()?;
+        assert!(words.status.success(), "{words:?}");
+        assert!(words.stderr.is_empty(), "{words:?}");
+        let mut expected = if command.starts_with("node ") {
+            vec![
+                "node".to_owned(),
+                format!("{}/maintenance/{task}.ts", repo.display()),
+            ]
+        } else {
+            vec![format!("{}/dotfiles", repo.display()), task.to_owned()]
+        };
+        expected.extend(flags.iter().map(|s| s.to_string()));
+        assert_eq!(
+            String::from_utf8(words.stdout).unwrap(),
+            expected.join("\0") + "\0",
+            "{name}"
         );
     }
     Ok(())
