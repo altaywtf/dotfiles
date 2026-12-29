@@ -277,6 +277,41 @@ fn finish(
 mod tests {
     use super::*;
     #[test]
+    fn rotation_preserves_the_append_handle_and_six_day_boundary() -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir()?;
+        let logs = Logs::new(tmp.path());
+        directory(&logs.dir)?;
+        let now = time::macros::datetime!(2026-09-08 12:00 UTC);
+        let active = logs.dir.join("software-update.log");
+        let mut writer = OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .mode(0o600)
+            .open(&active)?;
+        writeln!(writer, "previous run")?;
+        writer.set_modified(now.into())?;
+        let expired = logs.dir.join("hygiene-2026-09-01.log");
+        let keep = logs.dir.join("hygiene-2026-09-02.log");
+        let unrelated = logs.dir.join("another-app-2026-09-01.log");
+        for path in [&expired, &keep, &unrelated] {
+            fs::write(path, "keep")?;
+        }
+        logs.rotate(now)?;
+        writeln!(writer, "new run")?;
+        assert_eq!(active.metadata()?.ino(), writer.metadata()?.ino());
+        assert_eq!(fs::read_to_string(active)?, "new run\n");
+        assert_eq!(
+            fs::read_to_string(
+                logs.dir
+                    .join("software-update-2026-09-08T12-00-00.000Z.log")
+            )?,
+            "previous run\n"
+        );
+        assert!(!expired.exists() && keep.exists() && unrelated.exists());
+        Ok(())
+    }
+    #[test]
     fn final_receipt_and_alert_agree_on_cleanup_and_timeout() -> io::Result<()> {
         for (status, survivors, expected) in [
             (0, None, 0),

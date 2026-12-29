@@ -87,7 +87,7 @@ fn inventory(limit: Duration) -> io::Result<Vec<Process>> {
     parse(&reply.stdout)
 }
 
-fn snapshot() -> io::Result<Vec<Process>> {
+fn snapshot(inventory: &impl Fn(Duration) -> io::Result<Vec<Process>>) -> io::Result<Vec<Process>> {
     let read = || inventory(Duration::from_secs(2));
     for _ in 0..2 {
         if let Ok(rows) = read() {
@@ -136,12 +136,16 @@ impl Family {
             .extend(found.iter().map(|p| (p.pid, p.started.clone())));
         found
     }
-    fn stop(&mut self, grace: Duration) -> io::Result<usize> {
+    fn stop(
+        &mut self,
+        grace: Duration,
+        inventory: &impl Fn(Duration) -> io::Result<Vec<Process>>,
+    ) -> io::Result<usize> {
         let term = Instant::now() + grace;
         let mut sent = HashSet::new();
         let mut kill_deadline = None;
         loop {
-            let remaining = self.members(snapshot()?);
+            let remaining = self.members(snapshot(inventory)?);
             if remaining.is_empty() {
                 return Ok(0);
             }
@@ -165,13 +169,19 @@ impl Family {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn stacks(rows: &[Process]) -> Vec<serde_json::Value> {
+#[cfg(any(target_os = "macos", test))]
+fn stacks(
+    rows: &[Process],
+    capture: impl Fn(&mut Command) -> io::Result<crate::clients::Reply>,
+) -> Vec<serde_json::Value> {
     let sample = |p: &Process| {
         let mut command = Command::new("/usr/bin/sample");
         command.args([&p.pid.to_string(), "1", "1", "-file", "/dev/stdout"]);
-        let reply = capture_for(&mut command, "sample", Duration::from_secs(2)).ok()?;
-        let graph = reply.stdout.split("Binary Images:").next()?;
+        let reply = capture(&mut command).ok()?;
+        if reply.code != Some(0) {
+            return None;
+        }
+        let (graph, _) = reply.stdout.split_once("Binary Images:")?;
         let graph = graph.get(graph.find("Call graph:")?..)?;
         let text = graph.chars().take(65536).collect::<String>();
         Some(serde_json::json!({"pid":p.pid,"callGraph":text}))
@@ -181,9 +191,19 @@ fn stacks(rows: &[Process]) -> Vec<serde_json::Value> {
 
 fn diagnostic(timeout: Duration, rows: &[Process]) -> io::Result<Vec<u8>> {
     #[cfg(target_os = "macos")]
-    let stacks = stacks(rows);
+    let stacks = stacks(rows, |cmd| {
+        capture_for(cmd, "sample", Duration::from_secs(2))
+    });
     #[cfg(not(target_os = "macos"))]
     let stacks: Vec<serde_json::Value> = vec![];
+    report(timeout, rows, stacks)
+}
+
+fn report(
+    timeout: Duration,
+    rows: &[Process],
+    stacks: Vec<serde_json::Value>,
+) -> io::Result<Vec<u8>> {
     let time = OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .map_err(Error::other)?;
@@ -261,6 +281,16 @@ pub fn run(
     timeout: Duration,
     grace: Duration,
 ) -> io::Result<Outcome> {
+    supervise(command, dir, timeout, grace, inventory)
+}
+
+fn supervise(
+    command: &mut Command,
+    dir: &Path,
+    timeout: Duration,
+    grace: Duration,
+    inventory: impl Fn(Duration) -> io::Result<Vec<Process>>,
+) -> io::Result<Outcome> {
     with_cancellation(|cancelled| {
         let mut child = command.stdin(Stdio::null()).process_group(0).spawn()?;
         let group = Pid::from_raw(child.id() as i32)
@@ -308,14 +338,14 @@ pub fn run(
             }
         };
         let report = if matches!(result, Ok((_, Completion::TimedOut))) {
-            snapshot()
+            snapshot(&inventory)
                 .ok()
                 .and_then(|rows| diagnostic(timeout, &family.members(rows)).ok())
         } else {
             None
         };
         let survivors = family
-            .stop(grace)
+            .stop(grace, &inventory)
             .map_err(|_| {
                 let _ = kill_process_group(group, Signal::KILL);
             })
@@ -339,6 +369,124 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_or_timed_out_inventory_never_claims_cleanup() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("diagnostics");
+        let result = supervise(
+            Command::new("/bin/sh")
+                .current_dir(tmp.path())
+                .args(["-c", "trap '' TERM; sleep 10 & echo $! > worker; wait"]),
+            &dir,
+            Duration::from_millis(400),
+            Duration::ZERO,
+            |_| parse("invalid\n"),
+        )?;
+        assert_eq!((result.status, result.reason), (124, Completion::TimedOut));
+        assert_eq!(result.survivors, None);
+        assert!(result.diagnostics.is_none() && !dir.exists());
+        let pid = fs::read_to_string(tmp.path().join("worker"))?;
+        let start = Instant::now();
+        loop {
+            let reply = Command::new("/bin/ps")
+                .args(["-p", pid.trim(), "-o", "stat="])
+                .output()?;
+            let state = String::from_utf8_lossy(&reply.stdout);
+            if state.trim().is_empty() || state.trim().starts_with('Z') {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(2), "worker survived");
+            sleep(Duration::from_millis(10));
+        }
+        let calls = std::cell::Cell::new(0);
+        let out = supervise(
+            &mut Command::new("/usr/bin/true"),
+            &dir,
+            Duration::from_secs(5),
+            Duration::ZERO,
+            |_| {
+                calls.set(calls.get() + 1);
+                Err(io::ErrorKind::TimedOut.into())
+            },
+        )?;
+        assert_eq!(out.status, 0);
+        assert_eq!(out.survivors, None);
+        assert!((3..=8).contains(&calls.get()));
+        Ok(())
+    }
+
+    #[test]
+    fn transient_inventory_error_retries_and_accepts_negative_uid() -> io::Result<()> {
+        let attempts = std::cell::Cell::new(0);
+        let rows = snapshot(&|_| {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 1 {
+                parse("truncated")
+            } else {
+                parse("999999 1 999999 -2 Sun Sep 20 10:53:05 2026 S 0.0\n")
+            }
+        })?;
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(rows[0].uid, -2);
+        Ok(())
+    }
+
+    #[test]
+    fn samples_include_only_complete_successful_call_graphs() -> io::Result<()> {
+        let rows = parse("42 1 42 501 Mon Feb  1 01:02:03 2025 S 0.1\n")?;
+        let graph = "Call graph:\n    1 Thread_1\n\n";
+        for (code, complete) in [(0, true), (124, true), (0, false)] {
+            let samples = stacks(&rows, |cmd| {
+                assert_eq!(cmd.get_program(), "/usr/bin/sample");
+                assert!(cmd.get_args().eq(["42", "1", "1", "-file", "/dev/stdout"]));
+                let suffix = if complete {
+                    "Binary Images:\nprivate"
+                } else {
+                    ""
+                };
+                Ok(crate::clients::Reply {
+                    code: Some(code),
+                    stdout: format!("private\n{graph}{suffix}"),
+                    stderr: String::new(),
+                })
+            });
+            if complete && code == 0 {
+                assert_eq!(samples, [serde_json::json!({"pid":42,"callGraph":graph})]);
+            } else {
+                assert!(samples.is_empty());
+            }
+        }
+        assert!(stacks(&rows, |_| Err(io::ErrorKind::TimedOut.into())).is_empty());
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sample_timeout_preserves_inventory_and_real_sample_format() -> io::Result<()> {
+        let pid = std::process::id();
+        let rows = parse(&format!(
+            "{pid} 1 {pid} 501 Mon Feb  1 01:02:03 2025 S 0.1\n"
+        ))?;
+        let timed = stacks(&rows, |cmd| {
+            capture_for(cmd, "sample", Duration::from_millis(100))
+        });
+        assert!(timed.is_empty());
+        let partial: serde_json::Value =
+            serde_json::from_slice(&report(Duration::from_millis(100), &rows, timed)?)?;
+        assert_eq!(partial["processes"][0]["pid"], pid);
+        assert_eq!(partial["stacks"], serde_json::json!([]));
+        let report: serde_json::Value =
+            serde_json::from_slice(&diagnostic(Duration::from_millis(100), &rows)?)?;
+        assert_eq!(report["processes"][0]["pid"], pid);
+        assert!(
+            report["stacks"][0]["callGraph"]
+                .as_str()
+                .unwrap()
+                .starts_with("Call graph:")
+        );
+        Ok(())
+    }
 
     #[test]
     fn inventories_reject_partial_rows_and_distinguish_reused_pids() {

@@ -53,7 +53,7 @@ function readState(statePath: string): LoadedState {
   }
 }
 
-export async function hygiene(
+async function hygiene(
   home: string,
   apply: boolean,
   scheduled: boolean,

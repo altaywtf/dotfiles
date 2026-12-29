@@ -1,4 +1,5 @@
 use super::*;
+mod worktrees;
 use std::{
     env,
     os::unix::fs::{PermissionsExt, symlink},
@@ -82,6 +83,11 @@ fn sandbox() {
         "alias" => aliased_home(&runner),
         "git" => repositories(&runner),
         "squash" => squash(&runner),
+        "guards" => worktrees::guards(&runner),
+        "activity" => worktrees::activity(&runner),
+        "remote" => worktrees::remote(&runner),
+        "detached" => worktrees::detached(&runner),
+        "landed" => worktrees::landed(&runner),
         "signal" => {
             run(&home, &["--dry-run".into()]).unwrap();
         }

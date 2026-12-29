@@ -350,9 +350,23 @@ exit "$CODE""#,
     fn interrupted_alert_reaps_transport_before_exiting() -> io::Result<()> {
         use std::os::unix::process::ExitStatusExt;
         if std::env::var_os("ALERT_CANCELLATION_FIXTURE").is_some() {
+            let logs = Logs::new(&std::env::current_dir()?);
+            let record = json!({"state":"running"});
+            logs.receipt(&record);
             let mut cmd = Command::new("/bin/sh");
-            cmd.args(["-c", "echo $$ > transport; /bin/cat > /dev/null; kill -TERM \"$PPID\"; exec /bin/sleep 5"]);
-            send_with(cmd, &fixture(), json!({}))?;
+            cmd.args(["-c", "echo $$ >> transport; /bin/cat > /dev/null; kill -TERM \"$PPID\"; exec /bin/sleep 5"]);
+            let out = Outcome {
+                status: 124,
+                reason: Completion::TimedOut,
+                survivors: Some(0),
+                diagnostics: None,
+            };
+            let _ = super::super::finish(&logs, record, out, |out| {
+                transition(&fixture(), &logs, out, |dest, body| {
+                    send_with(cmd, dest, body)
+                })
+                .unwrap_or("failed")
+            });
             panic!("expected termination");
         }
         let tmp = tempfile::tempdir()?;
@@ -377,6 +391,107 @@ exit "$CODE""#,
             rustix::process::test_kill_process(child),
             Err(rustix::io::Errno::SRCH)
         );
+        let logs = Logs::new(tmp.path());
+        let receipt: Value =
+            serde_json::from_slice(&fs::read(logs.updates.join("software-update.json"))?)?;
+        assert_eq!(receipt["state"], "running");
+        assert!(!logs.updates.join("software-update-alert.json").exists());
+        let out = Outcome {
+            status: 124,
+            reason: Completion::TimedOut,
+            survivors: Some(0),
+            diagnostics: None,
+        };
+        assert_eq!(transition(&fixture(), &logs, &out, |_, _| Ok(()))?, "sent");
+        Ok(())
+    }
+
+    #[test]
+    fn delivery_errors_leave_the_transition_pending_without_repeating_the_update() -> io::Result<()>
+    {
+        for response in [
+            "",
+            "{}\n401",
+            "{\"ok\":true}\n503",
+            "bad\n200",
+            "{\"ok\":false}\n200",
+        ] {
+            let tmp = tempfile::tempdir()?;
+            let logs = Logs::new(tmp.path());
+            let settings = tmp.path().join(".config/dotfiles");
+            fs::create_dir_all(&settings)?;
+            let path = settings.join("update-alerts.json");
+            let dest = fixture();
+            fs::write(
+                &path,
+                json!({"botToken":dest.bot_token,"chatId":dest.chat_id}).to_string(),
+            )?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+            assert!(config(tmp.path()).is_err());
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+            let dest = config(tmp.path())?.unwrap();
+            let mut messages = vec![];
+            for (status, expected) in [
+                (23, "failed"),
+                (23, "sent"),
+                (127, "not-needed"),
+                (0, "sent"),
+                (0, "not-needed"),
+            ] {
+                let record = json!({"state":"running","startedAt":"fixture"});
+                logs.receipt(&record);
+                let out = Outcome {
+                    status,
+                    reason: Completion::Exited,
+                    survivors: Some(0),
+                    diagnostics: None,
+                };
+                let result = super::super::finish(&logs, record, out, |out| {
+                    transition(&dest, &logs, out, |_, message| {
+                        messages.push(message);
+                        if messages.len() == 1 && !confirmed(response.as_bytes()) {
+                            return Err(Error::other("private diagnostic"));
+                        }
+                        Ok(())
+                    })
+                    .unwrap_or("failed")
+                });
+                assert_eq!(result.err().map_or(0, |e| e.0), status);
+                let bytes = fs::read_to_string(logs.updates.join("software-update.json"))?;
+                assert!(!bytes.contains("private diagnostic") && !bytes.contains(&dest.bot_token));
+                let receipt: Value = serde_json::from_str(&bytes)?;
+                assert_eq!(receipt["alert"], expected);
+                assert_eq!(receipt["exitCode"], status);
+                let history = fs::read_dir(&logs.dir)?
+                    .map(|entry| fs::read_to_string(entry?.path()))
+                    .collect::<io::Result<Vec<_>>>()?;
+                assert!(
+                    history
+                        .iter()
+                        .all(|s| !s.contains("private diagnostic") && !s.contains(&dest.bot_token))
+                );
+                assert!(history.iter().any(|s| s.ends_with(&bytes)));
+            }
+            assert_eq!(messages.len(), 3);
+            for (i, body) in messages.iter().enumerate() {
+                let entity = &body["entities"][0];
+                assert_eq!(entity["type"], "bold");
+                let title = body["text"]
+                    .as_str()
+                    .unwrap()
+                    .encode_utf16()
+                    .skip(entity["offset"].as_u64().unwrap() as usize)
+                    .take(entity["length"].as_u64().unwrap() as usize)
+                    .collect::<Vec<_>>();
+                let title = String::from_utf16(&title).unwrap();
+                assert!(title.ends_with(if i == 2 {
+                    ": software-update recovered"
+                } else {
+                    ": software-update failed"
+                }));
+                assert_eq!(body["disable_notification"], i == 2);
+            }
+        }
         Ok(())
     }
 

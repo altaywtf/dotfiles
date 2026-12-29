@@ -49,7 +49,7 @@ type ReceiptFields = {
   alert?: Alert;
 };
 
-export const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
+const runUpdate = Effect.fn("runMonitoredUpdate")(function* (
   job: Job,
   home: string,
   command: string,
