@@ -238,8 +238,7 @@ fn http_install_recheck_replace_and_retry_deferred_removal() -> io::Result<()> {
     t.catalog(json!([{"name":"work","url":"https://example.org/mcp"}]))?;
     let (calls, out) = run(0)?;
     assert!(
-        out.contains("MCP layers: base, devbox")
-            && out.contains("Initializing managed MCP lock")
+        out.contains("MCP layers: base, devbox") && out.contains("Initializing managed MCP lock")
     );
     assert_eq!(
         calls,
