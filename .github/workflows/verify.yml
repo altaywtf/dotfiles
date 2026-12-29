@@ -399,35 +399,23 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" bash verify/sandbox.sh workstation
 
-  promote:
-    name: Move the verified branch
+  promotion-hold:
+    name: Report the held verified revision
     needs: publish
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.ready == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
     steps:
-      - name: Fast-forward verified to this commit
+      - name: Record the fleet revision after release checks
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          refs="repos/$GITHUB_REPOSITORY/git/refs"
-          current=$(gh api "$refs/heads/main" --jq .object.sha)
-          if [ "$current" != "$GITHUB_SHA" ]; then
-            echo "::notice::main moved before promotion"
-            exit 0
-          fi
-          if gh api -X PATCH "$refs/heads/verified" -f sha="$GITHUB_SHA" -F force=false --silent ||
-            gh api "$refs" -f ref=refs/heads/verified -f sha="$GITHUB_SHA" --silent; then
-            exit 0
-          fi
-          main="$(gh api "$refs/heads/main" --jq .object.sha)"
-          if [ "$main" = "$GITHUB_SHA" ]; then
-            exit 1
-          fi
-          echo "::notice::main moved to $main during this run; its own run moves verified"
+          held=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/verified" --jq .object.sha)
+          [[ "$held" =~ ^[0-9a-f]{40}$ ]]
+          echo "::notice::Promotion on hold for $GITHUB_SHA; verified is $held"
 
   publish:
     needs: [native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
