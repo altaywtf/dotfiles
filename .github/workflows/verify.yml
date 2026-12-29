@@ -156,6 +156,9 @@ jobs:
           mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
       - name: Verify previously installed scheduled callers
         working-directory: bootstrap/native
+        env:
+          # Tests resolve node symlinks, so the pinned binary must precede setup-vp's shim.
+          MISE_ACTIVATE_AGGRESSIVE: "1"
         run: |
           set -euo pipefail
           pins=../../chezmoi/.chezmoitemplates/mise.toml
