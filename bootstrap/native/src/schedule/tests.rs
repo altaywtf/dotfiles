@@ -248,14 +248,24 @@ fn unsafe_marker_and_receipt_never_follow_links() {
     let target = file(h, "target", "unchanged");
     let updates = h.join(UPDATES);
     fs::create_dir_all(&updates).unwrap();
-    symlink(&target, updates.join(PENDING)).unwrap();
-    assert!(
-        s.manage(Disable, false)
-            .unwrap_err()
-            .1
-            .contains("unsafe path")
-    );
-    assert!(calls(h).is_empty());
+    fake(h, "systemctl", "exit 0");
+    for name in [PENDING, MARKER] {
+        let link = updates.join(name);
+        symlink(&target, &link).unwrap();
+        let before = calls(h).lines().count();
+        assert!(
+            s.manage(Enable, false)
+                .unwrap_err()
+                .1
+                .contains("unsafe path")
+        );
+        assert_eq!(calls(h).lines().count(), before);
+        let error = s.manage(Disable, false).unwrap_err().1;
+        assert!(error.contains("unsafe path") && error.contains(DISABLED));
+        assert_eq!(calls(h).lines().count(), before + 2);
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        fs::remove_file(link).unwrap();
+    }
     for name in [MARKER, "software-update.json"] {
         symlink(&target, updates.join(name)).unwrap();
     }

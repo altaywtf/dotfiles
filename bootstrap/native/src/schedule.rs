@@ -276,12 +276,14 @@ impl Scheduler<'_> {
             lock.lock().map_err(fail)?;
         }
         let guard = EnrollmentLock(lock);
-        checked(&dir.join(PENDING), false).map_err(fail)?;
-        checked(&dir.join(MARKER), false).map_err(fail)?;
-        if matches!(action, Action::Disable)
-            && let Err((_, problem)) = self.begin(b"disable")
-        {
-            return stop_without_record(problem);
+        if matches!(action, Action::Disable) {
+            // We own both locks. A bad marker must not keep the scheduler running.
+            if let Err((_, problem)) = self.begin(b"disable") {
+                return stop_without_record(problem);
+            }
+        } else {
+            checked(&dir.join(PENDING), false).map_err(fail)?;
+            checked(&dir.join(MARKER), false).map_err(fail)?;
         }
         let report = probe()?;
         self.record(action, &guard.0)
