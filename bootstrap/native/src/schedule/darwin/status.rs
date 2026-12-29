@@ -210,10 +210,7 @@ impl Scheduler<'_> {
             }
         }
         let report = lines.join("\n");
-        loaded
-            .lines()
-            .try_for_each(super::super::check_runner)
-            .map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
+        super::super::check_loaded(loaded).map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
         Ok(report)
     }
 }
