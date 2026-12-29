@@ -12,7 +12,7 @@ pins=../../chezmoi/.chezmoitemplates/mise.toml
 rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
 restic=$(sed -nE 's/^restic = "([^"]+)"$/restic@\1/p' "$pins")
 recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
-mise --no-config x "$rust" "$restic" "$recall" -- cargo test --locked --test backup_recovery -- --ignored
+mise --no-config x "$rust" "$restic" "$recall" -- cargo test --locked --test backup_recovery -- --ignored --exact restore_before_and_after_interrupted_update
 ```
 
 The test runs the candidate's scheduled history and archive commands before
@@ -33,3 +33,29 @@ credential delivery and remote storage separately. This fixture substitutes
 mise trust and maintenance and invokes the jobs in sequence itself. It does
 not run Topgrade or install services. Keep this opt-in exercise separate from
 the [five-pair migration benchmark](../../CONTRIBUTING.md#measure-the-migration).
+
+## Cached Legacy Commands
+
+Run this [transitional test](legacy.rs) separately in the same disposable
+checkout after setting the tool variables above. Only this test needs Node,
+chezmoi and the legacy checkout's production packages.
+
+```sh
+node="node@$(cat ../../.node-version)"
+pnpm=$(sed -nE 's/^pnpm = "([^"]+)"$/pnpm@\1/p' "$pins")
+chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+(cd ../.. && mise --no-config x "$node" "$pnpm" -- pnpm install --prod --ignore-scripts --frozen-lockfile)
+mise --no-config x "$rust" "$restic" "$recall" "$node" "$chezmoi" -- cargo test --locked --test backup_recovery -- --ignored legacy::
+```
+
+The test caches the rendered commands for convergence and both backups. It
+runs the original transcript wrappers, advances the checkout through the
+legacy convergence command and fails maintenance. Before retrying maintenance
+it runs the same cached backup commands without the old implementation or
+its packages. It then checks health, retries convergence, checks for duplicate
+uploads and restores both generations. The launch backend and maintenance
+are fixtures. The host hygiene command is never executed.
+
+Retire `legacy.rs`, its module declaration and this section when support for
+cached Node commands ends. Run it before removing the legacy implementations
+or changing the template. Keep the native recovery test after retirement.

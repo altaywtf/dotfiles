@@ -10,11 +10,23 @@ use std::{
     time::SystemTime,
 };
 
+#[path = "../../../verify/lab/legacy.rs"]
+mod legacy;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CANDIDATE: &str = env!("CARGO_BIN_EXE_dotfiles");
 const EXCLUDED: &str = "excluded-fixture-marker";
 const HISTORY: &str = "thread_history_1.sqlite";
 const PROJECTS: &str = "thread_projects.sqlite";
+
+fn link_tool(bin: &Path, tool: &str) -> Result<()> {
+    let path = env::split_paths(&env::var_os("PATH").unwrap())
+        .map(|dir| dir.join(tool))
+        .find(|p| p.is_absolute() && p.is_file())
+        .ok_or_else(|| format!("missing {tool} on PATH"))?;
+    symlink(path.canonicalize()?, bin.join(tool))?;
+    Ok(())
+}
 
 fn script(path: &Path, body: &str) -> Result<()> {
     fs::write(path, format!("#!/bin/sh\nset -eu\n{body}\n"))?;
@@ -72,13 +84,8 @@ impl Lab {
         let home = &lab.home;
         let bin = home.join("bin");
         fs::create_dir(&bin)?;
-        for tool in ["restic", "recall"] {
-            let path = env::split_paths(&env::var_os("PATH").unwrap())
-                .map(|dir| dir.join(tool))
-                .find(|p| p.is_absolute() && p.is_file())
-                .ok_or_else(|| format!("missing {tool} on PATH"))?;
-            symlink(path.canonicalize()?, bin.join(tool))?;
-        }
+        link_tool(&bin, "restic")?;
+        link_tool(&bin, "recall")?;
         symlink(CANDIDATE, bin.join("candidate"))?;
         script(&bin.join("mise"), r#"test "$*" = "trust $PWD/mise.toml""#)?;
         // Only this shim selects a repository. Never inherit vault or backend settings.
@@ -125,25 +132,27 @@ exec restic -r "$HOME/repository" --password-file "$HOME/disposable" "$@""#,
         Ok(snapshots)
     }
 
+    fn git(&self, args: &[&str]) -> Result<String> {
+        run(
+            self.command("git")
+                .current_dir(self.home.join("origin"))
+                .args([
+                    "-c",
+                    "user.name=Lab",
+                    "-c",
+                    "user.email=test@example.org",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
+                .args(args),
+            0,
+        )
+    }
+
     fn handoff(&self) -> Result<()> {
         let origin = self.home.join("origin");
         fs::create_dir(&origin)?;
-        let git = |args: &[&str]| {
-            run(
-                self.command("git")
-                    .current_dir(&origin)
-                    .args([
-                        "-c",
-                        "user.name=Lab",
-                        "-c",
-                        "user.email=test@example.org",
-                        "-c",
-                        "core.hooksPath=/dev/null",
-                    ])
-                    .args(args),
-                0,
-            )
-        };
+        let git = |args: &[&str]| self.git(args);
         git(&["init", "-b", "main"])?;
         let launcher = origin.join("dotfiles");
         script(&launcher, "exit 99")?;
@@ -258,12 +267,7 @@ fn verify_history(dir: &Path, rows: &[&str]) -> Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "requires disposable non-root runner with pinned Restic and Recall"]
-fn restore_before_and_after_interrupted_update() -> Result<()> {
-    assert!(!rustix::process::getuid().is_root());
-    let tmp = tempfile::tempdir()?;
-    let lab = Lab::prepare(tmp.path().canonicalize()?)?;
+fn seed(lab: &Lab) -> Result<(Connection, PathBuf)> {
     let codex = lab.home.join(".codex");
     let sessions = codex.join("sessions/2026/01/01");
     fs::create_dir_all(&sessions)?;
@@ -288,6 +292,29 @@ fn restore_before_and_after_interrupted_update() -> Result<()> {
         CREATE TABLE thread_items(thread_id TEXT, message TEXT);
         INSERT INTO thread_items VALUES ('one','before');",
     )?;
+    Ok((db, rollout))
+}
+
+fn append_reply(rollout: &Path) -> Result<()> {
+    let first = fs::read_to_string(rollout)?;
+    fs::write(
+        rollout,
+        format!(
+            "{first}{}\n",
+            r#"{"timestamp":"2026-01-01T00:00:02Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"second reply"}]}}"#
+        ),
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires disposable non-root runner with pinned Restic and Recall"]
+fn restore_before_and_after_interrupted_update() -> Result<()> {
+    assert!(!rustix::process::getuid().is_root());
+    let tmp = tempfile::tempdir()?;
+    let lab = Lab::prepare(tmp.path().canonicalize()?)?;
+    let (db, rollout) = seed(&lab)?;
+    let codex = lab.home.join(".codex");
     let staging = lab.state.join("history-staging");
     let archives = lab.state.join("recall");
     let enabled = lab.state.join("enabled");
@@ -312,13 +339,7 @@ fn restore_before_and_after_interrupted_update() -> Result<()> {
         fs::File::open(path)?.set_modified(SystemTime::UNIX_EPOCH)?;
     }
     fs::write(staging.join("unrelated"), EXCLUDED)?;
-    fs::write(
-        &rollout,
-        format!(
-            "{first}{}\n",
-            r#"{"timestamp":"2026-01-01T00:00:02Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"second reply"}]}}"#
-        ),
-    )?;
+    append_reply(&rollout)?;
     db.execute_batch("INSERT INTO thread_items VALUES ('one','interrupted');")?;
     lab.handoff()?;
     fs::write(lab.home.join("interrupt"), "")?;
