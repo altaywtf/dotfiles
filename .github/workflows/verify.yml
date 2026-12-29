@@ -56,6 +56,15 @@ jobs:
       - run: mise run package:native
         env:
           DOTFILES_TEST_MISE_PIN: "1"
+      - name: Verify previously installed scheduled callers
+        working-directory: bootstrap/native
+        run: |
+          set -euo pipefail
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+          node=$(sed -nE 's/^node = "([^"]+)"$/node@\1/p' "$pins")
+          mise --no-config x "$rust" "$chezmoi" "$node" -- cargo test --locked --release --features test-chezmoi --test caller_bridges -- --ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ matrix.os }}
@@ -229,7 +238,7 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          node_bin="$(dirname "$(node -p process.execPath)")"
+          node_bin="$(dirname "$(realpath "$(command -v node)")")"
           agent() {
             env -i HOME="$home" CI=true PATH="$node_bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
               MISE_DATA_DIR="$home/.local/share/mise" \
@@ -271,13 +280,14 @@ jobs:
           test "$(native apply)" = "$cold"
           native check | grep -Fx '{"changes":[]}'
           native apply | grep -Fx '{"changes":[]}'
+          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
           env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            mise --no-config uninstall "node@$(cat .node-version)"
+            mise --no-config uninstall "node@${version:?}"
           if native check > "$home/drift"; then exit 1; fi
           grep -F 'node.install' "$home/drift"
           native apply | grep -F 'node.install'
           native check | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" CI=true PATH="$(dirname "$(node -p process.execPath)"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
+          env -i HOME="$home" CI=true PATH="$(dirname "$(realpath "$(command -v node)")"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
             ./dotfiles check agent | grep -Fx '{"changes":[]}'
           mv "$data" "$home/custom-mise"
           data="$home/custom-mise"
@@ -288,7 +298,8 @@ jobs:
           set -euo pipefail
           home="$(mktemp -d)"
           trap 'rm -rf "$home"' EXIT
-          version="$(cat .node-version)"
+          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          test -n "$version"
           mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
           printf 'base personal\n' > "$home/.config/dotfiles/profile"
           bun=$(sed -nE 's/^bun = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)

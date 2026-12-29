@@ -148,6 +148,11 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "audit"
+    {
+        return audit::run(&home, rest);
+    }
     if let [command, name] = args.as_slice()
         && command == "profile-data"
     {
