@@ -19,16 +19,15 @@ Review documentation, historical fixtures and application runtime checks
 individually. The [detector](inventory.rs) matches text and filenames; it cannot
 resolve dynamically constructed commands.
 
-The scanner recognizes exact Git blobs for its detector, regression tests and
-two binary assets. For reviewed profile operations, fixtures and prose,
-`reviewed_lines` in [main.rs](main.rs) also requires the exact path and line
-number. Any change to the file brings those findings back for review.
+Use a checkout that includes the `REVIEWED` commit in [main.rs](main.rs).
+The scanner compares findings by path, category and exact text. Moving a
+line within its file preserves its review. Edits, extra copies and renames
+bring it back for review. Binary assets must match byte for byte.
 
-Read each reported line in context. Fix stale references and investigate
-commands before updating a review. For an intentional reference, check the
-line numbers and use `git hash-object --no-filters FILE` for the blob ID.
-Run the scanner again and compare both reports. The scanner checks working
-files, so stage new files and renames before scanning.
+Stage new files and renames before scanning. Read each reported line in
+context. After reviewing any intentional references, advance `REVIEWED` to
+the commit on `main` containing them. When changing the detector, compare
+the full reports as described in [main.rs](main.rs).
 
 Run `cargo test --locked --test tooling` from `bootstrap/native` to exercise
 the CLI against a disposable Git checkout, including changes to the scanner

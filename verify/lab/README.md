@@ -53,12 +53,12 @@ checks for duplicate uploads and restores both generations. Both revisions use
 the same built CLI with different launch fixtures. The test never runs Topgrade
 or host hygiene.
 
-## Certified Predecessor
+## Verified Predecessor
 
 For a separate [sandbox upgrade](../sandbox.sh), use a fresh disposable account
-and a local origin with `verified` as its default branch at the certified native
-predecessor and `next` at a descendant. Both revisions must have the activation
-marker and executable `dotfiles` matching `bootstrap/native/entry.sh`. Supply
+and a local origin with `verified` as its default branch at the verified native
+predecessor and `next` at a descendant. Both revisions need an executable
+`dotfiles` that starts `bootstrap/native/launch.sh`. Supply
 the matching trusted archives for the runner's platform by absolute path:
 
 ```sh
@@ -69,7 +69,7 @@ SANDBOX_ORIGIN="$origin" SANDBOX_PREVIOUS="$previous" SANDBOX_CANDIDATE="$candid
 Use `workstation` on macOS. Use `SANDBOX_RELEASE` in place of
 `SANDBOX_CANDIDATE` for an uninterrupted upgrade. The sandbox applies a real
 profile to the disposable account. It uses local archive hashes and a private
-copy of the origin. Certification and signature verification happen separately.
+copy of the origin. Attestation and signature checks happen separately.
 
 ## Recall Upload Exclusions
 

@@ -153,8 +153,8 @@ For packages another trusted installer supplies, create
 `~/.config/dotfiles/external-homebrew.plist`. See the
 [Homebrew schema](../bootstrap/native/src/darwin/brew.rs) and
 [example configurations](../bootstrap/native/src/darwin/brew/tests/contract.rs).
-Packages only an outside installer supplies go in the profile's
-`externalHomebrew` list, so the bundle never trusts their tap.
+List only packages that the selected profile's Brewfiles or `Brewfile.local`
+declare. An undeclared package stops the bundle step.
 
 Run the [bundle step](bootstrap.md#apply-a-profile) to validate the file. Use
 this file instead of Homebrew Bundle skip variables.

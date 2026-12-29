@@ -94,10 +94,6 @@ fn both_schedulers_and_topgrade_use_the_same_checkout_and_runtime() -> io::Resul
     assert!(!temporary.contains_key("commands"));
     let commands = config["commands"].as_table().unwrap();
     assert_eq!(commands.len(), 4);
-    assert_eq!(
-        include_str!("../../../dotfiles"),
-        include_str!("../entry.sh")
-    );
     let mut expected = vec![repo.join("dotfiles").display().to_string()];
     expected.extend(["software-update", "--"].map(String::from));
     expected.push(
@@ -170,7 +166,7 @@ fn cached_topgrade_commands_follow_the_new_launcher_after_upgrade() -> io::Resul
     // Topgrade keeps commands in memory even if convergence replaces its config.
     fs::write(&path, render(&home, &repo, TOPGRADE, true)?)?;
     fs::create_dir_all(repo.join("bootstrap/native"))?;
-    executable(&repo.join("dotfiles"), include_str!("../entry.sh"))?;
+    executable(&repo.join("dotfiles"), include_str!("../../../dotfiles"))?;
     fs::write(
         repo.join("bootstrap/native/launch.sh"),
         r#"set -eu

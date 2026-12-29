@@ -135,22 +135,21 @@ impl Cache<'_> {
         Ok(value)
     }
 
-    fn prune(&mut self, path: &Path, days: u8, keep_locks: bool) -> io::Result<()> {
+    fn prune(&mut self, path: &Path, days: u8) -> io::Result<()> {
         if !real_dir(path) {
             return Ok(());
         }
         let path = text(path)?;
         self.log(format!("prune files older than {days} days under {path}"));
         let age = format!("+{days}");
-        let mut args = vec![path, "-type", "f"];
-        if keep_locks {
-            args.extend(["!", "-name", "*.lock"]);
-        }
-        args.extend([
+        let args = [
+            path,
+            "-type",
+            "f",
             "-mtime",
             &age,
             if self.apply { "-delete" } else { "-print0" },
-        ]);
+        ];
         let found = self.checked("find", &args)?;
         if self.apply {
             self.checked(
@@ -347,20 +346,13 @@ impl Cache<'_> {
             ("Library/Caches/go-build", 30),
             ("Library/Logs/DiagnosticReports", 30),
         ] {
-            self.prune(&home.join(path), days, false)?;
+            self.prune(&home.join(path), days)?;
         }
         let codex = env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home.join(".codex"));
-        for (path, days) in [
-            ("archived_sessions", 30),
-            ("sessions", 90),
-            ("visualizations", 30),
-            (".tmp", 7),
-        ] {
-            self.prune(&codex.join(path), days, path == ".tmp")?;
-        }
+        self.prune(&codex.join("visualizations"), 30)?;
         self.builds()?;
         self.installs()?;
         if available("xcrun") && self.command("xcrun", &["--find", "simctl"])?.code == Some(0) {
@@ -381,13 +373,6 @@ impl Cache<'_> {
                     "skip mise prune: mise older than 2026.10.9 may delete versions still in use",
                 );
             }
-        }
-        if available("docker") && self.command("docker", &["info"])?.code == Some(0) {
-            self.log("docker build cache older than 7 days");
-            self.mutate(
-                "docker",
-                &["builder", "prune", "-f", "--filter", "until=168h"],
-            )?;
         }
         let after = self.used()?;
         self.log(format!(

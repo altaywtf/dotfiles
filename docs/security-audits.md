@@ -28,9 +28,8 @@ For a real secret:
 
 ## Policy
 
-Set accepted GitHub scopes and drift thresholds in
-`~/.config/dotfiles/audit.env`, or point `AUDIT_POLICY_FILE` at another file.
-Start from the
+Chezmoi manages `~/.config/dotfiles/audit.env`. To customize accepted GitHub
+scopes and drift thresholds, point `AUDIT_POLICY_FILE` at a private copy of the
 [policy template](../chezmoi/private_dot_config/private_dotfiles/private_audit.env)
 and keep it free of credentials and identity-specific values.
 

@@ -112,7 +112,7 @@ revision and [receipt](#logs-and-alerts).
 
 If the checkout advanced and maintenance failed after `maintenance/run.ts`
 was removed, the old job cannot repair itself. From the persistent checkout
-as its owner, confirm that `bootstrap/native/active` exists. Run
+as its owner, confirm that `./dotfiles --help` lists `schedule`. Run
 `./dotfiles prepare` and then `./dotfiles schedule status`. Note whether
 updates were enabled before the failure. Status can exit nonzero for a
 disabled, obsolete or interrupted job.
@@ -311,9 +311,14 @@ git config --local dotfiles.hygiene skip # exclude this owning clone
 git config --local --unset dotfiles.hygiene # include it again
 ```
 
-Scheduled hygiene also deletes Codex sessions: archived ones after 30 days and
-others after 90. Enable [transcript archives](#local-transcript-archives) first
-to keep them.
+Hygiene expires Codex visualizations after 30 days. It leaves `.tmp` alone
+because Codex stores installed marketplaces there. Active and archived
+sessions stay until you delete them. [Transcript archives](#local-transcript-archives) preserve
+searchable conversations, but cannot restore a resumable session.
+
+Each Docker builder manages its own cache. Hygiene leaves the active Docker
+context alone. On macOS, hygiene still deletes unavailable simulators,
+including their app data.
 
 ## Logs and Alerts
 

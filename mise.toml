@@ -204,7 +204,56 @@ cp "$home/$platform.pin" "target/$archive" target/tested/
 '''
 
 [tasks."check:static"]
-description = "Compare static mise entries with chezmoi in separate temporary homes"
+description = "Render the base profile with chezmoi and check private modes and file contents"
+run = '''
+set -eu
+umask 022
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+repo=$PWD
+chezmoi_bin=$(mise which chezmoi 2>/dev/null || command -v chezmoi)
+apply() {
+  env -i PATH=/usr/bin:/bin HOME="$tmp" "$chezmoi_bin" \
+    --source "$repo/chezmoi" --destination "$tmp" \
+    --override-data '{"profile":{"agent":false,"personal":false,"devbox":false,"managed":false,"workstation":false,"personalHost":false,"tailscale":false},"temporarySource":false}' \
+    --force apply
+}
+fail() {
+  echo "check:static: $1" >&2
+  exit 1
+}
+check() {
+  while read -r mode name source; do
+    test ! -L "$tmp/$name" || fail "$name is a link"
+    actual=$(ls -ld "$tmp/$name" | cut -c1-10)
+    test "$actual" = "$mode" || fail "$name is $actual, expected $mode"
+    test -z "$source" || cmp "$repo/chezmoi/$source" "$tmp/$name" || fail "$name differs from $source"
+  done <<'FILES'
+drwx------ .ssh
+drwx------ .config
+drwx------ .config/dotfiles
+drwx------ .local
+drwx------ .local/libexec
+drwx------ .local/libexec/dotfiles
+-rw-r--r-- .zprofile dot_zprofile
+-rw------- .ssh/config private_dot_ssh/private_config.tmpl
+-rw-r--r-- .config/git/allowed_signers private_dot_config/git/allowed_signers
+-rw------- .config/dotfiles/audit.env private_dot_config/private_dotfiles/private_audit.env
+-rwx------ .local/libexec/dotfiles/git-ssh-sign-agentless private_dot_local/private_libexec/private_dotfiles/private_executable_git-ssh-sign-agentless
+-rwx------ .local/libexec/dotfiles/mise-github-token private_dot_local/private_libexec/private_dotfiles/private_executable_mise-github-token
+FILES
+}
+apply
+check
+chmod 755 "$tmp/.ssh"
+chmod 644 "$tmp/.ssh/config"
+echo edited > "$tmp/.zprofile"
+apply
+check
+'''
+
+[tasks."compare:static"]
+description = "Compare candidate mise entries with chezmoi (opt-in; see bootstrap/managed/README.md)"
 run = '''
 set -eu
 umask 022

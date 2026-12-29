@@ -245,8 +245,7 @@ fn skips(
     if external.version != 1 {
         return Err(invalid());
     }
-    // No current profile delegates a package exclusively to another installer.
-    validated_skips(external, profile, files, &[], external_command)
+    validated_skips(external, profile, files, external_command)
 }
 
 fn external_command(cmd: &mut Command) -> io::Result<crate::clients::Reply> {
@@ -257,7 +256,6 @@ fn validated_skips(
     external: External,
     profile: Selection,
     files: &[PathBuf],
-    external_only: &[(&str, &str)],
     mut execute: impl FnMut(&mut Command) -> io::Result<crate::clients::Reply>,
 ) -> io::Result<BTreeMap<String, String>> {
     let mut result = BTreeMap::new();
@@ -266,10 +264,6 @@ fn validated_skips(
         let (kind, name) = item.package()?;
         if !seen.insert((kind, name)) {
             return Err(invalid());
-        }
-        if external_only.contains(&(kind, name)) {
-            item.validate(&mut execute)?;
-            continue;
         }
         let flag = if kind == "brew" {
             "--formula"
@@ -838,7 +832,7 @@ esac
     }
 
     #[test]
-    fn external_only_commands_never_trust_taps_or_set_skips() -> io::Result<()> {
+    fn undeclared_external_commands_are_rejected_without_running() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         let tool = root.path().join("managed tool");
         fs::write(&tool, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.log\"\n")?;
@@ -850,36 +844,52 @@ esac
             path: tool.clone(),
             arguments: vec!["--label=hello | dünya".into(), " spaced value ".into()],
         };
-        let validate = |items, only: &[(&str, &str)]| {
+        let validate = |items, declared: &str| {
             validated_skips(
                 External {
                     version: 1,
                     capabilities: items,
                 },
                 Selection::Workstation,
-                &[],
-                only,
-                external_command,
+                &[root.path().join("Brewfile")],
+                |cmd| {
+                    if cmd.get_program() == "brew" {
+                        return Ok(crate::clients::Reply {
+                            code: Some(0),
+                            stdout: format!("{declared}\n"),
+                            stderr: String::new(),
+                        });
+                    }
+                    external_command(cmd)
+                },
             )
         };
-        let only = &[("cask", name)];
-        assert!(validate(vec![entry()], only)?.is_empty());
+        let log = root.path().join("managed tool.log");
+        let error = validate(vec![entry()], "another-tool").unwrap_err();
         assert_eq!(
-            fs::read_to_string(root.path().join("managed tool.log"))?,
+            error.to_string(),
+            format!("Undeclared external package: {name}")
+        );
+        assert!(!log.try_exists()?);
+        assert_eq!(
+            validate(vec![entry()], name)?,
+            BTreeMap::from([("HOMEBREW_BUNDLE_CASK_SKIP".into(), name.into())])
+        );
+        assert_eq!(
+            fs::read_to_string(log)?,
             "--label=hello | dünya\n spaced value \n"
         );
-        assert!(validate(vec![entry()], &[]).is_err());
-        assert!(validate(vec![entry(), entry()], only).is_err());
+        assert!(validate(vec![entry(), entry()], name).is_err());
         let mut too_many = entry();
         if let Capability::Command { arguments, .. } = &mut too_many {
             arguments.extend(["3".into(), "4".into()]);
         }
-        assert!(validate(vec![too_many], only).is_err());
+        assert!(validate(vec![too_many], name).is_err());
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o777))?;
-        assert!(validate(vec![entry()], only).is_err());
+        assert!(validate(vec![entry()], name).is_err());
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
         fs::write(&tool, "#!/bin/sh\nexit 23\n")?;
-        assert!(validate(vec![entry()], only).is_err());
+        assert!(validate(vec![entry()], name).is_err());
         Ok(())
     }
 
@@ -900,7 +910,6 @@ esac
                 external,
                 Selection::Workstation,
                 &[root.path().join("Brewfile.workstation")],
-                &[],
                 |cmd| {
                     let args: Vec<_> = cmd.get_args().collect();
                     let mut result = crate::clients::Reply {

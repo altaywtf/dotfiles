@@ -253,13 +253,13 @@ checkout, logs and backups. Record whether updates were enabled. Wait for
 any running update to finish. For a [headless Mac](software-updates.md#headless-devbox-updates),
 have the administrator repair the daemon instead of enabling a second job.
 
-1. From the persistent checkout, run `./dotfiles --help`. Both launchers
-   can list `schedule`. If present, run `./dotfiles schedule status` and
+1. From the persistent checkout, run `./dotfiles --help`. If it lists
+   `schedule`, run `./dotfiles schedule status` and
    `./dotfiles schedule disable` as the job owner. Otherwise use the
    [maintenance tasks](software-updates.md#disable-reload-and-recover).
    Status can fail for an obsolete job. If the release is unavailable,
    restore connectivity and retry. Stop if you cannot confirm the old job
-   is inactive. Never create `bootstrap/native/active` by hand.
+   is inactive.
 2. Follow [After a Long Gap](#after-a-long-gap) from step 2 through the
    profile check. Resolve failures before continuing.
 3. Inspect the installed command before enrolling. An old job may still

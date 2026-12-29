@@ -44,7 +44,7 @@ impl Checkout {
         ] {
             fs::create_dir_all(dir)?;
         }
-        fs::copy("entry.sh", repo.join("dotfiles"))?;
+        fs::copy("../../dotfiles", repo.join("dotfiles"))?;
         for name in ["launch.sh", "release.sh"] {
             fs::copy(name, native.join(name))?;
         }

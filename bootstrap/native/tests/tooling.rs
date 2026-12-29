@@ -192,6 +192,15 @@ fn retirement_cli_checks_the_worktree_and_its_own_sources() {
         );
     };
     git(&["init", "-q"]);
+    let snapshot = || {
+        let output = isolated(Path::new("git"))
+            .arg("write-tree")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let empty = snapshot();
     let write = |path: &str, bytes: &[u8]| {
         let file = repo.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -210,14 +219,31 @@ fn retirement_cli_checks_the_worktree_and_its_own_sources() {
             .unwrap()
             .success()
     );
-    let run = |args: &[&str], code| {
-        let output = isolated(&binary).args(args).output().unwrap();
+    let run_against = |tree: &str, args: &[&str], code| {
+        let output = isolated(&binary)
+            .args(["--reviewed", tree])
+            .args(args)
+            .output()
+            .unwrap();
         assert_eq!(output.status.code(), Some(code), "{output:?}");
         output
     };
+    // Only the scanner's own sources are reviewed here.
+    let own = snapshot();
+    let run = |args: &[&str], code| run_against(&own, args, code);
     let strict = &["--fail-on-findings"];
+    // Without its reviewed revision, the scan is incomplete.
+    for args in [&[][..], strict, &["--reviewed"]] {
+        assert_eq!(
+            isolated(&binary).args(args).status().unwrap().code(),
+            Some(2)
+        );
+    }
     run(&["--unknown"], 2);
     run(strict, 0);
+    // The detector's own vocabulary shows once nothing is reviewed.
+    let all = String::from_utf8(run_against(&empty, strict, 1).stdout).unwrap();
+    assert!(all.contains(detector) && all.contains(controls));
     // A path and a previously reviewed line number alone cannot clear a hit.
     for (path, line, command, kind) in [
         ("AGENTS.md", 19, "Run pnpm test", "documentation"),
@@ -259,7 +285,26 @@ fn retirement_cli_checks_the_worktree_and_its_own_sources() {
             String::from_utf8(run(strict, 1).stdout).unwrap(),
             format!("{kind}\t{path:?}:{line}\n")
         );
+        // Once reviewed, the line may move. Edits, copies and other paths may not hide.
+        write(path, command.as_bytes());
+        let tree = snapshot();
+        run_against(&tree, strict, 0);
+        fs::write(&file, format!("safe\n{command}\nsafe")).unwrap();
+        run_against(&tree, strict, 0);
+        for (text, line) in [
+            (format!("{command} --changed"), 1),
+            (format!("{command}\nsafe\n{command}"), 3),
+        ] {
+            fs::write(&file, text).unwrap();
+            assert_eq!(
+                String::from_utf8(run_against(&tree, strict, 1).stdout).unwrap(),
+                format!("{kind}\t{path:?}:{line}\n")
+            );
+        }
         git(&["rm", "-qf", "--", path]);
+        write("copied", command.as_bytes());
+        run_against(&tree, strict, 1);
+        git(&["rm", "-qf", "--", "copied"]);
     }
     write(
         "chezmoi/.chezmoitemplates/mise.toml",
@@ -331,6 +376,9 @@ fn retirement_cli_checks_the_worktree_and_its_own_sources() {
                 .unwrap()
                 .contains(&format!("{kind}\t{path:?}:1\n"))
         );
+        // A review never clears a file that is itself source or tooling.
+        let code = i32::from(matches!(kind, "source" | "tooling"));
+        run_against(&snapshot(), strict, code);
         if let Some(bytes) = original {
             write(path, &bytes);
         } else {
@@ -350,6 +398,12 @@ fn retirement_cli_checks_the_worktree_and_its_own_sources() {
                     .contains("job")
             );
         }
+        let tree = snapshot();
+        run_against(&tree, strict, 0);
+        fs::write(repo.join("job"), [malformed, b"changed"].concat()).unwrap();
+        // The scan fails without hiding findings in later files.
+        let all = String::from_utf8(run_against(&empty, strict, 2).stdout).unwrap();
+        assert!(all.contains(detector));
     }
     fs::remove_file(repo.join("job")).unwrap();
     run(strict, 2);

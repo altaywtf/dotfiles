@@ -1,4 +1,4 @@
-use crate::{checked, supervisor, transaction::store};
+use crate::{checked, hygiene::expired, supervisor, transaction::store};
 use serde_json::{Value, json};
 use std::{
     fs::{self, OpenOptions},
@@ -73,44 +73,10 @@ impl Logs {
         let cutoff = (now - time::Duration::days(6)).date().to_string();
         for item in fs::read_dir(&self.dir)? {
             let item = item?;
-            let name = item.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            let Some(date) = [
-                "software-update-history-",
-                "software-update-",
-                "hygiene-history-",
-                "hygiene-",
-            ]
-            .iter()
-            .find_map(|p| name.strip_prefix(p))
-            .and_then(|s| s.strip_suffix(".log")) else {
-                continue;
-            };
-            let Some((day, suffix)) = date.split_at_checked(10) else {
-                continue;
-            };
-            if !suffix.is_empty()
-                && !suffix
-                    .strip_prefix('T')
-                    .and_then(|s| s.strip_suffix('Z'))
-                    .is_some_and(|s| {
-                        !s.is_empty()
-                            && s.bytes()
-                                .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-')
-                    })
-            {
-                continue;
-            }
-            if day < cutoff.as_str()
-                && day.bytes().enumerate().all(|(i, b)| {
-                    if i == 4 || i == 7 {
-                        b == b'-'
-                    } else {
-                        b.is_ascii_digit()
-                    }
-                })
+            if item
+                .file_name()
+                .to_str()
+                .is_some_and(|s| expired(s, &cutoff))
                 && item.file_type()?.is_file()
             {
                 fs::remove_file(item.path())?;
@@ -309,6 +275,50 @@ mod tests {
             "previous run\n"
         );
         assert!(!expired.exists() && keep.exists() && unrelated.exists());
+        Ok(())
+    }
+    #[test]
+    fn rotation_expires_only_dated_regular_logs() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let logs = Logs::new(tmp.path());
+        directory(&logs.dir)?;
+        let now = time::macros::datetime!(2026-09-08 23:59 UTC);
+        let cases = [
+            ("software-update-2026-09-01.log", false),
+            ("software-update-history-2026-09-01.log", false),
+            ("hygiene-2026-09-01.log", false),
+            ("hygiene-history-2026-09-01.log", false),
+            ("software-update-2026-09-01T23-59-59.999Z.log", false),
+            ("software-update-2026-09-02.log", true),
+            ("software-update-history-2026-09-02.log", true),
+            ("software-update-2026-09-02T00-00-00.000Z.log", true),
+            ("hygiene-2026-09-09.log", true),
+            ("hygiene-2026-09-01TZ.log", true),
+            ("hygiene-2026-09-01T00:00:00Z.log", true),
+            ("hygiene-2026-09-01-copy.log", true),
+            ("hygiene-2026-09-01.log.gz", true),
+            ("hygiene-2026-09-0.log", true),
+            ("hygiene-2026-09-0é.log", true),
+            ("hygiene-2026.09.01.log", true),
+            ("hygiene-2026_09_01.log", true),
+            ("hygiene-history-history-2026-09-01.log", true),
+            ("other-2026-09-01.log", true),
+        ];
+        for (name, _) in cases {
+            fs::write(logs.dir.join(name), "log")?;
+        }
+        let folder = logs.dir.join("hygiene-2026-08-01.log");
+        fs::create_dir(&folder)?;
+        let link = logs.dir.join("hygiene-2026-08-02.log");
+        let target = tmp.path().join("target");
+        fs::write(&target, "keep")?;
+        std::os::unix::fs::symlink(&target, &link)?;
+        logs.rotate(now)?;
+        for (name, kept) in cases {
+            assert_eq!(logs.dir.join(name).try_exists()?, kept, "{name}");
+        }
+        assert!(folder.is_dir() && link.is_symlink());
+        assert_eq!(fs::read_to_string(target)?, "keep");
         Ok(())
     }
     #[test]
