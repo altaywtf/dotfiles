@@ -1,3 +1,5 @@
+mod portable;
+
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -233,6 +235,13 @@ fn execute(name: &str, check: bool) -> Result<()> {
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     let result = match args.as_slice() {
+        [flag, target] if flag == "--portable-sources" && !target.is_empty() => {
+            portable::stage(Path::new(target))
+        }
+        [flag, ..] if flag == "--portable-sources" => {
+            eprintln!("Usage: dotfiles-windows --portable-sources NEW_DIRECTORY");
+            return ExitCode::from(2);
+        }
         [name] if !name.is_empty() => execute(name, false),
         [name, flag] if !name.is_empty() && flag == "--check" => execute(name, true),
         _ => {

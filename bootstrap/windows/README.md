@@ -1,4 +1,4 @@
-# Windows Terminal Candidate
+# Windows Candidate
 
 The [desktop installer](../../docs/profiles.md#windows-terminal) stays in use.
 This separate Rust executable embeds the [font pins](../openmono.json) and
@@ -16,25 +16,46 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The tests use temporary files and simulated downloads and registrations.
-For the real download and registry check, use a disposable Windows runner
-with a clean user account and the MSVC build tools:
+The tests use temporary files, `tar` and simulated downloads and registrations.
+On Windows the junction test also needs PowerShell 7. For real downloads
+and registry writes, run [verify.ps1](verify.ps1) on fresh GitHub-hosted
+Windows runners after checkout and the same Node setup as
+[Windows verification](../../.github/workflows/verify.yml). From the checkout
+root in a `pwsh` step with `matrix.first: [Rust, Node]`:
 
 ```powershell
-$PSNativeCommandUseErrorActionPreference = $true
-$ErrorActionPreference = 'Stop'
-cargo build --release --locked
-.\target\release\dotfiles-windows.exe test-terminal
-.\target\release\dotfiles-windows.exe test-terminal
-.\target\release\dotfiles-windows.exe test-terminal --check
-node apply.ts test-terminal --check
+./bootstrap/windows/verify.ps1 -First '${{ matrix.first }}' -RunnerEnvironment '${{ runner.environment }}'
 ```
 
-The last command compares the resulting bytes and registrations with the
-existing installer. It needs the checkout's Node dependencies. Use a fresh
-runner for the reverse comparison: apply with Node and check with Rust.
-For a drift control, change one installed font on the disposable runner.
-Both Rust commands must fail and leave the changed bytes intact.
+Each job starts with a clean account, checks both installers against the
+same files, removes one registration and verifies read-only detection and
+repair. The final drift control intentionally leaves a modified font on
+the disposable runner. Never run this harness on a workstation.
 
-Check x64 and ARM64 executables on matching runners before distributing
-either archive. Keep the Windows build independent of Unix activation.
+## Portable Sources
+
+The candidate command is `dotfiles-windows.exe --portable-sources NEW_DIRECTORY`.
+Use a new directory in private, encrypted storage outside the source trees.
+Windows inherits its permissions from the parent. The command prints counts
+only after staging succeeds. Discard failed attempts and retry in a new
+directory. Transcript text and native Codex history can contain private data.
+Keep using the [existing backup job](../../docs/software-updates.md#portable-windows-transcript-sources)
+until a separate encrypted backup and Recall restore have been verified.
+
+The [synthetic restore test](tests/portable.rs) stages twice during open
+SQLite transactions, archives and extracts one copy, then reads the restored
+databases and JSONL files. It checks the file inventory and searches the
+restored bytes for planted account, credential and unrelated state values.
+
+## Distribution
+
+Test native `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` builds
+on matching runners with the Windows SDK and MSVC C tools for bundled SQLite.
+The [stable track](../../wax.json) currently lists only Unix assets. A future
+Windows archive per architecture (`dotfiles-Windows-x86_64.tar.gz` and
+`dotfiles-Windows-aarch64.tar.gz`) containing only `dotfiles-windows.exe`
+would match the [release workflow](../../.github/workflows/release.yml)
+checksum and attestation patterns. Verify the extracted executable on each
+architecture before adding assets and any required pins to the track.
+Adding required assets would couple publication to Windows availability.
+Keep Unix activation independent while Windows qualification is pending.
