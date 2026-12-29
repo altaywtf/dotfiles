@@ -361,7 +361,7 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
             Some("install-openmono"),
             false,
         ),
-        (&["workstation"][..], Some("install-slopwake"), true),
+        (&["workstation"][..], None, true),
         (
             &["workstation", "--personal"][..],
             Some("install-openmono"),
@@ -370,6 +370,9 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
     ] {
         let preview = invoke("diff", args, 0)?;
         let mut expected = Vec::from_iter(first);
+        if args[0] == "workstation" {
+            expected.push("install-workstation-apps");
+        }
         expected.push("apply-dotfiles");
         if args[0] == "devbox" {
             expected.push("disable-photo-analysis");

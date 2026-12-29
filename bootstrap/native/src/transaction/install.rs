@@ -143,7 +143,9 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
         for step in steps {
             match step {
                 Step::OpenMono => crate::darwin::openmono(home, true).map_err(fail)?,
-                Step::Slopwake => crate::darwin::slopwake(home, true).map_err(fail)?,
+                Step::WorkstationApps => {
+                    crate::darwin::apps::run(home, target, true).map_err(fail)?
+                }
                 Step::Browse => crate::darwin::browse(home, true).map_err(fail)?,
                 Step::Files { .. }
                 | Step::Runtimes
@@ -183,7 +185,7 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
 
 trait Actions {
     fn openmono(&mut self) -> io::Result<()>;
-    fn slopwake(&mut self) -> io::Result<()>;
+    fn workstation_apps(&mut self) -> io::Result<()>;
     fn files(&mut self) -> io::Result<()>;
     fn photos(&mut self) -> Result<(), (u8, String)>;
     fn services(&mut self) -> io::Result<()>;
@@ -199,7 +201,7 @@ fn install(steps: &[Step], actions: &mut impl Actions) -> Result<(), (u8, String
     for step in steps {
         match step {
             Step::OpenMono => actions.openmono(),
-            Step::Slopwake => actions.slopwake(),
+            Step::WorkstationApps => actions.workstation_apps(),
             Step::Files { photos } => {
                 actions.files().map_err(fail)?;
                 if *photos {
@@ -235,11 +237,11 @@ impl Actions for Setup<'_> {
         #[cfg(not(target_os = "macos"))]
         Err(Error::other("OpenMono requires macOS"))
     }
-    fn slopwake(&mut self) -> io::Result<()> {
+    fn workstation_apps(&mut self) -> io::Result<()> {
         #[cfg(target_os = "macos")]
-        return crate::darwin::slopwake(&self.tx.home, false);
+        return crate::darwin::apps::run(&self.tx.home, self.tx.target(), false);
         #[cfg(not(target_os = "macos"))]
-        Err(Error::other("slopwake requires macOS"))
+        Err(Error::other("Workstation apps require macOS"))
     }
     fn browse(&mut self) -> io::Result<()> {
         #[cfg(target_os = "macos")]
@@ -294,8 +296,8 @@ mod tests {
             self.calls.push("install-openmono");
             Ok(())
         }
-        fn slopwake(&mut self) -> io::Result<()> {
-            self.calls.push("install-slopwake");
+        fn workstation_apps(&mut self) -> io::Result<()> {
+            self.calls.push("install-workstation-apps");
             Ok(())
         }
         fn browse(&mut self) -> io::Result<()> {
@@ -353,10 +355,13 @@ mod tests {
             (true, BasePersonal, None, false),
             (true, Devbox, None, false),
             (true, DevboxPersonal, Some("install-openmono"), false),
-            (true, Workstation, Some("install-slopwake"), true),
+            (true, Workstation, None, true),
             (true, WorkstationPersonal, Some("install-openmono"), true),
         ] {
             let mut expected = Vec::from_iter(first);
+            if macos && matches!(target, Workstation | WorkstationPersonal) {
+                expected.push("install-workstation-apps");
+            }
             expected.push("apply-dotfiles");
             let photos = macos && matches!(target, Devbox | DevboxPersonal);
             if photos {

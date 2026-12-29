@@ -143,6 +143,21 @@ check_upgrade() {
   test ! -e ~/.config/dotfiles/profile.pending
 }
 
+check_workstation_apps() {
+  local hex="$HOME/Applications/Blood Hex.app"
+  ./dotfiles darwin check apps --profile workstation
+  https_proxy=http://127.0.0.1:1 ./dotfiles darwin apply apps --profile workstation
+  test "$(/usr/bin/plutil -extract CFBundleExecutable raw "$hex/Contents/Info.plist")" = blood-hex
+  mv "$hex" "$HOME/held.app"
+  if ./dotfiles darwin check apps --profile workstation; then exit 1; fi
+  ln -s "$HOME/held.app" "$hex"
+  if ./dotfiles darwin apply apps --profile workstation; then exit 1; fi
+  test -L "$hex"
+  unlink "$hex"
+  mv "$HOME/held.app" "$hex"
+  ./dotfiles darwin check apps --profile workstation
+}
+
 apply_previous() {
   : "${SANDBOX_PREVIOUS:?supply the certified native predecessor archive}"
   : "${input:?supply the new release or candidate archive}"
@@ -343,6 +358,7 @@ TASKS
   if [ "$(uname)" = Darwin ]; then
     grep -q '"browse"' ~/.config/opencode/opencode.jsonc
     candidate files check
+    check_workstation_apps
   else
     candidate check
     test ! -e ~/.config/glab-cli
@@ -421,6 +437,7 @@ managed diff
 expect_clean
 if [ "$1" = workstation ]; then
   grep -q '"browse"' ~/.config/opencode/opencode.jsonc
+  check_workstation_apps
   font_home="$(mktemp -d)"
   fonts="$font_home/Library/Fonts"
   mkdir -p "$fonts"

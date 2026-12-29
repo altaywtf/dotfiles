@@ -32,8 +32,25 @@ role, also update [profile selection](../bootstrap/native/src/lib.rs),
 Devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
 Both workstation profiles install [OpenCode](https://opencode.ai/download)
 through Homebrew. OpenCode handles updates after installation.
-Standard workstations install the [pinned slopwake archive](../bootstrap/darwin/slopwake.json)
-in `~/Applications` on first use. Personal workstations use Homebrew. Open slopwake once to configure it.
+
+Both workstation profiles install Switchblade and Blood Hex from
+[pinned ZIP archives](../bootstrap/darwin/apps.toml) into `~/Applications`.
+An existing signed copy at the same name in `/Applications` also works.
+Standard workstations install slopwake in `~/Applications` from the same
+inventory. Personal workstations use Homebrew for slopwake. Open it once to configure it.
+
+Run `./dotfiles darwin check apps --profile "$(./dotfiles profile)"` to verify
+the standalone apps. Apply checks the signer, bundle ID and any required
+executable before accepting an existing copy. It leaves app updates alone.
+If a conflicting file occupies the destination, inspect it and move it aside
+before repeating `./dotfiles apply`. Removing a pin leaves installed copies in place.
+
+To migrate from classic Hex, quit it and open `~/Applications/Blood Hex.app`
+explicitly. Both builds use the same bundle ID. Verify dictation before removing
+the old cask with `brew uninstall --cask anomalyco/tap/hex`. This also removes
+the Homebrew `hex` command. The standalone install supplies no shell link.
+Quit Tuna and run `brew uninstall --cask tuna` if you no longer use it.
+Keep intentional extras in [Brewfile.local](#local-homebrew-additions).
 
 If `./dotfiles check` reports an extra slopwake cask on a standard workstation,
 run `./dotfiles apply` and `./dotfiles darwin check slopwake` before

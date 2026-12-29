@@ -8,7 +8,7 @@ const OWNER: &str = concat!("uin", "af");
 
 fn allowed(file: &str, line: &str) -> bool {
     let coordinates: &[&str] = match file {
-        "bootstrap/darwin/slopwake.json" => &[
+        "bootstrap/darwin/apps.toml" => &[
             "github.com/{owner}/slopwake/releases/download/",
             "dev.{owner}.slopwake",
         ],
@@ -16,7 +16,7 @@ fn allowed(file: &str, line: &str) -> bool {
         "chezmoi/.chezmoitemplates/mise.toml"
         | "chezmoi/private_dot_config/mise/config.toml.tmpl"
         | "docs/software-updates.md" => &["{owner}/recall"],
-        "renovate.json" => &["{owner}/recall", "{owner}/slopwake"],
+        "renovate.json" => &["{owner}/recall"],
         "LICENSE" => &["Copyright (c) 2026 {owner}"],
         "mise.toml" => &["identifier \"dev.{owner}.dotfiles\""],
         ".github/workflows/verify.yml" => &["uses: {owner}/.github/.github/actions/scan@"],
