@@ -1,15 +1,12 @@
 use serde_json::Value;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use std::{fs, io};
 use wait_timeout::ChildExt;
 
-fn executable(path: &Path, script: &str) -> io::Result<()> {
-    fs::write(path, script)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-}
+#[path = "support/script.rs"]
+mod script;
+use script::executable;
 
 #[test]
 fn mise_and_candidate_preserve_arguments_stdout_and_failure_status() -> io::Result<()> {

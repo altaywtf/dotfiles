@@ -1,8 +1,9 @@
 use std::{fs, io, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
+#[path = "support/script.rs"]
+mod script;
 fn executable(path: &Path, script: &str) -> io::Result<()> {
-    fs::write(path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+    script::executable(path, &format!("#!/bin/sh\nset -eu\n{script}\n"))
 }
 
 #[test]

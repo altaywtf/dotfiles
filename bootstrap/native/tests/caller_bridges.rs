@@ -1,16 +1,15 @@
 //! Transitional tests for commands already installed by older profiles.
 //! Run with pinned Node and chezmoi on PATH: cargo test --test caller_bridges -- --ignored
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 use std::{fs, io};
 use wait_timeout::ChildExt;
 
-fn executable(path: &Path, script: &str) -> io::Result<()> {
-    fs::write(path, script)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-}
+#[path = "support/script.rs"]
+mod script;
+use script::executable;
 
 fn bridge(home: &Path, files: &[&str]) -> io::Result<PathBuf> {
     let repo = home.join("old checkout");

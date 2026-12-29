@@ -42,10 +42,9 @@ fn advance(origin: &Path) -> io::Result<String> {
     Ok(head(origin))
 }
 
-fn executable(path: &Path, script: &str) -> io::Result<()> {
-    fs::write(path, script)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-}
+#[path = "support/script.rs"]
+mod script;
+use script::executable;
 
 struct Checkout {
     _tmp: tempfile::TempDir,
