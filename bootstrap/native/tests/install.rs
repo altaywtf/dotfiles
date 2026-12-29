@@ -382,6 +382,7 @@ test ! -f "$HOME/fail""#,
             "brew",
             r#"
 case "$*" in
+    --prefix) echo "$HOME"; exit 0;;
     'trust --help') exit 0;;
     'trust --tap example/tools') echo trust >> "$HOME/packages"; exit 0;;
 esac
