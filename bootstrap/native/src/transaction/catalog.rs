@@ -121,13 +121,15 @@ fn harnesses(value: Option<Value>, plugins: bool) -> io::Result<Vec<Harness>> {
     let Some(value) = value else {
         return Ok(allowed);
     };
-    let mut list: Vec<Harness> = serde_json::from_value(value).map_err(|_| invalid())?;
+    let bad_list =
+        || Error::other("harnesses must be a unique non-empty subset of supported clients");
+    let mut list: Vec<Harness> = serde_json::from_value(value).map_err(|_| bad_list())?;
     list.sort_unstable();
     if list.is_empty()
         || list.windows(2).any(|p| p[0] == p[1])
         || list.iter().any(|h| !allowed.contains(h))
     {
-        return Err(invalid());
+        return Err(bad_list());
     }
     Ok(list)
 }
@@ -156,35 +158,60 @@ pub(crate) fn plugin(mut value: Value) -> io::Result<Entry<Plugin>> {
 }
 
 fn server(mut value: Value) -> io::Result<Entry<Server>> {
-    let fields = value.as_object_mut().ok_or_else(invalid)?;
+    let bad_name = || Error::other("expected safe MCP name and url strings");
+    let fields = value.as_object_mut().ok_or_else(bad_name)?;
     let harnesses = harnesses(fields.remove("harnesses"), false)?;
     let Some(Value::String(id)) = fields.remove("name") else {
-        return Err(invalid());
+        return Err(bad_name());
     };
-    if !name(&id)
-        || ["oauth", "headersHelper"]
-            .iter()
-            .any(|key| fields.get(*key).is_some_and(Value::is_null))
-    {
-        return Err(invalid());
+    if !name(&id) {
+        return Err(bad_name());
     }
-    let remote: Remote = serde_json::from_value(value).map_err(|_| invalid())?;
-    let url = Url::parse(&remote.url).map_err(|_| invalid())?;
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || remote.headers_helper.as_ref().is_some_and(|p| {
-            harnesses != [Harness::Claude]
-                || remote.oauth.is_some()
-                || !(p.starts_with("~/") || Path::new(p).is_absolute())
-                || p.chars().any(char::is_whitespace)
-        })
-        || remote
-            .oauth
-            .as_ref()
-            .is_some_and(|o| !token(&o.client_id) || o.callback_port < 1024)
-    {
-        return Err(invalid());
+    let bad = |reason: &str| Error::other(format!("{id} {reason}"));
+    if let Some(oauth) = fields.get("oauth") {
+        let fields = oauth
+            .as_object()
+            .ok_or_else(|| bad("oauth must be an object"))?;
+        if fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "clientId" | "callbackPort"))
+        {
+            return Err(bad(
+                "oauth has unsupported keys; expected clientId and callbackPort",
+            ));
+        }
+        if !oauth["clientId"].as_str().is_some_and(token) {
+            return Err(bad("oauth clientId must match [A-Za-z0-9._-]+"));
+        }
+        if !oauth["callbackPort"]
+            .as_u64()
+            .is_some_and(|port| (1024..=65535).contains(&port))
+        {
+            return Err(bad(
+                "oauth callbackPort must be an integer from 1024 to 65535",
+            ));
+        }
+    }
+    if let Some(helper) = fields.get("headersHelper") {
+        if harnesses != [Harness::Claude] {
+            return Err(bad(r#"headersHelper needs harnesses ["claude"]"#));
+        }
+        if fields.contains_key("oauth") {
+            return Err(bad("cannot set both oauth and headersHelper"));
+        }
+        if !helper.as_str().is_some_and(|p| {
+            (p.starts_with("~/") || Path::new(p).is_absolute())
+                && !p.chars().any(char::is_whitespace)
+        }) {
+            return Err(bad(
+                "headersHelper must be an absolute or ~/ path without whitespace",
+            ));
+        }
+    }
+    let remote: Remote = serde_json::from_value(value).map_err(|_| bad_name())?;
+    let url = Url::parse(&remote.url).map_err(|_| bad("url is not a URL"))?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return Err(bad("url must use https without embedded credentials"));
     }
     Ok(Entry {
         item: Server {
@@ -203,14 +230,17 @@ fn parse<T: Identity>(
         return Ok(Vec::new());
     };
     let Value::Array(rows) = value else {
-        return Err(invalid());
+        return Err(Error::other("expected an array"));
     };
     let mut seen = BTreeSet::new();
     rows.into_iter()
         .map(|row| {
             let entry = decode(row)?;
             if !seen.insert(entry.item.key()) {
-                return Err(invalid());
+                return Err(Error::other(format!(
+                    "{} is defined more than once",
+                    entry.item.key()
+                )));
             }
             Ok(entry)
         })
@@ -226,7 +256,10 @@ impl<T: Identity + PartialEq> Category<T> {
                 .find(|e| e.item.key() == entry.item.key())
             {
                 if old != &entry {
-                    return Err(Error::other("Conflicting agent entries across layers"));
+                    return Err(Error::other(format!(
+                        "{} is defined more than once with conflicting settings",
+                        entry.item.key()
+                    )));
                 }
             } else {
                 self.entries.push(entry);
@@ -255,7 +288,21 @@ impl<T: Identity + PartialEq> Category<T> {
 type Fields = BTreeMap<String, Value>;
 
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
-    serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid())
+    let bytes =
+        fs::read(path).map_err(|e| Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    serde_json::from_slice(&bytes).map_err(|e| {
+        let reason = if e.is_data() {
+            "expected an object"
+        } else {
+            "invalid JSON"
+        };
+        Error::other(format!(
+            "{}:{}:{}: {reason}",
+            path.display(),
+            e.line(),
+            e.column()
+        ))
+    })
 }
 
 pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog> {
@@ -265,7 +312,7 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
         ));
     }
     let facts = profile.facts();
-    let mut layers: BTreeMap<String, Fields> = read(&repo.join("agents/layers.json"))?;
+    let mut layers: Fields = read(&repo.join("agents/layers.json"))?;
     let mut plugins = Category {
         entries: Vec::new(),
         overlay: Overlay::Absent,
@@ -280,11 +327,15 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
         ("workstation", facts.workstation),
         ("personal", facts.personal),
     ] {
-        let mut layer = layers.remove(key).ok_or_else(invalid)?;
-        let p = parse(layer.remove("plugins"), plugin)?;
-        let m = parse(layer.remove("mcps"), server)?;
+        let context = |reason: &str| Error::other(format!("agents/layers.json: {key}: {reason}"));
+        let value = layers.remove(key).ok_or_else(|| context("Missing key"))?;
+        let mut layer: Fields =
+            serde_json::from_value(value).map_err(|_| context("expected an object"))?;
+        let p = parse(layer.remove("plugins"), plugin)
+            .map_err(|e| context(&format!("plugins: {e}")))?;
+        let m = parse(layer.remove("mcps"), server).map_err(|e| context(&format!("mcps: {e}")))?;
         if !layer.is_empty() {
-            return Err(invalid());
+            return Err(context("unsupported keys; expected mcps, plugins"));
         }
         if enabled {
             plugins.add(p)?;
@@ -292,7 +343,7 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
         }
     }
     if !layers.is_empty() {
-        return Err(invalid());
+        return Err(Error::other("agents/layers.json: unsupported layers"));
     }
     let paper = home.join(".paper/bin/paper");
     if facts.personal && paper.try_exists()? {
@@ -307,11 +358,16 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
     let local = repo.join("agents/local.json");
     if checked(&local, false)? {
         let mut fields: Fields = read(&local)?;
-        plugins.local(fields.remove("plugins"), plugin)?;
-        mcps.local(fields.remove("mcps"), server)?;
+        let context = |e: Error| Error::other(format!("{}: {e}", local.display()));
+        plugins
+            .local(fields.remove("plugins"), plugin)
+            .map_err(context)?;
+        mcps.local(fields.remove("mcps"), server).map_err(context)?;
         fields.remove("skills");
         if !fields.is_empty() {
-            return Err(invalid());
+            return Err(context(Error::other(
+                "unsupported keys; expected mcps, plugins",
+            )));
         }
     }
     let mut ids = BTreeMap::new();
