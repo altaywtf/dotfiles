@@ -4,6 +4,49 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+#[test]
+fn failed_managed_query_reports_status_and_stderr_before_writing() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let bin = home.join("bin");
+    fs::create_dir(&bin)?;
+    for (name, script) in [
+        ("mise", r#"echo "$HOME/bin/chezmoi""#),
+        (
+            "chezmoi",
+            r#"
+case "$*" in
+  *' state dump') echo '{"entryState":{}}';;
+  *' managed --include files --path-style absolute')
+    echo 'chezmoi: fixture template error' >&2; exit 9;;
+  *) echo "$*" >> "$HOME/unexpected"; exit 32;;
+esac"#,
+        ),
+    ] {
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    fs::write(home.join(".zprofile"), "local")?;
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+        .current_dir("../..")
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", &bin)
+        .args(["files", "apply", "base"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let detail = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        detail.contains("chezmoi managed failed (exit status: 9): chezmoi: fixture template error"),
+        "{detail}"
+    );
+    assert!(!home.join("unexpected").exists());
+    assert_eq!(fs::read(home.join(".zprofile"))?, b"local");
+    assert!(backups(&home, ".zprofile").is_empty());
+    Ok(())
+}
+
 fn backups(home: &Path, name: &str) -> Vec<PathBuf> {
     fs::read_dir(home)
         .unwrap()

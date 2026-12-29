@@ -163,7 +163,11 @@ impl Source<'_> {
             .args(["managed", "--include", kind, "--path-style", "absolute"])
             .output()?;
         if !output.status.success() {
-            return Err(Error::other("cannot list managed files"));
+            return Err(Error::other(format!(
+                "chezmoi managed failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
         }
         let paths = String::from_utf8(output.stdout).map_err(Error::other)?;
         paths
@@ -382,12 +386,13 @@ pub(super) fn renderer(source: &Path) -> io::Result<PathBuf> {
     };
     let mut output = locate()?;
     if !output.status.success() {
-        if !Command::new("mise")
+        let status = Command::new("mise")
             .args(["--no-config", "install", &tool])
-            .status()?
-            .success()
-        {
-            return Err(Error::other(format!("cannot install {tool}")));
+            .status()?;
+        if !status.success() {
+            return Err(Error::other(format!(
+                "cannot install {tool} through mise ({status})"
+            )));
         }
         output = locate()?;
     }
