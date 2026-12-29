@@ -237,9 +237,11 @@ fn xcode_pin_names_a_release_and_build() {
 #[serde(rename_all = "camelCase")]
 struct Renovate {
     package_rules: Vec<Value>,
+    #[cfg(feature = "test-chezmoi")]
     custom_managers: Vec<Manager>,
 }
 
+#[cfg(feature = "test-chezmoi")]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Manager {

@@ -73,3 +73,114 @@ if [ -f "$HOME/fail" ]; then exit 19; fi
     assert!(!home.join("missing").try_exists()?);
     Ok(())
 }
+
+#[test]
+fn unsafe_profile_markers_and_linked_config_are_rejected_before_rendering() -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let dir = home.join(".config/dotfiles");
+    let marker = dir.join("profile");
+    fs::create_dir_all(&dir)?;
+    let run = |args: &[&str], code| {
+        let out = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .current_dir(&home)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &home)
+            .env("DOTFILES_PROFILE", "workstation")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        out
+    };
+    fs::write(&marker, "devbox personal\n")?;
+    assert_eq!(run(&["profile"], 0).stdout, b"devbox personal\n");
+    for mode in [0o620, 0o602] {
+        fs::set_permissions(&marker, fs::Permissions::from_mode(mode))?;
+        let failure = run(&["plan", "apply"], 3);
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("unsafe path"));
+    }
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600))?;
+    fs::write(&marker, "devbox\nextra\n")?;
+    assert!(String::from_utf8_lossy(&run(&["profile"], 3).stderr).contains("corrupt"));
+    fs::remove_file(&marker)?;
+    symlink(home.join("missing"), &marker)?;
+    run(&["profile"], 3);
+    fs::remove_file(marker)?;
+    fs::remove_dir(&dir)?;
+    let external = home.join("external");
+    fs::create_dir(&external)?;
+    symlink(&external, &dir)?;
+    run(&["files", "apply", "devbox"], 3);
+    assert_eq!(fs::read_dir(&external)?.count(), 0);
+    for action in ["apply", "check", "diff"] {
+        run(&["plan", action, "base", "devbox"], 2);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-chezmoi")]
+#[test]
+fn fragment_preview_is_read_only_and_apply_hardens_only_safe_targets() -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let dir = home.join(".config/dotfiles");
+    let link = dir.join("claude-settings.json");
+    fs::create_dir_all(&dir)?;
+    let renderer = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("chezmoi"))
+        .find(|p| p.is_file())
+        .unwrap();
+    executable(
+        &home.join("mise"),
+        r#"test "$1 $2 $3" = '--no-config which chezmoi'
+echo "$RENDERER""#,
+    )?;
+    let run = |action: &str, profile: &str, status| {
+        let out = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .current_dir("../..")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+            .env("RENDERER", &renderer)
+            .env("DOTFILES_TEMPORARY_SOURCE", "1")
+            .args(["files", action, "--profile", profile])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(status), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let target = home.join("fragment");
+    fs::write(&target, "{}")?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
+    symlink(&target, &link)?;
+    run("diff", "base", 0);
+    assert_eq!(target.metadata()?.permissions().mode() & 0o777, 0o644);
+    assert!(!dir.join("profile").try_exists()?);
+    run("apply", "base", 0);
+    assert_eq!(target.metadata()?.permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read_link(&link)?, target);
+    fs::remove_file(&link)?;
+    fs::rename(&target, &link)?;
+    for mode in [0o660, 0o602] {
+        fs::set_permissions(&link, fs::Permissions::from_mode(mode))?;
+        assert!(run("apply", "base", 1).contains("unsafe local agent fragment"));
+        assert_eq!(link.metadata()?.permissions().mode() & 0o777, mode);
+    }
+    fs::remove_file(&link)?;
+    symlink(&target, &link)?;
+    for profile in ["base", "devbox personal"] {
+        assert!(run("diff", profile, 1).contains("No such file"));
+    }
+    fs::create_dir(&target)?;
+    assert!(run("apply", "base", 1).contains("unsafe local agent fragment"));
+    fs::remove_file(&link)?;
+    if !rustix::process::getuid().is_root() {
+        symlink("/usr/bin/true", &link)?;
+        assert!(run("diff", "base", 1).contains("unsafe local agent fragment"));
+    }
+    Ok(())
+}

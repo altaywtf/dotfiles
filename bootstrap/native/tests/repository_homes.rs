@@ -232,15 +232,16 @@ fn platform_mise_tools_are_pinned_and_select_the_right_archive() {
         assert_eq!(text.lines().filter(|l| *l == "[tools]").count(), 1);
         let config: toml::Table = toml::from_str(&text).unwrap();
         let tools = config["tools"].as_table().unwrap();
-        let recall = tools.keys().find(|key| key.ends_with("/recall"));
-        assert_eq!(recall.is_some(), supported);
+        let owner = include_str!("../../../LICENSE")
+            .lines()
+            .find_map(|line| line.strip_prefix("Copyright (c) 2026 "))
+            .unwrap();
+        let recall = format!("github:{owner}/recall");
         for (key, expected) in [
             ("github:anomalyco/blood", supported),
+            (recall.as_str(), supported),
             ("github:anomalyco/tear", true),
-        ]
-        .into_iter()
-        .chain(recall.map(|key| (key.as_str(), true)))
-        {
+        ] {
             assert_eq!(tools.contains_key(key), expected, "{os} {arch}: {key}");
             if expected {
                 let version = tools[key].as_str().unwrap();
@@ -322,7 +323,7 @@ fn local_overlay_is_private_and_only_sourced_from_regular_readable_paths() {
     fs::remove_file(&file).unwrap();
     fs::rename(&external, &file).unwrap();
     if !rustix::process::getuid().is_root() {
-        fs::set_permissions(&file, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
         run(absent);
     }
     fs::remove_file(&file).unwrap();
