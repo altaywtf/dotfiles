@@ -42,6 +42,32 @@ entry=$(readlink -f "$0")
 root=$(dirname "$entry")
 case "${1:-}" in
   identity|software-update) exec sh "$root/bootstrap/native/launch.sh" "$@" ;;
+  audit)
+    # Scanners need the checkout as cwd; explicit paths belong to the caller.
+    caller=$(pwd -P)
+    previous=
+    for arg do
+      shift
+      prefix=
+      case "$arg" in
+        --keep-artifacts=*|--mscp-script=*)
+          previous=${arg%%=*}
+          prefix=$previous=
+          arg=${arg#*=}
+          ;;
+      esac
+      case "$previous" in
+        --keep-artifacts|--mscp-script)
+          case "$arg" in
+            ''|-*|/*) ;;
+            *) arg="$caller/$arg" ;;
+          esac
+          ;;
+      esac
+      previous=$prefix$arg
+      set -- "$@" "$previous"
+    done
+    ;;
   apply|--personal|--managed|--switch-profile|--agent-source)
     action=
     previous=
