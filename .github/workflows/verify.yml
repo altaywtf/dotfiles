@@ -414,23 +414,51 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" SANDBOX_RELEASE="$RUNNER_TEMP/dotfiles-Darwin-arm64.tar.gz" bash verify/sandbox.sh workstation
 
-  promotion-hold:
-    name: Report the held verified revision
+  promote:
+    name: Advance verified after release checks
     needs: publish
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.ready == 'true' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write
     steps:
-      - name: Record the fleet revision after release checks
+      - name: Fast-forward the existing verified branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          held=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/verified" --jq .object.sha)
-          [[ "$held" =~ ^[0-9a-f]{40}$ ]]
-          echo "::notice::Promotion on hold for $GITHUB_SHA; verified is $held"
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != 0000000000000000000000000000000000000000 ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          repository_id=$(gh api "$repo" --jq .node_id)
+          test -n "$repository_id"
+          ref() { gh api "$repo/git/ref/heads/$1" --jq .object.sha; }
+          old=$(ref verified)
+          [[ "$old" =~ ^[0-9a-f]{40}$ && "$old" != 0000000000000000000000000000000000000000 ]]
+          gh api "$repo/compare/$old...$GITHUB_SHA" | jq -se 'length == 1 and .[0].status == "ahead" and .[0].behind_by == 0'
+          verified=$(ref verified)
+          main=$(ref main)
+          test "$verified" = "$old"
+          test "$main" = "$GITHUB_SHA"
+          # A lost response is ambiguous. Read both refs even on failure; never retry the write.
+          status=0
+          # GraphQL variables are bound by gh.
+          # shellcheck disable=SC2016
+          gh api graphql -f query='mutation($repo:ID!,$old:GitObjectID!,$new:GitObjectID!){
+            updateRefs(input:{repositoryId:$repo,clientMutationId:"promote",refUpdates:[
+              {name:"refs/heads/verified",beforeOid:$old,afterOid:$new,force:false}
+            ]}){clientMutationId}
+          }' -f repo="$repository_id" -f old="$old" -f new="$GITHUB_SHA" |
+            jq -se 'length == 1 and .[0].errors == null and .[0].data.updateRefs.clientMutationId == "promote"' || status=1
+          verified=$(ref verified) || status=1
+          main=$(ref main) || status=1
+          echo "After promotion: verified=$verified main=$main"
+          test "$status" = 0
+          test "$verified" = "$GITHUB_SHA"
+          test "$main" = "$GITHUB_SHA"
 
   publish:
     needs: [native, verify, verify-linux, sandbox, sandbox-macos]
