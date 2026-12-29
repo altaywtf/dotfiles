@@ -13,18 +13,13 @@ fn dedicated_account_preview_matches_runtime_operations() -> io::Result<()> {
     let repo = home.join("repo");
     fs::create_dir_all(repo.join("bootstrap"))?;
     fs::create_dir_all(repo.join("chezmoi/.chezmoitemplates"))?;
-    fs::write(repo.join(".node-version"), "24.0.0")?;
-    fs::write(
-        repo.join("package.json"),
-        r#"{"packageManager":"pnpm@10.0.0"}"#,
-    )?;
     fs::write(
         repo.join("bootstrap/agent.json"),
         r#"{"@steipete/summarize":"1.0.0"}"#,
     )?;
     fs::write(
         repo.join("chezmoi/.chezmoitemplates/mise.toml"),
-        "[tools]\n'github:anomalyco/tear'='2.0.0'\n",
+        "[tools]\nnode='24.0.0'\npnpm='10.0.0'\n'github:anomalyco/tear'='2.0.0'\n",
     )?;
     let bin = home.join(".local/share/mise/installs/node/24.0.0/bin");
     fs::create_dir_all(&bin)?;
