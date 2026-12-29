@@ -163,6 +163,7 @@ mod codex {
             let config = root.join("config.toml");
             fs::create_dir_all(&root)?;
             fs::write(&config, contents)?;
+            fs::write(root.join("auth.json"), b"{}\n")?;
             fs::create_dir_all(home.join(".config/dotfiles"))?;
             Ok(Self {
                 _owner: tmp,
@@ -186,7 +187,12 @@ mod codex {
                 .arg("configure-codex")
                 .output()?;
             let error = String::from_utf8_lossy(&result.stderr).into_owned();
-            assert_eq!(result.status.success(), success, "{error}");
+            assert_eq!(
+                result.status.code(),
+                Some(if success { 0 } else { 1 }),
+                "{error}"
+            );
+            assert_eq!(fs::read(self.root.join("auth.json"))?, b"{}\n");
             if success {
                 fs::read_to_string(&self.config)
             } else {
@@ -196,6 +202,21 @@ mod codex {
     }
 
     fn defaults(text: &str) {
+        for table in [
+            "analytics",
+            "feedback",
+            "otel",
+            "shell_environment_policy",
+            "features",
+            "features.context_management",
+            "features.multi_agent_v2",
+        ] {
+            let header = format!("[{table}]");
+            assert!(
+                text.lines().any(|line| line.trim_end() == header),
+                "missing {header}"
+            );
+        }
         let doc: toml::Value = toml::from_str(text).unwrap();
         assert_eq!(doc["model"].as_str(), Some("gpt-6.3-astra"));
         assert_eq!(doc["model_reasoning_effort"].as_str(), Some("medium"));
@@ -297,13 +318,80 @@ echo '{"id":1,"result":{}}'
     }
 
     #[test]
+    #[ignore = "requires the pinned Codex app-server on PATH"]
+    fn installed_codex_uses_only_the_selected_worktree_root() -> io::Result<()> {
+        for custom in [false, true] {
+            let t = Home::new("")?;
+            let alternate = t.home.join("alternate");
+            let (selected, other) = if custom {
+                (&alternate, &t.root)
+            } else {
+                (&t.root, &alternate)
+            };
+            for root in [&t.root, &alternate] {
+                fs::create_dir_all(root.join("worktrees/lane"))?;
+                fs::write(root.join("worktrees/lane/.git"), "gitdir: elsewhere\n")?;
+                fs::write(root.join("config.toml"), "# keep\n")?;
+            }
+            fs::create_dir_all(t.home.join("projects/repo/.git"))?;
+            fs::create_dir_all(t.home.join(".worktrees/extra"))?;
+            fs::write(t.home.join(".worktrees/extra/.git"), "gitdir: elsewhere\n")?;
+            let mut cmd = t.command(env!("CARGO_BIN_EXE_dotfiles"));
+            if custom {
+                cmd.env("CODEX_HOME", selected);
+            } else {
+                cmd.env_remove("CODEX_HOME");
+            }
+            let result = cmd.arg("configure-codex").output()?;
+            assert_eq!(
+                result.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let text = fs::read_to_string(selected.join("config.toml"))?;
+            let doc: toml::Value = toml::from_str(&text).unwrap();
+            let projects = doc["projects"].as_table().unwrap();
+            assert_eq!(projects.len(), 3);
+            for path in [
+                t.home.join("projects/repo"),
+                t.home.join(".worktrees/extra"),
+                selected.join("worktrees/lane"),
+            ] {
+                assert_eq!(
+                    projects[path.to_str().unwrap()]["trust_level"].as_str(),
+                    Some("trusted")
+                );
+            }
+            assert_eq!(fs::read_to_string(other.join("config.toml"))?, "# keep\n");
+            assert_eq!(fs::read(t.root.join("auth.json"))?, b"{}\n");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn invalid_local_settings_stop_before_launch() -> io::Result<()> {
         let t = Home::new("")?;
         fs::write(
             t.home.join(".config/dotfiles/codex.json"),
             r#"{"model":{"nested":1}}"#,
         )?;
-        assert!(t.run(false)?.contains("codex.json must be a JSON object"));
+        let binary = t.home.join("codex");
+        fs::write(
+            &binary,
+            "#!/bin/sh\necho launched > \"$HOME/launched\"\nexit 1\n",
+        )?;
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
+        let result = t
+            .command(env!("CARGO_BIN_EXE_dotfiles"))
+            .env("CODEX_BIN", binary)
+            .arg("configure-codex")
+            .output()?;
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("codex.json must be a JSON object")
+        );
+        assert!(!t.home.join("launched").exists());
         assert_eq!(fs::read_to_string(t.config)?, "");
         Ok(())
     }
@@ -321,7 +409,13 @@ echo '{"id":1,"result":{}}'
         assert!(text.contains("[mcp_servers.fixture]\ncommand = \"example\""));
         assert_eq!(fs::metadata(&t.config)?.permissions().mode() & 0o777, 0o600);
         assert_eq!(t.run(true)?, text);
-        fs::write(&t.config, "model = [\n")?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the pinned Codex app-server on PATH"]
+    fn installed_codex_preserves_malformed_input() -> io::Result<()> {
+        let t = Home::new("model = [\n")?;
         t.run(false)?;
         assert_eq!(fs::read_to_string(t.config)?, "model = [\n");
         Ok(())
@@ -329,14 +423,12 @@ echo '{"id":1,"result":{}}'
 
     #[test]
     #[ignore = "requires the pinned Codex app-server on PATH"]
-    fn installed_codex_reconciles_worktrees_and_ignores_linked_children() -> io::Result<()> {
+    fn installed_codex_reconciles_project_and_worktree_trust() -> io::Result<()> {
         let t = Home::new("")?;
-        let sources = t.home.join("sources");
         let projects = t.home.join("projects");
         let worktree = t.root.join("worktrees/lane");
-        fs::create_dir_all(sources.join("owner/repo/.git"))?;
-        symlink(&sources, &projects)?;
-        symlink(sources.join("owner/repo"), sources.join("alias"))?;
+        fs::create_dir_all(projects.join("owner/repo/.git"))?;
+        fs::set_permissions(&t.root, fs::Permissions::from_mode(0o755))?;
         fs::create_dir_all(&worktree)?;
         fs::write(worktree.join(".git"), "gitdir: elsewhere\n")?;
         fs::create_dir(t.root.join("sessions"))?;
@@ -361,7 +453,8 @@ echo '{"id":1,"result":{}}'
                 path.display()
             )));
         }
-        assert!(!text.contains("owner/gone") && !text.contains("projects/alias"));
+        assert!(!text.contains("owner/gone"));
+        assert_eq!(fs::metadata(&t.root)?.permissions().mode() & 0o777, 0o700);
         assert_eq!(
             fs::metadata(t.root.join("sessions"))?.permissions().mode() & 0o777,
             0o700
@@ -372,16 +465,53 @@ echo '{"id":1,"result":{}}'
 
     #[test]
     #[ignore = "requires the pinned Codex app-server on PATH"]
-    fn installed_codex_respects_local_overrides_and_tightens_state() -> io::Result<()> {
+    fn installed_codex_follows_project_roots_but_skips_linked_children() -> io::Result<()> {
+        let t = Home::new("")?;
+        let sources = t.home.join("sources");
+        let projects = t.home.join("projects");
+        fs::create_dir_all(sources.join("repo/.git"))?;
+        fs::create_dir_all(sources.join("owner/repo/.git"))?;
+        symlink(&sources, &projects)?;
+        symlink(sources.join("repo"), sources.join("alias"))?;
+        let text = t.run(true)?;
+        for name in ["repo", "owner/repo"] {
+            assert!(text.contains(&format!(
+                "[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+                projects.join(name).display()
+            )));
+        }
+        assert!(!text.contains("projects/alias"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the pinned Codex app-server on PATH"]
+    fn installed_codex_ignores_missing_override_target() -> io::Result<()> {
         let t = Home::new("")?;
         let local = t.home.join(".config/dotfiles/codex.json");
         symlink("missing", &local)?;
+        defaults(&t.run(true)?);
+        assert_eq!(fs::read_link(local)?, Path::new("missing"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the pinned Codex app-server on PATH"]
+    fn installed_codex_tightens_group_writable_state() -> io::Result<()> {
+        let t = Home::new("")?;
         fs::set_permissions(&t.root, fs::Permissions::from_mode(0o775))?;
         fs::set_permissions(&t.config, fs::Permissions::from_mode(0o664))?;
         defaults(&t.run(true)?);
         assert_eq!(fs::metadata(&t.root)?.permissions().mode() & 0o777, 0o700);
         assert_eq!(fs::metadata(&t.config)?.permissions().mode() & 0o777, 0o600);
-        fs::remove_file(&local)?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the pinned Codex app-server on PATH"]
+    fn installed_codex_respects_local_overrides() -> io::Result<()> {
+        let t = Home::new("")?;
+        let local = t.home.join(".config/dotfiles/codex.json");
         fs::write(
             &local,
             r#"{"model":"openai/gpt-6.1-sol","model_provider":"gateway"}"#,
