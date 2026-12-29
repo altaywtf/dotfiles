@@ -1,4 +1,4 @@
-//! Repository pin checks shared with verify/runtime-pins.test.ts during migration.
+//! Repository runtime pins, release gates and Renovate extraction.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -99,16 +99,14 @@ fn release_policy() -> (Settings, CliRule) {
     let (settings, _) = settings
         .split_once("[settings.github]")
         .expect("GitHub settings");
-    let renovate: Value = serde_json::from_str(&read("renovate.json")).unwrap();
-    let rule = renovate["packageRules"]
-        .as_array()
-        .unwrap()
-        .iter()
+    let rule = renovate()
+        .package_rules
+        .into_iter()
         .find(|rule| rule["groupName"] == "mise CLI patch and minor")
         .expect("Renovate mise CLI rule");
     (
         toml::from_str(settings).unwrap(),
-        serde_json::from_value(rule.clone()).unwrap(),
+        serde_json::from_value(rule).unwrap(),
     )
 }
 
@@ -254,7 +252,35 @@ struct Manager {
 }
 
 fn renovate() -> Renovate {
-    serde_json::from_str(&read("renovate.json")).unwrap()
+    let config: Value = serde_json::from_str(&read("renovate.json")).unwrap();
+    for rule in config["packageRules"].as_array().unwrap() {
+        let fields = rule.as_object().unwrap();
+        for (key, value) in fields {
+            match key.as_str() {
+                "groupName" => assert!(value.is_string(), "{key}"),
+                "automerge" => assert!(value.is_boolean(), "{key}"),
+                "matchManagers" | "matchFileNames" | "matchDepNames" | "matchPackageNames"
+                | "matchUpdateTypes" => assert!(
+                    value
+                        .as_array()
+                        .is_some_and(|names| names.iter().all(Value::is_string)),
+                    "{key}"
+                ),
+                _ => (),
+            }
+        }
+    }
+    for manager in config["customManagers"].as_array().unwrap() {
+        for key in [
+            "currentValueTemplate",
+            "depNameTemplate",
+            "datasourceTemplate",
+            "versioningTemplate",
+        ] {
+            assert!(manager.get(key).is_none_or(Value::is_string), "{key}");
+        }
+    }
+    serde_json::from_value(config).unwrap()
 }
 
 #[test]
@@ -295,18 +321,20 @@ fn pnpm_release_schedule_and_age_are_shared_across_managers() {
 // Renovate accepts RE2 patterns. Use the Go regexp engine in the pinned
 // chezmoi test dependency. Patterns and repository bytes are data, never code.
 #[cfg(feature = "test-chezmoi")]
-fn matches(pattern: &str, text: &str) -> Vec<[String; 3]> {
+fn matches(pattern: &str, inputs: &[&str]) -> Vec<[String; 3]> {
     let tmp = tempfile::tempdir().unwrap();
     let input = tmp.path().join("input.json");
     fs::write(
         &input,
-        serde_json::to_vec(&serde_json::json!({"pattern":pattern,"text":text})).unwrap(),
+        serde_json::to_vec(&serde_json::json!({"pattern":pattern,"inputs":inputs})).unwrap(),
     )
     .unwrap();
     let template = r#"{{ $input := include .inputFile | fromJson }}
 {{ $matches := list }}
-{{ range regexFindAll $input.pattern $input.text -1 }}
-{{ $matches = append $matches (list . (regexReplaceAll $input.pattern . "${currentValue}") (regexReplaceAll $input.pattern . "${currentDigest}")) }}
+{{ range $text := $input.inputs }}
+{{ range regexFindAll $input.pattern $text -1 }}
+{{ $matches = append $matches (list $text (regexReplaceAll $input.pattern . "${currentValue}") (regexReplaceAll $input.pattern . "${currentDigest}")) }}
+{{ end }}
 {{ end }}
 {{ $matches | toJson }}"#;
     let out = std::process::Command::new("chezmoi")
@@ -335,7 +363,8 @@ fn renovate_extracts_every_custom_pattern_and_annotated_pin() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    let files = String::from_utf8(output.stdout).unwrap();
+    let paths = String::from_utf8(output.stdout).unwrap();
+    let files: Vec<_> = paths.split_terminator('\0').collect();
     let mut extracted = BTreeSet::new();
     for manager in renovate().custom_managers {
         assert_eq!(manager.custom_type, "regex");
@@ -346,18 +375,14 @@ fn renovate_extracts_every_custom_pattern_and_annotated_pin() {
                 .unwrap()
                 .strip_suffix('/')
                 .unwrap();
-            // Evaluate each anchored path expression against whole filenames.
-            let paths = files.replace('\0', "\n");
-            assert!(!files.contains('\n'));
-            for [path, ..] in matches(&format!("(?m)^(?:{regex})$"), &paths) {
-                assert!(files.split_terminator('\0').any(|p| p == path));
+            for [path, ..] in matches(regex, &files) {
                 owned.insert(path);
             }
         }
         for pattern in &manager.match_strings {
             let mut found = false;
             for path in &owned {
-                if !matches(pattern, &read(path)).is_empty() {
+                if !matches(pattern, &[&read(path)]).is_empty() {
                     extracted.insert(path.clone());
                     found = true;
                 }
@@ -366,7 +391,7 @@ fn renovate_extracts_every_custom_pattern_and_annotated_pin() {
         }
     }
     for path in files
-        .split_terminator('\0')
+        .into_iter()
         .filter(|path| path.ends_with(".ts") || path.ends_with(".toml"))
     {
         if read(path)
@@ -413,7 +438,7 @@ fn bootstrap_pins_match_ci_and_renovate_for_both_architectures() {
     let extracted: Vec<_> = manager
         .match_strings
         .iter()
-        .flat_map(|pattern| matches(pattern, &guide))
+        .flat_map(|pattern| matches(pattern, &[&guide]))
         .collect();
     assert_eq!(extracted.len(), 2);
     for [_, value, digest] in &extracted {
