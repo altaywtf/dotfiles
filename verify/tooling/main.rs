@@ -27,7 +27,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 // Every finding in this revision was reviewed. After reviewing newer findings,
 // advance it to the commit on main that contains them.
-const REVIEWED: &str = "abd78ad2617d48c3c4bdcea74af93800ac92dee9";
+const REVIEWED: &str = "7fa73a50748a3ae75cc710e1b0c2f16b2ce96f62";
 const USAGE: &str = "usage: tooling [--fail-on-findings] [--reviewed REVISION]";
 
 fn git(args: &[&str]) -> Result<Vec<u8>> {

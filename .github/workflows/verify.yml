@@ -170,7 +170,7 @@ jobs:
 
       - name: Scan
         if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@01918f6de1ba90a5abab7b597e5ce1c6c37efb47 # v5.1.0
+        uses: uinaf/.github/.github/actions/scan@fb148bcad4d3b60f6fb4b37dd6d2ba46c6348bb3 # v5.1.1
 
   verify-linux:
     needs: native
