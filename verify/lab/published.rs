@@ -9,7 +9,7 @@ use std::{
 // Independently recorded expectations. Never derive these from the pin under test.
 const REVISION: &str = "f4d4f616e4d9f5ecb7758000803a73aa1db5f5f1";
 const HELD: &str = "7b7100b64efa87a56edc392f366e6f915e9c5217";
-const VERSION: &str = "14.50.4";
+const HISTORICAL_TAG: &str = "v14.50.4";
 const REPOSITORY: &str = "https://github.com/altaywtf/dotfiles.git";
 
 // v14.50.4 predates the switch to openssl on macOS.
@@ -19,7 +19,7 @@ const DIGEST: &[&str] = if cfg!(target_os = "macos") {
     &["sha256sum"]
 };
 
-fn subject() -> (&'static str, &'static str, &'static str) {
+fn historical_assets() -> (&'static str, &'static str, &'static str) {
     match (env::consts::OS, env::consts::ARCH) {
         ("linux", "x86_64") => (
             "Linux-x86_64",
@@ -40,7 +40,76 @@ fn subject() -> (&'static str, &'static str, &'static str) {
     }
 }
 
-struct Lab {
+enum Evidence<'a> {
+    HistoricalBinary(&'a str),
+    PublishedPin(&'a str),
+}
+
+struct Subject<'a> {
+    revision: &'a str,
+    tag: &'a str,
+    held: &'a str,
+    platform: &'static str,
+    archive: &'a str,
+    evidence: Evidence<'a>,
+}
+
+fn hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+fn stable_tag(tag: &str) -> bool {
+    let Some(version) = tag.strip_prefix('v') else {
+        return false;
+    };
+    version.split('.').count() == 3
+        && version.split('.').all(|n| {
+            !n.is_empty()
+                && (n == "0" || !n.starts_with('0'))
+                && n.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+fn subject(args: &[String]) -> io::Result<Subject<'_>> {
+    let (platform, archive, binary) = historical_assets();
+    match args {
+        [] => Ok(Subject {
+            revision: REVISION,
+            tag: HISTORICAL_TAG,
+            held: HELD,
+            platform,
+            archive,
+            evidence: Evidence::HistoricalBinary(binary),
+        }),
+        [mode, revision, tag, held, pin, archive]
+            if mode == "--candidate"
+                && hex(revision, 40)
+                && stable_tag(tag)
+                && hex(held, 40)
+                && revision != held
+                && hex(pin, 64)
+                && hex(archive, 64) =>
+        {
+            Ok(Subject {
+                revision,
+                tag,
+                held,
+                platform,
+                archive,
+                evidence: Evidence::PublishedPin(pin),
+            })
+        }
+        _ => Err(io::Error::other(
+            "expected --candidate SHA vMAJOR.MINOR.PATCH HELD_SHA PIN_SHA256 ARCHIVE_SHA256",
+        )),
+    }
+}
+
+struct Lab<'a> {
+    subject: Subject<'a>,
     home: PathBuf,
     origin: PathBuf,
     checkout: PathBuf,
@@ -57,7 +126,7 @@ fn success(cmd: &mut Command) -> io::Result<String> {
     String::from_utf8(out.stdout).map_err(io::Error::other)
 }
 
-impl Lab {
+impl Lab<'_> {
     fn command(&self, dir: &Path, tool: &str) -> Command {
         let mut cmd = Command::new(tool);
         cmd.current_dir(dir)
@@ -68,6 +137,7 @@ impl Lab {
             .env("PATH", &self.bin)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_ALLOW_PROTOCOL", "file");
         cmd
     }
@@ -77,14 +147,27 @@ impl Lab {
     }
 
     fn unchanged(&self) -> io::Result<()> {
-        for (name, sha) in [("main", REVISION), ("verified", HELD)] {
+        for (name, sha) in [
+            ("main", self.subject.revision),
+            ("verified", self.subject.held),
+        ] {
             assert_eq!(
                 self.git(&self.origin, &["rev-parse", &format!("refs/heads/{name}")])?,
                 sha,
                 "{name} moved"
             );
         }
-        assert_eq!(self.git(&self.checkout, &["rev-parse", "HEAD"])?, REVISION);
+        assert_eq!(
+            self.git(&self.checkout, &["rev-parse", "HEAD"])?,
+            self.subject.revision
+        );
+        assert_eq!(
+            self.git(
+                &self.origin,
+                &["rev-parse", &format!("refs/tags/{}", self.subject.tag)]
+            )?,
+            self.subject.revision
+        );
         assert_eq!(self.git(&self.checkout, &["status", "--porcelain"])?, "");
         assert!(!self.checkout.join("node_modules").try_exists()?);
         Ok(())
@@ -108,18 +191,55 @@ impl Lab {
         }
         symlink(mise, self.bin.join("mise"))?;
         self.git(&self.origin, &["init", "--bare", "-b", "main"])?;
-        self.git(
-            &self.origin,
-            &[
-                "fetch",
-                "--no-tags",
-                "--depth=2",
-                &format!("file://{}", seed.display()),
-                &format!("{REVISION}:refs/heads/main"),
-            ],
-        )?;
-        self.git(&self.origin, &["branch", "verified", HELD])?;
-        self.git(&self.origin, &["tag", &format!("v{VERSION}"), REVISION])?;
+        let Subject {
+            revision,
+            held,
+            tag,
+            ..
+        } = self.subject;
+        let source = format!("file://{}", seed.display());
+        match self.subject.evidence {
+            Evidence::HistoricalBinary(_) => {
+                // The historical seed may consist of only two untagged objects.
+                self.git(
+                    &self.origin,
+                    &[
+                        "fetch",
+                        "--no-tags",
+                        "--depth=2",
+                        &source,
+                        &format!("{revision}:refs/heads/main"),
+                    ],
+                )?;
+                self.git(&self.origin, &["tag", tag, revision])?;
+            }
+            Evidence::PublishedPin(_) => {
+                // Never manufacture the binding under test from the supplied SHA.
+                let reference = format!("refs/tags/{tag}");
+                self.git(
+                    &self.origin,
+                    &[
+                        "fetch",
+                        "--no-tags",
+                        "--update-shallow",
+                        &source,
+                        &format!("{reference}:{reference}"),
+                    ],
+                )?;
+                assert_eq!(
+                    self.git(&self.origin, &["rev-parse", &reference])?,
+                    revision,
+                    "release tag does not identify the candidate"
+                );
+                self.git(&self.origin, &["branch", "main", revision])?;
+            }
+        }
+        let lineage = self.git(&self.origin, &["rev-list", "--first-parent", revision])?;
+        assert!(
+            lineage.lines().skip(1).any(|sha| sha == held),
+            "held tip is not a first-parent ancestor"
+        );
+        self.git(&self.origin, &["branch", "verified", held])?;
         let url = format!("file://{}", self.origin.display());
         self.git(&self.checkout, &["clone", "--no-tags", &url, "."])?;
         self.git(
@@ -136,7 +256,7 @@ impl Lab {
                     .arg("bootstrap/native/release.sh")
             )?
             .trim(),
-            format!("v{VERSION}")
+            tag
         );
         self.unchanged()
     }
@@ -152,12 +272,32 @@ impl Lab {
         Ok(out)
     }
 
+    fn digest(&self, path: &Path) -> io::Result<String> {
+        let sum = success(
+            self.command(&self.checkout, DIGEST[0])
+                .args(&DIGEST[1..])
+                .arg(path),
+        )?;
+        Ok(sum
+            .split_whitespace()
+            .next()
+            .ok_or_else(|| io::Error::other("missing digest"))?
+            .to_owned())
+    }
+
     fn rehearse(&self) -> io::Result<()> {
-        let (platform, archive, binary) = subject();
+        let Subject {
+            platform,
+            revision,
+            tag,
+            held,
+            archive,
+            ..
+        } = self.subject;
+        let version = &tag[1..];
         let pin = self.home.join(format!(
-            ".cache/dotfiles/releases/{REVISION}/{platform}.pin"
+            ".cache/dotfiles/releases/{revision}/{platform}.pin"
         ));
-        let expected = format!("{VERSION} {archive} {binary}\n");
         let failed = self.launch(&["prepare"], true)?;
         assert_eq!(failed.status.code(), Some(7), "{failed:?}");
         assert!(!pin.try_exists()?);
@@ -166,33 +306,50 @@ impl Lab {
 
         // Exercise mise's checksum check against the actual public archive.
         let wrong = "0".repeat(64);
-        fs::write(&pin, expected.replace(archive, &wrong))?;
+        fs::write(&pin, format!("{version} {wrong} {wrong}\n"))?;
         let rejected = self.launch(&["prepare"], false)?;
         let error = String::from_utf8_lossy(&rejected.stderr);
         assert!(
             !rejected.status.success() && error.contains(&wrong) && error.contains(archive),
-            "{error}"
+            "archive checksum control did not report the inspected digest: {error}"
         );
         println!("Rejected wrong archive SHA-256");
         fs::remove_file(&pin)?;
 
         let retry = self.launch(&["prepare"], false)?;
         assert!(retry.status.success(), "{retry:?}");
-        assert_eq!(fs::read_to_string(&pin)?, expected);
+        // prepare never executes the CLI. Authenticate the pin before using its
+        // executable digest as the independent check of the installed bytes.
+        let expected = fs::read_to_string(&pin)?;
+        let pin_digest = self.digest(&pin)?;
+        let binary = match self.subject.evidence {
+            Evidence::HistoricalBinary(known) => known,
+            Evidence::PublishedPin(hash) => {
+                assert_eq!(pin_digest, hash, "published pin digest mismatch");
+                expected.split_whitespace().last().unwrap_or_default()
+            }
+        };
+        assert!(hex(binary, 64));
+        assert_eq!(
+            expected,
+            format!("{version} {archive} {binary}\n"),
+            "unexpected published pin"
+        );
         let installed = success(self.command(&self.checkout, "mise").args([
             "--no-config",
             "where",
-            &format!("http:dotfiles-native@{VERSION}"),
+            &format!("http:dotfiles-native@{version}"),
         ]))?;
         let cli = Path::new(installed.trim()).join("dotfiles");
-        assert!(cli.canonicalize()?.starts_with(&self.home));
         let check_binary = || -> io::Result<()> {
-            let sum = success(
-                self.command(&self.checkout, DIGEST[0])
-                    .args(&DIGEST[1..])
-                    .arg(&cli),
-            )?;
-            assert_eq!(sum.split_whitespace().next(), Some(binary));
+            assert!(
+                cli.symlink_metadata()?.is_file() && cli.canonicalize()?.starts_with(&self.home)
+            );
+            assert_eq!(
+                self.digest(&cli)?,
+                binary,
+                "installed executable digest mismatch"
+            );
             Ok(())
         };
         check_binary()?;
@@ -231,7 +388,7 @@ impl Lab {
             eprintln!("{}", String::from_utf8_lossy(&plan.stderr));
         }
         println!(
-            "v{VERSION} {platform} main={REVISION} verified={HELD} binary={binary}: retry and cached plan passed"
+            "{tag} {platform} main={revision} verified={held} pin={pin_digest} archive={archive} binary={binary}: retry and cached plan passed"
         );
         Ok(())
     }
@@ -246,11 +403,20 @@ fn main() -> io::Result<()> {
     let seed = args.next().expect("local seed repository").canonicalize()?;
     let mise = args.next().expect("mise executable").canonicalize()?;
     let root = args.next().expect("fresh directory");
-    assert!(root.is_absolute() && args.next().is_none());
+    assert!(root.is_absolute());
+    let options = args
+        .map(|arg| {
+            arg.into_os_string()
+                .into_string()
+                .map_err(|_| io::Error::other("invalid candidate argument"))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let subject = subject(&options)?;
     fs::create_dir(&root)?;
     // macOS temporary paths can traverse /var -> /private/var.
     let root = root.canonicalize()?;
     let lab = Lab {
+        subject,
         home: root.join("home"),
         bin: root.join("bin"),
         origin: root.join("origin.git"),
@@ -258,4 +424,44 @@ fn main() -> io::Result<()> {
     };
     lab.setup(&seed, &mise)?;
     lab.rehearse()
+}
+
+#[test]
+fn candidate_requires_complete_canonical_inputs() {
+    let args = [
+        "--candidate",
+        REVISION,
+        HISTORICAL_TAG,
+        HELD,
+        &"a".repeat(64),
+        &"b".repeat(64),
+    ]
+    .map(String::from);
+    assert!(matches!(
+        subject(&[]).unwrap().evidence,
+        Evidence::HistoricalBinary(_)
+    ));
+    assert!(matches!(
+        subject(&args).unwrap().evidence,
+        Evidence::PublishedPin(_)
+    ));
+    for count in 1..args.len() {
+        assert!(subject(&args[..count]).is_err());
+    }
+    for (index, value) in [
+        (0, "--other"),
+        (1, "main"),
+        (2, "14.50.4"),
+        (2, "v01.1.0"),
+        (2, "v1.2.3-rc.1"),
+        (2, "v1.2.3/other"),
+        (3, REVISION),
+        (3, "verified"),
+        (4, REVISION),
+        (5, &"X".repeat(64)),
+    ] {
+        let mut bad = args.clone();
+        bad[index] = value.into();
+        assert!(subject(&bad).is_err(), "accepted {bad:?}");
+    }
 }
