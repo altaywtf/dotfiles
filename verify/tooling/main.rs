@@ -52,9 +52,9 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
     let (expected, lines): (&str, &[usize]) = match path {
         // Profile package installation, runtime repair and their assertions.
         ".github/workflows/verify.yml" => (
-            "71f6f46c7b525737188bc37f25f0532f7e8ffb1a",
+            "0a66d91e30459a014f99173b19e439015cefc810",
             &[
-                120, 121, 168, 304, 334, 339, 341, 343, 344, 357, 361, 362, 365, 376, 380, 385, 389,
+                121, 122, 169, 305, 335, 340, 342, 344, 345, 358, 362, 363, 366, 377, 381, 386, 390,
             ],
         ),
         "bootstrap/native/src/agent.rs" => (

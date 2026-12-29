@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      attestations: read
     outputs:
       platforms: ${{ steps.changes.outputs.platforms == 'true' || steps.preview.outputs.version != '' }}
     steps:

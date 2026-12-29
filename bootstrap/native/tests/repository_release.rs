@@ -144,6 +144,7 @@ fn regular_releases_plan_without_retirement_overrides() {
     let plan = &release["jobs"]["plan"];
     read_only(plan);
     assert_eq!(plan["permissions"]["contents"], "read");
+    assert_eq!(plan["permissions"]["attestations"], "read");
     assert!(runs(plan, "wax plan-track stable project"));
     let source = fs::read_to_string("../../.github/workflows/release.yml")
         .unwrap()
@@ -169,6 +170,7 @@ fn main_previews_platform_skips_with_the_publishers_pinned_wax_and_stable_track(
     assert!(!scope.to_string().contains("secrets."));
     let setup = action(scope, "/wax/setup@");
     let release = workflow("release");
+    assert_eq!(scope["permissions"], release["jobs"]["plan"]["permissions"]);
     let publisher = action(&release["jobs"]["plan"], "/wax/setup@");
     assert_eq!(setup["uses"], publisher["uses"]);
     assert_eq!(setup["with"], publisher["with"]);
