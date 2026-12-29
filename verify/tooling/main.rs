@@ -216,7 +216,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
         "bootstrap/native/tests/caller_bridges.rs" => {
             ("0797d1a958942f3ee2b7b976eb4ca29e74102df5", &[30])
         }
-        "bootstrap/native/tests/entry.rs" => ("646ac470b6d5b9d6cbbb58ab15783b2e2e8d9887", &[35]),
+        "bootstrap/native/tests/entry.rs" => ("bf113e6f2f00529b3fde687974c09a781e7ec527", &[35]),
         "verify/lab/published.rs" => ("9e3d2687f4751c42b0c23fb9fcb312006a8e678e", &[172, 180]),
         "verify/release.sh" => ("39bbfb5266e4805b26378ddbc178bce759773e99", &[31, 43]),
         "verify/sandbox.sh" => (
