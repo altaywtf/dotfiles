@@ -6,12 +6,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
-fn render(home: &Path, source: &Path, name: &str) -> Vec<u8> {
+fn render(home: &Path, source: &Path, name: &str, role: &str, personal: bool) -> Vec<u8> {
+    let devbox = role == "devbox";
+    let workstation = role == "workstation";
+    let personal_host = (workstation || devbox) && personal;
     let data = json!({
         "temporarySource": false,
         "profile": {
-            "personal": false, "devbox": false, "workstation": false, "managed": false,
-            "personalHost": false, "tailscale": false, "agent": false
+            "personal": personal, "devbox": devbox, "workstation": workstation, "managed": false,
+            "personalHost": personal_host, "tailscale": devbox || personal_host, "agent": false
         }
     });
     let result = Command::new("chezmoi")
@@ -35,6 +38,88 @@ fn render(home: &Path, source: &Path, name: &str) -> Vec<u8> {
     );
     assert!(!result.stdout.is_empty(), "{name}");
     result.stdout
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn rendered_profiles_keep_updater_scope_schedule_and_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap().join("home & space");
+    fs::create_dir(&home).unwrap();
+    let repo = Path::new("../..").canonicalize().unwrap();
+    let source = repo.join("chezmoi");
+    let steps = [
+        "brew_formula",
+        "brew_cask",
+        "github_cli_extensions",
+        "custom_commands",
+    ];
+    for role in ["workstation", "devbox"] {
+        for personal in [false, true] {
+            let cat = |name| render(&home, &source, name, role, personal);
+            let plist = tmp.path().join("update.plist");
+            fs::write(
+                &plist,
+                cat("Library/LaunchAgents/local.dotfiles.software-update.plist"),
+            )
+            .unwrap();
+            let parsed = Command::new("/usr/bin/plutil")
+                .args(["-convert", "json", "-o", "-"])
+                .arg(plist)
+                .output()
+                .unwrap();
+            assert!(parsed.status.success(), "{parsed:?}");
+            let job: serde_json::Value = serde_json::from_slice(&parsed.stdout).unwrap();
+            assert_eq!(job["Label"], "local.dotfiles.software-update");
+            assert_eq!(job["ProcessType"], "Standard");
+            assert_eq!(job["Disabled"], true);
+            assert_eq!(job["RunAtLoad"], true);
+            assert!(job.get("KeepAlive").is_none());
+            assert_eq!(
+                job["StartCalendarInterval"],
+                json!([0, 6, 12, 18].map(|hour| json!({"Hour":hour,"Minute":0})))
+            );
+            assert_eq!(
+                job["ProgramArguments"],
+                json!([
+                    repo.join("dotfiles"),
+                    "software-update",
+                    "--",
+                    home.join(".local/share/mise/shims/topgrade"),
+                    "--config",
+                    home.join(".config/topgrade.toml"),
+                    "--no-tmux",
+                    "--no-ask-retry",
+                    "--only",
+                    steps[0],
+                    steps[1],
+                    steps[2],
+                    steps[3],
+                    "--notify-end",
+                    "on_failure",
+                    "--yes"
+                ])
+            );
+            let vars: std::collections::BTreeMap<String, String> =
+                serde_json::from_value(job["EnvironmentVariables"].clone()).unwrap();
+            assert_eq!(vars["HOMEBREW_NO_UPGRADE_QUIT_CASKS"], "1");
+            assert!(!vars.contains_key("HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS"));
+            assert_eq!(vars["HOMEBREW_NO_INSTALL_CLEANUP"], "1");
+            assert_eq!(vars["GIT_TERMINAL_PROMPT"], "0");
+            assert!(std::env::split_paths(&vars["PATH"]).any(|p| p == home.join(".local/bin")));
+            let config = String::from_utf8(cat(".config/topgrade.toml")).unwrap();
+            assert!(!config.contains("no_self_update"));
+            let config: toml::Value = toml::from_str(&config).unwrap();
+            assert_eq!(
+                config["pre_commands"]["Stable Homebrew"].as_str(),
+                Some("brew developer off")
+            );
+            assert_eq!(
+                serde_json::to_value(&config["misc"]["only"]).unwrap(),
+                json!(steps)
+            );
+        }
+    }
 }
 
 #[test]
@@ -73,7 +158,7 @@ fn base_matches_chezmoi_before_and_after_restoring_local_settings() {
         #[cfg(target_os = "linux")]
         ".config/systemd/user/dotfiles-software-update.timer",
     ]
-    .map(|name| (name, render(&home, &source, name)));
+    .map(|name| (name, render(&home, &source, name, "base", false)));
     let apply = || {
         tx.apply_managed(&source, false).unwrap();
         for (name, bytes) in &expected {

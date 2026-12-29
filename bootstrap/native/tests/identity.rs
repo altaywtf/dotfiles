@@ -4,6 +4,13 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 
+#[path = "identity/git.rs"]
+mod git;
+#[path = "identity/helpers.rs"]
+mod helpers;
+#[path = "identity/human.rs"]
+mod human;
+
 const HUMAN: &str = r#"[principal]
 name="Example"
 email="example@example.org"
@@ -35,10 +42,28 @@ fn init(home: &Path, text: &str, success: bool) -> Value {
 }
 
 fn identity(home: &Path, args: &[&str], success: bool) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+    let report = invoke(home, args, success);
+    assert_eq!(
+        report["status"],
+        if success { "initialized" } else { "failed" }
+    );
+    report
+}
+
+fn isolated(home: &Path, program: &str) -> Command {
+    let mut command = Command::new(program);
+    command
         .env_clear()
         .env("HOME", home)
-        .current_dir(home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .current_dir(home);
+    command
+}
+
+fn invoke(home: &Path, args: &[&str], success: bool) -> Value {
+    let output = isolated(home, env!("CARGO_BIN_EXE_dotfiles"))
         .arg("identity")
         .args(args)
         .output()
@@ -49,12 +74,25 @@ fn identity(home: &Path, args: &[&str], success: bool) -> Value {
         "{args:?}"
     );
     assert!(output.stderr.is_empty());
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture-secret"));
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        report["status"],
-        if success { "initialized" } else { "failed" }
-    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    for marker in ["PRIVATE KEY", "AGE-SECRET", "fixture-secret"] {
+        assert!(!stdout.contains(marker), "sensitive identity output");
+    }
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert!(report["status"].is_string());
+    for field in ["completed", "pending"] {
+        if field == "completed" || report.get(field).is_some() {
+            assert!(
+                report[field]
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string)),
+                "{field} must be an array of strings"
+            );
+        }
+    }
+    if let Some(principal) = report.get("principal") {
+        assert!(principal["email"].is_string());
+    }
     report
 }
 
@@ -123,23 +161,7 @@ fn application_checks_every_destination_before_writing() {
     std::os::unix::fs::symlink(tmp.path(), &link).unwrap();
     let home = link.as_path();
     init(home, APP, true);
-    let call = |action: &str, code: i32| {
-        let output = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
-            .env_clear()
-            .env("HOME", home)
-            .args(["identity", action, "--json"])
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(code),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        assert!(output.stderr.is_empty());
-        assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture-secret"));
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
-    };
+    let call = |action: &str, code: i32| invoke(home, &[action, "--json"], code == 0);
     assert_eq!(call("apply", 1)["completed"], json!([]));
     let config = home.join(".config/gh/extensions/gh-app-auth");
     fs::create_dir_all(config.join("keys")).unwrap();
@@ -179,6 +201,52 @@ fn application_checks_every_destination_before_writing() {
     );
     assert_eq!(call("apply", 0)["completed"], json!([]));
     assert_eq!(call("doctor", 0)["status"], "ready");
+    let helpers = isolated(home, "git")
+        .args([
+            "config",
+            "--global",
+            "--includes",
+            "--get-all",
+            "credential.https://github.com.helper",
+        ])
+        .output()
+        .unwrap();
+    assert!(helpers.status.success());
+    assert_eq!(
+        helpers.stdout,
+        format!("\n!{} git-credential\n", helper.display()).as_bytes()
+    );
+    assert!(!home.join(".ssh").exists());
+    assert!(!home.join(".config/fnox").exists());
+    for name in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_CONFIG_DIR",
+        "GIT_CONFIG_GLOBAL",
+        "XDG_CONFIG_HOME",
+    ] {
+        let output = isolated(home, env!("CARGO_BIN_EXE_dotfiles"))
+            .env(name, "fixture-secret")
+            .args(["identity", "doctor", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture-secret"));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["status"], "failed");
+        assert_eq!(report["completed"], json!([]));
+    }
+    fs::write(&helper, "#!/bin/sh\necho fixture-secret\necho fixture-secret >&2\ntest -z \"${SSH_AUTH_SOCK-}${FNOX_AGE_KEY-}\"\n").unwrap();
+    let verify = isolated(home, env!("CARGO_BIN_EXE_dotfiles"))
+        .env("SSH_AUTH_SOCK", "fixture-secret")
+        .env("FNOX_AGE_KEY", "fixture-secret")
+        .args(["identity", "doctor", "--json"])
+        .output()
+        .unwrap();
+    assert!(verify.status.success());
+    assert!(verify.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&verify.stdout).contains("fixture-secret"));
     fs::write(&helper, "#!/bin/sh\nexit 1\n").unwrap();
     assert_eq!(call("doctor", 1)["status"], "failed");
 }
@@ -265,6 +333,8 @@ fn invalid_inputs_leave_the_home_unconfigured() {
     let home = tmp.path();
     for bad in [
         format!("{HUMAN}unexpected='fixture-secret'"),
+        HUMAN.replace("Example", " Example "),
+        HUMAN.replace("Example", r"Example\u0000"),
         format!("{HUMAN}[ssh]\nauthentication='~/.ssh/key.pub'\nsigning='~/.ssh/key'"),
         APP.replace("other/*", "example/*"),
         APP.replace("id=2", "id=0"),

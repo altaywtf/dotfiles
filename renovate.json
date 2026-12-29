@@ -1,18 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "github>altaywtf/.github:renovate-config",
-    "github>uinaf/.github:renovate-vite-plus-versions"
+    "github>altaywtf/.github:renovate-config"
   ],
   "platformAutomerge": true,
   "packageRules": [
     {
-      "description": "Hold the changelog preset for release-notes-generator 14; newer presets require writer 9 and must be upgraded together",
-      "matchPackageNames": ["conventional-changelog-conventionalcommits"],
-      "allowedVersions": "10.2.1"
-    },
-    {
-      "description": "Keep CI, bootstrap, and installed Node on the same release",
+      "description": "Update the profile Node runtime",
       "matchPackageNames": ["node"],
       "groupName": "Node.js",
       "rangeStrategy": "bump"
@@ -45,7 +39,7 @@
       "groupName": "mise CLI patch and minor"
     },
     {
-      "description": "Keep repository and installed pnpm together in one push, with no release age: pnpm/pnpm pins each release at once",
+      "description": "Keep the profile pnpm pin on its existing release schedule",
       "matchPackageNames": ["pnpm"],
       "groupName": "pnpm",
       "minimumReleaseAge": null,

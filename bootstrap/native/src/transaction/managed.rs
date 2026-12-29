@@ -163,7 +163,11 @@ impl Source<'_> {
             .args(["managed", "--include", kind, "--path-style", "absolute"])
             .output()?;
         if !output.status.success() {
-            return Err(Error::other("cannot list managed files"));
+            return Err(Error::other(format!(
+                "chezmoi managed failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
         }
         let paths = String::from_utf8(output.stdout).map_err(Error::other)?;
         paths
@@ -214,7 +218,12 @@ impl Source<'_> {
         }
         let output = self.command().arg("cat").arg(path).output()?;
         if !output.status.success() {
-            return Err(Error::other(format!("cannot render {}", path.display())));
+            return Err(Error::other(format!(
+                "cannot render {} ({}): {}",
+                path.display(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
         }
         if link {
             Ok(fs::read_link(path)?.as_os_str().as_bytes() != output.stdout.trim_ascii_end())
@@ -382,12 +391,13 @@ pub(super) fn renderer(source: &Path) -> io::Result<PathBuf> {
     };
     let mut output = locate()?;
     if !output.status.success() {
-        if !Command::new("mise")
+        let status = Command::new("mise")
             .args(["--no-config", "install", &tool])
-            .status()?
-            .success()
-        {
-            return Err(Error::other(format!("cannot install {tool}")));
+            .status()?;
+        if !status.success() {
+            return Err(Error::other(format!(
+                "cannot install {tool} through mise ({status})"
+            )));
         }
         output = locate()?;
     }
@@ -404,21 +414,28 @@ pub(super) fn renderer(source: &Path) -> io::Result<PathBuf> {
 
 pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
     let preview = args[0] == "diff";
+    let conflict = |e: Error| (3, e.to_string());
+    let state = super::inspect(home).map_err(conflict)?;
+    // Only the direct file installer accepts a first-run environment default.
+    // Keep the selection in args so the locked transaction parses it too.
+    if let [cmd, action] = args.as_slice()
+        && cmd == "files"
+        && matches!(action.as_str(), "apply" | "diff")
+        && state.recorded.is_none()
+        && let Some(name) = std::env::var_os("DOTFILES_PROFILE")
+    {
+        let name = name
+            .into_string()
+            .map_err(|_| (2, "Invalid profile".to_owned()))?;
+        args.extend(["--profile".to_owned(), name]);
+    }
     if preview {
         args.insert(0, "plan".into());
     } else if let [_, _, flag, name] = args.as_slice()
         && flag == "--profile"
     {
-        let profile: Selection = serde_json::from_value(name.as_str().into())
-            .map_err(|_| (2, "Invalid file profile".to_owned()))?;
-        args.truncate(2);
-        args.extend(
-            profile
-                .name()
-                .replace(' ', " --")
-                .split_whitespace()
-                .map(String::from),
-        );
+        let profile = Selection::profile_args(name)?;
+        args.splice(2.., profile);
     }
     if !matches!(
         args.get(1).map(String::as_str),
@@ -439,17 +456,19 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     }
     let fail = |e: Error| (1, e.to_string());
     let request = super::Request::parse(&args)?;
-    let conflict = |e: Error| (3, e.to_string());
-    let state = super::inspect(home).map_err(conflict)?;
     let target = request.decide(state)?.target;
-    if preview && target == Selection::Agent {
-        return crate::agent::run(home, "diff");
-    }
-    if target == Selection::Agent || state.recorded == Some(Selection::Agent) {
-        return Err((2, "use dotfiles agent for dedicated accounts".into()));
-    }
-    let temporary = super::services::omit_updater(&std::env::current_dir().map_err(fail)?, target)
-        .map_err(fail)?;
+    let steps = match target.installation() {
+        crate::plan::Installation::AgentRuntime if preview => {
+            return crate::agent::run(home, "diff");
+        }
+        crate::plan::Installation::Human(steps) if state.recorded != Some(Selection::Agent) => {
+            steps
+        }
+        _ => {
+            return Err((2, "use dotfiles agent for dedicated accounts".into()));
+        }
+    };
+    let temporary = super::services::detached();
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let source = Path::new("chezmoi").canonicalize().map_err(fail)?;
     let binary = renderer(&source).map_err(fail)?;
@@ -492,17 +511,8 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
                 "Preview excludes switch cleanup. Review docs/profiles.md before changing roles or options."
             );
             println!("Per-user convergence steps for {}:", target.name());
-            #[cfg(target_os = "macos")]
-            if target.facts().personal_host {
-                println!("install-openmono");
-            } else if target == Selection::Workstation {
-                println!("install-slopwake");
-            }
-            println!("apply-dotfiles\ninstall-runtimes\nconfigure-codex");
-            if target.facts().workstation {
-                println!("install-browse");
-            }
-            println!("sync-agents\n\nDotfile changes:");
+            println!("{}", crate::plan::Step::preview(&steps));
+            println!("\nDotfile changes:");
         }
         let status = context
             .command()
@@ -517,6 +527,9 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
         return Ok(format!("Previewed {}", target.name()));
     }
     let mut tx = Transaction::begin(home, &args).map_err(fail)?;
+    if tx.expected != state {
+        return Err((3, "profile changed during setup; retry".into()));
+    }
     tx.install_files(&source, binary, temporary).map_err(fail)?;
     tx.publish().map_err(fail)?;
     let target = tx.target();

@@ -2,7 +2,8 @@
 
 Topgrade updates installed software and applies the enrolled profile, on a
 launchd agent (macOS) or systemd user timer (Linux).
-[schedule.ts](../maintenance/schedule.ts) routes the commands below;
+The [Rust scheduler](../bootstrap/native/src/schedule.rs) handles enrollment,
+status and on-demand requests;
 the [Topgrade config](../chezmoi/private_dot_config/topgrade.toml.tmpl) selects
 steps.
 
@@ -17,6 +18,21 @@ mise run maintenance:status
 mise run maintenance:update   # starts a run; check status and logs for the result
 ```
 
+The mise tasks call `./dotfiles schedule` with `enable`, `disable`, `status`
+or `run` (`maintenance:update`). Replace direct calls to the removed
+`maintenance/schedule.ts` and platform scripts with these commands. Enroll a
+full checkout on local `main` tracking `origin/main` at the approved revision.
+The first invocation at each new checkout revision needs mise and network
+access to verify the release. Unpublished native changes can prevent startup.
+User jobs call `./dotfiles software-update`. Before upgrading an older
+checkout, let the current Topgrade run finish and
+[check the loaded command](#recover-an-older-schedule). Leave disabled jobs off.
+
+If a change is in progress, wait for it to finish before checking status
+again. If status reports an incomplete change, the scheduler may already
+have acted. Retry the same command to finish recording the result, or run
+`./dotfiles schedule disable` to keep updates off. Check status again.
+
 - Linux needs systemd lingering (`sudo loginctl enable-linger <user>`), or the
   timer stops at logout.
 - Runs get no sudo or interactive input; privileged installers may need an
@@ -29,13 +45,16 @@ mise run maintenance:update   # starts a run; check status and logs for the resu
 
 ## Dotfiles Convergence
 
-[converge.ts](../maintenance/converge.ts) updates to the `verified` branch, which
-[CI](../.github/workflows/verify.yml) moves to each `main` commit that passes on
-macOS, Linux and the profile sandboxes. Without that branch on `origin` it fails, so a fork must run the
-workflow on `main` first.
+[`./dotfiles converge`](../bootstrap/native/src/transaction/converge.rs) requires an existing `verified`
+branch on `origin`. During the [migration](https://github.com/altaywtf/dotfiles/issues/863),
+[CI](../.github/workflows/verify.yml) publishes and inspects releases while
+`verified` stays on the last approved revision. The updater fast-forwards
+local `main` only to `origin/verified`. Checking out `verified` directly
+skips convergence because it is not the default branch. A
+[marked archive](bootstrap.md#source-archive-without-git) cannot follow Git updates.
 
 It skips a checkout that is dirty, detached, diverged or ahead of `verified`, with
-only a warning. Push or discard local work; a pushed commit applies once CI passes.
+only a warning. Preserve local work; a pushed commit applies once it reaches `verified`.
 [Agent source](agents.md#local-settings) checkouts get the same checks but follow
 their default branch.
 
@@ -45,46 +64,63 @@ mise trust, dependency preparation and independent Topgrade tasks can still run.
 
 ### Recover an Older Schedule
 
-If Topgrade rejects `--no-self-update` or the runner cannot import checkout
-packages, work from the enrolled checkout as its owner. On a TypeScript
-checkout, run:
+If the checkout advanced and maintenance failed after `maintenance/run.ts`
+was removed, the old job cannot repair itself. From the persistent checkout
+as its owner, confirm that `bootstrap/native/active` exists. Run
+`./dotfiles prepare` and then `./dotfiles schedule status`. Note whether
+updates were enabled before the failure. Status can exit nonzero for a
+disabled, obsolete or interrupted job.
+
+For a user timer or LaunchAgent, wait for any active update to finish.
+Disable the old job before refreshing the managed files:
 
 ```sh
-./dotfiles prepare
-node maintenance/converge.ts
-```
-
-On a native checkout (`bootstrap/native/active` exists), run
-`./dotfiles converge` instead. Native `prepare` only verifies the CLI.
-
-Check that convergence reports the updated revision. If it skipped local
-changes, preserve your work and retry from a clean default branch. If the
-updated checkout still uses the TypeScript launcher, restore its dependencies
-and refresh the schedule from that revision:
-
-```sh
-mise exec -- pnpm install --frozen-lockfile
+./dotfiles schedule disable
 ./dotfiles maintain
-mise run maintenance:status
 ```
 
-If macOS reports `Reload required`, wait for the job to finish. For a user
-agent, run `mise run maintenance:disable` then `mise run maintenance:enable`.
-For a system daemon, have the host administrator reload it through host
-provisioning. Run `mise run maintenance:status` again to confirm the loaded
-arguments match. If the job is disabled, follow [Enable and Use](#enable-and-use).
+Stop on any error. Check that `ExecStart` in
+`~/.config/systemd/user/dotfiles-software-update.service` or `ProgramArguments`
+in `~/Library/LaunchAgents/local.dotfiles.software-update.plist` now calls
+this checkout's `dotfiles software-update`. Leave disabled jobs off. Only
+if you want to resume updates, run `./dotfiles schedule enable` and then
+`./dotfiles schedule status`. Enabling can start an update immediately.
+For a system LaunchDaemon, ask the administrator to refresh and reload
+the job through host provisioning instead of enrolling a user agent.
+
+If macOS reports `Reload required`, compare the arguments in
+`launchctl print "gui/$(id -u)/local.dotfiles.software-update"` with the
+plist. On Linux, use `systemctl --user show dotfiles-software-update.service
+-p ExecStart`. A stale loaded command still needs the repair above, even
+when the file on disk is current.
 
 Avoid running Topgrade directly with the obsolete `no_self_update` setting:
 Topgrade 18 can ignore the configured step list and run unrelated updates.
 
 ## Portable Windows Transcript Sources
 
-On Windows with Node 26, run `node maintenance/portable-sources.ts NEW_DIRECTORY`
-as the enrolled user. Choose a new directory inside private, encrypted storage.
+Build the [Windows executable](../bootstrap/windows/README.md#build).
+As the enrolled user, run this from the checkout root in PowerShell 7.
+Replace `NEW_DIRECTORY` with a new directory outside the source trees in
+private, encrypted storage. It inherits the parent directory's permissions.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+.\bootstrap\windows\target\release\dotfiles-windows.exe --portable-sources NEW_DIRECTORY
+```
+
+For an existing backup job, keep the working command and its checkout
+available until you verify a separate backup and restore with the new
+executable. Then update only the staging command to use the executable's
+absolute path and `--portable-sources`. Keep the same enrollment, encrypted
+repository, snapshot tag and retention policy. Preserve previous snapshots.
+
 The command stages OpenCode sessions, messages and parts, Claude project JSONL,
 Codex rollouts (including archived sessions) and any Codex thread history
 databases with a project map. It excludes the OpenCode account and credential
-tables. Transcript text can itself be sensitive. This job requires all three
+tables and strips top-level `native` and `credentialID` from OpenCode messages
+and parts. Transcript text can itself be sensitive. This job requires all three
 clients at their default locations so a missing source cannot silently pass.
 Review `unavailable` (unreadable Codex state databases) and `unmapped`
 (threads without a unique project) before relying on project associations.
@@ -114,7 +150,7 @@ dir="$HOME/.local/state/dotfiles/transcripts"
 touch "$dir/enabled"
 ```
 
-[The job](../maintenance/transcripts.ts) indexes the local agents with
+[The job](../bootstrap/native/src/transcripts.rs) indexes the local agents with
 [Recall](https://github.com/uinaf/recall) and exports one verified archive to
 `recall/` in that directory. Use separate OS accounts for separate archives.
 Remove the `enabled` marker to stop scheduled collection. Manual runs always
@@ -248,9 +284,43 @@ journalctl --user -u dotfiles-software-update   # Linux; other logs in ~/.local/
   `~/.local/state/dotfiles/updates/diagnostics/software-update-timeout.json`.
 
 For Telegram failure alerts on always-on hosts, provision an owner-only
-`~/.config/dotfiles/update-alerts.json` through the host's secret owner. `AlertConfig` in [run-legacy.ts](../maintenance/run-legacy.ts) owns
-its fields. A scheduler that never starts, or a sleeping or powered-off host,
-sends nothing; check `maintenance:status` for freshness.
+`~/.config/dotfiles/update-alerts.json` through the host's secret owner.
+The [alert destination](../bootstrap/native/src/updates/alerts.rs) requires
+`botToken` and `chatId` strings. A scheduler that never starts, or a sleeping or powered-off host,
+sends nothing.
+
+### Inspect a Failed Launch
+
+Receipts and Telegram alerts start inside the verified CLI. If mise is
+missing or the launcher cannot download or verify the release, the job can
+exit before Topgrade starts. It sends no alert and leaves any previous
+receipt and alert state unchanged. A recent success can belong to an earlier
+run. `maintenance:status` uses the same launcher and can fail too.
+
+As the job owner, check the last exit and logs directly. An active timer or
+loaded job alone does not tell you whether the last update succeeded.
+
+Linux:
+
+```sh
+systemctl --user show dotfiles-software-update.service -p Result -p ExecMainStatus -p ExecMainExitTimestamp
+journalctl --user -u dotfiles-software-update.service -n 80 --no-pager
+```
+
+On macOS, inspect the login agent or, for a headless devbox, the system
+daemon. Look for `last exit code` and check the log for launcher errors.
+
+```sh
+launchctl print "gui/$(id -u)/local.dotfiles.software-update"
+launchctl print "system/local.dotfiles.software-update.$(id -un)"
+tail -n 80 ~/Library/Logs/dotfiles/software-update.log
+```
+
+Compare the latest attempt with `startedAt` and `finishedAt` in
+`~/.local/state/dotfiles/updates/software-update.json`. The file can be
+missing if the first launch failed. Once the cause is fixed, run
+`./dotfiles prepare` from the enrolled checkout and check for a fresh
+receipt after the next scheduled run.
 
 ## Disable, Reload, and Recover
 
@@ -258,6 +328,41 @@ sends nothing; check `maintenance:status` for freshness.
 mise run maintenance:status
 mise run maintenance:disable
 ```
+
+If the launcher cannot start or the command fails, check the service manager
+directly. Wait for any enrollment change to finish and keep other operators
+from changing enrollment while you stop the job. As the job owner, run each
+command separately, even if an earlier command fails. Wait for running work
+to finish first if you need it to complete.
+
+On Linux, disable the timer and stop the service. Check both even if a
+command fails. Expect a disabled, inactive timer and an inactive service.
+
+```sh
+systemctl --user disable --now dotfiles-software-update.timer
+systemctl --user stop dotfiles-software-update.service
+systemctl --user is-enabled dotfiles-software-update.timer
+systemctl --user is-active dotfiles-software-update.timer dotfiles-software-update.service
+```
+
+On macOS, disable the user agent and boot it out if loaded. Confirm that
+`print-disabled` lists the label as disabled and `print` reports that the
+service cannot be found. A [system daemon](#headless-devbox-updates)
+requires the administrator to stop it separately.
+
+```sh
+domain="gui/$(id -u)"
+job="$domain/local.dotfiles.software-update"
+launchctl disable "$job"
+launchctl bootout "$job"
+launchctl print-disabled "$domain"
+launchctl print "$job"
+launchctl print "system/local.dotfiles.software-update.$(id -un)"
+```
+
+These commands leave the checkout's enrollment records unchanged. Once the
+release and state directory are accessible, run `./dotfiles schedule disable`
+again to record the preference. Leave backups and receipts in place.
 
 - macOS: to reload changed plists, wait for idle, disable, apply dotfiles, then
   enable. Keep the standard process class so transcript indexing can read

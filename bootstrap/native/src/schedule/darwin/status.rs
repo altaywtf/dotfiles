@@ -209,7 +209,9 @@ impl Scheduler<'_> {
                 }
             }
         }
-        Ok(lines.join("\n"))
+        let report = lines.join("\n");
+        super::super::check_loaded(loaded).map_err(|(_, msg)| fail(format!("{report}\n{msg}")))?;
+        Ok(report)
     }
 }
 
@@ -245,6 +247,59 @@ mod tests {
             assert!(warning(Some(invalid), now).unwrap().contains("unreadable"));
         }
         assert!(warning(None, now).unwrap().contains("no update receipt"));
+        for fresh in [
+            r#"{"finishedAt":"2026-09-07T06:30:00Z"}"#,
+            r#"{"finishedAt":"2026-09-06T23:30:00Z"}"#,
+            r#"{"state":"running","startedAt":"2026-09-07T11:00:00Z"}"#,
+        ] {
+            assert_eq!(warning(Some(fresh), now), None);
+        }
+        assert!(
+            warning(Some(r#"{"finishedAt":"2026-09-06T22:00:00Z"}"#), now)
+                .unwrap()
+                .contains("older than 13 hours")
+        );
+    }
+
+    #[test]
+    fn comparison_uses_only_job_arguments_and_explicit_environment() {
+        let loaded = "arguments = {\n/checkout/dotfiles\n--yes\n}\n\
+            environment = {\nPATH => local\nGIT_TERMINAL_PROMPT => 0\nNO_COLOR => 1\nXPC_SERVICE_NAME => job\n}\n\
+            inherited environment = {\nSSH_AUTH_SOCK => socket\n}\n\
+            default environment = {\nPATH => system\n}";
+        let disk = serde_json::json!({
+            "ProgramArguments":["/checkout/dotfiles","--yes"],
+            "EnvironmentVariables":{"PATH":"local","GIT_TERMINAL_PROMPT":"0","NO_COLOR":"1","XPC_SERVICE_NAME":"job"},
+            "WorkingDirectory":"/elsewhere","StartCalendarInterval":[{"Hour":3,"Minute":0}]
+        });
+        let mut inherited = disk.clone();
+        inherited["EnvironmentVariables"]["SSH_AUTH_SOCK"] = "socket".into();
+        let disk = disk.to_string();
+        assert_eq!(compare(loaded, &disk), Some(vec![]));
+        for (comparison, message) in [
+            (
+                compare(&loaded.replace("--yes", "--dry-run"), &disk),
+                "ProgramArguments differ",
+            ),
+            (
+                compare(&loaded.replace("NO_COLOR => 1", "NO_COLOR => 0"), &disk),
+                "EnvironmentVariables.NO_COLOR differs",
+            ),
+            (
+                compare(loaded, &inherited.to_string()),
+                "EnvironmentVariables.SSH_AUTH_SOCK differs",
+            ),
+        ] {
+            let drift = comparison.unwrap();
+            assert_eq!(drift.len(), 1);
+            assert!(drift[0].contains(message));
+        }
+        assert_eq!(compare("garbage without blocks", &disk), None);
+        assert_eq!(compare(loaded, "null"), None);
+        assert_eq!(
+            compare(loaded, r#"{"ProgramArguments":"not-a-list"}"#),
+            None
+        );
     }
 
     #[test]

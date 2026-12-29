@@ -6,7 +6,7 @@ use rustix::{fs::Mode, process::umask};
 use serde::Deserialize;
 use std::fs::{self, DirBuilder};
 use std::io::{self, Error};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -91,6 +91,32 @@ fn verify(path: &Path) -> io::Result<Counts> {
     Ok(counts)
 }
 
+#[derive(PartialEq)]
+struct Export {
+    device: u64,
+    inode: u64,
+    changed: (i64, i64),
+}
+
+impl Export {
+    fn inspect(path: &Path) -> io::Result<Self> {
+        if !checked(path, false)? {
+            return Err(Error::other("Missing Recall export"));
+        }
+        let meta = fs::symlink_metadata(path)?;
+        Ok(Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+
+    fn verified(path: &Path) -> io::Result<(Self, Counts)> {
+        let export = Self::inspect(path)?;
+        Ok((export, verify(path)?))
+    }
+}
+
 impl Job {
     fn restic(&self) -> Command {
         let mut cmd = Command::new("fnox");
@@ -116,7 +142,7 @@ impl Job {
         Ok(files)
     }
 
-    fn upload(&mut self, latest: &Path) -> io::Result<()> {
+    fn upload(&mut self, latest: &Path, verified_latest: Option<Export>) -> io::Result<()> {
         if !self.config.try_exists()? {
             return Ok(());
         }
@@ -127,10 +153,34 @@ impl Job {
                 return Ok(());
             }
         }
+        // Restic traverses directory arguments recursively, including files
+        // unrelated to Recall. Keep the absolute restore paths, but name only
+        // the verified exports, including older generations.
+        let files = self.exported()?;
+        if files.last().map(PathBuf::as_path) != Some(latest) {
+            return Err(Error::other("Recall exports changed before backup; retry"));
+        }
+        let mut verified = Vec::new();
+        for file in &files[..files.len() - 1] {
+            verified.push(Export::verified(file)?.0);
+        }
+        verified.push(match verified_latest {
+            Some(export) => export,
+            None => Export::verified(latest)?.0,
+        });
+        let current = files
+            .iter()
+            .map(|f| Export::inspect(f))
+            .collect::<io::Result<Vec<_>>>()?;
+        if self.exported()? != files || current != verified {
+            return Err(Error::other(
+                "Recall exports changed during verification; retry",
+            ));
+        }
         output(
             self.restic()
                 .args(["backup", "--tag", "transcripts"])
-                .arg(&self.archives),
+                .args(files),
         )?;
         store(&self.dir, "uploaded", b"")?;
         self.report
@@ -146,11 +196,14 @@ impl Job {
             && self.scheduled
             && today(latest)?
         {
-            if checked(&pending, false)? {
-                verify(latest)?;
+            let verified = if checked(&pending, false)? {
+                let (export, _) = Export::verified(latest)?;
                 fs::remove_file(pending)?;
-            }
-            return self.upload(latest);
+                Some(export)
+            } else {
+                None
+            };
+            return self.upload(latest, verified);
         }
         output(Command::new("recall").arg("index"))?;
         store(&self.dir, "verification-pending", b"")?;
@@ -159,12 +212,12 @@ impl Job {
             .exported()?
             .pop()
             .ok_or_else(|| Error::other("recall export wrote no archive."))?;
-        let Counts { session, message } = verify(&latest)?;
+        let (export, Counts { session, message }) = Export::verified(&latest)?;
         fs::remove_file(pending)?;
         self.report.push_str(&format!(
             "Verified {session} conversations and {message} messages.\n"
         ));
-        self.upload(&latest)
+        self.upload(&latest, Some(export))
     }
 
     fn execute(&mut self, home: &Path, args: &[String]) -> io::Result<()> {

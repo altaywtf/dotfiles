@@ -6,6 +6,81 @@ use std::{
     process::Command,
 };
 
+#[path = "support/script.rs"]
+mod script;
+
+#[test]
+fn installed_update_exec_preserves_pid_signal_and_arguments() -> io::Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::Duration;
+    use wait_timeout::ChildExt;
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let repo = home.join("checkout with spaces");
+    let launcher = repo.join("dotfiles");
+    let launch = repo.join("bootstrap/native/launch.sh");
+    fs::create_dir_all(launch.parent().unwrap())?;
+    fs::create_dir(home.join("bin"))?;
+    script::executable(&home.join("bin/mise"), "#!/bin/sh\nexit 91\n")?;
+    script::executable(&launcher, include_str!("../../../dotfiles"))?;
+    fs::write(&launch, "exec \"$CLI\" \"$@\"\n")?;
+    let invoke = |args: &[&str]| -> io::Result<_> {
+        let mut child = Command::new(&launcher)
+            .args(args)
+            .current_dir(&home)
+            .env_clear()
+            .env("CLI", env!("CARGO_BIN_EXE_dotfiles"))
+            .env("HOME", &home)
+            .env("PATH", format!("{}/bin:/usr/bin:/bin", home.display()))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let pid = child.id();
+        if child.wait_timeout(Duration::from_secs(10))?.is_none() {
+            child.kill()?;
+            child.wait()?;
+            panic!("runner timed out");
+        }
+        Ok((pid, child.wait_with_output()?))
+    };
+    assert_eq!(invoke(&["software-update", "--"])?.1.status.code(), Some(2));
+    let failed = invoke(&["software-update", "--", "/bin/sh", "-c", "exit 19"])?.1;
+    assert_eq!(failed.status.code(), Some(19), "{failed:?}");
+    fs::write(
+        &launch,
+        r#"printf '%s\n' "$$" "$PWD" "$HOME" "$0" "$@"
+exit 37
+"#,
+    )?;
+    let args = [
+        "software-update",
+        "--",
+        "/fixture command",
+        "--config",
+        "a * b",
+        "",
+    ];
+    let (pid, output) = invoke(&args)?;
+    assert_eq!(output.status.code(), Some(37), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "{pid}\n{0}\n{0}\n{1}\n{2}\n",
+            home.display(),
+            launch.display(),
+            args.join("\n")
+        )
+    );
+    fs::write(&launch, "kill -TERM $$\n")?;
+    assert_eq!(
+        invoke(&args)?.1.status.signal(),
+        Some(signal_hook::consts::SIGTERM)
+    );
+    assert!(!repo.join("node_modules").exists());
+    Ok(())
+}
+
 #[test]
 fn receipts_survive_failed_updates_and_broken_history() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -48,10 +123,8 @@ fn receipts_survive_failed_updates_and_broken_history() -> io::Result<()> {
     writeln!(live, "old")?;
     fs::write(dir.join("software-update-2000-01-01.log"), "old")?;
     fs::write(dir.join("other-2000-01-01.log"), "keep")?;
-    assert_eq!(
-        run("/bin/sh", &["-c", "exit 23"], 23)?["alert"],
-        "not-configured"
-    );
+    let failed = run("/bin/sh", &["-c", "exit 23"], 23)?;
+    assert_eq!(failed["alert"], "not-configured");
     writeln!(live, "new")?;
     assert_eq!(fs::read_to_string(&log)?, "new\n");
     assert!(!dir.join("software-update-2000-01-01.log").exists());
@@ -73,9 +146,33 @@ fn receipts_survive_failed_updates_and_broken_history() -> io::Result<()> {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["state"], "running");
     assert_eq!(rows[1]["startedAt"], rows[0]["startedAt"]);
+    assert_eq!(rows[1], failed);
+    assert_eq!(history.metadata()?.permissions().mode() & 0o777, 0o600);
     fs::remove_file(&history)?;
     fs::create_dir(&history)?;
     run("/missing-update-command", &[], 127)?;
+    for previous in [
+        "invalid",
+        r#"{"cleanupComplete":false}"#,
+        r#"{"state":"running"}"#,
+    ] {
+        fs::write(&receipt, previous)?;
+        run("/bin/sh", &["-c", "echo once >> attempts"], 0)?;
+    }
+    fs::remove_file(&receipt)?;
+    fs::create_dir(&receipt)?;
+    run(
+        "/bin/sh",
+        &[
+            "-c",
+            "rmdir .local/state/dotfiles/updates/software-update.json || exit 7; echo once >> attempts",
+        ],
+        0,
+    )?;
+    assert_eq!(
+        fs::read_to_string(home.join("attempts"))?,
+        "once\n".repeat(4)
+    );
     let settings = home.join(".config/dotfiles");
     fs::create_dir_all(&settings)?;
     fs::write(settings.join("update-alerts.json"), "invalid")?;

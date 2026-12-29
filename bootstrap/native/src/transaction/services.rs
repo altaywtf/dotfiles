@@ -1,32 +1,11 @@
 use super::{Selection, Transaction};
 use std::io::{self, Error, ErrorKind};
 use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
-fn detached() -> bool {
+pub(super) fn detached() -> bool {
     std::env::var_os("DOTFILES_TEMPORARY_SOURCE").is_some_and(|v| v == "1")
-}
-
-pub(super) fn omit_updater(repo: &Path, target: Selection) -> io::Result<bool> {
-    if detached() {
-        return Ok(true);
-    }
-    if target != Selection::DevboxManaged
-        && !repo.join("bootstrap/native/active").try_exists()?
-        && repo.join("maintenance/run.ts").try_exists()?
-        && ![
-            "node_modules/effect/package.json",
-            "node_modules/@effect/platform-node/package.json",
-        ]
-        .iter()
-        .all(|file| repo.join(file).is_file())
-    {
-        eprintln!(
-            "Scheduled updates omitted: restore updater dependencies with `mise exec -- pnpm install --frozen-lockfile`, then run `./dotfiles maintain`"
-        );
-        return Ok(true);
-    }
-    Ok(false)
 }
 
 pub(super) fn temporary(home: &Path) -> io::Result<()> {
@@ -111,13 +90,27 @@ fn manager_path(home: &Path, environment: &str) -> io::Result<std::ffi::OsString
     std::env::join_paths(front.iter().cloned().chain(tail)).map_err(Error::other)
 }
 
-fn require(cmd: &mut Command) -> io::Result<()> {
-    let status = cmd.status()?;
+#[derive(Debug)]
+pub(super) struct ServiceFailure {
+    operation: &'static str,
+    pub(super) status: std::process::ExitStatus,
+}
+
+impl std::fmt::Display for ServiceFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.operation, self.status)
+    }
+}
+
+impl std::error::Error for ServiceFailure {}
+
+#[cfg(target_os = "linux")]
+fn require(cmd: &mut Command, operation: &'static str) -> io::Result<()> {
+    let status = cmd
+        .status()
+        .map_err(|e| Error::new(e.kind(), format!("{operation}: {e}")))?;
     if !status.success() {
-        return Err(Error::other(format!(
-            "{} failed: {status}",
-            cmd.get_program().to_string_lossy()
-        )));
+        return Err(Error::other(ServiceFailure { operation, status }));
     }
     Ok(())
 }
@@ -132,17 +125,6 @@ impl Transaction {
         self.check()?;
         if self.target == Selection::Agent || self.expected.recorded.is_none() {
             return Err(Error::other("services require a reserved human account"));
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let uid = rustix::process::getuid().as_raw();
-            if uid != 0 && matches!(self.target, Selection::Devbox | Selection::DevboxPersonal) {
-                require(
-                    Command::new("launchctl")
-                        .args(["disable", &format!("gui/{uid}/com.apple.photoanalysisd")]),
-                )?;
-                eprintln!("Photos analysis disabled; an existing process may remain until logout");
-            }
         }
         #[cfg(target_os = "linux")]
         {
@@ -160,8 +142,14 @@ impl Transaction {
                     &String::from_utf8(output.stdout)
                         .map_err(|_| Error::other("invalid manager environment"))?,
                 )?);
-                require(&mut systemctl("daemon-reload"))?;
-                require(systemctl("set-environment").arg(arg))?;
+                require(
+                    &mut systemctl("daemon-reload"),
+                    "systemctl --user daemon-reload",
+                )?;
+                require(
+                    systemctl("set-environment").arg(arg),
+                    "systemctl --user set-environment",
+                )?;
             }
         }
         Ok(())
@@ -210,13 +198,13 @@ mod tests {
         ] {
             let path = home.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, body).unwrap();
+            std::fs::write(&path, &body).unwrap();
             assert!(temporary(home).is_err());
             inspect_updater(home, Some(&checkout.canonicalize().unwrap())).unwrap();
             assert!(inspect_updater(home, None).is_err());
             std::fs::remove_dir(&checkout).unwrap();
             temporary(home).unwrap();
-            assert!(path.exists());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
             std::fs::remove_file(path).unwrap();
             std::fs::create_dir(&checkout).unwrap();
         }

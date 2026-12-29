@@ -10,7 +10,7 @@ pub(crate) struct Facts {
     pub(crate) devbox: bool,
     pub(crate) workstation: bool,
     managed: bool,
-    pub(super) personal_host: bool,
+    pub(crate) personal_host: bool,
     pub(super) tailscale: bool,
     agent: bool,
 }

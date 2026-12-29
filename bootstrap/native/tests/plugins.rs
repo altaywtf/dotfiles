@@ -106,3 +106,486 @@ esac
     assert!(!error.contains("private-detail"));
     Ok(())
 }
+
+use serde_json::json;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+struct Setup {
+    _owner: tempfile::TempDir,
+    home: PathBuf,
+    lock: PathBuf,
+}
+
+fn shared() -> Value {
+    json!([{"marketplace":"fixture/kit","name":"one"},{"marketplace":"fixture/kit","name":"two"}])
+}
+fn locked(name: &str, market: &str, clients: Value) -> Value {
+    json!({"marketplace":format!("fixture/{market}"),"marketplaceId":market,"name":name,"harnesses":clients})
+}
+fn write_layers(repo: &Path, base: Value, personal: Value) -> io::Result<()> {
+    fs::create_dir_all(repo.join("agents"))?;
+    fs::write(repo.join("agents/layers.json"),json!({"base":{"plugins":base},"devbox":{},"workstation":{},"personal":{"plugins":personal}}).to_string())
+}
+impl Setup {
+    fn new() -> io::Result<Self> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().canonicalize()?;
+        for dir in [
+            ".config/dotfiles",
+            "bin",
+            ".local/state/dotfiles/agents",
+            ".codex",
+        ] {
+            fs::create_dir_all(home.join(dir))?;
+        }
+        let lock = home.join(".local/state/dotfiles/agents/plugins.lock.json");
+        fs::write(home.join(".config/dotfiles/profile"), "devbox\n")?;
+        fs::write(home.join(".codex/auth.json"), "private-value")?;
+        write_layers(&home, shared(), json!([]))?;
+        for name in ["claude", "codex"] {
+            let path = home.join("bin").join(name);
+            fs::write(
+                &path,
+                r#"#!/bin/sh
+set -eu
+cd "$HOME"
+call="${0##*/} $*"
+echo "$call" >> calls
+if [ -f failures ]; then
+    while IFS= read -r item; do
+        if [ "$call" = "$item" ]; then /bin/cat reason >&2; exit 1; fi
+    done < failures
+fi
+case "$call" in
+ 'claude plugin list --json') echo '[]' ;;
+ 'codex plugin list --json') if [ -f existing ]; then /bin/cat existing; else echo '{"installed":[]}'; fi ;;
+ 'codex plugin list --marketplace kit --json') echo '{"installed":[{"name":"one","marketplaceName":"kit","version":"1","installed":true},{"name":"two","marketplaceName":"kit","version":"1","installed":true}]}' ;;
+ 'codex plugin list --marketplace '*' --json') echo '{"installed":[]}' ;;
+ *' plugin marketplace add '*|*' plugin marketplace upgrade '*|*' plugin add '*|*' plugin remove '*|*' plugin install '*|*' plugin update '*|*' plugin uninstall '*) ;;
+ *) exit 2 ;;
+esac
+"#,
+            )?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(Self {
+            _owner: tmp,
+            home,
+            lock,
+        })
+    }
+    fn fail(&self, commands: &[&str], reason: &str) -> io::Result<()> {
+        fs::write(
+            self.home.join("failures"),
+            format!("{}\n", commands.join("\n")),
+        )?;
+        fs::write(self.home.join("reason"), reason)
+    }
+    fn run(&self, repo: &Path, update: bool, exit: i32) -> io::Result<(String, String)> {
+        fs::write(self.home.join("calls"), "")?;
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dotfiles"));
+        command
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", self.home.join("bin"))
+            .current_dir(repo)
+            .args(["agents", "sync"]);
+        if update {
+            command.arg("--update");
+        }
+        let out = command.output()?;
+        let message = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!message.contains("private-value"));
+        assert_eq!(out.status.code(), Some(exit), "{message}");
+        assert_eq!(message.contains("Done."), exit == 0);
+        assert_eq!(
+            fs::read_to_string(self.home.join(".codex/auth.json"))?,
+            "private-value"
+        );
+        Ok((fs::read_to_string(self.home.join("calls"))?, message))
+    }
+    fn saved(&self) -> io::Result<Value> {
+        Ok(serde_json::from_slice(&fs::read(&self.lock)?)?)
+    }
+}
+
+const INSTALL: &str = "claude plugin marketplace add fixture/kit\nclaude plugin list --json\nclaude plugin install one@kit\nclaude plugin install two@kit\ncodex plugin marketplace add fixture/kit\ncodex plugin list --json\ncodex plugin add one@kit\ncodex plugin add two@kit\ncodex plugin list --marketplace kit --json\n";
+const UPGRADE: &str = "codex plugin marketplace upgrade kit\n";
+const REFRESH: &str = "claude plugin update one@kit -y\nclaude plugin update two@kit -y\n";
+
+#[test]
+fn install_and_update_follow_client_order_and_skip_failed_refreshes() -> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    let (calls, out) = t.run(home, false, 0)?;
+    assert_eq!(calls, INSTALL);
+    assert!(out.contains("Initializing managed plugin lock without removing existing plugins"));
+    assert!(out.contains("Plugin layers: base, devbox"));
+    let both = json!(["claude", "codex"]);
+    assert_eq!(
+        t.saved()?,
+        json!({"version":1,"plugins":[locked("one","kit",both.clone()),locked("two","kit",both.clone())]})
+    );
+    let update = INSTALL
+        .replace(
+            "codex plugin marketplace",
+            &format!("{REFRESH}codex plugin marketplace"),
+        )
+        .replace(
+            "codex plugin list --json",
+            &format!("{UPGRADE}codex plugin list --json"),
+        );
+    assert_eq!(t.run(home, true, 0)?.0, update);
+    t.fail(
+        &[
+            "codex plugin marketplace add fixture/kit",
+            "claude plugin install one@kit",
+        ],
+        "repository not found\ntoken=private-value",
+    )?;
+    let (calls, out) = t.run(home, true, 1)?;
+    assert_eq!(
+        calls,
+        update
+            .replace(UPGRADE, "")
+            .replace("claude plugin update one@kit -y\n", "")
+    );
+    assert!(out.contains(
+        "Codex plugin marketplace add fixture/kit (exit 1): repository not found; token=[REDACTED]"
+    ));
+    assert!(out.contains("Claude plugin install one@kit (exit 1)"));
+    let previous=json!({"version":1,"plugins":[locked("one","kit",both.clone()),locked("two","kit",both.clone()),locked("retired","old",both)]}).to_string();
+    fs::write(&t.lock, &previous)?;
+    for (command, reason) in [
+        (
+            "claude plugin marketplace add fixture/kit",
+            "install failed",
+        ),
+        ("claude plugin update one@kit -y", "stale cache locked"),
+        ("codex plugin marketplace upgrade kit", "upgrade failed"),
+    ] {
+        t.fail(&[command], reason)?;
+        let (calls, out) = t.run(home, true, 1)?;
+        assert!(out.contains(reason), "{out}");
+        assert!(!calls.contains("retired"));
+        if command.contains("marketplace add") {
+            assert_eq!(calls, update.replace(REFRESH, ""));
+        }
+        assert_eq!(fs::read_to_string(&t.lock)?, previous);
+    }
+    Ok(())
+}
+
+#[test]
+fn local_path_plugins_keep_ownership_until_the_declaring_checkout_retires_them() -> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    let other = home.join("other");
+    write_layers(&other, shared(), json!([]))?;
+    let local = home.join("agents/local.json");
+    fs::write(
+        &local,
+        r#"{"plugins":[{"marketplace":"/srv/fixture/market","marketplaceId":"market","name":"local"}]}"#,
+    )?;
+    let (calls, out) = t.run(home, true, 0)?;
+    assert!(out.contains("Plugin layers: base, devbox, local"));
+    assert!(calls.contains("claude plugin install two@kit\nclaude plugin install local@market"));
+    assert!(calls.contains("claude plugin update local@market -y"));
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| l.starts_with("codex") && l.contains("market") && !l.contains("kit"))
+            .collect::<Vec<_>>(),
+        [
+            "codex plugin marketplace add /srv/fixture/market",
+            "codex plugin add local@market",
+            "codex plugin list --marketplace market --json"
+        ]
+    );
+    t.run(home, false, 0)?;
+    t.run(&other, false, 0)?;
+    fs::write(&local, r#"{"skills":[]}"#)?;
+    for repo in [home, &other] {
+        assert!(!t.run(repo, false, 0)?.0.contains("remove local"));
+        assert_eq!(
+            t.saved()?["plugins"][2]["harnesses"],
+            json!(["claude", "codex"])
+        );
+    }
+    fs::write(&local, r#"{"plugins":[]}"#)?;
+    assert!(
+        t.run(home, false, 0)?.0.ends_with(
+            "claude plugin uninstall -y local@market\ncodex plugin remove local@market\n"
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_inventory_and_partial_installs_never_claim_preexisting_plugins() -> io::Result<()> {
+    for unknown in [false, true] {
+        let t = Setup::new()?;
+        let home = &t.home;
+        if unknown {
+            t.fail(
+                &["claude plugin list --json", "codex plugin add two@kit"],
+                "offline",
+            )?;
+        } else {
+            fs::write(
+                home.join("existing"),
+                r#"{"installed":[{"name":"one","marketplaceName":"kit"},{"name":"two","marketplaceName":"kit"}]}"#,
+            )?;
+            t.fail(&["claude plugin install two@kit"], "install failed")?;
+        }
+        t.run(home, false, 1)?;
+        assert!(!t.lock.exists());
+        write_layers(home, json!([]), json!([]))?;
+        let (calls, out) = t.run(home, false, 0)?;
+        if unknown {
+            assert!(out.contains("Unconfirmed install: one@kit:claude"), "{out}");
+            assert_eq!(calls, "codex plugin remove one@kit\n");
+        } else {
+            assert_eq!(calls, "claude plugin uninstall -y one@kit\n");
+        }
+        assert!(t.run(home, false, 0)?.0.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn recovered_overlay_only_retires_confirmed_installs_in_the_original_checkout() -> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    let other = home.join("other");
+    write_layers(&other, shared(), json!([]))?;
+    let local = home.join("agents/local.json");
+    fs::write(
+        &local,
+        r#"{"plugins":[{"marketplace":"fixture/local","name":"extra"}]}"#,
+    )?;
+    t.fail(&["codex plugin add extra@local"], "install failed")?;
+    t.run(home, false, 1)?;
+    let (calls, out) = t.run(&other, false, 0)?;
+    assert!(out.contains("Unconfirmed install: extra@local:codex"));
+    assert!(!calls.contains("remove extra") && !calls.contains("uninstall -y extra"));
+    fs::write(&local, r#"{"plugins":[]}"#)?;
+    let calls = t.run(home, false, 0)?.0;
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| l.contains("extra@"))
+            .collect::<Vec<_>>(),
+        ["claude plugin uninstall -y extra@local"]
+    );
+    Ok(())
+}
+
+#[test]
+fn personal_marketplace_rename_keeps_shared_plugins_and_never_removes_the_marketplace()
+-> io::Result<()> {
+    for (client, install, remove) in [
+        ("claude", "install", "uninstall -y"),
+        ("codex", "add", "remove"),
+    ] {
+        let t = Setup::new()?;
+        let home = &t.home;
+        let old = locked("custom", "old", json!([client]));
+        write_layers(home, shared(), json!([old.clone()]))?;
+        assert!(!t.run(home, false, 0)?.0.contains("custom"));
+        fs::write(home.join(".config/dotfiles/profile"), "devbox personal\n")?;
+        let (calls, out) = t.run(home, false, 0)?;
+        assert!(out.contains("Plugin layers: base, devbox, personal"));
+        assert!(calls.contains(&format!("{client} plugin marketplace add fixture/old")));
+        assert_eq!(
+            calls
+                .lines()
+                .filter(|line| line.contains("custom"))
+                .collect::<Vec<_>>(),
+            [format!("{client} plugin {install} custom@old")]
+        );
+        let before = fs::read(&t.lock)?;
+        let mut new = old;
+        new["marketplaceId"] = json!("new");
+        write_layers(home, shared(), json!([new]))?;
+        t.fail(
+            &[&format!("{client} plugin {install} custom@new")],
+            "marketplace not found",
+        )?;
+        let (calls, out) = t.run(home, false, 1)?;
+        assert!(out.contains("marketplace ID changed from old to new"));
+        assert_eq!(fs::read(&t.lock)?, before);
+        assert!(!calls.contains("remove") && !calls.contains("uninstall"));
+        t.fail(&[], "")?;
+        let calls = t.run(home, false, 0)?.0 + &t.run(home, false, 0)?.0;
+        assert_eq!(
+            calls
+                .lines()
+                .filter(|l| l.contains("remove") || l.contains("uninstall"))
+                .collect::<Vec<_>>(),
+            [format!("{client} plugin {remove} custom@old")]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn conflicting_layer_definitions_stop_before_any_client_and_identical_ones_collapse()
+-> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    fs::write(home.join(".config/dotfiles/profile"), "devbox personal\n")?;
+    for (row, reason) in [
+        (
+            json!({"marketplace":"fixture/kit","name":"one","harnesses":["claude"]}),
+            "one@kit is defined more than once",
+        ),
+        (
+            json!({"marketplace":"fixture/kit","name":"three","marketplaceId":"other"}),
+            "registered as both kit and other",
+        ),
+    ] {
+        write_layers(home, shared(), json!([row]))?;
+        let (calls, out) = t.run(home, false, 1)?;
+        assert!(calls.is_empty());
+        assert!(out.contains(reason), "{out}");
+    }
+    write_layers(home, shared(), shared())?;
+    assert_eq!(t.run(home, false, 0)?.0, INSTALL);
+    Ok(())
+}
+
+#[test]
+fn removals_defer_absent_clients_and_only_accept_known_uninstall_responses() -> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    let both = json!(["claude", "codex"]);
+    let one = locked("one", "kit", both.clone());
+    let retired = locked("retired", "old", both.clone());
+    let previous = json!({"version":1,"plugins":[one,retired]}).to_string();
+    fs::write(&t.lock, &previous)?;
+    let uninstall = "claude plugin uninstall -y retired@old";
+    t.fail(&[uninstall], "remove failed")?;
+    let (calls, out) = t.run(home, false, 1)?;
+    assert!(calls.contains(uninstall) && out.contains("remove failed"));
+    assert_eq!(fs::read_to_string(&t.lock)?, previous);
+    for reason in [
+        "not found in installed plugins",
+        "is not installed in user scope",
+    ] {
+        let t = Setup::new()?;
+        let home = &t.home;
+        fs::write(&t.lock, &previous)?;
+        t.fail(&[uninstall], reason)?;
+        fs::rename(home.join("bin/codex"), home.join("offline"))?;
+        let (calls, out) = t.run(home, false, 0)?;
+        assert!(calls.contains(uninstall) && !calls.contains("codex"));
+        assert!(
+            out.contains("retired@old is already uninstalled")
+                && out.contains("Skipping Codex plugin removal")
+        );
+        assert_eq!(
+            t.saved()?["plugins"],
+            json!([
+                one,
+                locked("two", "kit", json!(["claude"])),
+                locked("retired", "old", json!(["codex"]))
+            ])
+        );
+        fs::rename(home.join("offline"), home.join("bin/codex"))?;
+        assert_eq!(
+            t.run(home, false, 0)?.0,
+            format!("{INSTALL}codex plugin remove retired@old\n")
+        );
+        assert_eq!(
+            t.saved()?["plugins"],
+            json!([one, locked("two", "kit", both.clone())])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_plugin_locks_stop_before_installation() -> io::Result<()> {
+    let t = Setup::new()?;
+    for invalid in [
+        locked("../escape", "kit", json!(["claude"])),
+        json!({"name":"one","marketplace":"fixture/kit","marketplaceId":"kit"}),
+    ] {
+        let before = json!({"version":1,"plugins":[invalid]}).to_string();
+        fs::write(&t.lock, &before)?;
+        let (calls, out) = t.run(&t.home, false, 1)?;
+        assert!(calls.is_empty() && out.contains("Invalid managed plugin lock"));
+        assert_eq!(fs::read_to_string(&t.lock)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn rule_composition_filters_clients_and_keeps_the_last_complete_file() -> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    let one = locked("one", "kit", json!(["codex"]));
+    let two = locked("two", "kit", json!(["claude"]));
+    write_layers(home, json!([one, two]), json!([]))?;
+    for name in ["one", "two"] {
+        let rules = home
+            .join(".codex/plugins/cache/kit")
+            .join(name)
+            .join("1/rules");
+        fs::create_dir_all(&rules)?;
+        fs::write(rules.join("rule.md"), format!("## {name}\n"))?;
+    }
+    let file = home.join(".codex/AGENTS.md");
+    t.run(home, false, 0)?;
+    assert_eq!(fs::read_to_string(&file)?, "## one\n");
+    let before = fs::read(&t.lock)?;
+    write_layers(
+        home,
+        json!([one, locked("extra", "other", json!(["codex"]))]),
+        json!([]),
+    )?;
+    t.fail(
+        &["codex plugin list --marketplace other --json"],
+        "unavailable",
+    )?;
+    let (_, out) = t.run(home, false, 1)?;
+    assert!(out.contains("other --json") && out.contains("unavailable"));
+    assert_eq!(fs::read_to_string(file)?, "## one\n");
+    assert_eq!(fs::read(&t.lock)?, before);
+    Ok(())
+}
+
+#[test]
+fn opencode_runs_after_other_clients_fail_and_blocks_publication_on_error() -> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    fs::copy(home.join("bin/codex"), home.join("bin/opencode"))?;
+    write_layers(
+        home,
+        json!([locked("one", "kit", json!(["codex"]))]),
+        json!([]),
+    )?;
+    t.fail(&["codex plugin add one@kit"], "install failed")?;
+    assert!(t.run(home, false, 1)?.1.contains("install failed"));
+    let file = home.join(".config/opencode/opencode.jsonc");
+    let before = fs::read(&file)?;
+    assert!(!t.lock.exists());
+    t.fail(&[], "")?;
+    write_layers(home, shared(), json!([]))?;
+    assert!(
+        t.run(home, false, 1)?
+            .1
+            .contains("Missing OpenCode marketplace checkout")
+    );
+    assert!(!t.lock.exists());
+    assert_eq!(fs::read(file)?, before);
+    Ok(())
+}

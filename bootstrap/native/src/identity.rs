@@ -8,6 +8,7 @@ use std::path::Path;
 use tempfile::NamedTempFile;
 mod application;
 mod human;
+pub(crate) mod sudo;
 
 const INVALID: &str = "Invalid identity TOML: check principal and SSH or GitHub App settings";
 const IO: &str =
@@ -89,14 +90,19 @@ fn key(path: &str) -> bool {
     })
 }
 
+fn valid_email(email: &str) -> bool {
+    email
+        .split_once('@')
+        .is_some_and(|(user, domain)| chars(user, "_.+-") && chars(domain, "_.-"))
+}
+
 impl Principal {
     fn valid(&self) -> bool {
-        !self.name.trim().is_empty()
-            && !self.name.contains(['\r', '\n', '<', '>'])
-            && self
-                .email
-                .split_once('@')
-                .is_some_and(|(user, domain)| chars(user, "_.+-") && chars(domain, "_.-"))
+        !self.name.is_empty()
+            && self.name.trim() == self.name
+            && !self.name.chars().any(char::is_control)
+            && !self.name.contains(['<', '>'])
+            && valid_email(&self.email)
     }
 }
 
@@ -208,6 +214,14 @@ fn inspect(
                 }
                 return human::inspect(home, None, None, action, completed);
             }
+            let _lock = if action == "apply" {
+                Some(
+                    crate::transaction::Lock::acquire(home, std::time::Duration::ZERO)
+                        .map_err(|_| "Cannot lock the profile for identity setup")?,
+                )
+            } else {
+                None
+            };
             return match Manifest::read(&path, true)? {
                 Manifest::Application {
                     principal, github, ..
@@ -257,6 +271,11 @@ fn save(
 }
 
 pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
+    if let [action, options @ ..] = args
+        && action == "sudo"
+    {
+        return sudo::run(home, options);
+    }
     let mut completed = Vec::new();
     inspect(home, args, &mut completed)
         .map_err(|error| {

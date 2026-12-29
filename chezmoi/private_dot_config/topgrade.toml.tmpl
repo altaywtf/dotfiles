@@ -26,8 +26,9 @@ autoremove = false
 {{ if not .temporarySource -}}
 # These commands run from the persistent checkout this profile was applied from.
 [commands]
-"Managed dotfiles" = {{ printf "node %s/maintenance/converge.ts" (.chezmoi.sourceDir | dir | quote) | toJson }}
-"Codex history" = {{ printf "node %s/maintenance/transcripts.ts --history --scheduled" (.chezmoi.sourceDir | dir | quote) | toJson }}
-"Transcript archive" = {{ printf "node %s/maintenance/transcripts.ts --scheduled" (.chezmoi.sourceDir | dir | quote) | toJson }}
-"Host hygiene" = {{ printf "node %s/maintenance/hygiene.ts --apply --scheduled" (.chezmoi.sourceDir | dir | quote) | toJson }}
+{{ $launcher := joinPath (.chezmoi.sourceDir | dir) "dotfiles" | quote | replace "$" "\\$" | replace "`" "\\`" -}}
+"Managed dotfiles" = {{ printf "%s converge" $launcher | toJson }}
+"Codex history" = {{ printf "%s transcripts --history --scheduled" $launcher | toJson }}
+"Transcript archive" = {{ printf "%s transcripts --scheduled" $launcher | toJson }}
+"Host hygiene" = {{ printf "%s hygiene --apply --scheduled" $launcher | toJson }}
 {{ end -}}

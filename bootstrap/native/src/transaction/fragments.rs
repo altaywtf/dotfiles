@@ -8,23 +8,37 @@ use std::path::{Path, PathBuf};
 const FRAGMENTS: [&str; 3] = ["claude-settings.json", "codex.json", "opencode.json"];
 
 pub(super) fn validate(path: &Path, restrict: bool) -> io::Result<bool> {
+    let invalid =
+        |reason: &str| Error::other(format!("local agent fragment {reason}: {}", path.display()));
     let info = match fs::metadata(path) {
         Ok(info) => info,
-        Err(e) if e.kind() == ErrorKind::NotFound && !path.is_symlink() => return Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return if path.is_symlink() {
+                Err(invalid("link is broken"))
+            } else {
+                Ok(false)
+            };
+        }
         Err(e) => return Err(e),
     };
-    if !info.is_file()
-        || info.nlink() != 1
-        || info.uid() != getuid().as_raw()
-        || info.mode() & 0o022 != 0
-    {
-        return Err(Error::other(format!(
-            "unsafe local agent fragment: {}",
-            path.display()
-        )));
+    if !info.is_file() {
+        return Err(invalid("must resolve to a regular file"));
+    }
+    if info.uid() != getuid().as_raw() {
+        return Err(invalid("must be owned by the current user"));
+    }
+    if info.nlink() != 1 {
+        return Err(invalid("must not have multiple hard links"));
+    }
+    if info.mode() & 0o022 != 0 {
+        return Err(invalid("must not grant group or other write access"));
     }
     if restrict && info.mode() & 0o077 != 0 {
         fs::set_permissions(path, Permissions::from_mode(info.mode() & 0o700))?;
+        eprintln!(
+            "restricted local agent fragment to owner-only access: {}",
+            path.display()
+        );
     }
     Ok(true)
 }
@@ -62,14 +76,26 @@ pub(super) fn directories(
     Ok((previous, source))
 }
 
-pub(super) struct Fragments {
+struct Fragments {
     source: Option<PathBuf>,
     files: Vec<PathBuf>,
     remove: Vec<(PathBuf, PathBuf)>,
     create: Vec<(PathBuf, PathBuf)>,
 }
 
-pub(super) fn plan(home: &Path, input: Option<&str>) -> io::Result<Fragments> {
+pub(super) fn plan(home: &Path, input: Option<&str>) -> io::Result<()> {
+    for path in collect(home, input)?.files {
+        if fs::metadata(&path)?.mode() & 0o077 != 0 {
+            eprintln!(
+                "would restrict local agent fragment to owner-only access: {}",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn collect(home: &Path, input: Option<&str>) -> io::Result<Fragments> {
     let config = home.join(".config/dotfiles");
     let (previous, source) = directories(home, input)?;
     let mut remove = Vec::new();
@@ -135,7 +161,7 @@ impl Transaction {
             files,
             remove,
             create,
-        } = plan(&self.home, self.source.as_deref())?;
+        } = collect(&self.home, self.source.as_deref())?;
         for file in files {
             if !validate(&file, true)? {
                 return Err(Error::other("fragment disappeared during apply"));
@@ -160,6 +186,65 @@ impl Transaction {
         }
         for (path, target) in create {
             symlink(target, path)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, process::Command};
+
+    #[test]
+    fn preview_and_apply_announce_only_needed_permission_repairs() -> io::Result<()> {
+        if let Some(home) = env::var_os("FRAGMENT_TEST_HOME") {
+            let home = Path::new(&home);
+            if env::var_os("PREVIEW").is_some() {
+                return plan(home, None);
+            }
+            return Transaction::begin(home, &["plan".into(), "apply".into()])?.prepare_fragments();
+        }
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        let config = home.join(".config/dotfiles");
+        fs::create_dir_all(&config)?;
+        let file = home.join("settings");
+        fs::write(&file, "private-value")?;
+        fs::set_permissions(&file, Permissions::from_mode(0o644))?;
+        let link = config.join("claude-settings.json");
+        symlink(&file, &link)?;
+        for (preview, notice, mode) in [
+            (true, "would restrict", 0o644),
+            (false, "restricted", 0o600),
+            (false, "", 0o600),
+            (true, "", 0o600),
+        ] {
+            let mut cmd = Command::new(env::current_exe()?);
+            cmd.env_clear().env("FRAGMENT_TEST_HOME", home).args([
+                "preview_and_apply_announce_only_needed_permission_repairs",
+                "--nocapture",
+            ]);
+            if preview {
+                cmd.env("PREVIEW", "1");
+            }
+            let output = cmd.output()?;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stderr}");
+            if notice.is_empty() {
+                assert!(stderr.is_empty(), "{stderr}");
+            } else {
+                assert_eq!(
+                    stderr,
+                    format!(
+                        "{notice} local agent fragment to owner-only access: {}\n",
+                        link.display()
+                    )
+                );
+            }
+            assert_eq!(fs::metadata(&file)?.mode() & 0o777, mode);
+            assert_eq!(fs::read_link(&link)?, file);
+            assert_eq!(fs::read_to_string(&file)?, "private-value");
         }
         Ok(())
     }

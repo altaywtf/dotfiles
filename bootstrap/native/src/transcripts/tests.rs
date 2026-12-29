@@ -61,6 +61,9 @@ case "$1" in
      /bin/cp .local/state/dotfiles/transcripts/lock/owner.json observed-owner
    fi
    test "$(/bin/cat "$2")" = fixture
+   if test -e replace-export; then
+     /bin/mv replace-export "$2"
+   fi
    test ! -e fail-verify
    n=2
    if test -e empty; then n=0; fi
@@ -84,6 +87,13 @@ if test "$1" = snapshots; then
   exec /bin/cat snapshots
 fi
 test "$1 $2" = "backup --tag"
+if test "$3" = transcripts; then
+  (shift 3; printf '%s\n' "$@") > archive-paths
+  /bin/mkdir -p recall
+  destination=recall
+else
+  destination=.
+fi
 echo "$3" >> calls
 if test "$3" = codex-history; then
   (shift 3; printf '%s\n' "$@") > paths
@@ -95,7 +105,7 @@ if test "$3" = codex-history; then
 fi
 test ! -e fail-upload
 shift 3
-for item in "$@"; do /bin/cp -R "$item" .; done"#,
+for item in "$@"; do /bin/cp -R "$item" "$destination/"; done"#,
         );
         Self {
             _tmp: tmp,
@@ -456,6 +466,108 @@ fn scheduled_upload_requires_successful_verification_after_failure() {
 }
 
 #[test]
+fn upload_names_only_verified_exports_and_keeps_unrelated_files_local() {
+    let f = Fixture::new();
+    let dir = f.dir.join("recall");
+    fs::create_dir_all(dir.join("nested")).unwrap();
+    let old = dir.join("recall-0.jsonl");
+    let latest = dir.join("recall-1.jsonl");
+    fs::write(&old, "fixture\n").unwrap();
+    for name in [
+        ".lock",
+        "credentials",
+        "recall-a.jsonl",
+        "nested/recall-2.jsonl",
+    ] {
+        fs::write(dir.join(name), "excluded").unwrap();
+    }
+    symlink(dir.join("credentials"), dir.join("link")).unwrap();
+    f.run("").unwrap();
+    assert_eq!(f.calls(), "index\nexport\nverify\nverify\ntranscripts\n");
+    assert_eq!(
+        fs::read_to_string(f.home.join("archive-paths")).unwrap(),
+        format!("{}\n{}\n", old.display(), latest.display())
+    );
+    assert_eq!(fs::read_dir(f.home.join("recall")).unwrap().count(), 2);
+    assert_eq!(
+        fs::read_to_string(dir.join("credentials")).unwrap(),
+        "excluded"
+    );
+    assert!(dir.join("link").is_symlink());
+    assert_eq!(fs::read_to_string(old).unwrap(), "fixture\n");
+}
+
+#[test]
+fn replacement_during_verification_cancels_the_backup() {
+    let f = Fixture::new();
+    fs::write(f.home.join("replace-export"), "excluded").unwrap();
+    assert!(
+        f.run("")
+            .unwrap_err()
+            .1
+            .contains("changed during verification")
+    );
+    assert!(!f.home.join("archive-paths").exists());
+    assert!(!f.dir.join("uploaded").exists());
+}
+
+#[test]
+fn invalid_or_linked_numbered_exports_never_reach_restic() {
+    for link in [false, true] {
+        let f = Fixture::new();
+        let dir = f.dir.join("recall");
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("recall-0.jsonl");
+        let excluded = f.home.join("excluded");
+        fs::write(&excluded, "excluded").unwrap();
+        if link {
+            symlink(&excluded, &old).unwrap();
+        } else {
+            fs::write(&old, "unverified").unwrap();
+        }
+        assert!(f.run("").is_err());
+        assert!(!f.home.join("archive-paths").exists());
+        assert!(!f.dir.join("uploaded").exists());
+        assert_eq!(fs::read_to_string(&excluded).unwrap(), "excluded");
+        fs::remove_file(old).unwrap();
+        f.enable("enabled");
+        f.run("--scheduled").unwrap();
+        assert!(f.dir.join("uploaded").exists());
+    }
+}
+
+#[test]
+fn manual_export_without_remote_stays_local_until_both_opt_ins() {
+    let f = Fixture::new();
+    let config = f.home.join(".config/fnox/transcripts.toml");
+    fs::remove_file(&config).unwrap();
+    assert_eq!(f.run("--scheduled").unwrap(), "");
+    assert!(!f.home.join("calls").exists());
+    assert!(
+        f.run("")
+            .unwrap()
+            .contains("1 conversations and 2 messages")
+    );
+    assert!(f.dir.join("recall/recall-1.jsonl").is_file());
+    assert_eq!(f.run("--scheduled").unwrap(), "");
+    f.enable("enabled");
+    assert_eq!(f.run("--scheduled").unwrap(), "");
+    assert_eq!(f.calls(), "index\nexport\nverify\n");
+    assert!(!f.dir.join("uploaded").exists());
+    fs::write(config, "").unwrap();
+    fs::write(f.home.join("fail-upload"), "").unwrap();
+    assert!(f.run("--scheduled").is_err());
+    assert!(!f.dir.join("uploaded").exists());
+    fs::remove_file(f.home.join("fail-upload")).unwrap();
+    f.run("--scheduled").unwrap();
+    f.run("--scheduled").unwrap();
+    assert_eq!(
+        f.calls(),
+        "index\nexport\nverify\nverify\ntranscripts\nverify\ntranscripts\n"
+    );
+}
+
+#[test]
 fn archive_failures_unlock_and_retry_upload() {
     let f = Fixture::new();
     f.enable("enabled");
@@ -470,7 +582,7 @@ fn archive_failures_unlock_and_retry_upload() {
     f.run("--scheduled").unwrap();
     assert_eq!(
         f.calls(),
-        "index\nindex\nexport\nverify\nindex\nexport\nverify\nindex\nexport\nverify\ntranscripts\ntranscripts\n"
+        "index\nindex\nexport\nverify\nindex\nexport\nverify\nindex\nexport\nverify\ntranscripts\nverify\ntranscripts\n"
     );
 }
 
@@ -558,6 +670,19 @@ fn health_filters_by_host_age_and_paths() {
             .unwrap()
             .contains("added 42 bytes")
     );
+    snapshot["paths"] = serde_json::json!([f.dir.join("recall/recall-1.jsonl")]);
+    check(serde_json::json!([snapshot])).unwrap();
+    let old = f.dir.join("recall/recall-0.jsonl");
+    fs::write(&old, "fixture\n").unwrap();
+    assert!(
+        check(serde_json::json!([snapshot]))
+            .unwrap_err()
+            .1
+            .contains("latest archive not backed up")
+    );
+    snapshot["paths"] = serde_json::json!([old, f.dir.join("recall/recall-1.jsonl")]);
+    check(serde_json::json!([snapshot])).unwrap();
+    fs::remove_file(old).unwrap();
     snapshot["paths"] = serde_json::json!([]);
     assert!(
         check(serde_json::json!([snapshot]))

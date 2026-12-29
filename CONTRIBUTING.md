@@ -2,23 +2,22 @@
 
 ## Prepare
 
-The stable [./dotfiles](dotfiles) launcher still runs TypeScript. `prepare`
-uses mise to install checkout dependencies with pinned Node and pnpm.
-`maintain` repeats that install before it applies the saved profile.
+The stable [./dotfiles](dotfiles) launcher uses mise to install and verify
+the published Rust CLI. `maintain` applies the saved profile. For unpublished
+bootstrap changes, [test the candidate](#test-a-native-candidate) directly.
 
 Install the [platform prerequisites](docs/bootstrap.md) and clone the repo.
 In each checkout or worktree, prepare for development without applying a profile:
 
 ```zsh
 mise --no-config use --global $(sed -nE 's/^"?(chezmoi|shellcheck|github:jdx\/arbitre|gitleaks|trufflehog)"? = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml)
-./dotfiles prepare
-export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 mise trust
 ```
 
 ### Test a Native Candidate
 
-For native checks alone, start in a clean checkout with mise and run `mise trust`.
+For native checks alone, start in a clean checkout with mise and age
+(`age-keygen` on PATH for the identity tests) and run `mise trust`.
 Run [`mise run check:native`](mise.toml) to test with pinned Rust and chezmoi.
 [`mise run package:native`](mise.toml) includes that check and tests the archive with temporary
 pins and a local mirror. The [native launcher](bootstrap/native/launch.sh)
@@ -59,7 +58,13 @@ sets of samples, medians and ranges in microseconds. Record runner image and
 queue time separately. Upload only the measurements JSON as a CI artifact.
 
 The [fixtures](verify/lab/fixture.rs) exercise a small `base` profile with real
-mise, chezmoi, Node and Git. The cold install uses a local archive mirror;
+mise, chezmoi and Git. Both CLIs install the same native `--version` probe
+at the profile Node path. The JSON `node` field records the simulated profile
+pin. Compare only paired runs from this lab: the smaller archive and faster
+probe change timings from earlier runs with real Node. Profile sandboxes
+still exercise real Node separately.
+
+The cold install uses a local archive mirror;
 the public release download is timed separately. Repeat apply and missing
 Node repair use the cached CLI. Update recovery times a failed download after
 fast-forward and a successful retry. A second cached update checks stability.
@@ -93,7 +98,9 @@ The workflow attests the archives and publishes them with checksums using
 the repository token in the `release` environment.
 
 After Wax inspects the immutable release, CI checks the platform files
-before moving `verified`. On a skipped release, the [resolver](bootstrap/native/release.sh)
+and reports the current `verified` revision. Automatic promotion is on
+hold during [migration certification](https://github.com/altaywtf/dotfiles/issues/863).
+On a skipped release, the [resolver](bootstrap/native/release.sh)
 requires unchanged bootstrap inputs since the last stable tag on this
 checkout's first-parent history. Use a full Git checkout or a
 [marked release archive](docs/bootstrap.md#source-archive-without-git).
@@ -118,14 +125,18 @@ permission repair. Keep chezmoi as the only live writer until edited files
 and replaced links have the same backup and recovery behavior.
 
 ```zsh
-pnpm exec vp fmt              # format before committing
-pnpm exec vp test agents      # tests under one path
-mise run verify:fast          # every check except the profile sandboxes
+mise run verify:fast          # repository checks without compiling Rust
+mise run check:native         # format check, Clippy and native tests
 mise run verify               # also scans Git history for secrets (needs trufflehog)
 ```
 
 The `check:*` tasks in [mise.toml](mise.toml) are the checks; run one with
-`mise run check:shell`. A new `*.test.ts` file runs without registration.
+`mise run check:shell`. Put integration tests in
+[bootstrap/native/tests](bootstrap/native/tests) so Cargo discovers them.
+
+The formatting and unused-dependency tasks fetch dprint and cargo-machete
+on demand. Update their inline versions in [mise.toml](mise.toml) manually
+and run `mise run verify:fast` in a clean checkout after either change.
 
 History cannot drop a committed false positive. After review, pin it by commit,
 file, line, and detector in
@@ -136,5 +147,5 @@ live line `trufflehog:ignore`.
 
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
 - PRs need the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
-- Run `mise run verify` before a direct push. CI runs the same checks on `main` and moves the `verified` branch only when macOS, Linux, Windows and the profile sandboxes pass.
+- Run `mise run verify` before a direct push. CI runs the same checks on `main`. Keep `verified` on the approved revision during certification.
 - A new workflow blocks merges only after you add it to the ruleset.

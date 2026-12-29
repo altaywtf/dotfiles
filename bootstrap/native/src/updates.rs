@@ -151,6 +151,17 @@ impl Logs {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn capabilities(ioreg: &str) -> Option<u64> {
+    ioreg
+        .split_once("\"System Capabilities\" = ")?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
 #[cfg(target_os = "macos")]
 fn awake() -> bool {
     let start = std::time::SystemTime::now();
@@ -163,15 +174,7 @@ fn awake() -> bool {
             )
             .ok()
             .filter(|r| r.code == Some(0))
-            .and_then(|r| {
-                r.stdout
-                    .split_once("\"System Capabilities\" = ")?
-                    .1
-                    .split_whitespace()
-                    .next()?
-                    .parse::<u64>()
-                    .ok()
-            })
+            .and_then(|r| capabilities(&r.stdout))
         },
         || start.elapsed().unwrap_or(Duration::MAX),
         std::thread::sleep,
@@ -209,10 +212,10 @@ pub(super) fn run(home: &Path, command: &str, args: &[String]) -> Result<String,
     if let Err(e) = logs.rotate(now) {
         eprintln!("Could not rotate update logs: {e}");
     }
-    let mut record = json!({"version":1,"job":JOB,"startedAt":stamp(now),"state":"running"});
+    let record = json!({"version":1,"job":JOB,"startedAt":stamp(now),"state":"running"});
     let destination = alerts::config(home);
     logs.receipt(&record);
-    let mut out = supervisor::run(
+    let out = supervisor::run(
         Command::new(command).args(args),
         &logs.updates.join("diagnostics"),
         Duration::from_secs(3600),
@@ -227,6 +230,17 @@ pub(super) fn run(home: &Path, command: &str, args: &[String]) -> Result<String,
             diagnostics: None,
         }
     });
+    finish(&logs, record, out, |out| {
+        alerts::notify(destination, &logs, out)
+    })
+}
+
+fn finish(
+    logs: &Logs,
+    mut record: Value,
+    mut out: supervisor::Outcome,
+    notify: impl FnOnce(&supervisor::Outcome) -> &'static str,
+) -> Result<String, (u8, String)> {
     if out.reason == supervisor::Completion::TimedOut {
         eprintln!("Update exceeded its execution deadline.");
         if let Some(path) = &out.diagnostics {
@@ -247,7 +261,7 @@ pub(super) fn run(home: &Path, command: &str, args: &[String]) -> Result<String,
             }
         }
     }
-    record["alert"] = alerts::notify(destination, &logs, &out).into();
+    record["alert"] = notify(&out).into();
     record["exitCode"] = out.status.into();
     record["state"] = "finished".into();
     record["finishedAt"] = stamp(OffsetDateTime::now_utc()).into();
@@ -263,20 +277,111 @@ pub(super) fn run(home: &Path, command: &str, args: &[String]) -> Result<String,
 mod tests {
     use super::*;
     #[test]
+    fn rotation_preserves_the_append_handle_and_six_day_boundary() -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir()?;
+        let logs = Logs::new(tmp.path());
+        directory(&logs.dir)?;
+        let now = time::macros::datetime!(2026-09-08 12:00 UTC);
+        let active = logs.dir.join("software-update.log");
+        let mut writer = OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .mode(0o600)
+            .open(&active)?;
+        writeln!(writer, "previous run")?;
+        writer.set_modified(now.into())?;
+        let expired = logs.dir.join("hygiene-2026-09-01.log");
+        let keep = logs.dir.join("hygiene-2026-09-02.log");
+        let unrelated = logs.dir.join("another-app-2026-09-01.log");
+        for path in [&expired, &keep, &unrelated] {
+            fs::write(path, "keep")?;
+        }
+        logs.rotate(now)?;
+        writeln!(writer, "new run")?;
+        assert_eq!(active.metadata()?.ino(), writer.metadata()?.ino());
+        assert_eq!(fs::read_to_string(active)?, "new run\n");
+        assert_eq!(
+            fs::read_to_string(
+                logs.dir
+                    .join("software-update-2026-09-08T12-00-00.000Z.log")
+            )?,
+            "previous run\n"
+        );
+        assert!(!expired.exists() && keep.exists() && unrelated.exists());
+        Ok(())
+    }
+    #[test]
+    fn final_receipt_and_alert_agree_on_cleanup_and_timeout() -> io::Result<()> {
+        for (status, survivors, expected) in [
+            (0, None, 0),
+            (0, Some(2), 1),
+            (23, Some(2), 23),
+            (124, Some(0), 124),
+        ] {
+            let tmp = tempfile::tempdir()?;
+            let logs = Logs::new(tmp.path());
+            let timed_out = status == 124;
+            let out = supervisor::Outcome {
+                status,
+                reason: if timed_out {
+                    supervisor::Completion::TimedOut
+                } else {
+                    supervisor::Completion::Exited
+                },
+                survivors,
+                diagnostics: None,
+            };
+            let result = finish(&logs, json!({"state":"running"}), out, |out| {
+                assert_eq!(out.status, expected);
+                assert_eq!(out.survivors, survivors);
+                "failed"
+            });
+            assert_eq!(result.err().map_or(0, |e| e.0), expected);
+            let receipt: Value =
+                serde_json::from_slice(&fs::read(logs.updates.join("software-update.json"))?)?;
+            assert_eq!(receipt["exitCode"], expected);
+            assert_eq!(receipt["alert"], "failed");
+            assert_eq!(
+                receipt.get("timedOut").and_then(Value::as_bool),
+                timed_out.then_some(true)
+            );
+            assert_eq!(
+                receipt.get("survivors").and_then(Value::as_u64),
+                survivors.filter(|&n| n > 0).map(|n| n as u64)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn system_capabilities_distinguish_graphics_from_dark_wake() {
+        assert_eq!(capabilities("   \"System Capabilities\" = 15\n"), Some(15));
+        assert_eq!(capabilities("   \"System Capabilities\" = 9\n"), Some(9));
+        assert_eq!(capabilities("unexpected layout"), None);
+        assert_eq!(capabilities("\"System Capabilities\" = invalid"), None);
+    }
+
+    #[test]
     fn dark_wake_defers_only_the_current_slot() {
-        let mut probes = [Some(1), Some(3)].into_iter();
-        let mut waited = Duration::ZERO;
-        assert!(await_wake(
-            || probes.next().unwrap(),
-            || Duration::ZERO,
-            |d| waited += d
-        ));
-        assert_eq!(waited, Duration::from_secs(60));
+        for (states, seconds) in [(vec![1, 3], 60), (vec![9, 9, 15], 120)] {
+            let mut probes = states.into_iter();
+            let mut waited = Duration::ZERO;
+            assert!(await_wake(
+                || Some(probes.next().unwrap()),
+                || Duration::ZERO,
+                |d| waited += d
+            ));
+            assert_eq!(waited, Duration::from_secs(seconds));
+            assert!(probes.next().is_none());
+        }
         assert!(!await_wake(
             || Some(0),
             || Duration::from_secs(19800),
             |_| panic!()
         ));
-        assert!(await_wake(|| None, || Duration::ZERO, |_| panic!()));
+        for elapsed in [Duration::ZERO, Duration::MAX] {
+            assert!(await_wake(|| None, || elapsed, |_| panic!()));
+        }
     }
 }

@@ -140,6 +140,17 @@ fn presence(reply: &Reply, name: &str) -> Presence {
 }
 
 impl Clients {
+    fn lookup_server(&self, h: Harness, name: &str) -> io::Result<Option<Reply>> {
+        let reply = self.run(h, &["mcp", "get", name])?;
+        match presence(&reply, name) {
+            Presence::Present => Ok(Some(reply)),
+            Presence::Absent => Ok(None),
+            Presence::Unknown => Err(Error::other(format!(
+                "{h:?} could not verify MCP server {name}; leaving it unchanged"
+            ))),
+        }
+    }
+
     fn restore_claude(&self, name: &str, previous: Value) -> io::Result<()> {
         let binary = self
             .claude
@@ -175,7 +186,7 @@ impl Clients {
             self.run(h, &["mcp", "remove", name])?
         };
         if reply.code != Some(0) {
-            return Err(Error::other(format!("{h:?} failed to remove {name}")));
+            return Err(reply.failure(&format!("{h:?}: mcp remove {name}")));
         }
         Ok(())
     }
@@ -240,41 +251,49 @@ impl Clients {
         ledger: &mut Ledger<Mcp>,
     ) -> io::Result<()> {
         let name = &server.name;
-        let get = || self.run(h, &["mcp", "get", name]);
-        let existing = get()?;
-        if matches(home, h, server, &existing)? {
-            return Ok(());
-        }
-        ledger.install(
-            Mcp { name: name.clone() },
-            h,
-            presence(&existing, name),
-            || {
-                if existing.code==Some(0) && h==Harness::Claude{
-                    let previous=claude_entry(home,name)?.filter(Value::is_object).ok_or_else(||Error::other("Cannot safely replace a Claude server without its user configuration"))?;
-                    self.remove_server(h,name)?;
-                    let failure=match self.add_server(h,home,server){
-                        Ok(reply) if reply.code==Some(0)=>return Ok(()),
-                        Ok(_)=>Error::other(format!("Claude failed to replace {name}")),
-                        Err(e)=>e,
-                    };
-                    if claude_entry(home,name)?.is_none(){
-                        self.restore_claude(name,previous).map_err(|e|Error::other(format!("{failure}; {e}")))?;
-                    }
-                    return Err(failure);
+        let before = if let Some(existing) = self.lookup_server(h, name)? {
+            if matches(home, h, server, &existing)? {
+                println!("{h:?}: {name} is already configured");
+                return Ok(());
+            }
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        ledger.install(Mcp { name: name.clone() }, h, before, || {
+            if before == Presence::Present && h == Harness::Claude {
+                let previous = claude_entry(home, name)?
+                    .filter(Value::is_object)
+                    .ok_or_else(|| {
+                        Error::other(
+                            "Cannot safely replace a Claude server without its user configuration",
+                        )
+                    })?;
+                self.remove_server(h, name)?;
+                let failure = match self.add_server(h, home, server) {
+                    Ok(reply) if reply.code == Some(0) => return Ok(()),
+                    Ok(reply) => reply.failure(&format!("Claude: mcp replace {name}")),
+                    Err(e) => e,
+                };
+                if claude_entry(home, name)?.is_none() {
+                    self.restore_claude(name, previous)
+                        .map_err(|e| Error::other(format!("{failure}; {e}")))?;
                 }
-                if self.add_server(h, home, server)?.code == Some(0) {
-                    return Ok(());
-                }
-                if h == Harness::Codex && matches(home, h, server, &get()?)? {
-                    eprintln!(
-                        "Configured {name}; if login is required, run codex mcp login {name}"
-                    );
-                    return Ok(());
-                }
-                Err(Error::other(format!("{h:?} failed to add {name}")))
-            },
-        )
+                return Err(failure);
+            }
+            let added = self.add_server(h, home, server)?;
+            if added.code == Some(0) {
+                return Ok(());
+            }
+            if h == Harness::Codex
+                && let Some(saved) = self.lookup_server(h, name)?
+                && matches(home, h, server, &saved)?
+            {
+                eprintln!("Configured {name}; if login is required, run codex mcp login {name}");
+                return Ok(());
+            }
+            Err(added.failure(&format!("{h:?}: mcp add {name}")))
+        })
     }
 
     pub fn mcps(
@@ -298,19 +317,29 @@ impl Clients {
         let ledger = Ledger::open(dir, repo, &selected, &category.overlay, &available)?;
         ledger.reconcile(
             |ledger| {
-                let mut failure = None;
+                let mut failures = Vec::new();
                 for h in available {
                     for entry in &category.entries {
                         if entry.harnesses.contains(&h)
                             && let Err(e) = self.ensure_server(home, h, &entry.item, ledger)
                         {
-                            failure.get_or_insert(e);
+                            failures.push(e.to_string());
                         }
                     }
                 }
-                failure.map_or(Ok(()), Err)
+                if failures.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Error::other(failures.join("\n")))
+                }
             },
-            |item, h| self.remove_server(h, &item.name),
+            |item, h| {
+                // A failed cleanup leaves the old lock, including successful removals.
+                if self.lookup_server(h, &item.name)?.is_some() {
+                    self.remove_server(h, &item.name)?;
+                }
+                Ok(())
+            },
         )
     }
 }

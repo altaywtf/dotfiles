@@ -11,7 +11,7 @@ permissions: {}
 
 env:
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: "v2026.12.19"
+  MISE_VERSION: "v2026.12.20"
 
 jobs:
   native:
@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      attestations: read
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +45,65 @@ jobs:
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
+      - name: Verify the installed predecessor archive for the upgrade sandbox
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/previous"
+          test -f bootstrap/native/active
+          cmp dotfiles bootstrap/native/entry.sh
+          tag=$(sh bootstrap/native/release.sh)
+          revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$revision" HEAD
+          file="dotfiles-Linux-$(uname -m).tar.gz"
+          mkdir "$RUNNER_TEMP/predecessor"
+          git rev-parse HEAD > "$RUNNER_TEMP/predecessor/revision"
+          cd "$RUNNER_TEMP/predecessor"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p "$file"
+          gh attestation verify "$file" -R "$GITHUB_REPOSITORY" --source-digest "$revision" \
+            --source-ref refs/heads/main --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --deny-self-hosted-runners
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          name: predecessor-linux
+          path: ${{ runner.temp }}/predecessor
+          retention-days: 3
+          if-no-files-found: error
+      - name: Install age and zsh for identity and shell tests
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y -qq age zsh
+          elif ! command -v age-keygen >/dev/null; then
+            brew install age
+          fi
+          age-keygen --version
+          zsh --version
       - run: mise run package:native
+        env:
+          DOTFILES_TEST_MISE_PIN: "1"
+      - name: Verify configuration against the pinned Codex app-server
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: bootstrap/native
+        run: |
+          set -euo pipefail
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          codex=$(sed -nE 's|^"npm:@openai/codex" = "([^"]+)"$|\1|p' "$pins")
+          test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
+          mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
+      - name: Verify installed scheduled callers and restore synthetic backups
+        working-directory: bootstrap/native
+        run: |
+          set -euo pipefail
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+          restic=$(sed -nE 's/^restic = "([^"]+)"$/restic@\1/p' "$pins")
+          recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
+          mise --no-config x "${rust:?}" "${chezmoi:?}" "${restic:?}" "${recall:?}" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_install --test caller_converge --test updates --test backup_recovery --test rendered_tasks -- --include-ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ matrix.os }}
@@ -59,8 +118,8 @@ jobs:
           archive="bootstrap/native/target/dotfiles-Linux-$(uname -m).tar.gz"
           if [ "$(uname -m)" = aarch64 ]; then
             mise run verify:sandbox devbox --managed --candidate "$archive"
-            git fetch --quiet --depth=1 origin 966a23a86c957b03331f9440f546c8b575fe8184
-            mise run verify:sandbox devbox --managed --from FETCH_HEAD --candidate "$archive"
+            mise run verify:sandbox devbox --managed --from refs/remotes/origin/verified \
+              --previous "$RUNNER_TEMP/predecessor/dotfiles-Linux-aarch64.tar.gz" --candidate "$archive"
           else
             mise run verify:sandbox base --candidate "$archive"
           fi
@@ -94,11 +153,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Vite+
-        uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
-        with:
-          node-version-file: ".node-version"
-
       - name: Install verification tools
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -114,27 +168,8 @@ jobs:
         if: ${{ !cancelled() }}
         uses: uinaf/.github/.github/actions/scan@01918f6de1ba90a5abab7b597e5ce1c6c37efb47 # v5.1.0
 
-  verify-windows:
-    runs-on: windows-2025
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
-        with:
-          node-version-file: ".node-version"
-      - name: Apply Windows Terminal twice and check the user fonts
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          node bootstrap/windows/apply.ts test-terminal
-          node bootstrap/windows/apply.ts test-terminal
-          node bootstrap/windows/apply.ts test-terminal --check
-
   verify-linux:
+    needs: native
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -147,11 +182,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up Vite+
-        uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
-        with:
-          node-version-file: ".node-version"
 
       # GITHUB_TOKEN stays scoped to mise steps: unauthenticated runners exhaust
       # the GitHub API budget. mise lives outside ~/.local/bin so the converge
@@ -173,16 +203,24 @@ jobs:
       - name: Verify repository
         run: mise trust && mise run --continue-on-error verify:fast
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-ubuntu-24.04
+          path: ${{ runner.temp }}
+      - name: Use the packaged CLI for account checks
+        run: |
+          mkdir -p bootstrap/native/target/release
+          tar -xzf "$RUNNER_TEMP/dotfiles-Linux-x86_64.tar.gz" -C bootstrap/native/target/release dotfiles
       - name: Converge an isolated unattended account twice
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          node_bin="$(dirname "$(node -p process.execPath)")"
+          trap 'rm -rf "$home"' EXIT
           agent() {
-            env -i HOME="$home" CI=true PATH="$node_bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
               MISE_DATA_DIR="$home/.local/share/mise" \
               MISE_GLOBAL_CONFIG_FILE="$home/.config/mise/config.toml" \
-              ./dotfiles "$@" agent
+              bootstrap/native/target/release/dotfiles "$@" agent
           }
           agent diff | grep -F 'node.install'
           test ! -e "$home/.config/dotfiles/profile"
@@ -219,14 +257,15 @@ jobs:
           test "$(native apply)" = "$cold"
           native check | grep -Fx '{"changes":[]}'
           native apply | grep -Fx '{"changes":[]}'
+          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
           env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            mise --no-config uninstall "node@$(cat .node-version)"
+            mise --no-config uninstall "node@${version:?}"
           if native check > "$home/drift"; then exit 1; fi
           grep -F 'node.install' "$home/drift"
           native apply | grep -F 'node.install'
           native check | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" CI=true PATH="$(dirname "$(node -p process.execPath)"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            ./dotfiles check agent | grep -Fx '{"changes":[]}'
+          env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            bootstrap/native/target/release/dotfiles check agent | grep -Fx '{"changes":[]}'
           mv "$data" "$home/custom-mise"
           data="$home/custom-mise"
           native check | grep -Fx '{"changes":[]}'
@@ -236,7 +275,8 @@ jobs:
           set -euo pipefail
           home="$(mktemp -d)"
           trap 'rm -rf "$home"' EXIT
-          version="$(cat .node-version)"
+          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          test -n "$version"
           mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
           printf 'base personal\n' > "$home/.config/dotfiles/profile"
           bun=$(sed -nE 's/^bun = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
@@ -275,28 +315,27 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
+          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
           chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
           MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
 
-      # chezmoi resolves .chezmoi.homeDir from the real user, and systemd-analyze
-      # requires the ExecStart binary, so a stub node lives in the runner's home.
       - name: Verify the rendered systemd user units
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
           units="$home/.config/systemd/user"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
-          mkdir -p "$units" "$HOME/.local/share/mise/installs/node/latest/bin"
-          install -m 0755 /dev/null "$HOME/.local/share/mise/installs/node/latest/bin/node"
+          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
+          mkdir -p "$units"
           for unit in dotfiles-software-update.service dotfiles-software-update.timer; do
             rendered="$(chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$units/$unit")"
             printf '%s\n' "$rendered" > "$units/$unit"
           done
+          grep -F "ExecStart=\"$PWD/dotfiles\" software-update -- " "$units/dotfiles-software-update.service"
           systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
 
   sandbox:
     name: Apply ${{ matrix.profile }}
+    needs: native
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -304,7 +343,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [base, devbox --managed, devbox --managed --from FETCH_HEAD]
+        profile: [base, devbox --managed, upgrade]
     concurrency:
       group: sandbox-${{ matrix.profile }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -314,18 +353,40 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-ubuntu-24.04
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.profile == 'upgrade'
+        with:
+          name: predecessor-linux
+          path: ${{ runner.temp }}/predecessor
       - name: Apply the profile to a new account
         env:
           SANDBOX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROFILE: ${{ matrix.profile }}
         run: |
           set -euo pipefail
-          git fetch --quiet --depth=1 origin verified
+          case "$PROFILE" in
+            base) args=(base) ;;
+            'devbox --managed') args=(devbox --managed) ;;
+            upgrade)
+              # verified can advance while the package matrix is running.
+              previous=$(cat "$RUNNER_TEMP/predecessor/revision")
+              [[ "$previous" =~ ^[0-9a-f]{40}$ ]] || exit 2
+              git fetch --quiet --no-tags --depth=1 origin "$previous"
+              test "$(git rev-parse FETCH_HEAD)" = "$previous"
+              args=(devbox --managed --from "$previous" --previous "$RUNNER_TEMP/predecessor/dotfiles-Linux-x86_64.tar.gz") ;;
+            *) exit 2 ;;
+          esac
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/mise" sh
           "$RUNNER_TEMP/mise" trust
-          "$RUNNER_TEMP/mise" run verify:sandbox ${{ matrix.profile }}
+          "$RUNNER_TEMP/mise" run verify:sandbox "${args[@]}" --release "$RUNNER_TEMP/dotfiles-Linux-x86_64.tar.gz"
 
   sandbox-macos:
     name: Apply workstation
+    needs: native
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
@@ -341,46 +402,66 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-macos-26
+          path: ${{ runner.temp }}
       - name: Install the prerequisites
         run: brew install mise && brew install --cask opencode-desktop
 
       - name: Apply the profile to the runner's account
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" bash verify/sandbox.sh workstation
+        run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" SANDBOX_RELEASE="$RUNNER_TEMP/dotfiles-Darwin-arm64.tar.gz" bash verify/sandbox.sh workstation
 
   promote:
-    name: Move the verified branch
+    name: Advance verified after release checks
     needs: publish
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.ready == 'true' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - name: Fast-forward verified to this commit
+      - name: Fast-forward the existing verified branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          refs="repos/$GITHUB_REPOSITORY/git/refs"
-          current=$(gh api "$refs/heads/main" --jq .object.sha)
-          if [ "$current" != "$GITHUB_SHA" ]; then
-            echo "::notice::main moved before promotion"
-            exit 0
-          fi
-          if gh api -X PATCH "$refs/heads/verified" -f sha="$GITHUB_SHA" -F force=false --silent ||
-            gh api "$refs" -f ref=refs/heads/verified -f sha="$GITHUB_SHA" --silent; then
-            exit 0
-          fi
-          main="$(gh api "$refs/heads/main" --jq .object.sha)"
-          if [ "$main" = "$GITHUB_SHA" ]; then
-            exit 1
-          fi
-          echo "::notice::main moved to $main during this run; its own run moves verified"
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != 0000000000000000000000000000000000000000 ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          repository_id=$(gh api "$repo" --jq .node_id)
+          test -n "$repository_id"
+          ref() { gh api "$repo/git/ref/heads/$1" --jq .object.sha; }
+          old=$(ref verified)
+          [[ "$old" =~ ^[0-9a-f]{40}$ && "$old" != 0000000000000000000000000000000000000000 ]]
+          gh api "$repo/compare/$old...$GITHUB_SHA" | jq -se 'length == 1 and .[0].status == "ahead" and .[0].behind_by == 0'
+          verified=$(ref verified)
+          main=$(ref main)
+          test "$verified" = "$old"
+          test "$main" = "$GITHUB_SHA"
+          # A lost response is ambiguous. Read both refs even on failure; never retry the write.
+          status=0
+          # GraphQL variables are bound by gh.
+          # shellcheck disable=SC2016
+          gh api graphql -f query='mutation($repo:ID!,$old:GitObjectID!,$new:GitObjectID!){
+            updateRefs(input:{repositoryId:$repo,clientMutationId:"promote",refUpdates:[
+              {name:"refs/heads/verified",beforeOid:$old,afterOid:$new,force:false}
+            ]}){clientMutationId}
+          }' -f repo="$repository_id" -f old="$old" -f new="$GITHUB_SHA" |
+            jq -se 'length == 1 and .[0].errors == null and .[0].data.updateRefs.clientMutationId == "promote"' || status=1
+          verified=$(ref verified) || status=1
+          main=$(ref main) || status=1
+          echo "After promotion: verified=$verified main=$main"
+          test "$status" = 0
+          test "$verified" = "$GITHUB_SHA"
+          test "$main" = "$GITHUB_SHA"
 
   publish:
-    needs: [native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
+    needs: [native, verify, verify-linux, sandbox, sandbox-macos]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     concurrency:
       group: release-${{ github.repository }}-main

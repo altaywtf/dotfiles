@@ -1,31 +1,57 @@
 # Profile runtime pins live in chezmoi/.chezmoitemplates/mise.toml.
 
-# Tasks take Node from .node-version and pnpm from package.json. mise strips
-# undeclared tool install paths from the inherited PATH, so a task cannot rely
-# on the caller's Node before a profile declares one globally.
 [settings]
-idiomatic_version_file_enable_tools = ["node", "pnpm"]
-# Native tasks must work before contributor setup installs Node and pnpm.
 task.run_auto_install = false
 
 [tasks.verify]
 description = "Run every repository check, then scan Git history for secrets"
-depends = ["verify:fast"]
-run = "node ./audit/repo.ts --skip-mscp"
+depends = ["verify:fast", "check:code", "check:names", "check:codex-native"]
+run = "./bootstrap/native/target/release/dotfiles audit repo --skip-mscp"
 
 [tasks."verify:fast"]
-description = "Run every repository check"
-depends = ["check:*"]
+description = "Run repository checks without compiling Rust"
+depends = ["check:files", "check:format", "check:shell", "check:unused", "check:static", "check:workflows"]
 
-[tasks."check:codex-native"]
-description = "Exercise native configuration against the installed Codex app-server"
-depends = ["check:native"]
-env.DOTFILES_TEST_NATIVE = "1"
-run = "pnpm exec vp test run bootstrap/configure-codex.test.ts"
+[tasks."check:format"]
+description = "Check Markdown, JSON and YAML formatting"
+run = "mise --no-config x dprint@0.50.2 -- dprint check"
+
+[tasks."check:unused"]
+description = "Check direct Cargo dependencies without building either executable"
+run = "mise --no-config x github:bnjbvr/cargo-machete@0.9.1 -- cargo-machete bootstrap/native bootstrap/windows"
 
 [tasks."check:code"]
-description = "Check formatting, lint and types"
-run = "pnpm check"
+description = "Check Rust formatting, source coverage and standalone verification tools"
+run = '''
+set -eu
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+test -n "$rust"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/tooling/quality.rs -o "$tmp/quality"
+mise --no-config x "$rust" -- "$tmp/quality"
+mise --no-config x "$rust" -- clippy-driver --edition 2024 -D warnings --emit metadata verify/tooling/main.rs -o "$tmp/tooling.rmeta"
+mise --no-config x "$rust" -- clippy-driver --edition 2024 -D warnings --emit metadata verify/lab/main.rs -o "$tmp/lab.rmeta"
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/main.rs -o "$tmp/lab-tests"
+"$tmp/lab-tests"
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/published.rs -o "$tmp/published-tests"
+"$tmp/published-tests"
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/promotion.rs -o "$tmp/promotion-tests"
+"$tmp/promotion-tests"
+'''
+
+[tasks."check:codex-native"]
+description = "Exercise native configuration against the pinned Codex app-server"
+depends = ["check:native"]
+dir = "bootstrap/native"
+run = '''
+set -eu
+pins=../../chezmoi/.chezmoitemplates/mise.toml
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+codex=$(sed -nE 's|^"npm:@openai/codex" = "([^"]+)"$|\1|p' "$pins")
+test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
+mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
+'''
 
 [tasks."check:native"]
 description = "Check and exercise the native CLI without a runtime on PATH"
@@ -38,12 +64,15 @@ mise --no-config x "$rust" -- cargo fmt --check
 mise --no-config x "$rust" -- cargo clippy --locked --all-targets -- -D warnings
 chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\\1/p' ../../chezmoi/.chezmoitemplates/mise.toml)
 test -n "$chezmoi"
-mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi
+mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi --no-fail-fast
+if [ "${DOTFILES_TEST_MISE_PIN:-0}" = 1 ]; then
+  mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --release --features test-chezmoi --test mise_delegation -- --ignored
+fi
 """
 
 [tasks."package:native"]
 description = "Install the candidate archive into a disposable home with mise"
-depends = ["check:native"]
+depends = ["check:code", "check:names", "check:native"]
 dir = "bootstrap/native"
 run = '''
 set -eu
@@ -216,29 +245,29 @@ compare
 dot status --missing
 '''
 
-[tasks."check:identity-native"]
-description = "Run the same identity lifecycle against the native candidate"
-depends = ["check:native"]
-env.DOTFILES_TEST_NATIVE = "1"
-run = "pnpm exec vp test run identity/cli.test.ts"
-
-[tasks."check:writer-native"]
-description = "Compare both installers in the same disposable home"
-depends = ["check:native"]
-env.DOTFILES_TEST_NATIVE = "1"
-run = "pnpm exec vp test run bootstrap/writer.test.ts"
-
-[tasks."check:test"]
-description = "Run every test; pass paths to focus"
-run = "pnpm exec vp test run"
-
-[tasks."check:unused"]
-description = "Find unused files, exports and dependencies"
-run = "pnpm exec knip"
-
 [tasks."check:names"]
-description = "Keep owner names to external coordinates"
-run = "node ./verify/vendor-neutral.ts"
+description = "Keep owner names to reviewed external coordinates"
+run = '''
+set -eu
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+test -n "$rust"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings bootstrap/native/tests/repository_public.rs -o "$tmp/names"
+"$tmp/names"
+'''
+
+[tasks."verify:retirement"]
+description = "Report remaining runtime references, including embedded commands"
+run = '''
+set -eu
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' chezmoi/.chezmoitemplates/mise.toml)
+test -n "$rust"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/tooling/main.rs -o "$tmp/tooling"
+"$tmp/tooling" --fail-on-findings
+'''
 
 [tasks."check:shell"]
 description = "Lint shell sources"
@@ -263,7 +292,7 @@ description = "Verify one live profile"
 usage = '''
 arg "<profile>" help="Profile to verify"
 '''
-run = './verify/bootstrap.ts --profile "$usage_profile"'
+run = './dotfiles check --profile "$usage_profile"'
 
 [tasks."check:migration-lab"]
 description = "Compare disposable native installs (set MIGRATION_LAB_OUTPUT to a fresh absolute JSON path)"
@@ -274,7 +303,6 @@ flag "--control <fault>" help="Plant a failure in the candidate" {
 '''
 run = '''
 set -eu
-# verify:fast expands check:* including aliases and hidden tasks.
 if [ -z "${MIGRATION_LAB_OUTPUT:-}" ] && [ -z "${usage_control:-}" ]; then
   echo "Skipping opt-in lab; set MIGRATION_LAB_OUTPUT to run"
   exit 0
@@ -282,17 +310,15 @@ fi
 pins=chezmoi/.chezmoitemplates/mise.toml
 rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
 chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
-node=$(sed -nE 's/^node = "([^"]+)"$/node@\1/p' "$pins")
 test -n "$rust"
 test -n "$chezmoi"
-test -n "$node"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mise --no-config x "$rust" -- cargo build --locked --release --manifest-path bootstrap/native/Cargo.toml --target-dir bootstrap/native/target
 mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab/main.rs -o "$tmp/tests"
 "$tmp/tests"
 mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/lab/main.rs -o "$tmp/lab"
-mise --no-config x "$chezmoi" "$node" -- "$tmp/lab" "$tmp" "${usage_control:-}"
+mise --no-config x "$chezmoi" -- "$tmp/lab" "$tmp" "${usage_control:-}"
 '''
 
 [tasks."verify:sandbox"]
@@ -302,12 +328,18 @@ arg "<profile>" help="Profile to apply: base or devbox"
 flag "--managed" help="Use the managed variant"
 flag "--personal" help="Use the personal variant"
 flag "--from <revision>" help="Apply this older revision first, then update to the checkout"
+flag "--previous <archive>" help="Use the verified native archive for --from"
 flag "--include-untracked" help="Also send untracked files to the container"
-flag "--candidate <archive>" help="Exercise a packaged Linux CLI instead of the installed launcher"
+flag "--candidate <archive>" help="Trace cold bootstrap and exercise update recovery"
+flag "--release <archive>" help="Use a local release archive for ordinary profile checks"
 '''
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+if [ -z "${usage_candidate:-}${usage_release:-}" ]; then
+  echo "The sandbox needs --candidate or --release" >&2
+  exit 2
+fi
 variant=()
 if [ "${usage_personal:-false}" = true ]; then
   if [ "${usage_managed:-false}" = true ]; then
@@ -326,7 +358,7 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 head="$(git rev-parse HEAD)"
-from="$(git rev-parse --verify "${usage_from:-HEAD}^{commit}")"
+from="$(git rev-parse --verify --end-of-options "${usage_from:-HEAD}^{commit}")"
 git init -q --bare --initial-branch verified "$work/origin.git"
 git rev-parse --path-format=absolute --git-path objects > "$work/origin.git/objects/info/alternates"
 origin() { git --git-dir="$work/origin.git" --work-tree="$PWD" -c user.name=sandbox -c user.email=sandbox@localhost "$@"; }
@@ -344,6 +376,22 @@ origin repack -adq
 rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
 inputs=(origin.git sandbox.sh)
+if [ -n "${usage_from:-}" ]; then
+  : "${usage_previous:?--from needs --previous with a verified native archive}"
+  cp -- "$usage_previous" "$work/previous.tar.gz"
+  inputs+=(previous.tar.gz)
+elif [ -n "${usage_previous:-}" ]; then
+  echo "--previous requires --from" >&2
+  exit 2
+fi
+if [ -n "${usage_release:-}" ]; then
+  if [ -n "${usage_candidate:-}" ]; then
+    echo "Choose either --candidate or --release" >&2
+    exit 2
+  fi
+  cp "$usage_release" "$work/release.tar.gz"
+  inputs+=(release.tar.gz)
+fi
 if [ -n "${usage_candidate:-}" ]; then
   cp "$usage_candidate" "$work/candidate.tar.gz"
   inputs+=(candidate.tar.gz)
@@ -355,7 +403,7 @@ COPYFILE_DISABLE=1 tar -C "$work" -c "${inputs[@]}" | GITHUB_TOKEN="${SANDBOX_GI
 
 [tasks."verify:devbox-services"]
 description = "Verify live devbox services"
-run = "./verify/darwin/devbox-services.ts"
+run = "./dotfiles devbox-services"
 
 [tasks.audit]
 description = "Run one repository or live-host audit"
@@ -374,9 +422,7 @@ case "$usage_scope" in
   *) set -- "$usage_scope" ;;
 esac
 test "$usage_format" = text || set -- "$@" --json
-script="$1"
-shift
-exec node "./audit/$script.ts" "$@"
+exec ./dotfiles audit "$@"
 '''
 
 [tasks."maintenance:check"]
@@ -428,70 +474,70 @@ esac
 
 [tasks."maintenance:enable"]
 description = "Enable six-hour software updates for the current user"
-run = "node ./maintenance/schedule.ts enable"
+run = "./dotfiles schedule enable"
 
 [tasks."maintenance:disable"]
 description = "Disable scheduled software updates and stop any current run"
-run = "node ./maintenance/schedule.ts disable"
+run = "./dotfiles schedule disable"
 
 [tasks."maintenance:update"]
 description = "Request an on-demand update through the scheduled job"
-run = "node ./maintenance/schedule.ts run"
+run = "./dotfiles schedule run"
 
 [tasks."maintenance:status"]
 description = "Show the updater state, last exit code, and log location"
-run = "node ./maintenance/schedule.ts status"
+run = "./dotfiles schedule status"
 
 [tasks."dotfiles:apply"]
 description = "Apply the repo-local chezmoi source state"
 usage = '''
 arg "<profile>" help="Profile to apply"
 '''
-run = './bootstrap/apply-dotfiles.ts --profile "$usage_profile"'
+run = './dotfiles files apply --profile "$usage_profile"'
 
 [tasks."dotfiles:diff"]
 description = "Preview the repo-local chezmoi source state"
 usage = '''
 arg "<profile>" help="Profile to preview"
 '''
-run = './bootstrap/apply-dotfiles.ts --profile "$usage_profile" --dry-run --verbose'
+run = './dotfiles files diff --profile "$usage_profile"'
 
 [tasks."agents:sync"]
 description = "Sync selected coding-agent plugins and MCPs"
-run = "./agents/sync.ts"
+run = "./dotfiles agents sync"
 
 [tasks."agents:update"]
 description = "Update selected coding-agent plugins and sync MCPs"
-run = "./agents/sync.ts --update"
+run = "./dotfiles agents sync --update"
 
 [tasks."agents:doctor"]
 description = "Check local agent configuration, OpenCode health and managed MCP connections"
-run = "./agents/doctor.ts"
+run = "./dotfiles agents doctor"
 
 [tasks."xcode:install"]
 description = "Install and select the declared Xcode release"
-run = "node ./bootstrap/darwin/xcode.ts"
+run = "./dotfiles darwin apply xcode"
 
 [tasks."xcode:check"]
 description = "Verify the selected Xcode matches the declared release pin"
-run = "node ./bootstrap/darwin/xcode.ts --check"
+run = "./dotfiles darwin check xcode"
 
 [tasks."maintenance:transcript-health"]
 description = "Verify local archives and remote snapshot freshness"
-run = "node ./maintenance/transcripts.ts --health"
+run = "./dotfiles transcripts --health"
 
 [tasks."maintenance:transcript-history"]
 description = "Back up native Codex thread history"
-run = "node ./maintenance/transcripts.ts --history"
+run = "./dotfiles transcripts --history"
 
 [tasks."maintenance:transcripts"]
 description = "Index local agent transcripts and verify a private snapshot"
-run = "node ./maintenance/transcripts.ts"
+run = "./dotfiles transcripts"
 
 [tasks."maintenance:hygiene"]
 description = "Preview host worktree, branch, and cache cleanup"
-run = "node ./maintenance/hygiene.ts --dry-run"
+run = "./dotfiles hygiene --dry-run"
 
 [tasks."maintenance:clean"]
 description = "Apply eligible host cleanup with a three-day Git grace period"
-run = "node ./maintenance/hygiene.ts --apply"
+run = "./dotfiles hygiene --apply"

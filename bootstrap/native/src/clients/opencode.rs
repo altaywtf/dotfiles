@@ -56,6 +56,7 @@ fn providers(home: &Path) -> io::Result<Option<Value>> {
     if !path.try_exists()? && !path.is_symlink() {
         return Ok(None);
     }
+    let invalid = || Error::other("Invalid OpenCode settings: expected nonempty claudeConfigDirs");
     let text = read(&path.canonicalize()?)?.ok_or_else(invalid)?;
     let doc: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
     let dirs = doc["claudeConfigDirs"].as_array().ok_or_else(invalid)?;
@@ -80,6 +81,11 @@ fn providers(home: &Path) -> io::Result<Option<Value>> {
 }
 
 fn service(home: &Path, dir: &Path, devbox: bool, check: bool) -> io::Result<()> {
+    let invalid = || {
+        Error::other(
+            "Invalid OpenCode service.json: expected an object with string environment values",
+        )
+    };
     let before = read(&dir.join("service.json"))?;
     let mut doc: Map<String, Value> =
         serde_json::from_str(before.as_deref().unwrap_or("{}")).map_err(|_| invalid())?;
@@ -156,9 +162,10 @@ impl Clients {
         checked(dir, true)?;
         let before = read(&dir.join("opencode.jsonc"))?;
         let current = if let Some(text) = &before {
-            let (header, body) = text.split_once('\n').ok_or_else(invalid)?;
+            let unmanaged = || Error::other("Refusing to replace unmanaged OpenCode edits");
+            let (header, body) = text.split_once('\n').ok_or_else(unmanaged)?;
             if header != format!("// dotfiles agents:sync {}", digest(body.as_bytes())) {
-                return Err(Error::other("Refusing to replace unmanaged OpenCode edits"));
+                return Err(unmanaged());
             }
             Some(serde_json::from_str::<Value>(body).map_err(|_| invalid())?)
         } else {
