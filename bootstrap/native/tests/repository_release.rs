@@ -118,6 +118,7 @@ fn pinned_publisher_isolates_signing_from_checkout_write_and_inspection() {
     }
     let inspect = &release["jobs"]["inspect"];
     read_only(inspect);
+    read_only(&release["jobs"]["check"]);
     assert!(runs(
         inspect,
         r#"wax inspect-track "$POLICY" "$BINDING" "$PLAN""#
@@ -158,4 +159,92 @@ fn regular_releases_plan_without_retirement_overrides() {
     for forbidden in ["continue-on-error", "always()"] {
         assert!(!publish.to_string().contains(forbidden));
     }
+}
+
+#[test]
+fn main_releases_queue_and_report_the_held_revision_without_promoting() {
+    let verify = workflow("verify");
+    let jobs = verify["jobs"].as_object().unwrap();
+    let publish = &jobs["publish"];
+    assert_eq!(publish["uses"], "$/.github/workflows/release.yml");
+    assert_eq!(
+        publish["if"],
+        "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}"
+    );
+    let queue = &publish["concurrency"];
+    assert_eq!(queue["group"], "release-${{ github.repository }}-main");
+    assert_eq!(queue["cancel-in-progress"], false);
+    assert_eq!(queue["queue"], "max");
+
+    assert!(!jobs.contains_key("promote"));
+    let source = fs::read_to_string("../../.github/workflows/verify.yml").unwrap();
+    for forbidden in ["write-all", "refs/heads/verified"] {
+        assert!(!source.contains(forbidden), "{forbidden}");
+    }
+    assert!(
+        !source
+            .lines()
+            .any(|line| line.trim_start().starts_with("promote:"))
+    );
+    assert_eq!(source.matches("contents: write").count(), 1);
+    assert_eq!(verify["permissions"], serde_json::json!({}));
+    for (name, job) in jobs {
+        let permissions = &job["permissions"];
+        assert!(permissions.is_null() || permissions.is_object(), "{name}");
+        assert_eq!(
+            permissions["contents"] == "write",
+            name == "publish",
+            "{name}"
+        );
+    }
+    let hold = &jobs["promotion-hold"];
+    assert_eq!(hold["name"], "Report the held verified revision");
+    assert_eq!(hold["needs"], "publish");
+    assert_eq!(
+        hold["if"],
+        "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.ready == 'true' }}"
+    );
+    assert_eq!(hold["permissions"], serde_json::json!({"contents":"read"}));
+    let steps = hold["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["env"]["GH_TOKEN"], "${{ github.token }}");
+    assert_eq!(
+        steps[0]["run"].as_str().unwrap().trim(),
+        r#"set -euo pipefail
+held=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/verified" --jq .object.sha)
+[[ "$held" =~ ^[0-9a-f]{40}$ ]]
+echo "::notice::Promotion on hold for $GITHUB_SHA; verified is $held""#
+    );
+
+    let release = workflow("release");
+    assert_eq!(
+        release["on"]["workflow_call"]["outputs"]["ready"]["value"],
+        "${{ jobs.check.outputs.ready }}"
+    );
+    let check = &release["jobs"]["check"];
+    assert_eq!(
+        check["outputs"]["ready"],
+        "${{ steps.check.outputs.ready }}"
+    );
+    assert_eq!(
+        check["if"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        "!cancelled() && needs.plan.result == 'success' && ((needs.plan.outputs.version == '' && needs.publish.result == 'skipped') || (needs.publish.outputs.state == 'complete' && needs.inspect.result == 'success'))"
+    );
+    let script = check["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["id"] == "check")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
+    let (_, after) = script
+        .split_once(r#"test "$(sh bootstrap/native/release.sh)" = "$tag""#)
+        .unwrap();
+    assert!(after.contains(r#"echo ready=true >> "$GITHUB_OUTPUT""#));
 }
