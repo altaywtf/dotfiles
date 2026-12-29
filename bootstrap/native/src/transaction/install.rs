@@ -149,6 +149,8 @@ pub(crate) fn profile_command(home: &Path, mut args: Vec<String>) -> Result<Stri
             Step::Files => {
                 tx.install_files(&source, binary.clone(), temporary)
                     .map_err(fail)?;
+                #[cfg(target_os = "macos")]
+                crate::darwin::apply_photos(target)?;
                 tx.converge_services().map_err(fail)?;
                 tx.publish().map_err(fail)?;
             }
