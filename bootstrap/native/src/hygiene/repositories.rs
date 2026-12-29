@@ -4,7 +4,7 @@ use std::{collections::HashSet, os::unix::fs::MetadataExt, time::UNIX_EPOCH};
 mod inventory;
 mod report;
 pub(super) fn discover(root: &Path, depth: u8) -> io::Result<Vec<PathBuf>> {
-    owners(root, depth, false)
+    owners(root, depth, false, &mut |_, e| Err(e))
 }
 use inventory::*;
 

@@ -206,6 +206,76 @@ pub(super) fn report_history(runner: &Runner) {
 }
 
 #[test]
+fn worktree_report_keeps_accessible_rows_and_identifies_failed_commands() {
+    let dir = fixture();
+    let output = isolated(dir.path(), "report-errors").output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut stream = serde_json::Deserializer::from_str(&text[text.find('{').unwrap()..])
+        .into_iter::<serde_json::Value>();
+    let data = stream.next().unwrap().unwrap();
+    let errors = data["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 2);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e["target"].as_str().unwrap().ends_with("/.private"))
+    );
+    assert!(errors.iter().any(|e| {
+        let detail = e["result"].as_str().unwrap();
+        detail.contains("git ls-files failed") && detail.contains("package.json in the index")
+    }));
+    assert!(!text.contains("private diagnostic"));
+    assert_eq!(data["worktrees"].as_array().unwrap().len(), 2);
+    assert!(
+        data["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["landing"] == "ancestor")
+    );
+}
+
+pub(super) fn report_errors(runner: &Runner) {
+    let h = runner.home;
+    let Checkout { repo, tree, .. } = Checkout::new(h);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            h.join("projects/clean").to_str().unwrap(),
+        ],
+    );
+    fs::write(repo.join(".git/info/exclude"), "node_modules/\n").unwrap();
+    fs::write(tree.join("package.json"), "{}").unwrap();
+    git(&tree, &["add", "package.json"]);
+    git(&tree, &["commit", "-m", "manifest"]);
+    fs::create_dir(tree.join("node_modules")).unwrap();
+    fs::write(tree.join("node_modules/file"), "generated").unwrap();
+    fs::remove_file(h.join("bin/git")).unwrap();
+    script(
+        h,
+        "git",
+        "case \" $* \" in *' --error-unmatch '*) echo 'private diagnostic' >&2; exit 128;; esac\nexec /usr/bin/git \"$@\"",
+    );
+    let private = h.join("projects/.private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = repositories::report(runner, clock());
+    fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        report.unwrap_err().to_string(),
+        "incomplete worktree inspection"
+    );
+}
+
+#[test]
 fn process_and_checkout_guards_precede_remote_access() {
     check("guards");
 }

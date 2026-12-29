@@ -44,14 +44,20 @@ fn location(home: &Path, path: &Path) -> &'static str {
 impl Git<'_> {
     // Only for Git queries where exit 1 means a negative answer.
     fn query(&self, args: &[&str]) -> io::Result<Option<Vec<u8>>> {
-        let output = self.run(args)?;
+        let name = git_command(args);
+        let output = self
+            .run(args)
+            .map_err(|e| Error::new(e.kind(), format!("git {name}: {e}")))?;
         match output.status.code() {
             Some(0) => Ok(Some(output.stdout)),
             Some(1) => Ok(None),
-            _ => Err(Error::other(format!(
-                "git {} failed: {}",
-                args[0], output.status
-            ))),
+            _ => {
+                // Repository helpers may write private data to stderr.
+                Err(Error::other(format!(
+                    "git {name} failed: {}",
+                    output.status
+                )))
+            }
         }
     }
 
@@ -167,7 +173,10 @@ impl Git<'_> {
                     "--error-unmatch",
                     "--",
                     name,
-                ])?
+                ])
+                .map_err(|e| {
+                    Error::new(e.kind(), format!("{e} while checking {name} in the index"))
+                })?
                 .is_some())
         };
         if !tracked(manifest)? {
@@ -323,7 +332,15 @@ pub(super) fn scan(
 ) -> io::Result<String> {
     let mut rows = Vec::new();
     let mut errors = Vec::new();
-    let repos = owners(&runner.home.join("projects"), 2, true)?;
+    let root = runner.home.join("projects");
+    let repos = owners(&root, 2, true, &mut |path, e| {
+        errors.push(error(path, &e));
+        Ok(())
+    })
+    .unwrap_or_else(|e| {
+        errors.push(error(&root, &e));
+        vec![]
+    });
     let count = repos.len();
     for repo in repos {
         runner.active()?;
