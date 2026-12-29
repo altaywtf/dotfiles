@@ -93,7 +93,9 @@ The workflow attests the archives and publishes them with checksums using
 the repository token in the `release` environment.
 
 After Wax inspects the immutable release, CI checks the platform files
-before moving `verified`. On a skipped release, the [resolver](bootstrap/native/release.sh)
+and reports the current `verified` revision. Automatic promotion is on
+hold during [migration certification](https://github.com/altaywtf/dotfiles/issues/863).
+On a skipped release, the [resolver](bootstrap/native/release.sh)
 requires unchanged bootstrap inputs since the last stable tag on this
 checkout's first-parent history. Use a full Git checkout or a
 [marked release archive](docs/bootstrap.md#source-archive-without-git).
@@ -147,6 +149,6 @@ live line `trufflehog:ignore`.
   all platforms. Publication plans again under the release lock.
 - Other changes exercise Windows, Linux, profile sandboxes and native archives
   on Apple Silicon and both Linux architectures. macOS and Linux x64 reuse the
-  package build for native parity tests. Promotion and publication require every
-  selected job to pass on main.
+  package build for native parity tests. Publication requires every selected
+  job to pass on main. Keep `verified` on the approved revision during certification.
 - A new workflow blocks merges only after you add it to the ruleset.
