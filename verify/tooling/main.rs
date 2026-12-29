@@ -52,9 +52,9 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
     let (expected, lines): (&str, &[usize]) = match path {
         // Profile package installation, runtime repair and their assertions.
         ".github/workflows/verify.yml" => (
-            "9668ff3bfa7578545c4143d7e0378da17d2bc708",
+            "dd69af332575aeebda4203a38bb7683093a19e89",
             &[
-                46, 47, 94, 225, 255, 260, 262, 264, 265, 278, 282, 283, 286, 297, 301, 306, 310,
+                48, 49, 96, 224, 254, 259, 261, 263, 264, 277, 281, 282, 285, 296, 300, 305, 309,
             ],
         ),
         "bootstrap/native/src/agent.rs" => (
@@ -228,7 +228,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
         // Profile guidance, historical recovery notes and ordinary prose.
         "AGENTS.md" => ("5ab7682f4fd80438e6d9ff0fb060d4677d5c78bb", &[19]),
         "CONTRIBUTING.md" => (
-            "f4317afcb1fc92966e8d072dbbc45272ba441c55",
+            "69d491860c1938dff51a855de5951efd2c998a42",
             &[62, 64, 65, 69],
         ),
         "chezmoi/.chezmoitemplates/zshenv" => ("80a9e7908679f02908a853348540718dd112df12", &[1]),
@@ -237,14 +237,11 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
             "7324bc2c83258a40a377b4cfaaf16ee51cf27e98",
             &[87, 137, 153, 154, 165, 181],
         ),
-        "docs/software-updates.md" => ("6a20e4eecf82fe365942a1fe78d7545ad88e7d78", &[23, 67]),
+        "docs/software-updates.md" => ("cbfe02d3df5143b5b38c4619625dd1c94148c2ab", &[23, 113]),
         "verify/lab/PUBLISHED.md" => ("dbd5b7cdfb9f3ed68088a7745c08c3b2f890176e", &[81]),
         _ => return Ok(&[]),
     };
-    // Restoring automatic promotion changes only the job after these profile checks.
-    let restored = path == ".github/workflows/verify.yml"
-        && matches_blob(path, bytes, "1f09e5de1eb6120a1eb1a48fd89cb647e9733186")?;
-    Ok(if restored || matches_blob(path, bytes, expected)? {
+    Ok(if matches_blob(path, bytes, expected)? {
         lines
     } else {
         &[]

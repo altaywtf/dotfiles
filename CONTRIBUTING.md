@@ -98,8 +98,8 @@ The workflow attests the archives and publishes them with checksums using
 the repository token in the `release` environment.
 
 After Wax inspects the immutable release, CI checks the platform files
-and reports the current `verified` revision. Automatic promotion is on
-hold during [migration certification](https://github.com/altaywtf/dotfiles/issues/863).
+and advances `verified`, only on the run's first attempt and while `main`
+still points to the tested commit.
 On a skipped release, the [resolver](bootstrap/native/release.sh)
 requires unchanged bootstrap inputs since the last stable tag on this
 checkout's first-parent history. Use a full Git checkout or a
@@ -146,6 +146,14 @@ live line `trufflehog:ignore`.
 ## Deliver
 
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
-- PRs need the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
-- Run `mise run verify` before a direct push. CI runs the same checks on `main`. Keep `verified` on the approved revision during certification.
+- PRs run only the required macOS `verify` job of [verify.yml](.github/workflows/verify.yml): `verify:fast` and the secret scan, without compiling Rust.
+- Deep checks are optional before merging. Run them on the branch for native, profile, release or Windows changes; they never publish:
+
+  ```sh
+  gh workflow run verify.yml --ref <branch>   # packages, native tests and profile sandboxes
+  gh workflow run windows.yml --ref <branch>  # Windows tests and restore
+  ```
+
+- Run `mise run verify` before a direct push. Each push to `main` runs every platform check in `verify.yml` before it publishes the archives they tested. Windows runs separately and does not block publication.
+- After a merge, follow the `main` run. If it fails or never starts, `verified` stays put until a later push passes; a re-run can publish but not advance it.
 - A new workflow blocks merges only after you add it to the ruleset.
