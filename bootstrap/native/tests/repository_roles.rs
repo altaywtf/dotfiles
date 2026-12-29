@@ -15,6 +15,10 @@ fn role_probes_match_the_installed_tools() -> io::Result<()> {
         r#"#!/bin/sh
 set -eu
 printf '%s %s\n' "$1" "$2" >> "$HOME/commands"
+if [ -f "$HOME/reject" ]; then
+    read -r reject < "$HOME/reject"
+    case "$2" in *"$reject"*) exit 23 ;; esac
+fi
 case "$2" in
   'mise where node'|'npm config get prefix') echo "$HOME/node" ;;
   'mise which node'|'npm exec '*) echo "$HOME/node/bin/node" ;;
@@ -87,10 +91,31 @@ fn observe_selection(selection: &str) -> io::Result<()> {
     let devbox = selection.starts_with("devbox");
     let workstation = selection.starts_with("workstation");
     let personal = matches!(selection, "devbox personal" | "workstation personal");
+    for variable in ["COLORTERM", "PROMPT"] {
+        if variable == "PROMPT" && !devbox {
+            continue;
+        }
+        fs::write(home.join("reject"), format!("{variable}\n"))?;
+        let error = tx.check_shell().unwrap_err().to_string();
+        assert!(error.contains(variable) && error.contains("zsh"), "{error}");
+        fs::remove_file(home.join("reject"))?;
+        fs::write(home.join("commands"), "")?;
+    }
     if mac && (devbox || workstation) {
-        assert!(tx.check_shell().is_err());
+        assert_eq!(
+            tx.check_shell().unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
         let ghostty = home.join("Library/Application Support/com.mitchellh.ghostty/config");
         fs::create_dir_all(ghostty.parent().unwrap())?;
+        fs::write(
+            &ghostty,
+            "# shell-integration-features = ssh-env,ssh-terminfo\n",
+        )?;
+        assert_eq!(
+            tx.check_shell().unwrap_err().to_string(),
+            "Ghostty SSH integration is not configured"
+        );
         fs::write(
             ghostty,
             "shell-integration-features = ssh-env,ssh-terminfo\n",
