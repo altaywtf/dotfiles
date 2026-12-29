@@ -39,13 +39,13 @@ fi
 
 Before you trust a pass, break the behavior that you changed, run again, and expect a failure at that step. Then undo the break. Known breaks:
 
-| Break                                                                                                              | Expected failure                                                                |
-| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| Add `# {{ now.UnixNano }}` to [the Git config template](../../../chezmoi/dot_gitconfig.tmpl)                       | `chezmoi verify` exits 1 after the first apply                                  |
+| Break                                                                                                                | Expected failure                                                                |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Add `# {{ now.UnixNano }}` to [the Git config template](../../../chezmoi/dot_gitconfig.tmpl)                         | `chezmoi verify` exits 1 after the first apply                                  |
 | In [managed.rs](../../../bootstrap/native/src/transaction/managed.rs), warn instead of pushing `empty` into `broken` | The Linux sandbox expects `./dotfiles check` to fail with an empty `.gitconfig` |
-| In [opencode.rs](../../../bootstrap/native/src/clients/opencode.rs), set `buffer` to `std::process::id()`           | The next check finds that the OpenCode config differs                           |
-| Remove the `zsh-managed-blocks` line from [modify_dot_zshrc](../../../chezmoi/modify_dot_zshrc)                     | The upgrade loses `export MINE=1`                                               |
-| In [plan.rs](../../../bootstrap/native/src/plan.rs), move `Step::Browse` after `Step::Agents`                       | `Apply workstation` finds no `browse` server in the OpenCode config             |
+| In [opencode.rs](../../../bootstrap/native/src/clients/opencode.rs), set `buffer` to `std::process::id()`            | The next check finds that the OpenCode config differs                           |
+| Remove the `zsh-managed-blocks` line from [modify_dot_zshrc](../../../chezmoi/modify_dot_zshrc)                      | The upgrade loses `export MINE=1`                                               |
+| In [plan.rs](../../../bootstrap/native/src/plan.rs), move `Step::Browse` after `Step::Agents`                        | `Apply workstation` finds no `browse` server in the OpenCode config             |
 
 ## Not Covered
 
