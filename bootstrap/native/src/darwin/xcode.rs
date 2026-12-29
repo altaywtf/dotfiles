@@ -122,13 +122,27 @@ fn read(command: &mut Command, label: &str) -> Result<String> {
     Ok(reply.stdout)
 }
 
-fn privileged(program: &Path, args: &[&str]) -> Result<()> {
-    let status = Command::new("sudo")
-        .arg("-n")
-        .arg(program)
-        .args(args)
-        .status()
-        .map_err(|e| (1, format!("sudo: {e}")))?;
+fn privileged(home: &Path, program: &Path, args: &[&str]) -> Result<()> {
+    let configured = crate::identity::sudo::configured(home, program, args)?;
+    finish_privileged(program, args, configured, || {
+        Command::new("sudo")
+            .arg("-n")
+            .arg(program)
+            .args(args)
+            .status()
+    })
+}
+
+fn finish_privileged(
+    program: &Path,
+    args: &[&str],
+    configured: Option<std::process::ExitStatus>,
+    fallback: impl FnOnce() -> std::io::Result<std::process::ExitStatus>,
+) -> Result<()> {
+    let status = match configured {
+        Some(status) => status,
+        None => fallback().map_err(|e| (1, format!("sudo: {e}")))?,
+    };
     if !status.success() {
         let status = code(status.code());
         return Err((
@@ -143,7 +157,7 @@ fn privileged(program: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(repo: &Path, check: bool) -> Result<String> {
+pub(super) fn run(home: &Path, repo: &Path, check: bool) -> Result<String> {
     let pin = pin(repo)?;
     let binary = if check {
         PathBuf::from("xcodes")
@@ -194,15 +208,37 @@ pub(super) fn run(repo: &Path, check: bool) -> Result<String> {
             return Err((1, "xcodes did not install the pinned release".into()));
         }
     }
-    privileged(&binary, &["select", "--no-color", &pin.release])?;
+    privileged(home, &binary, &["select", "--no-color", &pin.release])?;
     let selected = verify(&pin, &query("installed")?)?;
-    privileged(Path::new("/usr/bin/xcodebuild"), &["-license", "accept"])?;
+    privileged(
+        home,
+        Path::new("/usr/bin/xcodebuild"),
+        &["-license", "accept"],
+    )?;
     Ok(selected)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_sudo_is_never_retried() {
+        use std::os::unix::process::ExitStatusExt;
+        for code in [0, 17] {
+            let status = std::process::ExitStatus::from_raw(code << 8);
+            let result = finish_privileged(
+                Path::new("/usr/bin/xcodebuild"),
+                &["-license", "accept"],
+                Some(status),
+                || panic!("must not retry sudo"),
+            );
+            assert_eq!(
+                result.err().map(|e| e.0),
+                if code == 0 { None } else { Some(17) }
+            );
+        }
+    }
 
     #[test]
     fn require_selected_build() {

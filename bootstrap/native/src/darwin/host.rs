@@ -162,7 +162,7 @@ pub(crate) fn check_host(
     profile: Selection,
     check_desktop: bool,
 ) -> io::Result<()> {
-    super::xcode::run(repo, true).map_err(|(_, message)| Error::other(message))?;
+    super::xcode::run(home, repo, true).map_err(|(_, message)| Error::other(message))?;
     if profile.facts().devbox {
         super::policy::power(true)?;
         super::policy::check_photos(profile)?;

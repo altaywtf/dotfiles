@@ -217,3 +217,33 @@ fn preserve_install_and_sudo_errors_and_stop_on_drift() -> io::Result<()> {
     assert!(!fs::read_to_string(home.join("log"))?.contains("-license"));
     Ok(())
 }
+
+#[test]
+fn headless_config_errors_do_not_fall_back_to_sudo() -> io::Result<()> {
+    let dir = fixture()?;
+    let home = dir.path();
+    fs::write(home.join("installed"), RELEASE)?;
+    let config = home.join("devbox.env");
+    fs::write(&config, "DEVBOX_USER=fixture\n")?;
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
+    let apply = || {
+        command(&dir, "apply")
+            .env("DEVBOX_CONFIG", &config)
+            .env("REFUSE", "1")
+            .output()
+    };
+    let out = apply()?;
+    assert_eq!(out.status.code(), Some(17));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&format!(
+        "run `sudo {}/bin/xcodes select --no-color 27.3` in a terminal",
+        home.display()
+    )));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("SUDO_AGE_CIPHERTEXT_FILE"));
+    fs::write(home.join("log"), "")?;
+    fs::write(&config, "SUDO_AGE_CIPHERTEXT_FILE=$HOME/missing-fixture\n")?;
+    let out = apply()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("missing-fixture"));
+    assert_eq!(fs::read_to_string(home.join("log"))?, "brew\ninstalled\n");
+    Ok(())
+}

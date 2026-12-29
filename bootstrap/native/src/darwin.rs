@@ -242,7 +242,12 @@ fn browse_build(raw: &[u8]) -> io::Result<Build> {
     } else {
         "macos-x64"
     };
-    let build = doc.release.targets.remove(target).ok_or_else(invalid)?;
+    let build = doc.release.targets.remove(target).ok_or_else(|| {
+        Error::other(format!(
+            "Browse {} has no {target} build",
+            doc.release.version
+        ))
+    })?;
     if !build.url.starts_with("/release/")
         || !build.url.ends_with(".tgz")
         || build.url.contains("..")
@@ -258,7 +263,18 @@ fn browse_build(raw: &[u8]) -> io::Result<Build> {
     Ok(build)
 }
 
+#[cfg(test)]
+mod browse_tests;
+
 pub(crate) fn browse(home: &Path, check: bool) -> io::Result<()> {
+    install_browse(home, check, download)
+}
+
+fn install_browse(
+    home: &Path,
+    check: bool,
+    mut fetch: impl FnMut(&str, &Path, &str) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = home.join(".local/bin");
     let target = dir.join("browse");
     let working = |path: &Path| require(Command::new(path).arg("version").stdout(Stdio::null()));
@@ -271,14 +287,14 @@ pub(crate) fn browse(home: &Path, check: bool) -> io::Result<()> {
     fs::create_dir_all(&dir)?;
     let stage = tempfile::tempdir_in(&dir)?;
     let manifest = stage.path().join("stable.json");
-    download(
+    fetch(
         "https://anoma.ly/release/browse/cli/stable.json",
         &manifest,
         "30",
     )?;
     let build = browse_build(&fs::read(manifest)?)?;
     let archive = stage.path().join("browse.tgz");
-    download(&format!("https://anoma.ly{}", build.url), &archive, "300")?;
+    fetch(&format!("https://anoma.ly{}", build.url), &archive, "300")?;
     verify(&archive, &build.sha256)?;
     let binary = stage.path().join("browse");
     require(
@@ -297,7 +313,7 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
     let usage = || {
         (
             2,
-            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode|desktop|power\n       dotfiles darwin apply helium [--skip-running]\n       dotfiles darwin apply app-store [--dry-run]\n       dotfiles darwin check|apply|cleanup packages --profile PROFILE".to_string(),
+            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode|desktop\n       dotfiles darwin check|apply power [--profile PROFILE]\n       dotfiles darwin apply helium [--skip-running]\n       dotfiles darwin apply app-store [--dry-run]\n       dotfiles darwin check|apply|cleanup packages --profile PROFILE".to_string(),
         )
     };
     let [action, name, rest @ ..] = args else {
@@ -314,7 +330,29 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
         ("packages", [flag, profile]) if flag == "--profile" => {
             return brew::packages(home, profile, action);
         }
-        ("power", []) => policy::power(check),
+        ("power", flags) => {
+            let explicit = match flags {
+                [] => None,
+                [flag, name] if flag == "--profile" => {
+                    Some(serde_json::from_value(name.as_str().into()).map_err(|_| usage())?)
+                }
+                _ => return Err(usage()),
+            };
+            let state = crate::inspect(home).map_err(|e| (3, e.to_string()))?;
+            if state.pending.is_some() {
+                return Err((
+                    3,
+                    "Finish the pending profile switch before changing power settings".into(),
+                ));
+            }
+            if matches!(
+                explicit.or(state.recorded),
+                Some(crate::Selection::Agent | crate::Selection::DevboxManaged)
+            ) {
+                return Err(usage());
+            }
+            policy::power(check)
+        }
         ("desktop", []) => host::desktop(Path::new("."), home, check),
         ("app-store", []) if !check => policy::app_store(false),
         ("app-store", [flag]) if !check && flag == "--dry-run" => policy::app_store(true),
@@ -323,7 +361,7 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
         ("openmono", []) => openmono(home, check),
         ("slopwake", []) => slopwake(home, check),
         ("browse", []) => browse(home, check),
-        ("xcode", []) => return xcode::run(Path::new("."), check),
+        ("xcode", []) => return xcode::run(home, Path::new("."), check),
         _ => return Err(usage()),
     }
     .map_err(|e| (1, e.to_string()))?;
