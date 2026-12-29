@@ -111,13 +111,26 @@ fn manager_path(home: &Path, environment: &str) -> io::Result<std::ffi::OsString
     std::env::join_paths(front.iter().cloned().chain(tail)).map_err(Error::other)
 }
 
-fn require(cmd: &mut Command) -> io::Result<()> {
-    let status = cmd.status()?;
+#[derive(Debug)]
+pub(super) struct ServiceFailure {
+    operation: &'static str,
+    pub(super) status: std::process::ExitStatus,
+}
+
+impl std::fmt::Display for ServiceFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.operation, self.status)
+    }
+}
+
+impl std::error::Error for ServiceFailure {}
+
+fn require(cmd: &mut Command, operation: &'static str) -> io::Result<()> {
+    let status = cmd
+        .status()
+        .map_err(|e| Error::new(e.kind(), format!("{operation}: {e}")))?;
     if !status.success() {
-        return Err(Error::other(format!(
-            "{} failed: {status}",
-            cmd.get_program().to_string_lossy()
-        )));
+        return Err(Error::other(ServiceFailure { operation, status }));
     }
     Ok(())
 }
@@ -140,6 +153,7 @@ impl Transaction {
                 require(
                     Command::new("launchctl")
                         .args(["disable", &format!("gui/{uid}/com.apple.photoanalysisd")]),
+                    "launchctl",
                 )?;
                 eprintln!("Photos analysis disabled; an existing process may remain until logout");
             }
@@ -160,8 +174,14 @@ impl Transaction {
                     &String::from_utf8(output.stdout)
                         .map_err(|_| Error::other("invalid manager environment"))?,
                 )?);
-                require(&mut systemctl("daemon-reload"))?;
-                require(systemctl("set-environment").arg(arg))?;
+                require(
+                    &mut systemctl("daemon-reload"),
+                    "systemctl --user daemon-reload",
+                )?;
+                require(
+                    systemctl("set-environment").arg(arg),
+                    "systemctl --user set-environment",
+                )?;
             }
         }
         Ok(())
@@ -210,13 +230,13 @@ mod tests {
         ] {
             let path = home.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, body).unwrap();
+            std::fs::write(&path, &body).unwrap();
             assert!(temporary(home).is_err());
             inspect_updater(home, Some(&checkout.canonicalize().unwrap())).unwrap();
             assert!(inspect_updater(home, None).is_err());
             std::fs::remove_dir(&checkout).unwrap();
             temporary(home).unwrap();
-            assert!(path.exists());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
             std::fs::remove_file(path).unwrap();
             std::fs::create_dir(&checkout).unwrap();
         }

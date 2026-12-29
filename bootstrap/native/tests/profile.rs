@@ -174,3 +174,38 @@ fn preview_and_apply_plan_without_writing() {
     assert_eq!(inspect(home, 0), "base\n");
     assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
 }
+
+#[test]
+fn reject_unknown_selections_and_pending_agent_transitions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join(".config/dotfiles");
+    fs::create_dir_all(&dir).unwrap();
+    let marker = dir.join("profile");
+    for invalid in [
+        "constructor",
+        "__proto__",
+        "agent personal",
+        "base managed",
+        "devbox managed personal",
+        "base  personal",
+        " base",
+        "devbox\n",
+        "personal-devbox",
+    ] {
+        assert!(serde_json::from_value::<dotfiles::Selection>(invalid.into()).is_err());
+        fs::write(&marker, format!("{invalid}\n")).unwrap();
+        assert!(inspect(home, 3).contains("corrupt"));
+    }
+    for (from, to) in [("agent", "base"), ("base", "agent")] {
+        fs::write(&marker, from).unwrap();
+        fs::write(
+            dir.join("profile.pending"),
+            serde_json::json!({"from":from,"to":to}).to_string(),
+        )
+        .unwrap();
+        assert!(
+            invoke(home, &["plan", "apply", to, "--switch-profile"], 3).contains("inconsistent")
+        );
+    }
+}

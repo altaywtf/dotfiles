@@ -10,31 +10,35 @@ pub(crate) enum Installation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
-    #[cfg(target_os = "macos")]
     OpenMono,
-    #[cfg(target_os = "macos")]
     Slopwake,
     Files,
     Runtimes,
     Codex,
-    #[cfg(target_os = "macos")]
     Browse,
     Agents,
+    RenderSettings,
 }
 
 impl Step {
-    pub(crate) fn name(self) -> &'static str {
+    pub(crate) fn preview(steps: &[Self]) -> String {
+        steps
+            .iter()
+            .map(|step| step.name())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn name(self) -> &'static str {
         match self {
-            #[cfg(target_os = "macos")]
             Self::OpenMono => "install-openmono",
-            #[cfg(target_os = "macos")]
             Self::Slopwake => "install-slopwake",
             Self::Files => "apply-dotfiles",
             Self::Runtimes => "install-runtimes",
             Self::Codex => "configure-codex",
-            #[cfg(target_os = "macos")]
             Self::Browse => "install-browse",
             Self::Agents => "sync-agents",
+            Self::RenderSettings => "render-settings",
         }
     }
 }
@@ -66,22 +70,24 @@ pub(crate) struct Plan {
 
 impl Selection {
     pub(crate) fn installation(self) -> Installation {
+        self.installation_for(cfg!(target_os = "macos"))
+    }
+
+    pub(crate) fn installation_for(self, macos: bool) -> Installation {
         if self == Self::Agent {
             return Installation::AgentRuntime;
         }
         let mut steps = Vec::new();
-        #[cfg(target_os = "macos")]
-        if self.facts().personal_host {
+        if macos && self.facts().personal_host {
             steps.push(Step::OpenMono);
-        } else if self == Self::Workstation {
+        } else if macos && self == Self::Workstation {
             steps.push(Step::Slopwake);
         }
         steps.extend([Step::Files, Step::Runtimes, Step::Codex]);
-        #[cfg(target_os = "macos")]
-        if self.facts().workstation {
+        if macos && self.facts().workstation {
             steps.push(Step::Browse);
         }
-        steps.push(Step::Agents);
+        steps.extend([Step::Agents, Step::RenderSettings]);
         Installation::Human(steps)
     }
 
@@ -104,15 +110,15 @@ impl Selection {
         )
     }
 
-    fn validate(self) -> Result<(), Failure> {
+    fn validate(self, os: &str) -> Result<(), Failure> {
         match self {
-            Self::Agent if !cfg!(target_os = "linux") => {
+            Self::Agent if os != "linux" => {
                 Err((2, "agent requires Linux and a dedicated account".into()))
             }
-            Self::DevboxManaged if !cfg!(target_os = "linux") => {
+            Self::DevboxManaged if os != "linux" => {
                 Err((2, "devbox --managed requires Linux".into()))
             }
-            Self::Workstation | Self::WorkstationPersonal if !cfg!(target_os = "macos") => {
+            Self::Workstation | Self::WorkstationPersonal if os != "macos" => {
                 Err((2, "workstation requires macOS".into()))
             }
             _ => Ok(()),
@@ -185,7 +191,11 @@ impl Request {
         matches!(self.action, Action::Apply | Action::Maintain)
     }
 
-    pub fn decide(self, State { recorded, pending }: State) -> Result<Plan, Failure> {
+    pub fn decide(self, state: State) -> Result<Plan, Failure> {
+        self.decide_for(state, std::env::consts::OS)
+    }
+
+    fn decide_for(self, State { recorded, pending }: State, os: &str) -> Result<Plan, Failure> {
         if let Some(change) = pending
             && (!self.guarded || self.requested != Some(change.to) || self.source.is_some())
         {
@@ -228,7 +238,7 @@ impl Request {
         if target == Selection::Agent && self.source.is_some() {
             return Err((2, "agent does not install personal sources".into()));
         }
-        target.validate()?;
+        target.validate(os)?;
         if let Some(change) = change
             && self.action == Action::Apply
             && !self.guarded
@@ -248,5 +258,164 @@ impl Request {
             change,
             mise_env,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Selection::*;
+
+    const PROFILES: [Selection; 8] = [
+        Agent,
+        Base,
+        BasePersonal,
+        Devbox,
+        DevboxManaged,
+        DevboxPersonal,
+        Workstation,
+        WorkstationPersonal,
+    ];
+
+    fn apply(requested: Option<Selection>, guarded: bool) -> Request {
+        Request {
+            action: Action::Apply,
+            requested,
+            guarded,
+            source: None,
+        }
+    }
+
+    #[test]
+    fn profile_arguments_markers_template_facts_and_layers_agree() -> std::io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        std::fs::create_dir(home.join("agents"))?;
+        let mut catalog = serde_json::Map::new();
+        for layer in ["base", "devbox", "workstation", "personal"] {
+            catalog.insert(
+                layer.into(),
+                serde_json::json!({"plugins":[{"name":layer,"marketplace":"example/tools"}]}),
+            );
+        }
+        std::fs::write(
+            home.join("agents/layers.json"),
+            serde_json::to_vec(&catalog)?,
+        )?;
+        for (selection, name, layers) in [
+            (Agent, "agent", &[][..]),
+            (Base, "base", &["base"]),
+            (BasePersonal, "base personal", &["base", "personal"]),
+            (Devbox, "devbox", &["base", "devbox"]),
+            (DevboxManaged, "devbox managed", &["base", "devbox"]),
+            (
+                DevboxPersonal,
+                "devbox personal",
+                &["base", "devbox", "personal"],
+            ),
+            (Workstation, "workstation", &["base", "workstation"]),
+            (
+                WorkstationPersonal,
+                "workstation personal",
+                &["base", "workstation", "personal"],
+            ),
+        ] {
+            assert_eq!(selection.name(), name);
+            let args = format!("plan apply {}", name.replace(' ', " --"))
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>();
+            assert_eq!(Request::parse(&args).unwrap().requested, Some(selection));
+            assert_eq!(serde_json::from_value::<Selection>(name.into())?, selection);
+            assert_eq!(
+                serde_json::to_value(selection.facts())?,
+                serde_json::json!({
+                    "personal": layers.contains(&"personal"),
+                    "devbox": layers.contains(&"devbox"),
+                    "workstation": layers.contains(&"workstation"),
+                    "managed": name == "devbox managed",
+                    "agent": layers.is_empty(),
+                    "personalHost": matches!(name, "devbox personal"|"workstation personal"),
+                    "tailscale": matches!(name, "devbox"|"devbox personal"|"workstation personal"),
+                }),
+                "{name}"
+            );
+            let loaded = crate::catalog::load(home, home, selection);
+            if selection == Agent {
+                assert!(loaded.is_err());
+            } else {
+                assert_eq!(
+                    loaded?
+                        .plugins
+                        .entries
+                        .into_iter()
+                        .map(|entry| entry.item.name)
+                        .collect::<Vec<_>>(),
+                    layers
+                );
+            }
+            for os in ["macos", "linux"] {
+                let result = apply(None, false).decide_for(
+                    State {
+                        recorded: Some(selection),
+                        pending: None,
+                    },
+                    os,
+                );
+                if (os == "macos" && matches!(selection, Agent | DevboxManaged))
+                    || (os == "linux" && layers.contains(&"workstation"))
+                {
+                    assert!(result.err().unwrap().1.contains("requires"));
+                } else {
+                    assert_eq!(result.unwrap().target, selection);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_exact_guarded_target_resumes_each_pending_switch() {
+        for from in PROFILES {
+            for to in PROFILES {
+                let os = if matches!(to, Agent | DevboxManaged) {
+                    "linux"
+                } else {
+                    "macos"
+                };
+                let result = apply(Some(to), true).decide_for(
+                    State {
+                        recorded: Some(from),
+                        pending: None,
+                    },
+                    os,
+                );
+                if (from == Agent) != (to == Agent) {
+                    assert!(result.err().unwrap().1.contains("separate account"));
+                    continue;
+                }
+                assert_eq!(result.unwrap().target, to);
+                if from == to {
+                    continue;
+                }
+                let pending = Some(Pending { from, to });
+                for recorded in [Some(from), Some(to)] {
+                    for requested in std::iter::once(None).chain(PROFILES.map(Some)) {
+                        for guarded in [false, true] {
+                            let result = apply(requested, guarded)
+                                .decide_for(State { recorded, pending }, os);
+                            if guarded && requested == Some(to) {
+                                let plan = result.unwrap();
+                                assert_eq!((plan.target, plan.change), (to, pending));
+                            } else {
+                                let (code, message) = result.err().unwrap();
+                                assert_eq!(code, 3);
+                                assert!(message.contains("--switch-profile"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

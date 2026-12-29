@@ -1,7 +1,7 @@
 #![cfg(feature = "test-chezmoi")]
 use std::{
     env, fs, io,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     process::Command,
 };
 
@@ -119,8 +119,6 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
         .unwrap()
         .canonicalize()?;
     symlink(chez, bin.join("renderer"))?;
-    symlink("/usr/bin/false", bin.join("systemctl"))?;
-    symlink("/usr/bin/true", bin.join("launchctl"))?;
     fs::write(
         repo.join("chezmoi/.chezmoitemplates/mise.toml"),
         "[tools]\nchezmoi='2.60.0'\n",
@@ -140,10 +138,24 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     script(
+        "systemctl",
+        r#"echo "$*" >> "$HOME/systemctl-calls"
+test -f "$HOME/fail-policy"
+if [ "$2" = daemon-reload ]; then exit 91; fi"#,
+    )?;
+    script(
+        "launchctl",
+        r#"if [ "$1" = disable ] && [ -f "$HOME/fail-policy" ]; then exit 91; fi"#,
+    )?;
+    script(
         "chezmoi",
         r#"
 case "$*" in
   *' --force apply') echo apply-dotfiles >> "$HOME/actions";;
+  *" --force apply --parent-dirs $HOME/.claude/settings.json")
+    test -f "$HOME/.dotfiles-profile.lock/owner.json"
+    echo render-settings >> "$HOME/actions"
+    test ! -f "$HOME/fail-render";;
 esac
 exec "$HOME/bin/renderer" "$@""#,
     )?;
@@ -211,7 +223,12 @@ test ! -f "$HOME/fail""#,
             home.join(".dotfiles-profile.lock").exists(),
             before.is_some()
         );
-        Ok(String::from_utf8(result.stdout).unwrap())
+        Ok(String::from_utf8(if code == 0 {
+            result.stdout
+        } else {
+            result.stderr
+        })
+        .unwrap())
     };
     let run = |args: &[&str], code| invoke("apply", args, code);
     invoke("maintain", &[], 2)?;
@@ -227,6 +244,33 @@ test ! -f "$HOME/fail""#,
         repo.join("chezmoi/dot_scheduled.tmpl"),
         "{{ if .temporarySource }}omitted{{ else }}enabled{{ end }}",
     )?;
+    let first = home.join("initial");
+    fs::create_dir(&first)?;
+    symlink(&bin, first.join("bin"))?;
+    let initial = |args: &[&str], code| -> io::Result<String> {
+        let result = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .current_dir(&repo)
+            .env_clear()
+            .env("HOME", &first)
+            .env("PATH", &bin)
+            .args(args)
+            .output()?;
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        Ok(String::from_utf8(result.stdout).unwrap())
+    };
+    let initial_marker = first.join(".config/dotfiles/profile");
+    let stop = first.join("fail-policy");
+    fs::write(&stop, "")?;
+    initial(&["apply", "devbox", "--agent-source", "missing"], 1)?;
+    assert!(!initial_marker.exists());
+    assert!(!initial(&["apply", "devbox"], 91)?.contains("Applied"));
+    assert_eq!(fs::read(&initial_marker)?, b"devbox\n");
+    assert!(!initial_marker.with_file_name("profile.pending").exists());
+    assert!(initial(&["diff"], 0)?.contains("steps for devbox:"));
+    initial(&["apply", "base"], 2)?;
+    fs::remove_file(stop)?;
+    assert!(initial(&["apply"], 0)?.contains("Applied devbox"));
+    assert_eq!(fs::read(initial_marker)?, b"devbox\n");
     let compare = |args: &[&str]| -> io::Result<()> {
         let actions = home.join("actions");
         fs::write(&actions, "")?;
@@ -270,7 +314,7 @@ test ! -f "$HOME/fail""#,
         if browse {
             expected.push("install-browse");
         }
-        expected.push("sync-agents");
+        expected.extend(["sync-agents", "render-settings"]);
         assert_eq!(
             preview
                 .lines()
@@ -294,6 +338,14 @@ test ! -f "$HOME/fail""#,
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base personal");
     run(&[], 3)?;
     fs::remove_file(home.join("fail"))?;
+    fs::write(home.join("fail-render"), "")?;
+    run(&switch, 1)?;
+    assert!(pending.exists());
+    assert_eq!(
+        fs::read_to_string(home.join(".claude/settings.json"))?,
+        "plugin\n"
+    );
+    fs::remove_file(home.join("fail-render"))?;
     run(&switch, 0)?;
     assert!(!pending.exists());
     run(&[], 0)?;
@@ -304,7 +356,7 @@ test ! -f "$HOME/fail""#,
     );
     assert_eq!(
         fs::read_to_string(home.join("runs"))?,
-        "base\nbase,personal\nbase,personal\nbase,personal\n"
+        "base\nbase,personal\nbase,personal\nbase,personal\nbase,personal\n"
     );
     fs::create_dir_all(home.join("android"))?;
     #[cfg(target_os = "macos")]
@@ -402,12 +454,16 @@ esac"#,
     let result = check()?;
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("tool paths are not first"));
-    assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 4);
+    assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 5);
     invoke("maintain", &["base"], 2)?;
-    invoke("maintain", &[], 0)?;
+    let installed = fs::metadata(&marker)?.ino();
+    for _ in 0..2 {
+        invoke("maintain", &[], 0)?;
+        assert_eq!(fs::metadata(&marker)?.ino(), installed);
+    }
     assert!(!home.join("packages").exists());
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base personal");
-    assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 5);
+    assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 7);
     #[cfg(target_os = "macos")]
     {
         fs::write(
@@ -423,10 +479,77 @@ esac"#,
     }
     compare(&["devbox"])?;
     compare(&["base", "--personal"])?;
+    #[cfg(target_os = "macos")]
+    assert!(!home.join("systemctl-calls").exists());
     #[cfg(target_os = "linux")]
     {
         compare(&["devbox", "--managed"])?;
         compare(&["devbox", "--personal"])?;
+        fs::remove_file(bin.join("systemctl"))?;
+        run(&[], 0)?;
+        let manager = r#"
+echo "$*" >> "$HOME/services"
+test "$1" = --user
+case "$2" in
+    show-environment)
+        if [ -e "$HOME/offline" ]; then exit 1; fi
+        if [ -e "$HOME/daemon-reload.spawn" ]; then /bin/rm "$0"; fi
+        echo OTHER=value
+        /bin/cat "$HOME/path";;
+    daemon-reload)
+        if [ -e "$HOME/set-environment.spawn" ]; then /bin/rm "$0"; fi;;
+    set-environment) echo "$3" > "$HOME/path";;
+    *) exit 32;;
+esac
+if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
+        script("systemctl", manager)?;
+        let calls = home.join("services");
+        invoke("diff", &[], 0)?;
+        assert!(!calls.exists());
+        fs::write(home.join("offline"), "")?;
+        run(&[], 0)?;
+        assert_eq!(fs::read_to_string(&calls)?, "--user show-environment\n");
+        fs::remove_file(home.join("offline"))?;
+        let h = home.display();
+        let path = home.join("path");
+        fs::write(
+            &path,
+            format!(
+                "PATH=/custom/bin:{h}/.local/bin:/usr/bin:{h}/.local/share/mise/shims:{h}/.local/share/mise/shims\n"
+            ),
+        )?;
+        let expected = format!(
+            "PATH={h}/.local/share/mise/shims:{h}/.local/libexec/dotfiles/bin:{h}/.local/bin:/custom/bin:/usr/bin\n"
+        );
+        for _ in 0..2 {
+            fs::write(&calls, "")?;
+            run(&[], 0)?;
+            assert_eq!(fs::read_to_string(&path)?, expected);
+            assert_eq!(
+                fs::read_to_string(&calls)?,
+                format!(
+                    "--user show-environment\n--user daemon-reload\n--user set-environment {expected}"
+                )
+            );
+        }
+        for operation in ["daemon-reload", "set-environment"] {
+            for failure in ["exit", "spawn"] {
+                script("systemctl", manager)?;
+                let flag = home.join(format!("{operation}.{failure}"));
+                fs::write(&flag, "")?;
+                let detail = run(&[], if failure == "exit" { 7 } else { 1 })?;
+                assert!(
+                    detail.contains(&format!("systemctl --user {operation}")),
+                    "{detail}"
+                );
+                if failure == "exit" {
+                    assert!(detail.contains("exit status: 7"), "{detail}");
+                } else {
+                    assert!(detail.contains("No such file"), "{detail}");
+                }
+                fs::remove_file(flag)?;
+            }
+        }
     }
     Ok(())
 }

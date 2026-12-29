@@ -502,9 +502,7 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
                 "Preview excludes switch cleanup. Review docs/profiles.md before changing roles or options."
             );
             println!("Per-user convergence steps for {}:", target.name());
-            for step in steps {
-                println!("{}", step.name());
-            }
+            println!("{}", crate::plan::Step::preview(&steps));
             println!("\nDotfile changes:");
         }
         let status = context
