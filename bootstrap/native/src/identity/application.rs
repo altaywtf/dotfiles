@@ -39,6 +39,9 @@ fn normalized(text: &str) -> Vec<&str> {
 fn verify(home: &Path, helper: &Path) -> Result<(), &'static str> {
     let failure = "gh-app-auth could not verify the key";
     let mut child = Command::new(helper)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", env::var_os("PATH").ok_or(IO)?)
         .args(["list", "--verify-keys"])
         .current_dir(home)
         .stdin(Stdio::null())

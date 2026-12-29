@@ -23,7 +23,7 @@ import { canAccess, runCommand } from "./runtime.ts";
 import type { AuditDependencies, CommandResult } from "./runtime.ts";
 import { errorMessage } from "../lib/diagnostics.ts";
 
-export type HostAuditOptions = {
+type HostAuditOptions = {
   format: AuditFormat;
   allowSudoPrompt: boolean;
   minHardeningIndex?: number;
@@ -71,7 +71,7 @@ function positiveInteger(value: string, option: string): number {
   return Number(value);
 }
 
-export function parseHostArgs(args: ReadonlyArray<string>): HostAuditOptions | "help" {
+function parseHostArgs(args: ReadonlyArray<string>): HostAuditOptions | "help" {
   const { values } = parseArgs({
     args: [...args],
     strict: true,
@@ -99,7 +99,7 @@ export function parseHostArgs(args: ReadonlyArray<string>): HostAuditOptions | "
   };
 }
 
-export function runHostAudit(options: HostAuditOptions, dependencies: AuditDependencies = {}) {
+function runHostAudit(options: HostAuditOptions, dependencies: AuditDependencies = {}) {
   const env = { ...process.env, ...dependencies.env };
   const command = dependencies.command ?? runCommand;
   const stdout = dependencies.stdout ?? ((value: string) => process.stdout.write(value));

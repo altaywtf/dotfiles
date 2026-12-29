@@ -69,7 +69,7 @@ type SyncOptions = {
   readonly sleep?: (ms: number) => void;
 };
 
-export function syncCheckout(
+function syncCheckout(
   repo: string,
   { label = "dotfiles checkout", follow, sleep = sleepSync }: SyncOptions = {},
 ): string {
@@ -168,7 +168,7 @@ export function syncCheckout(
   return git("rev-parse", "HEAD");
 }
 
-export function acquireCheckoutLock(repo: string, options: LockOptions = {}): () => void {
+function acquireCheckoutLock(repo: string, options: LockOptions = {}): () => void {
   const gitDir = run(repo, "git", ["rev-parse", "--absolute-git-dir"], true);
   const lock = join(gitDir, "dotfiles-converge.lock");
 
@@ -218,7 +218,7 @@ function privately<T>(update: () => T): T {
   }
 }
 
-export function converge(repo: string, options: LockOptions = {}, home = homedir()): void {
+function converge(repo: string, options: LockOptions = {}, home = homedir()): void {
   const release = acquireCheckoutLock(repo, options);
 
   try {

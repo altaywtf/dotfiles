@@ -1,3 +1,5 @@
+mod portable;
+
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -49,9 +51,32 @@ fn registration(file: &str) -> Result<String> {
     Ok(format!("OpenMono Nerd {style} (TrueType)"))
 }
 
+fn linked(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Also refuse junctions and other reparse points.
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
+fn check_directories(local: &Path, path: &Path) -> Result<()> {
+    if path != local {
+        check_directories(local, path.parent().ok_or("Invalid installation path")?)?;
+    }
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() && !linked(&meta) => Ok(()),
+        Ok(_) => Err(format!("Expected a real directory: {}", path.display()).into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display()).into()),
+    }
+}
+
 fn present(path: &Path, check: bool) -> Result<bool> {
     match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(meta) if meta.is_file() && !linked(&meta) => Ok(true),
         Ok(_) => Err(format!("Expected a regular file: {}", path.display()).into()),
         Err(e) if e.kind() == io::ErrorKind::NotFound && !check => Ok(false),
         Err(e) => Err(format!("{}: {e}", path.display()).into()),
@@ -85,6 +110,8 @@ fn terminal(
 ) -> Result<()> {
     let text = fragment(name)?;
     let target = local.join(FRAGMENT);
+    check_directories(local, target.parent().unwrap())?;
+    check_directories(local, &local.join(FONTS))?;
     let installed = present(&target, check)?;
     if installed && fs::read(&target)? != text.as_bytes() {
         return Err(format!(
@@ -233,6 +260,13 @@ fn execute(name: &str, check: bool) -> Result<()> {
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     let result = match args.as_slice() {
+        [flag, target] if flag == "--portable-sources" && !target.is_empty() => {
+            portable::stage(Path::new(target))
+        }
+        [flag, ..] if flag == "--portable-sources" => {
+            eprintln!("Usage: dotfiles-windows --portable-sources NEW_DIRECTORY");
+            return ExitCode::from(2);
+        }
         [name] if !name.is_empty() => execute(name, false),
         [name, flag] if !name.is_empty() && flag == "--check" => execute(name, true),
         _ => {

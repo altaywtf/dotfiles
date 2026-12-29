@@ -29,7 +29,7 @@ type State = typeof State.Type;
 
 type LoadedState = { state: State; recovered: boolean };
 
-export function readState(statePath: string): LoadedState {
+function readState(statePath: string): LoadedState {
   const empty: State = { lastRun: 0, lastCache: 0, candidates: {} };
   let text: string;
 
@@ -53,7 +53,7 @@ export function readState(statePath: string): LoadedState {
   }
 }
 
-export async function hygiene(
+async function hygiene(
   home: string,
   apply: boolean,
   scheduled: boolean,

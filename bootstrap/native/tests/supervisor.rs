@@ -3,6 +3,91 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::{fs, io, process::Command, time::Duration};
 
 #[test]
+fn timeout_stops_only_the_update_family_and_allows_retry() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::var_os("DOTFILES_TIMED_WORKER").is_some() {
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "trap '' TERM; echo $$ > worker; exec /bin/sleep 20",
+                "private-argument",
+            ])
+            .process_group(0)
+            .spawn()?;
+        child.wait()?;
+        return Ok(());
+    }
+    for blocked in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("diagnostics");
+        if blocked {
+            fs::write(&dir, "blocked")?;
+        }
+        let mut other = Command::new("/bin/sleep").arg("30").spawn()?;
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.current_dir(tmp.path())
+            .env("DOTFILES_TIMED_WORKER", "1")
+            .args([
+                "--exact",
+                "timeout_stops_only_the_update_family_and_allows_retry",
+            ]);
+        let result = run(
+            &mut cmd,
+            &dir,
+            Duration::from_secs(1),
+            Duration::from_millis(100),
+        );
+        let alive = other.try_wait()?.is_none();
+        if alive {
+            other.kill()?;
+        }
+        other.wait()?;
+        assert!(alive, "unrelated process was stopped");
+        let out = result?;
+        assert_eq!(
+            (out.status, out.reason, out.survivors),
+            (124, Completion::TimedOut, Some(0))
+        );
+        let worker = tmp.path().join("worker");
+        assert_exited(worker.clone())?;
+        assert_eq!(out.diagnostics.is_none(), blocked);
+        if let Some(path) = out.diagnostics {
+            assert_eq!(path.metadata()?.permissions().mode() & 0o777, 0o600);
+            let data = fs::read_to_string(path)?;
+            for excluded in [
+                "private-argument",
+                "trap ''",
+                "PATH=",
+                "DOTFILES_TIMED_WORKER",
+            ] {
+                assert!(!data.contains(excluded));
+            }
+            let report: serde_json::Value = serde_json::from_str(&data)?;
+            let pid: u32 = fs::read_to_string(worker)?.trim().parse().unwrap();
+            assert!(
+                report["processes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["pid"] == pid)
+            );
+        }
+        let next = run(
+            &mut Command::new("/usr/bin/true"),
+            &dir,
+            Duration::from_secs(5),
+            Duration::ZERO,
+        )?;
+        assert_eq!(
+            (next.status, next.reason, next.survivors),
+            (0, Completion::Exited, Some(0))
+        );
+        assert!(next.diagnostics.is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn termination_between_commands_uses_default_action() -> io::Result<()> {
     if std::env::var_os("DOTFILES_IDLE_TEST").is_some() {
         run(

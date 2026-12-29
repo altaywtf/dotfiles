@@ -12,7 +12,11 @@ if [ "$#" -eq 1 ]; then
         './dotfiles transcripts [--scheduled] [--history | --health]' \
         './dotfiles hygiene [--apply] [--scheduled] [--dry-run]' \
         './dotfiles identity init --from FILE | plan | apply | doctor | show [--json]' \
+        './dotfiles identity configure-git [--profile PROFILE]' \
+        './dotfiles identity sudo [--nested] -- COMMAND [ARGS...]' \
+        './dotfiles audit repo|host|workstation|devbox [--json]' \
         './dotfiles darwin apply|check packages --profile PROFILE' \
+        './dotfiles devbox-services' \
         'prepare installs and verifies the pinned CLI; maintain converges the stored profile.'
       exit 0
       ;;

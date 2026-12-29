@@ -70,7 +70,7 @@ function sync(runtime: Runtime, expected: string | undefined, update: boolean): 
   return failed ? 1 : 0;
 }
 
-export function main(args: ReadonlyArray<string>, runtime: Runtime = createRuntime()): number {
+function main(args: ReadonlyArray<string>, runtime: Runtime = createRuntime()): number {
   const parsed = parseSyncArgs(args, USAGE, true);
 
   if (parsed.kind === "help") {

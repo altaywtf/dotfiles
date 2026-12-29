@@ -53,12 +53,14 @@ fn stale(path: &Path) -> io::Result<bool> {
         || test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
 }
 
-fn reclaim(path: &Path) -> io::Result<bool> {
+fn reclaim(path: &Path, before_claim: &mut impl FnMut()) -> io::Result<bool> {
     let owner = path.join("owner.json");
     if !checked(path, true)? || !stale(&owner)? {
         return Ok(false);
     }
     let claimed = path.join(format!("owner.json.reclaim.{}", std::process::id()));
+    eprintln!("reclaiming stale lock: {}", path.display());
+    before_claim();
     fs::rename(&owner, &claimed)?;
     let result = stale(&claimed);
     if !matches!(result, Ok(true)) {
@@ -83,26 +85,32 @@ pub(crate) struct Lock {
 
 impl Lock {
     pub(crate) fn acquire(home: &Path, wait: Duration) -> io::Result<Self> {
-        Self::acquire_with_wait(home, wait, std::thread::sleep)
+        Self::at(Self::profile_path(home)?, wait, std::thread::sleep)
     }
 
-    fn acquire_with_wait(
-        home: &Path,
-        wait: Duration,
-        sleep: impl FnMut(Duration),
-    ) -> io::Result<Self> {
+    fn profile_path(home: &Path) -> io::Result<PathBuf> {
         if !home.is_absolute() {
             return Err(io::Error::other("absolute HOME required"));
         }
-        Self::at(home.join(".dotfiles-profile.lock"), wait, sleep)
+        Ok(home.join(".dotfiles-profile.lock"))
     }
 
     pub(crate) fn at(
         path: PathBuf,
         wait: Duration,
-        mut sleep: impl FnMut(Duration),
+        sleep: impl FnMut(Duration),
     ) -> io::Result<Self> {
         let start = Instant::now();
+        Self::at_with(path, wait, sleep, || start.elapsed(), || {})
+    }
+
+    fn at_with(
+        path: PathBuf,
+        wait: Duration,
+        mut sleep: impl FnMut(Duration),
+        elapsed: impl Fn() -> Duration,
+        mut before_claim: impl FnMut(),
+    ) -> io::Result<Self> {
         let mut delay = Duration::from_secs(5);
         loop {
             match DirBuilder::new().mode(0o700).create(&path) {
@@ -110,13 +118,13 @@ impl Lock {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
                 Err(e) => return Err(e),
             }
-            match reclaim(&path) {
+            match reclaim(&path, &mut before_claim) {
                 Ok(true) => break,
                 Ok(false) => (),
                 Err(e) if e.kind() == ErrorKind::NotFound => (),
                 Err(e) => return Err(e),
             }
-            let remaining = wait.saturating_sub(start.elapsed());
+            let remaining = wait.saturating_sub(elapsed());
             if remaining.is_zero() {
                 return Err(io::Error::other(
                     if path.ends_with("dotfiles-converge.lock") {
@@ -167,16 +175,33 @@ pub struct Transaction {
 
 impl Transaction {
     pub(crate) fn maintenance(home: &Path) -> Result<Self, (u8, String)> {
-        Self::maintenance_with_wait(home, std::thread::sleep)
+        let start = Instant::now();
+        Self::maintenance_with_wait(home, std::thread::sleep, || start.elapsed())
     }
 
     fn maintenance_with_wait(
         home: &Path,
-        sleep: impl FnMut(Duration),
+        mut sleep: impl FnMut(Duration),
+        elapsed: impl Fn() -> Duration,
     ) -> Result<Self, (u8, String)> {
         let conflict = |e: io::Error| (3, e.to_string());
-        let lock =
-            Lock::acquire_with_wait(home, Duration::from_secs(900), sleep).map_err(conflict)?;
+        let mut announced = false;
+        let lock = Lock::at_with(
+            Lock::profile_path(home).map_err(conflict)?,
+            Duration::from_secs(900),
+            |delay| {
+                if !announced {
+                    eprintln!(
+                        "Profile lock is held; waiting up to 15 minutes for the current writer"
+                    );
+                    announced = true;
+                }
+                sleep(delay);
+            },
+            elapsed,
+            || {},
+        )
+        .map_err(conflict)?;
         let expected = inspect(home).map_err(conflict)?;
         let target = Request::parse(&["plan", "maintain"].map(String::from))?
             .decide(expected)?
@@ -303,6 +328,124 @@ impl Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    fn abandoned_lock(home: &Path) -> io::Result<PathBuf> {
+        let lock = Lock::profile_path(home)?;
+        DirBuilder::new().mode(0o700).create(&lock)?;
+        store(&lock, "owner.json", br#"{"pid":1,"bootTime":0}"#)?;
+        Ok(lock)
+    }
+
+    #[test]
+    fn maintenance_exhausts_the_wait_budget_without_stealing_the_lock() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        let lock = Lock::profile_path(home)?;
+        DirBuilder::new().mode(0o700).create(&lock)?;
+        let elapsed = Cell::new(Duration::ZERO);
+        let result = Transaction::maintenance_with_wait(
+            home,
+            |delay| {
+                assert!(!delay.is_zero() && delay <= Duration::from_secs(60));
+                elapsed.set(elapsed.get() + delay);
+                assert!(elapsed.get() <= Duration::from_secs(900));
+            },
+            || elapsed.get(),
+        );
+        assert_eq!(result.err().unwrap(), (3, "profile lock is held".into()));
+        assert_eq!(elapsed.get(), Duration::from_secs(900));
+        assert_eq!(fs::read_dir(lock)?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn maintenance_announces_the_wait_budget_once() -> io::Result<()> {
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "transaction::tests::maintenance_exhausts_the_wait_budget_without_stealing_the_lock",
+                "--nocapture",
+            ])
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            error.matches("waiting up to 15 minutes").count(),
+            1,
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn slower_reclaimer_restores_the_winning_owner() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        let lock = abandoned_lock(home)?;
+        let acquire = || Lock::acquire(home, Duration::ZERO);
+        let mut winner = None;
+        let result = Lock::at_with(
+            lock.clone(),
+            Duration::ZERO,
+            |_| panic!("unexpected wait"),
+            || Duration::ZERO,
+            || {
+                assert!(winner.is_none());
+                winner = Some(acquire().unwrap());
+            },
+        );
+        assert_eq!(result.err().unwrap().to_string(), "profile lock is held");
+        let winner = winner.unwrap();
+        assert_eq!(fs::read(lock.join("owner.json"))?, winner.owner);
+        assert_eq!(fs::read_dir(&lock)?.count(), 1);
+        drop(winner);
+        assert!(!lock.exists());
+        drop(acquire()?);
+        assert!(!lock.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn vanished_owner_during_reclaim_forces_a_retry() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lock = abandoned_lock(tmp.path())?;
+        let mut waits = Vec::new();
+        let held = Lock::at_with(
+            lock.clone(),
+            Duration::from_secs(60),
+            |delay| {
+                waits.push(delay);
+                fs::remove_dir(&lock).unwrap();
+            },
+            || Duration::ZERO,
+            || fs::remove_file(lock.join("owner.json")).unwrap(),
+        )?;
+        assert_eq!(waits, [Duration::from_secs(5)]);
+        assert_eq!(fs::read(lock.join("owner.json"))?, held.owner);
+        drop(held);
+        assert!(!lock.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_recheck_restores_the_owner_and_propagates_the_error() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let lock = abandoned_lock(tmp.path())?;
+        let owner = lock.join("owner.json");
+        let invalid = br#"{"pid":-1,"bootTime":0}"#;
+        let result = Lock::at_with(
+            lock.clone(),
+            Duration::from_secs(60),
+            |_| panic!("must not retry invalid metadata"),
+            || Duration::ZERO,
+            || fs::write(&owner, invalid).unwrap(),
+        );
+        assert_eq!(result.err().unwrap().to_string(), "invalid lock owner");
+        assert_eq!(fs::read(owner)?, invalid);
+        assert_eq!(fs::read_dir(lock)?.count(), 1);
+        Ok(())
+    }
 
     #[test]
     fn maintenance_decides_after_a_live_switch_finishes() {
@@ -319,13 +462,43 @@ mod tests {
             .unwrap(),
         );
         assert!(dir.join("profile.pending").exists());
-        let tx = Transaction::maintenance_with_wait(home, |_| {
-            let mut tx = switch.take().unwrap();
-            tx.publish().unwrap();
-            tx.finish().unwrap();
-        })
+        let tx = Transaction::maintenance_with_wait(
+            home,
+            |_| {
+                let mut tx = switch.take().unwrap();
+                tx.publish().unwrap();
+                tx.finish().unwrap();
+            },
+            || Duration::ZERO,
+        )
         .unwrap();
         assert_eq!(tx.target(), Selection::BasePersonal);
+    }
+
+    #[test]
+    fn maintenance_backoff_stops_growing_at_one_minute() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        let mut writer = Transaction::begin(home, &["plan", "apply", "base"].map(String::from))?;
+        writer.select_initial()?;
+        let mut writer = Some(writer);
+        let mut waits = Vec::new();
+        let next = Transaction::maintenance_with_wait(
+            home,
+            |delay| {
+                waits.push(delay);
+                assert!(waits.len() <= 6);
+                if waits.len() == 6 {
+                    drop(writer.take());
+                }
+            },
+            || Duration::ZERO,
+        )
+        .unwrap();
+        assert_eq!(waits, [5, 10, 20, 40, 60, 60].map(Duration::from_secs));
+        drop(next);
+        assert!(!home.join(".dotfiles-profile.lock").exists());
+        Ok(())
     }
 
     #[test]
@@ -336,7 +509,7 @@ mod tests {
         let moved = lock.join("owner.json.reclaim.1");
         fs::write(&moved, b"{}").unwrap();
         let mut waits = Vec::new();
-        let _held = Lock::acquire_with_wait(home.path(), Duration::from_secs(900), |delay| {
+        let _held = Lock::at(lock.clone(), Duration::from_secs(900), |delay| {
             waits.push(delay.as_secs());
             fs::remove_dir_all(&lock).unwrap();
         })

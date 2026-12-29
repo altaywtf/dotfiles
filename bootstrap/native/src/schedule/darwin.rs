@@ -83,7 +83,7 @@ impl Scheduler<'_> {
                 let path = plist.to_str().ok_or_else(|| fail("invalid plist path"))?;
                 super::check_job(&plist, true)?;
                 if loaded {
-                    current.stdout.lines().try_for_each(super::check_runner)?;
+                    super::check_loaded(&current.stdout)?;
                 }
                 self.require("plutil", &["-lint", path])?;
                 fs::DirBuilder::new()

@@ -94,6 +94,139 @@ fn timer_enrollment_requires_units_linger_and_reload() {
 }
 
 #[test]
+fn native_user_jobs_check_only_the_launcher_before_enrollment() {
+    for mac in [false, true] {
+        let tmp = tempdir().unwrap();
+        let h = tmp.path();
+        let s = fixture(h);
+        file(h, ".config/dotfiles/profile", "workstation\n");
+        file(h, ".config/systemd/user/dotfiles-software-update.timer", "");
+        fake(h, "loginctl", "echo yes");
+        fake(h, "systemctl", "echo no");
+        fake(h, "id", "echo fixture");
+        fake(h, "plutil", "exit 0");
+        fake(
+            h,
+            "launchctl",
+            r#"case "$1 $2" in
+"print system/"*) exit 1 ;;
+"print gui/"*) echo 'arguments = {
+other
+software-update
+--
+/unrelated/dotfiles
+}' ;;
+esac"#,
+        );
+        let path = h.join("checkout & space/dotfiles");
+        let job = if mac {
+            file(
+                h,
+                AGENT,
+                &format!(
+                    "<key>WorkingDirectory</key><string>/missing/dotfiles</string>\
+                 <key>ProgramArguments</key><array><string>{}</string><string>software-update</string>\
+                 <string>--</string><string>/missing/dotfiles</string></array>",
+                    quick_xml::escape::escape(path.to_str().unwrap())
+                ),
+            )
+        } else {
+            file(
+                h,
+                ".config/systemd/user/dotfiles-software-update.service",
+                &format!(
+                    "WorkingDirectory=/missing/dotfiles\nExecStart=\"{}\" software-update -- \"/missing/dotfiles\"",
+                    path.display()
+                ),
+            )
+        };
+        let error = s.manage(Status, mac).unwrap_err().1;
+        assert!(error.contains(NATIVE_RECOVERY), "{error}");
+        assert!(!h.join(UPDATES).exists());
+        let marker = file(h, &format!("{UPDATES}/{MARKER}"), "off");
+        assert_eq!(s.manage(Enable, mac).unwrap_err().1, NATIVE_RECOVERY);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "off");
+        assert!(!h.join(UPDATES).join(PENDING).exists());
+        for action in [
+            " enable ",
+            "daemon-reload",
+            " bootstrap ",
+            " start ",
+            " kickstart ",
+        ] {
+            assert!(!calls(h).contains(action));
+        }
+        s.manage(Disable, mac).unwrap();
+        assert!(marker.exists() && calls(h).contains(" disable "));
+        file(h, "checkout & space/dotfiles", "");
+        check_job(&job, mac).unwrap();
+        s.manage(Enable, mac).unwrap();
+        assert!(!marker.exists());
+    }
+}
+
+#[test]
+fn stale_loaded_launcher_preserves_status_and_can_be_disabled() {
+    for mac in [false, true] {
+        let tmp = tempdir().unwrap();
+        let h = tmp.path();
+        let s = fixture(h);
+        file(h, ".config/dotfiles/profile", "workstation\n");
+        file(h, AGENT, "");
+        file(
+            h,
+            &format!("{UPDATES}/software-update.json"),
+            r#"{"exitCode":17}"#,
+        );
+        fake(h, "id", "echo fixture");
+        fake(h, "plutil", "exit 0");
+        fake(h, "loginctl", "echo yes");
+        fake(
+            h,
+            "launchctl",
+            r#"case "$1 $2" in
+"print system/"*) exit 1 ;;
+"print gui/"*) echo "arguments = {
+    $HOME/old checkout/dotfiles
+    software-update
+    --
+    /other/dotfiles
+}
+environment = {
+    /missing/dotfiles
+}" ;;
+esac"#,
+        );
+        fake(
+            h,
+            "systemctl",
+            r#"case "$*" in
+*" -p ExecStart "*) echo "ExecMainStatus=17
+ExecStart={ path=$HOME/old checkout/dotfiles ; argv[]=$HOME/old checkout/dotfiles software-update -- /other/dotfiles private-arg ; ignore_errors=no ; }" ;;
+*) echo no ;;
+esac"#,
+        );
+        let error = s.manage(Status, mac).unwrap_err().1;
+        assert!(
+            error.contains(NATIVE_RECOVERY) && error.contains("17"),
+            "{error}"
+        );
+        assert!(!error.contains("private-arg"));
+        if mac {
+            assert_eq!(s.manage(Enable, true).unwrap_err().1, NATIVE_RECOVERY);
+        }
+        assert!(!calls(h).contains(" enable "));
+        assert!(!h.join(UPDATES).join(PENDING).exists());
+        s.manage(Disable, mac).unwrap();
+        assert!(h.join(UPDATES).join(MARKER).exists());
+        file(h, "old checkout/dotfiles", "");
+        let report = s.manage(Status, mac).unwrap();
+        assert!(!report.contains("private-arg"));
+        assert!(h.join(UPDATES).join(MARKER).exists());
+    }
+}
+
+#[test]
 fn removed_runner_requires_manual_repair_before_reenrollment() {
     for mac in [false, true] {
         let tmp = tempdir().unwrap();
@@ -121,7 +254,7 @@ esac"#,
                 h,
                 AGENT,
                 &format!(
-                    "<string>node</string><string>{}/maintenance/run.ts</string><string>software-update</string>",
+                    "<key>ProgramArguments</key><array><string>node</string><string>{}/maintenance/run.ts</string><string>software-update</string></array>",
                     quick_xml::escape::escape(checkout.to_str().unwrap())
                 ),
             )
@@ -145,7 +278,7 @@ esac"#,
         let native = file(&checkout, "dotfiles", "");
         let repaired = if mac {
             format!(
-                "<string>{}</string><string>software-update</string>",
+                "<key>ProgramArguments</key><array><string>{}</string><string>software-update</string></array>",
                 quick_xml::escape::escape(native.to_str().unwrap())
             )
         } else {
@@ -675,6 +808,7 @@ fn status_compares_the_loaded_domain_only() {
         let tmp = tempdir().unwrap();
         let h = tmp.path();
         let s = fixture(h);
+        file(h, "checkout/dotfiles", "");
         fake(h, "id", "echo fixture");
         fake(
             h,
@@ -682,7 +816,7 @@ fn status_compares_the_loaded_domain_only() {
             &format!(
                 r#"case "$2" in
 {domain}/*) echo 'arguments = {{
-/checkout/dotfiles
+'"$HOME"'/checkout/dotfiles
 }}' ;;
 *) exit 113 ;;
 esac"#
@@ -691,7 +825,7 @@ esac"#
         fake(
             h,
             "plutil",
-            r#"echo '{"ProgramArguments":["/checkout/dotfiles"]}'"#,
+            r#"echo '{"ProgramArguments":["'"$HOME"'/checkout/dotfiles"]}'"#,
         );
         let agent = file(h, AGENT, "");
         let daemon = file(h, DAEMON, "");
@@ -963,12 +1097,13 @@ fn agent_status_detects_added_and_removed_settings_without_flagging_launchd_extr
     let tmp = tempdir().unwrap();
     let h = tmp.path();
     let s = fixture(h);
+    file(h, "checkout/dotfiles", "");
     file(h, AGENT, "");
     fake(
         h,
         "launchctl",
         r#"echo 'arguments = {
-/checkout/dotfiles
+'"$HOME"'/checkout/dotfiles
 software-update
 --
 topgrade
@@ -987,7 +1122,7 @@ fi"#,
     fake(
         h,
         "plutil",
-        r#"echo '{"ProgramArguments":["/checkout/dotfiles","software-update","--","topgrade"],"EnvironmentVariables":{"NO_COLOR":"1"}}'"#,
+        r#"echo '{"ProgramArguments":["'"$HOME"'/checkout/dotfiles","software-update","--","topgrade"],"EnvironmentVariables":{"NO_COLOR":"1"}}'"#,
     );
     let drift = || {
         let report = s.manage(Status, true).unwrap();
@@ -1010,7 +1145,7 @@ fi"#,
     fake(
         h,
         "plutil",
-        r#"echo '{"ProgramArguments":["/checkout/dotfiles","software-update","--","topgrade"]}'"#,
+        r#"echo '{"ProgramArguments":["'"$HOME"'/checkout/dotfiles","software-update","--","topgrade"]}'"#,
     );
     drift();
     fs::remove_file(h.join("color")).unwrap();
@@ -1022,13 +1157,14 @@ fn daemon_status_reports_drift_and_latest_failed_steps() {
     let tmp = tempdir().unwrap();
     let h = tmp.path();
     let s = fixture(h);
+    file(h, "checkout/dotfiles", "");
     fake(h, "id", "echo fixture");
     fake(
         h,
         "launchctl",
         r#"case "$2" in gui/*) exit 1 ;; esac
 echo 'arguments = {
-/checkout/dotfiles
+'"$HOME"'/checkout/dotfiles
 software-update
 --
 topgrade

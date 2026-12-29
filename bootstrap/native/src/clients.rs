@@ -47,9 +47,45 @@ impl Clients {
     }
 }
 
+impl Reply {
+    fn failure(&self, action: &str) -> Error {
+        let code = self
+            .code
+            .map_or_else(|| "signal".into(), |code| code.to_string());
+        // Either stream may contain credentials. Never echo arbitrary client text.
+        let diagnostic = format!("{}\n{}", self.stderr, self.stdout).to_ascii_lowercase();
+        let reason = [
+            "repository not found",
+            "permission denied",
+            "authentication failed",
+            "connection refused",
+            "timed out",
+            "not installed",
+            "not found",
+            "conflict",
+            "install failed",
+            "upgrade failed",
+            "stale cache locked",
+            "unavailable",
+            "add failed",
+            "remove failed",
+        ]
+        .into_iter()
+        .find(|reason| diagnostic.contains(reason))
+        .unwrap_or("client command failed");
+        let detail = if diagnostic.contains("token=") {
+            "; token=[REDACTED]"
+        } else {
+            ""
+        };
+        Error::other(format!("{action} (exit {code}): {reason}{detail}"))
+    }
+}
+
 pub(crate) fn recall(binary: &std::path::Path, target: &str) -> io::Result<()> {
-    if execute(binary, &["skill", target, "--install"], "recall")?.code != Some(0) {
-        return Err(Error::other(format!("recall skill {target} failed")));
+    let reply = execute(binary, &["skill", target, "--install"], "recall")?;
+    if reply.code != Some(0) {
+        return Err(reply.failure(&format!("recall skill {target}")));
     }
     Ok(())
 }
@@ -100,4 +136,32 @@ pub(crate) fn capture_for(
         stdout: read(&mut stdout)?,
         stderr: read(&mut stderr)?,
     })
+}
+
+#[test]
+fn stalled_inventory_is_reaped_even_when_it_ignores_termination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut command = Command::new("/bin/sh");
+    command
+        .current_dir(tmp.path())
+        .env_clear()
+        .args(["-c", "trap '' TERM; echo $$ > pid; exec /bin/sleep 3"]);
+    let error = capture_for(&mut command, "plugin inventory", Duration::from_millis(300))
+        .err()
+        .expect("inventory returned");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        error
+            .to_string()
+            .contains("plugin inventory command timed out")
+    );
+    let pid = std::fs::read_to_string(tmp.path().join("pid")).unwrap();
+    assert!(
+        !Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 }

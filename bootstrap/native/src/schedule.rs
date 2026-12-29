@@ -19,6 +19,7 @@ const UPDATES: &str = ".local/state/dotfiles/updates";
 const MARKER: &str = "software-update.disabled";
 const PENDING: &str = "software-update.pending";
 const RECOVERY: &str = "Updater entrypoint maintenance/run.ts is missing; see docs/software-updates.md#recover-an-older-schedule";
+const NATIVE_RECOVERY: &str = "Updater checkout launcher ./dotfiles is missing; see docs/software-updates.md#recover-an-older-schedule";
 
 struct EnrollmentLock(fs::File);
 
@@ -29,10 +30,29 @@ impl Drop for EnrollmentLock {
     }
 }
 
-fn check_runner(argument: &str) -> Result<(), Failure> {
-    let path = Path::new(argument.trim());
-    if path.is_absolute() && path.ends_with("maintenance/run.ts") && !path.is_file() {
-        return Err(fail(RECOVERY));
+fn check_runner<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<(), Failure> {
+    for (index, arg) in args.into_iter().enumerate() {
+        if matches!(arg, "software-update" | "--") {
+            break;
+        }
+        let path = Path::new(arg);
+        if !path.is_absolute() {
+            continue;
+        }
+        if index == 0 && path.ends_with("dotfiles") && !path.is_file() {
+            return Err(fail(NATIVE_RECOVERY));
+        }
+        if path.ends_with("maintenance/run.ts") && !path.is_file() {
+            return Err(fail(RECOVERY));
+        }
+    }
+    Ok(())
+}
+
+fn check_loaded(job: &str) -> Result<(), Failure> {
+    let mut lines = job.lines().map(str::trim);
+    if lines.any(|line| line == "arguments = {") {
+        check_runner(lines.take_while(|line| *line != "}"))?;
     }
     Ok(())
 }
@@ -43,19 +63,38 @@ fn check_job(path: &Path, mac: bool) -> Result<(), Failure> {
     }
     let job = fs::read_to_string(path).map_err(fail)?;
     if mac {
-        for item in job.split("<string>").skip(1) {
-            if let Some((arg, _)) = item.split_once("</string>") {
-                check_runner(&quick_xml::escape::unescape(arg).map_err(fail)?)?;
-            }
-        }
+        let Some((_, array)) = job.split_once("<key>ProgramArguments</key>") else {
+            return Ok(());
+        };
+        let args = array
+            .split("</array>")
+            .next()
+            .unwrap_or_default()
+            .split("<string>")
+            .skip(1)
+            .filter_map(|s| s.split_once("</string>"))
+            .map(|(arg, _)| quick_xml::escape::unescape(arg).map_err(fail))
+            .collect::<Result<Vec<_>, _>>()?;
+        check_runner(args.iter().map(|s| s.as_ref()))?;
     } else {
         for line in job
             .lines()
-            .filter(|s| s.trim_start().starts_with("ExecStart="))
+            .filter_map(|s| s.trim_start().strip_prefix("ExecStart="))
         {
-            for arg in line.split('"').skip(1).step_by(2) {
-                check_runner(arg)?;
-            }
+            let mut rest = line;
+            check_runner(std::iter::from_fn(|| {
+                let text = rest.trim_start();
+                if text.is_empty() {
+                    return None;
+                }
+                let (arg, tail) = if let Some(quote @ ('"' | '\'')) = text.chars().next() {
+                    text[1..].split_once(quote)?
+                } else {
+                    text.split_once(char::is_whitespace).unwrap_or((text, ""))
+                };
+                rest = tail;
+                Some(arg)
+            }))?;
         }
     }
     Ok(())

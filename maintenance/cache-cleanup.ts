@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { commandAvailable } from "../lib/command-available.ts";
 import { CommandRunner } from "../lib/command.ts";
 
-export const cacheCleanupTimeoutMs = 30 * 60_000;
+const cacheCleanupTimeoutMs = 30 * 60_000;
 
 const caches = [
   ["Library/Developer/Xcode/DerivedData", 30],

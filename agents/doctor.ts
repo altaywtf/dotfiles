@@ -70,7 +70,7 @@ function run(runtime: Runtime, profileOverride: string | undefined, json: boolea
   return report(runtime, profileName, findings, json);
 }
 
-export function main(args: ReadonlyArray<string>, runtime: Runtime = createRuntime()): number {
+function main(args: ReadonlyArray<string>, runtime: Runtime = createRuntime()): number {
   const json = args.includes("--json");
 
   const parsed = parseSyncArgs(

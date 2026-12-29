@@ -12,6 +12,7 @@ pub mod clients;
 mod codex;
 #[cfg(target_os = "macos")]
 mod darwin;
+mod devbox_services;
 mod doctor;
 mod hygiene;
 mod identity;
@@ -148,6 +149,23 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "audit"
+    {
+        return audit::run(&home, rest);
+    }
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "devbox-services"
+    {
+        return devbox_services::run(&home, rest);
+    }
+    if let [command, name] = args.as_slice()
+        && command == "profile-data"
+    {
+        let selection: Selection = serde_json::from_value(serde_json::Value::String(name.clone()))
+            .map_err(|_| (2, format!("unsupported profile: {name}")))?;
+        return Ok(serde_json::json!({"profile": selection.facts()}).to_string());
+    }
     if let [cmd, rest @ ..] = args.as_slice()
         && cmd == "schedule"
     {

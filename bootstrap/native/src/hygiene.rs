@@ -234,7 +234,7 @@ fn append(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn cap(path: &Path) -> io::Result<Option<String>> {
+fn cap(path: &Path, after_truncate: impl FnOnce()) -> io::Result<Option<String>> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.len() <= CAP {
         return Ok(None);
@@ -259,6 +259,7 @@ fn cap(path: &Path) -> io::Result<Option<String>> {
         .filter(|&i| i < tail.len())
         .unwrap_or(0);
     file.set_len(0)?;
+    after_truncate();
     file.write_all(&tail[start..])?;
     Ok(Some(format!(
         "capped from {size} to {} bytes",
@@ -357,7 +358,7 @@ fn hygiene(runner: &Runner, args: &[String], start: OffsetDateTime) -> io::Resul
             if !file.as_os_str().as_encoded_bytes().ends_with(b".log") {
                 continue;
             }
-            match cap(&file) {
+            match cap(&file, || ()) {
                 Ok(Some(result)) => capped.push(Entry::new(file, result)),
                 Ok(None) => (),
                 Err(e) => {

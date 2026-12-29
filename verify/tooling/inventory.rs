@@ -5,21 +5,32 @@ fn script(name: &str) -> bool {
         name.trim_end_matches(".tmpl").rsplit_once('.'),
         Some((
             _,
-            "ts" | "tsx" | "cts" | "mts" | "js" | "jsx" | "mjs" | "cjs"
+            "ts" | "tsx" | "cts" | "mts" | "js" | "jsx" | "mjs" | "cjs" | "es6"
         ))
     )
 }
 
 fn profile_pin(path: &str, line: &str) -> bool {
-    if !path.starts_with("chezmoi/.chezmoitemplates/") || !path.ends_with("/mise.toml") {
+    if path != "chezmoi/.chezmoitemplates/mise.toml" {
         return false;
     }
     let Some((key, value)) = line.split_once('=') else {
         return false;
     };
-    let key = key.trim().trim_matches('"');
-    (matches!(key, "node" | "pnpm" | "bun") || key.starts_with("npm:"))
-        && value.trim().starts_with('"')
+    let Some(version) = value
+        .trim()
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+    else {
+        return false;
+    };
+    matches!(
+        key.trim(),
+        "node" | "pnpm" | "bun" | "\"npm:@playwright/cli\"" | "\"npm:@openai/codex\""
+    ) && version.split('.').count() == 3
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn dependency(line: &str) -> Option<&'static str> {
@@ -66,10 +77,18 @@ fn reference(line: &str) -> bool {
                 word,
                 "node"
                     | "nodejs"
+                    | "node12"
+                    | "node16"
+                    | "node20"
+                    | "node24"
+                    | "node26"
+                    | "node_options"
+                    | "node_path"
                     | "node_modules"
                     | "npm"
                     | "npx"
                     | "pnpm"
+                    | "pnpx"
                     | "corepack"
                     | "bun"
                     | "bunx"
@@ -77,6 +96,9 @@ fn reference(line: &str) -> bool {
                     | "yarn"
                     | "tsx"
                     | "tsc"
+                    | "tsserver"
+                    | "esbuild"
+                    | "biome"
                     | "typescript"
                     | "vite"
                     | "vitest"
@@ -92,25 +114,34 @@ fn reference(line: &str) -> bool {
             .any(script)
         || [
             "package.json",
+            "packagemanager",
+            "pnpm-lock",
+            "tsconfig.",
+            "setup-node",
             "github-script",
             "process.env",
+            "process.argv",
+            "process.exit(",
+            "module.exports",
+            "exports.handler",
             "require(",
+            "require (",
             "console.log(",
+            "console.error(",
+            "actions/core",
         ]
         .iter()
         .any(|pattern| lower.contains(pattern))
 }
 
 pub fn findings(path: &str, text: &str) -> Vec<(usize, &'static str)> {
-    if matches!(
-        path,
-        "verify/tooling/main.rs"
-            | "verify/tooling/inventory.rs"
-            | "bootstrap/native/tests/tooling.rs"
-    ) {
-        return vec![];
-    }
-    let name = Path::new(path).file_name().unwrap().to_str().unwrap();
+    let filename = Path::new(path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase();
+    let name = filename.trim_end_matches(".tmpl");
     if script(name) {
         let mut users = vec![(1, "source")];
         for (index, line) in text.lines().enumerate() {
@@ -120,27 +151,50 @@ pub fn findings(path: &str, text: &str) -> Vec<(usize, &'static str)> {
         }
         return users;
     }
+    let name = if path.starts_with("chezmoi/") {
+        name.trim_start_matches("private_")
+            .trim_start_matches("dot_")
+    } else {
+        name
+    };
     if matches!(
         name,
         ".node-version"
+            | "node-version"
             | ".nvmrc"
+            | "nvmrc"
             | ".npmrc"
+            | "npmrc"
+            | ".yarnrc.yml"
+            | "yarnrc.yml"
+            | "npm-shrinkwrap.json"
             | "package.json"
             | "pnpm-lock.yaml"
             | "pnpm-workspace.yaml"
             | "package-lock.json"
             | "tsconfig.json"
+            | "jsconfig.json"
+            | "deno.json"
+            | "deno.jsonc"
+            | "deno.lock"
             | "yarn.lock"
             | "bun.lock"
-    ) {
+            | "bun.lockb"
+            | "bunfig.toml"
+    ) || name.starts_with("tsconfig.") && name.ends_with(".json")
+    {
         return vec![(1, "tooling")];
     }
-    let mut tools = false;
+    let mut tools = text.lines().next() == Some("[tools]");
     text.lines()
         .enumerate()
         .filter_map(|(index, line)| {
-            if line.trim_start().starts_with('[') {
-                tools = line.trim() == "[tools]";
+            if index > 0
+                && (line.trim_start().starts_with('[')
+                    || line.contains("\"\"\"")
+                    || line.contains("'''"))
+            {
+                tools = false;
             }
             let kind = if tools && profile_pin(path, line) {
                 "profile-pin"

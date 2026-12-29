@@ -81,7 +81,7 @@ const matchesManagedTarget = Effect.fn("matchesManagedTarget")(function* (
   return false;
 });
 
-export const pruneOlderBackups = Effect.fn("pruneOlderBackups")(function* (
+const pruneOlderBackups = Effect.fn("pruneOlderBackups")(function* (
   target: string,
   created?: string,
 ) {

@@ -44,16 +44,39 @@ jobs:
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
-      - name: Install age for identity tests
+      - name: Install age and zsh for identity and shell tests
         run: |
-          if ! command -v age-keygen >/dev/null; then
-            case "$RUNNER_OS" in
-              Linux) sudo apt-get install -y -qq age ;;
-              macOS) brew install age ;;
-            esac
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y -qq age zsh
+          elif ! command -v age-keygen >/dev/null; then
+            brew install age
           fi
           age-keygen --version
+          zsh --version
       - run: mise run package:native
+        env:
+          DOTFILES_TEST_MISE_PIN: "1"
+      - name: Verify configuration against the pinned Codex app-server
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: bootstrap/native
+        run: |
+          set -euo pipefail
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          codex=$(sed -nE 's|^"npm:@openai/codex" = "([^"]+)"$|\1|p' "$pins")
+          test "$(mise --no-config x "aqua:openai/codex@${codex:?}" -- codex --version)" = "codex-cli $codex"
+          mise --no-config x "${rust:?}" "aqua:openai/codex@$codex" -- cargo test --locked --release --features test-chezmoi --test fragments installed_codex -- --ignored
+      - name: Verify previously installed scheduled callers
+        working-directory: bootstrap/native
+        run: |
+          set -euo pipefail
+          pins=../../chezmoi/.chezmoitemplates/mise.toml
+          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+          node=$(sed -nE 's/^node = "([^"]+)"$/node@\1/p' "$pins")
+          pnpm=$(sed -nE 's/^pnpm = "([^"]+)"$/pnpm@\1/p' "$pins")
+          (cd ../.. && mise --no-config x "$node" "$pnpm" -- pnpm install --prod --ignore-scripts --frozen-lockfile)
+          mise --no-config x "$rust" "$chezmoi" "$node" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_converge --test caller_install --test updates -- --include-ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ matrix.os }}
@@ -227,7 +250,11 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          node_bin="$(dirname "$(node -p process.execPath)")"
+          # A setup-vp shim resolves relative to HOME. Keep its runtime outside the test account.
+          version=$(cat .node-version)
+          mise --no-config install "node@${version:?}"
+          node_bin="$(mise --no-config where "node@$version")/bin"
+          test "$("$node_bin/node" --version)" = "v$version"
           agent() {
             env -i HOME="$home" CI=true PATH="$node_bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
               MISE_DATA_DIR="$home/.local/share/mise" \
@@ -269,13 +296,14 @@ jobs:
           test "$(native apply)" = "$cold"
           native check | grep -Fx '{"changes":[]}'
           native apply | grep -Fx '{"changes":[]}'
+          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
           env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            mise --no-config uninstall "node@$(cat .node-version)"
+            mise --no-config uninstall "node@${version:?}"
           if native check > "$home/drift"; then exit 1; fi
           grep -F 'node.install' "$home/drift"
           native apply | grep -F 'node.install'
           native check | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" CI=true PATH="$(dirname "$(node -p process.execPath)"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
+          env -i HOME="$home" CI=true PATH="$data/installs/node/$version/bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
             ./dotfiles check agent | grep -Fx '{"changes":[]}'
           mv "$data" "$home/custom-mise"
           data="$home/custom-mise"
@@ -286,7 +314,8 @@ jobs:
           set -euo pipefail
           home="$(mktemp -d)"
           trap 'rm -rf "$home"' EXIT
-          version="$(cat .node-version)"
+          version=$(sed -nE 's/^node = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
+          test -n "$version"
           mkdir -p "$home/.config/dotfiles" "$home/.config/mise"
           printf 'base personal\n' > "$home/.config/dotfiles/profile"
           bun=$(sed -nE 's/^bun = "([^"]+)"$/\1/p' chezmoi/.chezmoitemplates/mise.toml)
@@ -325,7 +354,7 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
+          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
           chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
           MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
 
@@ -336,7 +365,7 @@ jobs:
           set -euo pipefail
           home="$(mktemp -d)"
           units="$home/.config/systemd/user"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
+          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
           mkdir -p "$units" "$HOME/.local/share/mise/installs/node/latest/bin"
           install -m 0755 /dev/null "$HOME/.local/share/mise/installs/node/latest/bin/node"
           for unit in dotfiles-software-update.service dotfiles-software-update.timer; do

@@ -101,6 +101,20 @@ impl Transaction {
         let opencode = config("XDG_CONFIG_HOME", home.join(".config"))?.join("opencode");
         let clients = Clients::discover(home);
         println!("Profile: {}", self.target.name());
+        let layers = |overlay: &catalog::Overlay| {
+            let mut names = catalog.layers.clone();
+            if matches!(overlay, catalog::Overlay::Replace(_)) {
+                names.push("local");
+            }
+            names.join(", ")
+        };
+        println!("Plugin layers: {}", layers(&catalog.plugins.overlay));
+        println!("MCP layers: {}", layers(&catalog.mcps.overlay));
+        if catalog.ignored_skills {
+            eprintln!(
+                "Ignoring skills in agents/local.json: ship them in a plugin instead. Installed copies stay but no longer update."
+            );
+        }
         let skills = if let Some(path) = client("recall") {
             combine(
                 [
@@ -125,7 +139,12 @@ impl Transaction {
         });
         self.check()?;
         let servers = clients.mcps(home, &dir, repo, &catalog.mcps);
-        combine([skills, plugins, servers, self.check()])
+        combine([
+            skills.map_err(|e| Error::other(format!("Skill sync failed: {e}"))),
+            plugins.map_err(|e| Error::other(format!("Plugin sync failed: {e}"))),
+            servers.map_err(|e| Error::other(format!("MCP sync failed: {e}"))),
+            self.check(),
+        ])
     }
 }
 
@@ -156,18 +175,31 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
             "--update" if !check => update = true,
             "--profile" if expected.is_none() => {
                 let name = args.next().ok_or_else(usage)?;
-                expected =
-                    Some(serde_json::from_value::<Selection>(name.into()).map_err(|_| usage())?);
+                expected = Some(
+                    serde_json::from_value::<Selection>(name.into())
+                        .map_err(|_| (2, format!("{USAGE}\nUnsupported expected profile")))?,
+                );
             }
             "-h" | "--help" => return Ok(USAGE.into()),
-            _ => return Err(usage()),
+            _ => return Err((2, format!("{USAGE}\nUnknown or repeated argument"))),
         }
     }
     let tx = Transaction::begin(home, &["plan".into(), "apply".into()])
         .map_err(|e| (3, e.to_string()))?;
+    if let Some(profile) = expected
+        && profile != tx.target
+    {
+        return Err((
+            3,
+            format!(
+                "Expected profile {} but the profile marker contains {}",
+                profile.name(),
+                tx.target.name()
+            ),
+        ));
+    }
     if tx.expected.pending.is_some()
         || tx.expected.recorded != Some(tx.target)
-        || expected.is_some_and(|p| p != tx.target)
         || tx.target == Selection::Agent
     {
         return Err((

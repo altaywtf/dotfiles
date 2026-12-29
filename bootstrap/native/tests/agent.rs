@@ -11,7 +11,7 @@ fn invalid_action_reports_usage() {
 #[cfg(target_os = "linux")]
 #[test]
 fn reserve_only_after_validation_and_keep_the_marker_on_install_failure() {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::{fs, process::Command};
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
@@ -23,23 +23,37 @@ fn reserve_only_after_validation_and_keep_the_marker_on_install_failure() {
         .unwrap();
     let path = config.join("config.toml");
     let marker = home.join(".config/dotfiles/profile");
-    let apply = || {
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let mise = bin.join("mise");
+    fs::write(&mise, "#!/bin/sh\necho mise >> \"$HOME/log\"\nexit 23\n").unwrap();
+    fs::set_permissions(mise, fs::Permissions::from_mode(0o755)).unwrap();
+    let apply = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_dotfiles"))
-            .args(["agent", "apply"])
+            .args(args)
             .current_dir("../..")
             .env_clear()
             .env("HOME", home)
-            .env("PATH", "")
+            .env("PATH", &bin)
             .output()
             .unwrap()
     };
     fs::write(&path, "invalid toml").unwrap();
-    assert_eq!(apply().status.code(), Some(1));
+    assert_eq!(apply(&["apply", "agent"]).status.code(), Some(1));
     assert!(!marker.exists());
+    assert!(!home.join("log").exists());
     fs::remove_file(path).unwrap();
-    let failed = apply();
+    let failed = apply(&["agent", "apply"]);
     assert_eq!(failed.status.code(), Some(1));
     assert!(failed.stdout.is_empty());
+    assert_eq!(fs::read(&marker).unwrap(), b"agent\n");
+    assert_eq!(fs::read(home.join("log")).unwrap(), b"mise\n");
+    assert_eq!(
+        apply(&["apply", "base", "--switch-profile"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(apply(&["apply"]).status.code(), Some(1));
+    assert_eq!(fs::read(home.join("log")).unwrap(), b"mise\nmise\n");
     assert_eq!(fs::read(marker).unwrap(), b"agent\n");
     assert!(!home.join(".dotfiles-profile.lock").exists());
 }

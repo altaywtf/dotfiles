@@ -28,6 +28,7 @@ fn mise(home: &Path, args: &[&str], code: i32) -> Output {
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
         .env("MISE_TRUSTED_CONFIG_PATHS", home)
+        .env("MISE_CONFIG_DIR", home.join("mise-config"))
         .env("MISE_STATE_DIR", home.join("state"))
         .env("MISE_OFFLINE", "1")
         .args(args)
@@ -37,12 +38,8 @@ fn mise(home: &Path, args: &[&str], code: i32) -> Output {
     output
 }
 
-#[test]
-#[ignore = "requires the exact CI mise release; see bootstrap/managed/README.md"]
-fn file_only_operations_and_conflicts() {
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().canonicalize().unwrap();
-    let version = mise(&home, &["--version"], 0);
+fn require_ci_pin(home: &Path) {
+    let version = mise(home, &["--version"], 0);
     let workflow = include_str!("../../../.github/workflows/verify.yml");
     let pin = workflow
         .lines()
@@ -55,6 +52,84 @@ fn file_only_operations_and_conflicts() {
             .next(),
         Some(pin)
     );
+}
+
+#[cfg(feature = "test-chezmoi")]
+#[test]
+#[ignore = "requires the exact CI mise release; see bootstrap/managed/README.md"]
+fn static_preview_reports_drift_in_a_chezmoi_home() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    // Preserve the source paths relative to static.toml, outside the checkout's mise config.
+    let home = root.join("bootstrap/managed");
+    fs::create_dir_all(&home).unwrap();
+    require_ci_pin(&home);
+    let source = Path::new("../../chezmoi").canonicalize().unwrap();
+    symlink(&source, root.join("chezmoi")).unwrap();
+    let mut tx =
+        dotfiles::Transaction::begin(&home, &["plan", "apply", "base"].map(String::from)).unwrap();
+    tx.select_initial().unwrap();
+    tx.apply_managed(&source, false).unwrap();
+    fs::copy("../managed/static.toml", home.join("mise.toml")).unwrap();
+
+    let preview = |expected: &[&str]| {
+        let output = mise(&home, &["dot", "status", "--json"], 0);
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let files = json["files"].as_array().unwrap();
+        assert_eq!(files.len(), 12);
+        let mut drift = Vec::new();
+        for file in files {
+            assert!(matches!(
+                file["mode"].as_str(),
+                Some("permissions" | "copy")
+            ));
+            if file["state"] != "applied" {
+                assert_eq!(file["state"], "differs", "{file}");
+                drift.push(file["target"].as_str().unwrap());
+            }
+        }
+        drift.sort_unstable();
+        assert_eq!(drift, expected, "{files:?}");
+        mise(
+            &home,
+            &["dot", "status", "--missing"],
+            i32::from(!expected.is_empty()),
+        );
+        mise(&home, &["dot", "apply", "--dry-run"], 0);
+    };
+    preview(&[]);
+    let ssh = home.join(".ssh");
+    let profile = home.join(".zprofile");
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&profile, "edited").unwrap();
+    for _ in 0..2 {
+        preview(&["~/.ssh", "~/.zprofile"]);
+        assert_eq!(fs::read(&profile).unwrap(), b"edited");
+        assert_eq!(ssh.metadata().unwrap().mode() & 0o777, 0o755);
+    }
+
+    let other = root.join("other");
+    fs::rename(&ssh, &other).unwrap();
+    symlink(&other, &ssh).unwrap();
+    let config = other.join("config");
+    let before = fs::read(&config).unwrap();
+    fs::remove_file(&profile).unwrap();
+    symlink(&config, &profile).unwrap();
+    for _ in 0..2 {
+        preview(&["~/.ssh", "~/.zprofile"]);
+        assert_eq!(fs::read_link(&ssh).unwrap(), other);
+        assert_eq!(fs::read_link(&profile).unwrap(), config);
+        assert_eq!(fs::read(&config).unwrap(), before);
+        assert_eq!(other.metadata().unwrap().mode() & 0o777, 0o755);
+    }
+}
+
+#[test]
+#[ignore = "requires the exact CI mise release; see bootstrap/managed/README.md"]
+fn file_only_operations_and_conflicts() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    require_ci_pin(&home);
 
     let copy = home.join("copy");
     let link = home.join("link");
