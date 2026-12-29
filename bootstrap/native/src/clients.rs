@@ -48,8 +48,24 @@ impl Clients {
 }
 
 pub(crate) fn recall(binary: &std::path::Path, target: &str) -> io::Result<()> {
-    if execute(binary, &["skill", target, "--install"], "recall")?.code != Some(0) {
-        return Err(Error::other(format!("recall skill {target} failed")));
+    let reply = execute(binary, &["skill", target, "--install"], "recall")?;
+    if reply.code != Some(0) {
+        let code = reply
+            .code
+            .map_or_else(|| "signal".into(), |code| code.to_string());
+        // Only report known reasons; either stream may contain credentials.
+        let reason = ["conflict", "permission denied", "not found"]
+            .into_iter()
+            .find(|reason| reply.stdout.contains(reason) || reply.stderr.contains(reason))
+            .unwrap_or("installation failed");
+        let detail = if reply.stderr.contains("token=") {
+            "; token=[REDACTED]"
+        } else {
+            ""
+        };
+        return Err(Error::other(format!(
+            "recall skill {target} (exit {code}): {reason}{detail}"
+        )));
     }
     Ok(())
 }

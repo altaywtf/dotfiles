@@ -211,3 +211,219 @@ esac
     assert_eq!(fs::read_to_string(home.join("log"))?, log);
     Ok(())
 }
+
+struct Fixture(tempfile::TempDir);
+
+impl Fixture {
+    fn new(clients: &[&str]) -> io::Result<Self> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        for dir in [
+            "agents",
+            "bin",
+            ".config/dotfiles",
+            ".local/state/dotfiles/agents",
+        ] {
+            fs::create_dir_all(home.join(dir))?;
+        }
+        fs::write(home.join(".config/dotfiles/profile"), "devbox personal\n")?;
+        fs::write(
+            home.join("agents/layers.json"),
+            r#"{"base":{"mcps":[{"name":"shared","url":"https://example.org/mcp"}]},"devbox":{},"workstation":{},"personal":{}}"#,
+        )?;
+        for name in clients {
+            let path = home.join("bin").join(name);
+            fs::write(
+                &path,
+                r#"#!/bin/sh
+set -eu
+echo "${0##*/} $*" >> "$HOME/log"
+case "${0##*/} $*" in
+ 'claude mcp get shared') echo 'URL: https://example.org/mcp' ;;
+ 'codex mcp get shared') echo 'url: https://example.org/mcp' ;;
+ 'recall skill claude --install'|'recall skill codex --install')
+   if [ -f "$HOME/fail" ]; then echo conflict; echo 'token=private-value' >&2; exit 6; fi
+   if [ -f "$HOME/hold" ]; then
+     echo ready > "$HOME/ready"
+     n=0
+     while [ -f "$HOME/hold" ]; do n=$((n+1)); test "$n" -lt 500; /bin/sleep 0.02; done
+   fi ;;
+ *) exit 2 ;;
+esac
+"#,
+            )?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(Self(tmp))
+    }
+    fn command(&self) -> Command {
+        let home = self.0.path();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotfiles"));
+        cmd.env_clear()
+            .env("HOME", home)
+            .env("PATH", home.join("bin"))
+            .current_dir(home)
+            .args(["agents", "sync"]);
+        cmd
+    }
+    fn run(&self, args: &[&str], exit: i32) -> io::Result<(String, String)> {
+        let out = self.command().args(args).output()?;
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(out.status.code(), Some(exit), "{stderr}");
+        assert!(!stderr.contains("private-value") && !stdout.contains("private-value"));
+        if exit != 0 {
+            assert!(!stdout.contains("Done."));
+        }
+        Ok((stdout, stderr))
+    }
+}
+
+#[test]
+fn recall_installs_once_per_shared_folder() -> io::Result<()> {
+    for (commands, expected) in [
+        (vec!["claude", "codex"], vec![]),
+        (
+            vec!["claude", "codex", "opencode", "recall"],
+            vec![
+                "recall skill claude --install",
+                "recall skill codex --install",
+            ],
+        ),
+        (
+            vec!["opencode", "recall"],
+            vec!["recall skill codex --install"],
+        ),
+    ] {
+        let fixture = Fixture::new(&commands)?;
+        fixture.run(&["--update"], 0)?;
+        let log = fs::read_to_string(fixture.0.path().join("log"))?;
+        assert_eq!(
+            log.lines()
+                .filter(|s| s.starts_with("recall "))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn stage_failures_are_redacted_and_do_not_block_mcp_sync() -> io::Result<()> {
+    let fixture = Fixture::new(&["claude", "opencode", "recall"])?;
+    let home = fixture.0.path();
+    let state = home.join(".local/state/dotfiles/agents");
+    fs::write(state.join("plugins.lock.json"), "broken")?;
+    fs::write(home.join("fail"), "")?;
+    let (_, err) = fixture.run(&[], 1)?;
+    assert_eq!(
+        err.matches("(exit 6): conflict; token=[REDACTED]").count(),
+        2,
+        "{err}"
+    );
+    assert!(err.contains("Plugin sync failed: Invalid managed agent lock"));
+    assert!(fs::read_to_string(home.join("log"))?.contains("claude mcp get shared"));
+    assert!(state.join("mcps.lock.json").exists());
+    assert_eq!(
+        fs::read_to_string(state.join("plugins.lock.json"))?,
+        "broken"
+    );
+    Ok(())
+}
+
+#[test]
+fn help_bad_arguments_profiles_and_invalid_catalog_never_start_a_client() -> io::Result<()> {
+    let fixture = Fixture::new(&["claude", "codex", "recall"])?;
+    let home = fixture.0.path();
+    assert!(
+        fixture
+            .run(&["--help"], 0)?
+            .0
+            .contains("Usage: dotfiles agents")
+    );
+    let err = fixture.run(&["unexpected"], 2)?.1;
+    assert!(err.contains("Usage: dotfiles agents") && err.contains("Unknown"));
+    assert!(
+        fixture
+            .run(&["--profile", "unknown"], 2)?
+            .1
+            .contains("Unsupported expected profile")
+    );
+    assert!(
+        fixture
+            .run(&["--profile", "base"], 3)?
+            .1
+            .contains("Expected profile base but the profile marker contains devbox personal")
+    );
+    let catalog = home.join("agents/layers.json");
+    fs::write(
+        &catalog,
+        fs::read_to_string(&catalog)?.replace("https:", "http:"),
+    )?;
+    assert!(fixture.run(&[], 1)?.1.contains("url must use https"));
+    assert!(!home.join("log").exists());
+    Ok(())
+}
+
+#[test]
+fn legacy_skills_warn_once_without_naming_or_removing_installs() -> io::Result<()> {
+    let fixture = Fixture::new(&["claude"])?;
+    let home = fixture.0.path();
+    let local = home.join("agents/local.json");
+    let skill = home.join(".agents/skills/private-value/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap())?;
+    fs::write(&skill, "installed")?;
+    fs::write(
+        &local,
+        r#"{"skills":[{"name":"private-value","source":"example/skills"}]}"#,
+    )?;
+    let err = fixture.run(&[], 0)?.1;
+    assert_eq!(
+        err.matches("Ignoring skills in agents/local.json: ship them in a plugin")
+            .count(),
+        1
+    );
+    assert_eq!(fs::read_to_string(skill)?, "installed");
+    for quiet in ["{}", r#"{"skills":[]}"#, r#"{"plugins":[]}"#] {
+        fs::write(&local, quiet)?;
+        assert_eq!(fixture.run(&[], 0)?.1, "");
+    }
+    Ok(())
+}
+
+#[test]
+fn concurrent_switch_cannot_publish_during_skill_install() -> io::Result<()> {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new(&["claude", "recall"])?;
+    let home = fixture.0.path();
+    fs::write(home.join("hold"), "")?;
+    let mut child = fixture.command().spawn()?;
+    let start = Instant::now();
+    while !home.join("ready").exists()
+        && start.elapsed() < Duration::from_secs(5)
+        && child.try_wait()?.is_none()
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let switch = dotfiles::Transaction::begin(
+        home,
+        &["plan", "apply", "base", "--switch-profile"].map(String::from),
+    );
+    fs::remove_file(home.join("hold"))?;
+    assert!(child.wait()?.success());
+    assert!(home.join("ready").exists());
+    assert!(
+        switch
+            .err()
+            .expect("switch acquired lock")
+            .to_string()
+            .contains("profile lock")
+    );
+    assert!(!home.join(".config/dotfiles/profile.pending").exists());
+    assert!(!home.join(".dotfiles-profile.lock").exists());
+    assert_eq!(
+        fs::read_to_string(home.join(".config/dotfiles/profile"))?,
+        "devbox personal\n"
+    );
+    Ok(())
+}

@@ -193,3 +193,110 @@ fn claude_links_retire_only_after_all_selected_paths_are_safe() -> io::Result<()
     assert_eq!(fs::read_to_string(rules.join("mine.md"))?, "## Mine\n");
     Ok(())
 }
+
+#[test]
+fn codex_rule_receipts_follow_two_syncs_and_a_profile_switch() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let bin = home.join("bin");
+    let codex = home.join(".codex");
+    let profile = home.join(".config/dotfiles/profile");
+    let rules = codex.join("AGENTS.md");
+    let auth = codex.join("auth.json");
+    let lock = home.join(".local/state/dotfiles/agents/plugins.lock.json");
+    for path in [".config/dotfiles", "agents", "bin", ".codex"] {
+        fs::create_dir_all(home.join(path))?;
+    }
+    fs::write(&auth, "fixture login")?;
+    fs::write(&profile, "devbox\n")?;
+    let plugins=["extra","kit"].map(|name|json!({"name":name,"marketplace":format!("example/{name}-market"),"harnesses":["codex"]}));
+    fs::write(
+        home.join("agents/layers.json"),
+        json!({"base":{},"devbox":{"plugins":plugins},"workstation":{},"personal":{}}).to_string(),
+    )?;
+    let cli = bin.join("codex");
+    fs::write(
+        &cli,
+        r#"#!/bin/sh
+set -eu
+test "$PWD" -ef "$HOME"
+case "$*" in
+ 'plugin list --json') echo '{"installed":[]}' ;;
+ 'plugin list --marketplace extra-market --json')
+    version=1
+    if [ -f "$HOME/escape" ]; then version=../../..; fi
+    echo '{"installed":[{"name":"extra","marketplaceName":"extra-market","installed":true,"version":"'"$version"'"}]}' ;;
+ 'plugin list --marketplace kit-market --json')
+    if [ -f "$HOME/missing" ]; then echo '{"installed":[]}'
+    else echo '{"installed":[{"name":"kit","marketplaceName":"kit-market","installed":true,"version":"1"}]}'; fi ;;
+ 'plugin marketplace add example/'*|'plugin add '*|'plugin remove '*) ;;
+ *) exit 2 ;;
+esac
+"#,
+    )?;
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700))?;
+    let sync = |expected| -> io::Result<String> {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", &bin)
+            .current_dir(home)
+            .args(["agents", "sync"])
+            .output()?;
+        let message = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert_eq!(result.status.code(), Some(expected), "{message}");
+        assert_eq!(fs::read_to_string(&auth)?, "fixture login");
+        Ok(message)
+    };
+    let cache = codex.join("plugins/cache");
+    for (name, filename, text) in [
+        ("kit", "b.md", "## Delivery\n\nShip it.\n"),
+        ("kit", "a.md", "\r\n## Comms\r\n"),
+        ("extra", "extra.md", "---\n\n## Extra\n"),
+    ] {
+        let dir = cache.join(format!("{name}-market/{name}/1/rules"));
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join(filename), text)?;
+    }
+    fs::write(home.join("escape"), "")?;
+    assert!(sync(1)?.contains("Invalid plugin cache path"));
+    assert!(!rules.exists() && !lock.exists());
+    fs::remove_file(home.join("escape"))?;
+    symlink("../missing/AGENTS.md", &rules)?;
+    sync(0)?;
+    assert_eq!(
+        fs::read_link(&rules)?,
+        std::path::Path::new("../missing/AGENTS.md")
+    );
+    fs::remove_file(&rules)?;
+    fs::write(&rules, "unmanaged rules\n")?;
+    sync(0)?;
+    assert_eq!(fs::read_to_string(&rules)?, "unmanaged rules\n");
+    fs::remove_file(&rules)?;
+    let expected = "---\n\n## Extra\n\n## Comms\n\n## Delivery\n\nShip it.\n";
+    sync(0)?;
+    assert_eq!(fs::read_to_string(&rules)?, expected);
+    let before = fs::read(&lock)?;
+    assert_eq!(fs::metadata(&rules)?.permissions().mode() & 0o777, 0o600);
+    fs::set_permissions(&rules, fs::Permissions::from_mode(0o644))?;
+    sync(0)?;
+    assert_eq!(fs::metadata(&rules)?.permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read(&lock)?, before);
+    fs::write(home.join("missing"), "")?;
+    assert!(sync(0)?.contains("missing kit@kit-market"));
+    assert_eq!(fs::read_to_string(&rules)?, expected);
+    fs::remove_file(home.join("missing"))?;
+    fs::write(&profile, "base\n")?;
+    fs::rename(&cli, home.join("offline"))?;
+    sync(0)?;
+    assert_eq!(fs::read_to_string(&rules)?, expected);
+    assert_eq!(fs::read(&lock)?, before);
+    fs::rename(home.join("offline"), &cli)?;
+    fs::write(&rules, "local edit\n")?;
+    assert!(sync(0)?.contains("Kept modified"));
+    assert_eq!(fs::read_to_string(&rules)?, "local edit\n");
+    fs::write(&rules, expected)?;
+    sync(0)?;
+    assert!(!rules.exists());
+    Ok(())
+}

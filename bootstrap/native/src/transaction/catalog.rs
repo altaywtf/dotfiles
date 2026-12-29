@@ -68,6 +68,7 @@ pub struct Category<T> {
 }
 
 pub struct Catalog {
+    pub(super) ignored_skills: bool,
     pub plugins: Category<Plugin>,
     pub mcps: Category<Server>,
 }
@@ -355,6 +356,7 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
             harnesses: vec![Harness::Claude, Harness::Codex],
         }])?;
     }
+    let mut ignored_skills = false;
     let local = repo.join("agents/local.json");
     if checked(&local, false)? {
         let mut fields: Fields = read(&local)?;
@@ -363,7 +365,9 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
             .local(fields.remove("plugins"), plugin)
             .map_err(context)?;
         mcps.local(fields.remove("mcps"), server).map_err(context)?;
-        fields.remove("skills");
+        ignored_skills = fields
+            .remove("skills")
+            .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty));
         if !fields.is_empty() {
             return Err(context(Error::other(
                 "unsupported keys; expected mcps, plugins",
@@ -380,5 +384,9 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
             return Err(invalid());
         }
     }
-    Ok(Catalog { plugins, mcps })
+    Ok(Catalog {
+        plugins,
+        mcps,
+        ignored_skills,
+    })
 }
