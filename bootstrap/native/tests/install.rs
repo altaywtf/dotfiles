@@ -152,10 +152,11 @@ if [ "$2" = daemon-reload ]; then exit 91; fi"#,
         r#"
 case "$*" in
   *' --force apply')
+    /bin/cat "$HOME/.dotfiles-profile.lock/owner.json" > "$HOME/apply-owner"
     echo apply-dotfiles >> "$HOME/actions"
     test ! -f "$HOME/fail-files";;
   *" --force apply --parent-dirs $HOME/.claude/settings.json")
-    test -f "$HOME/.dotfiles-profile.lock/owner.json"
+    test "$(/bin/cat "$HOME/.dotfiles-profile.lock/owner.json")" = "$(/bin/cat "$HOME/apply-owner")"
     echo render-settings >> "$HOME/actions"
     test ! -f "$HOME/fail-render";;
 esac
@@ -196,10 +197,10 @@ echo '{"id":1,"result":{}}'"#,
     script(
         "recall",
         r#"
-test -f "$HOME/.dotfiles-profile.lock/owner.json"
+test "$(/bin/cat "$HOME/.dotfiles-profile.lock/owner.json")" = "$(/bin/cat "$HOME/apply-owner")"
 echo sync-agents >> "$HOME/actions"
 if [ -e "$HOME/keep-plugin" ]; then
-    exit 0
+    :
 elif [ -e "$HOME/enable-plugin" ]; then
     echo '{"enabledPlugins":{"kit@kit":true},"localPreference":"keep"}' > "$HOME/.claude/settings.json"
 else
@@ -246,6 +247,7 @@ test ! -f "$HOME/fail""#,
     let lock = dotfiles::Transaction::begin(&home, &["plan", "apply"].map(String::from))?;
     assert!(run(&[], 3)?.contains("profile lock"));
     assert!(invoke("agents", &["sync"], 3)?.contains("profile lock"));
+    assert!(!home.join("actions").exists());
     drop(lock);
     fs::create_dir(repo.join("maintenance"))?;
     fs::write(repo.join("maintenance/run.ts"), "")?;
@@ -280,17 +282,19 @@ test ! -f "$HOME/fail""#,
     // A macOS devbox apply invokes the user's actual launchd domain, even with a temporary HOME.
     #[cfg(target_os = "linux")]
     {
-        assert!(!initial(&["apply", "devbox"], 91)?.contains("Applied"));
-        assert_eq!(fs::read(&initial_marker)?, b"devbox\n");
+        assert!(!initial(&["apply", "devbox", "--personal"], 91)?.contains("Applied"));
+        assert_eq!(fs::read(&initial_marker)?, b"devbox personal\n");
+        assert_eq!(fs::read(first.join("actions"))?, b"apply-dotfiles\n");
         assert!(!initial_marker.with_file_name("profile.pending").exists());
-        assert!(initial(&["diff"], 0)?.contains("steps for devbox:"));
+        assert!(initial(&["diff"], 0)?.contains("steps for devbox personal:"));
         initial(&["apply", "base"], 2)?;
+        initial(&["files", "apply", "--profile", "base"], 2)?;
     }
     fs::remove_file(stop)?;
     let role = if cfg!(target_os = "macos") {
         "base"
     } else {
-        "devbox"
+        "devbox personal"
     };
     assert!(initial(&["apply"], 0)?.contains(&format!("Applied {role}")));
     assert_eq!(fs::read_to_string(&initial_marker)?, format!("{role}\n"));
@@ -362,6 +366,13 @@ test ! -f "$HOME/fail""#,
     fs::create_dir_all(repo.join("bootstrap/native"))?;
     fs::write(repo.join("bootstrap/native/active"), "")?;
     let switch = ["base", "--personal", "--switch-profile"];
+    let lookups = fs::read(home.join("lookups"))?;
+    let config = marker.parent().unwrap();
+    fs::set_permissions(config, fs::Permissions::from_mode(0o777))?;
+    let unsafe_path = invoke("check", &[], 3)?;
+    assert!(unsafe_path.contains(&format!("unsafe path: {}", config.display())));
+    assert!(!unsafe_path.contains("chmod 600"));
+    fs::set_permissions(config, fs::Permissions::from_mode(0o700))?;
     let refused = run(&["base", "--personal"], 2)?;
     assert!(refused.contains("recorded as base") && refused.contains("--switch-profile"));
     run(
@@ -375,6 +386,8 @@ test ! -f "$HOME/fail""#,
         2,
     )?;
     run(&["base", "--personal", "--agent-source", "."], 2)?;
+    assert_eq!(fs::read(home.join("lookups"))?, lookups);
+    assert_eq!(fs::read(&marker)?, b"base\n");
     assert!(!pending.exists());
     assert!(!marker.with_file_name("agent-source").exists());
     for (failure, saved) in [
@@ -653,12 +666,62 @@ if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
         serde_json::json!({"kit@kit":true,"kit@inline":false})
     );
     assert_eq!(value["localPreference"], "keep");
-    initial(&["files", "apply", role], 0)?;
+    initial(&["files", "apply", "--profile", role], 0)?;
     assert_eq!(fs::read(&settings)?, settled);
     #[cfg(target_os = "linux")]
     verify_gateway_switches(&first, &bin, &repo)?;
+    #[cfg(target_os = "macos")]
+    verify_startup_cleanup(&bin, &repo)?;
     assert!(!home.join("launchctl-calls").exists());
     assert!(!first.join("launchctl-calls").exists());
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn verify_startup_cleanup(bin: &std::path::Path, repo: &std::path::Path) -> io::Result<()> {
+    let source = repo.join("chezmoi");
+    let template = "private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl";
+    fs::create_dir_all(source.join("private_Library/LaunchAgents"))?;
+    fs::create_dir_all(source.join(".chezmoidata"))?;
+    for file in [template, ".chezmoiignore.tmpl", ".chezmoidata/source.json"] {
+        fs::copy(
+            std::path::Path::new("../../chezmoi").join(file),
+            source.join(file),
+        )?;
+    }
+    for edited in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().canonicalize()?;
+        symlink(bin, home.join("bin"))?;
+        fs::write(home.join("keep-plugin"), "")?;
+        let run = |args: &[&str]| -> io::Result<String> {
+            let out = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+                .current_dir(repo)
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", bin)
+                .args(args)
+                .output()?;
+            assert!(out.status.success(), "{out:?}");
+            Ok(String::from_utf8(out.stderr).unwrap())
+        };
+        // Only the files command can seed a devbox without touching the launchd domain.
+        run(&["files", "apply", "--profile", "devbox personal"])?;
+        let plist = home.join("Library/LaunchAgents/local.dotfiles.opencode.plist");
+        assert!(fs::read_to_string(&plist)?.contains("local.dotfiles.opencode.devbox"));
+        if edited {
+            fs::write(&plist, "custom startup\n")?;
+        }
+        let detail = run(&["apply", "base", "--switch-profile"])?;
+        assert!(detail.contains("Photos analysis remains disabled"));
+        if edited {
+            assert!(detail.contains(&format!("Kept modified or unverified {}", plist.display())));
+            assert_eq!(fs::read(plist)?, b"custom startup\n");
+        } else {
+            assert!(!plist.try_exists()?);
+        }
+        assert!(!home.join("launchctl-calls").exists());
+    }
     Ok(())
 }
 
@@ -673,7 +736,7 @@ fn verify_gateway_switches(
     let settings = home.join(".claude/settings.json");
     let read =
         || -> io::Result<serde_json::Value> { Ok(serde_json::from_slice(&fs::read(&settings)?)?) };
-    let switch = |personal| -> io::Result<String> {
+    let switch = |personal, code| -> io::Result<String> {
         let args = if personal {
             &["devbox", "--personal"][..]
         } else {
@@ -688,8 +751,22 @@ fn verify_gateway_switches(
             .args(args)
             .arg("--switch-profile")
             .output()?;
-        assert!(out.status.success(), "{out:?}");
-        assert!(!config.join("profile.pending").exists());
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        let pending = config.join("profile.pending");
+        if code == 0 {
+            assert!(!pending.exists());
+            let expected = if personal {
+                "devbox personal\n"
+            } else {
+                "base\n"
+            };
+            assert_eq!(fs::read_to_string(config.join("profile"))?, expected);
+        } else {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&fs::read(pending)?)?,
+                serde_json::json!({"from":"devbox personal","to":"base"})
+            );
+        }
         let detail = String::from_utf8(out.stderr).unwrap();
         assert!(!detail.contains("fixture-only"));
         Ok(detail)
@@ -697,25 +774,50 @@ fn verify_gateway_switches(
     fs::write(home.join("keep-plugin"), "")?;
     let original = r#"{"keyCommand":"fixture-only","baseUrl":"https://example.test/v1"}"#;
     fs::write(&gateway, original)?;
-    switch(true)?;
+    switch(true, 0)?;
     assert_eq!(read()?["apiKeyHelper"], "fixture-only");
-    switch(false)?;
+    let mut seeded = read()?;
+    seeded["env"]["KEEP"] = "value".into();
+    fs::write(&settings, serde_json::to_vec(&seeded)?)?;
+    let actions = home.join("actions");
+    for (failure, saved, observed) in [
+        ("fail-files", "devbox personal\n", "apply-dotfiles\n"),
+        ("fail-runtime", "base\n", "apply-dotfiles\n"),
+        (
+            "fail",
+            "base\n",
+            "apply-dotfiles\ninstall-runtimes\nconfigure-codex\nsync-agents\n",
+        ),
+    ] {
+        let flag = home.join(failure);
+        fs::write(&flag, "")?;
+        fs::write(&actions, "")?;
+        switch(false, 1)?;
+        assert_eq!(fs::read_to_string(&actions)?, observed);
+        assert_eq!(fs::read_to_string(config.join("profile"))?, saved);
+        assert_eq!(fs::read_to_string(&gateway)?, original);
+        assert_eq!(read()?["env"]["KEEP"], "value");
+        fs::remove_file(flag)?;
+    }
+    switch(false, 0)?;
     assert_eq!(fs::read_to_string(&gateway)?, original);
     let clean = read()?;
     assert!(clean.get("apiKeyHelper").is_none());
     assert!(clean["env"].get("ANTHROPIC_BASE_URL").is_none());
     assert!(clean["env"].get("ENABLE_CLAUDEAI_MCP_SERVERS").is_none());
     assert_eq!(clean["localPreference"], "keep");
-    switch(true)?;
+    assert_eq!(clean["env"]["KEEP"], "value");
+    switch(true, 0)?;
     fs::write(&gateway, original.replace("fixture-only", "changed"))?;
-    assert!(switch(false)?.contains("Kept modified or unverified Claude gateway"));
+    assert!(switch(false, 0)?.contains("Kept modified or unverified Claude gateway"));
     assert_eq!(read()?["apiKeyHelper"], "fixture-only");
-    switch(true)?;
+    switch(true, 0)?;
     fs::write(
         config.join("claude-settings.json"),
         r#"{"apiKeyHelper":"changed","env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"}}"#,
     )?;
-    assert!(switch(false)?.contains("Kept modified or unverified Claude MCP"));
+    fs::remove_file(config.join("agent-source"))?;
+    assert!(switch(false, 0)?.contains("Kept modified or unverified Claude MCP"));
     let local = read()?;
     assert_eq!(local["env"]["ENABLE_CLAUDEAI_MCP_SERVERS"], "false");
     assert_eq!(local["env"]["ANTHROPIC_BASE_URL"], "https://example.test");
