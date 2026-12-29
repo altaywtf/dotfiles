@@ -1,7 +1,5 @@
 # The native installer applies the shared Brewfile before this one.
 
-tap "anomalyco/tap", trusted: true
-
 # Human desktop
 cask "1password"
 cask "1password-cli"
@@ -10,6 +8,3 @@ cask "opencode-desktop"
 cask "slack"
 cask "claude"
 cask "chatgpt"
-
-# Voice dictation
-cask "anomalyco/tap/hex"

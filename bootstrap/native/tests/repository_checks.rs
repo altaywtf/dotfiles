@@ -323,7 +323,7 @@ fn pnpm_release_schedule_and_age_are_shared_across_managers() {
 // Renovate accepts RE2 patterns. Use the Go regexp engine in the pinned
 // chezmoi test dependency. Patterns and repository bytes are data, never code.
 #[cfg(feature = "test-chezmoi")]
-fn matches(pattern: &str, inputs: &[&str]) -> Vec<[String; 3]> {
+fn matches(pattern: &str, inputs: &[&str]) -> Vec<[String; 4]> {
     let tmp = tempfile::tempdir().unwrap();
     let input = tmp.path().join("input.json");
     fs::write(
@@ -335,7 +335,7 @@ fn matches(pattern: &str, inputs: &[&str]) -> Vec<[String; 3]> {
 {{ $matches := list }}
 {{ range $text := $input.inputs }}
 {{ range regexFindAll $input.pattern $text -1 }}
-{{ $matches = append $matches (list $text (regexReplaceAll $input.pattern . "${currentValue}") (regexReplaceAll $input.pattern . "${currentDigest}")) }}
+{{ $matches = append $matches (list $text (regexReplaceAll $input.pattern . "${currentValue}") (regexReplaceAll $input.pattern . "${currentDigest}") (regexReplaceAll $input.pattern . "${depName}")) }}
 {{ end }}
 {{ end }}
 {{ $matches | toJson }}"#;
@@ -418,7 +418,10 @@ fn release_attachment_pins_are_literal_release_tags() {
         if manager.datasource_template.as_deref() != Some("github-release-attachments") {
             continue;
         }
-        let name = manager.dep_name_template.unwrap();
+        let name = manager
+            .dep_name_template
+            .as_deref()
+            .unwrap_or("GitHub archive");
         assert_eq!(manager.extract_version_template, None, "{name}");
         let [file] = &manager.manager_file_patterns[..] else {
             panic!("{name}: expected one file");
@@ -433,14 +436,16 @@ fn release_attachment_pins_are_literal_release_tags() {
         for pattern in &manager.match_strings {
             let pins = matches(pattern, &[&source]);
             assert!(!pins.is_empty(), "{name}");
-            for [_, tag, digest] in pins {
+            for [_, tag, digest, captured] in pins {
+                let name = manager.dep_name_template.as_ref().unwrap_or(&captured);
                 assert!(tag.starts_with('v'), "{name}: {tag}");
                 assert_eq!(digest.len(), 64, "{name}");
+                checked.insert(name.clone());
             }
         }
-        checked.insert(name);
     }
     assert!(checked.iter().any(|name| name.ends_with("/slopwake")));
+    assert!(checked.contains("anomalyco/switchblade"));
 }
 
 #[cfg(feature = "test-chezmoi")]
@@ -478,7 +483,7 @@ fn bootstrap_pins_match_ci_and_renovate_for_both_architectures() {
         .flat_map(|pattern| matches(pattern, &[&guide]))
         .collect();
     assert_eq!(extracted.len(), 2);
-    for [_, value, digest] in &extracted {
+    for [_, value, digest, _] in &extracted {
         assert_eq!(value, version);
         assert_eq!(digest.len(), 64);
         assert!(

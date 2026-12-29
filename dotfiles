@@ -20,6 +20,7 @@ if [ "$#" -eq 1 ]; then
         './dotfiles audit repo|host|workstation|devbox [--json]' \
         './dotfiles darwin apply|check|cleanup packages --profile PROFILE' \
         './dotfiles darwin apply|check openmono|slopwake|browse|xcode|desktop' \
+        './dotfiles darwin apply|check apps --profile PROFILE' \
         './dotfiles darwin apply|check power [--profile PROFILE]' \
         './dotfiles darwin apply helium [--skip-running]' \
         './dotfiles darwin apply app-store [--dry-run]' \

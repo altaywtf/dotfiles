@@ -4,6 +4,14 @@
     "github>altaywtf/.github:renovate-config"
   ],
   "platformAutomerge": true,
+  "customDatasources": {
+    "hex-blood": {
+      "defaultRegistryUrlTemplate": "https://anoma.ly/release/hex/desktop/beta.json",
+      "transformTemplates": [
+        "{ \"releases\": [{ \"version\": release.version, \"digest\": release.targets.`macos-arm64`.sha256, \"releaseTimestamp\": published_at }] }"
+      ]
+    }
+  },
   "packageRules": [
     {
       "description": "Update the profile Node runtime",
@@ -90,13 +98,23 @@
     },
     {
       "customType": "regex",
-      "description": "Signed workstation app and its archive digest",
-      "managerFilePatterns": ["/^bootstrap/darwin/slopwake\\.json$/"],
+      "description": "Signed workstation apps and their GitHub archive digests",
+      "managerFilePatterns": ["/^bootstrap/darwin/apps\\.toml$/"],
       "matchStrings": [
-        "\"version\": \"(?<currentValue>v[0-9.]+)\",\\s+\"digest\": \"(?<currentDigest>[0-9a-f]{64})\""
+        "url = \"https://github\\.com/(?<depName>[^/\\s]+/[^/\\s]+)/releases/download/[^\"\\s]+\"\\s+version = \"(?<currentValue>v[0-9.]+)\"\\s+sha256 = \"(?<currentDigest>[0-9a-f]{64})\""
       ],
-      "depNameTemplate": "uinaf/slopwake",
       "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Blood Hex beta and its Apple silicon archive digest",
+      "managerFilePatterns": ["/^bootstrap/darwin/apps\\.toml$/"],
+      "matchStrings": [
+        "url = \"https://anoma\\.ly/release/hex/files/\\{sha256\\}/Hex\\.zip\"\\s+version = \"(?<currentValue>[0-9.]+-beta\\.[0-9]+)\"\\s+sha256 = \"(?<currentDigest>[0-9a-f]{64})\""
+      ],
+      "depNameTemplate": "hex-blood",
+      "datasourceTemplate": "custom.hex-blood",
       "versioningTemplate": "semver"
     },
     {

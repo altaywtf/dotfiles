@@ -1,0 +1,28 @@
+# Bootstrap pins only. Existing installations keep their own updates.
+[apps.switchblade]
+archive = "Switchblade.app"
+identifier = "anomaly.switchblade"
+team = "5NZ4Q7NXJ4"
+url = "https://github.com/anomalyco/switchblade/releases/download/{tag}/Switchblade-{version}-macos-arm64.zip"
+version = "v0.1.2"
+sha256 = "b750d4ac49dd0fb8ce86a6c99bbfe5585bd69f40dcda67f06b96feedd17ac14e"
+
+[apps.hex-blood]
+archive = "Hex.app"
+target = "Blood Hex.app"
+identifier = "anomaly.hex"
+team = "5NZ4Q7NXJ4"
+executable = "blood-hex"
+url = "https://anoma.ly/release/hex/files/{sha256}/Hex.zip"
+version = "4.0.0-beta.23"
+sha256 = "bbe60d2ab5e646ca1092d56b9719daf7ddf8561712916d1696edb9d34dbbc83d"
+
+# Personal workstations still receive slopwake updates through Homebrew.
+[apps.slopwake]
+personal_homebrew = true
+archive = "slopwake.app"
+identifier = "dev.uinaf.slopwake"
+team = "54QY62678F"
+url = "https://github.com/uinaf/slopwake/releases/download/{tag}/slopwake-{version}-macos-universal.zip"
+version = "v1.6.0"
+sha256 = "2ea1ea2e43dd469a557715324bd45c644f2485b69c50900dd192a143b6be37a5"

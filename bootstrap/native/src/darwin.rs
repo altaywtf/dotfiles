@@ -11,6 +11,7 @@ use std::{
 };
 use wait_timeout::ChildExt;
 
+pub(crate) mod apps;
 mod brew;
 mod helium;
 mod host;
@@ -132,89 +133,6 @@ pub(crate) fn openmono(home: &Path, check: bool) -> io::Result<()> {
 }
 
 #[derive(Deserialize)]
-struct App {
-    version: String,
-    digest: String,
-    base: String,
-    identifier: String,
-    team: String,
-}
-
-pub(crate) fn slopwake(home: &Path, check: bool) -> io::Result<()> {
-    let app: App = serde_json::from_str(include_str!("../../darwin/slopwake.json"))?;
-    let dir = home.join("Applications");
-    let target = dir.join("slopwake.app");
-    let requirement = format!(
-        "-R=anchor apple generic and identifier \"{}\" and certificate leaf[subject.OU] = \"{}\"",
-        app.identifier, app.team
-    );
-    let signed = |path: &Path| {
-        require(
-            Command::new("/usr/bin/codesign")
-                .args(["--verify", "--strict", &requirement])
-                .arg(path),
-        )
-    };
-    if target.try_exists()? {
-        return signed(&target);
-    }
-    if check || target.is_symlink() {
-        return Err(Error::other("Missing slopwake application"));
-    }
-    fs::create_dir_all(&dir)?;
-    let stage = tempfile::tempdir_in(&dir)?;
-    let archive = stage.path().join("app.zip");
-    // Renovate resolves the archive digest by release tag, so the pin keeps its `v`.
-    let version = app
-        .version
-        .strip_prefix('v')
-        .ok_or_else(|| Error::other("slopwake pin must be a release tag"))?;
-    let url = format!(
-        "{}{}/slopwake-{version}-macos-universal.zip",
-        app.base, app.version
-    );
-    download(&url, &archive, "120")?;
-    verify(&archive, &app.digest)?;
-    require(
-        Command::new("/usr/bin/ditto")
-            .args(["-x", "-k"])
-            .arg(archive)
-            .arg(stage.path()),
-    )?;
-    let bundle = stage.path().join("slopwake.app");
-    for (key, value) in [
-        ("CFBundleIdentifier", app.identifier.as_str()),
-        ("CFBundleShortVersionString", version),
-    ] {
-        let output = Command::new("/usr/bin/plutil")
-            .args(["-extract", key, "raw", "-o", "-"])
-            .arg(bundle.join("Contents/Info.plist"))
-            .output()?;
-        if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != value {
-            return Err(Error::other(format!("Unexpected slopwake {key}")));
-        }
-    }
-    require(
-        Command::new("/bin/chmod")
-            .args(["-R", "u+rwX,go+rX,go-w"])
-            .arg(&bundle),
-    )?;
-    signed(&bundle)?;
-    require(
-        Command::new("/usr/bin/codesign")
-            .args(["--verify", "--deep", "--strict"])
-            .arg(&bundle),
-    )?;
-    require(
-        Command::new("/usr/sbin/spctl")
-            .args(["--assess", "--type", "execute"])
-            .arg(&bundle),
-    )?;
-    fs::rename(bundle, &target)?;
-    signed(&target)
-}
-
-#[derive(Deserialize)]
 struct Manifest {
     app: String,
     artifact: String,
@@ -318,7 +236,7 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
     let usage = || {
         (
             2,
-            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode|desktop\n       dotfiles darwin check|apply power [--profile PROFILE]\n       dotfiles darwin apply helium [--skip-running]\n       dotfiles darwin apply app-store [--dry-run]\n       dotfiles darwin check|apply|cleanup packages --profile PROFILE".to_string(),
+            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode|desktop\n       dotfiles darwin check|apply apps --profile PROFILE\n       dotfiles darwin check|apply power [--profile PROFILE]\n       dotfiles darwin apply helium [--skip-running]\n       dotfiles darwin apply app-store [--dry-run]\n       dotfiles darwin check|apply|cleanup packages --profile PROFILE".to_string(),
         )
     };
     let [action, name, rest @ ..] = args else {
@@ -364,7 +282,15 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
         ("helium", []) if !check => helium::apply(home, false),
         ("helium", [flag]) if !check && flag == "--skip-running" => helium::apply(home, true),
         ("openmono", []) => openmono(home, check),
-        ("slopwake", []) => slopwake(home, check),
+        ("slopwake", []) => apps::slopwake(home, check),
+        ("apps", [flag, profile]) if flag == "--profile" => {
+            let target = match profile.as_str() {
+                "workstation" => crate::Selection::Workstation,
+                "workstation personal" => crate::Selection::WorkstationPersonal,
+                _ => return Err(usage()),
+            };
+            apps::run(home, target, check)
+        }
         ("browse", []) => browse(home, check),
         ("xcode", []) => return xcode::run(home, Path::new("."), check),
         _ => return Err(usage()),

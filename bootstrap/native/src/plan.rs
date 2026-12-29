@@ -11,7 +11,7 @@ pub(crate) enum Installation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
     OpenMono,
-    Slopwake,
+    WorkstationApps,
     Files { photos: bool },
     Runtimes,
     Codex,
@@ -32,7 +32,7 @@ impl Step {
     fn name(self) -> &'static str {
         match self {
             Self::OpenMono => "install-openmono",
-            Self::Slopwake => "install-slopwake",
+            Self::WorkstationApps => "install-workstation-apps",
             Self::Files { photos: false } => "apply-dotfiles",
             Self::Files { photos: true } => "apply-dotfiles\ndisable-photo-analysis",
             Self::Runtimes => "install-runtimes",
@@ -92,8 +92,9 @@ impl Selection {
         let mut steps = Vec::new();
         if macos && self.facts().personal_host {
             steps.push(Step::OpenMono);
-        } else if macos && self == Self::Workstation {
-            steps.push(Step::Slopwake);
+        }
+        if macos && self.facts().workstation {
+            steps.push(Step::WorkstationApps);
         }
         steps.extend([
             Step::Files {
