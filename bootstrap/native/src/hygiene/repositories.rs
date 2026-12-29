@@ -9,6 +9,11 @@ pub(super) fn discover(root: &Path, depth: u8) -> io::Result<Vec<PathBuf>> {
 use inventory::*;
 
 pub(super) fn report(runner: &Runner, now: i64) -> io::Result<String> {
+    let home = runner.home.canonicalize()?;
+    let runner = &Runner {
+        home: &home,
+        signal: runner.signal.clone(),
+    };
     let paths = Git::open_paths(runner)?;
     report::scan(runner, &paths, |path, meta| {
         let changed = last_changed(path)?.max(last_changed(meta)?);
@@ -46,6 +51,10 @@ impl Git<'_> {
         }
         self.runner
             .capture(command, Instant::now() + Duration::from_secs(60))
+    }
+
+    fn success(&self, args: &[&str]) -> bool {
+        self.run(args).is_ok_and(|r| r.status.success())
     }
 
     fn patches(&self, revisions: &[&str]) -> Vec<String> {

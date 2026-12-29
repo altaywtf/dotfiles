@@ -55,8 +55,7 @@ pub(super) fn owners(root: &Path, depth: u8, include_hidden: bool) -> io::Result
         for item in fs::read_dir(root)? {
             let item = item?;
             if item.file_type()?.is_dir()
-                && ((include_hidden && depth == 1)
-                    || !item.file_name().as_encoded_bytes().starts_with(b"."))
+                && (include_hidden || !item.file_name().as_encoded_bytes().starts_with(b"."))
             {
                 repos.extend(owners(&item.path(), depth - 1, include_hidden)?);
             }
@@ -138,10 +137,6 @@ impl Git<'_> {
             bytes.pop();
         }
         String::from_utf8(bytes).map_err(Error::other)
-    }
-
-    pub(super) fn success(&self, args: &[&str]) -> bool {
-        self.run(args).is_ok_and(|r| r.status.success())
     }
 
     pub(super) fn unfinished(&self) -> io::Result<bool> {

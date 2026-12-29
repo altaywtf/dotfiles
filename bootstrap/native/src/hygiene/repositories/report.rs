@@ -42,15 +42,32 @@ fn location(home: &Path, path: &Path) -> &'static str {
 }
 
 impl Git<'_> {
+    // Only for Git queries where exit 1 means a negative answer.
+    fn query(&self, args: &[&str]) -> io::Result<Option<Vec<u8>>> {
+        let output = self.run(args)?;
+        match output.status.code() {
+            Some(0) => Ok(Some(output.stdout)),
+            Some(1) => Ok(None),
+            _ => Err(Error::other(format!(
+                "git {} failed: {}",
+                args[0], output.status
+            ))),
+        }
+    }
+
     // A larger commit can absorb a whole lane. Match both blob IDs, modes and
     // paths against one commit; never combine evidence from different commits.
     fn evidence(&self, head: &str, target: &str) -> io::Result<(&'static str, Option<String>)> {
-        if self.success(&["merge-base", "--is-ancestor", head, target]) {
-            return Ok(("ancestor", Some(head.into())));
-        }
-        let Ok(base) = self.get(&["merge-base", head, target]) else {
+        let Some(bytes) = self.query(&["merge-base", head, target])? else {
             return Ok(("unverified", None));
         };
+        let base = str::from_utf8(&bytes).map_err(Error::other)?.trim_end();
+        if !hash(base) {
+            return Err(Error::other("invalid merge base"));
+        }
+        if base == head {
+            return Ok(("ancestor", Some(head.into())));
+        }
         let raw = [
             "--raw",
             "--no-abbrev",
@@ -60,7 +77,7 @@ impl Git<'_> {
             "-r",
             "-z",
         ];
-        let changes = self.get(&[&["diff"][..], &raw, &[&base, head]].concat())?;
+        let changes = self.get(&[&["diff"][..], &raw, &[base, head]].concat())?;
         if changes.is_empty() {
             return Ok(("unverified", None));
         }
@@ -131,20 +148,39 @@ impl Git<'_> {
         if !full.is_dir() || !real(&full)? {
             return Ok(false);
         }
-        let tracked = |name: &str| {
+        let tracked = |name: &str| -> io::Result<bool> {
             let file = parent.join(name);
-            fs::symlink_metadata(self.repo.join(&file)).is_ok_and(|s| s.is_file() && !linked(&s))
-                && file.to_str().is_some_and(|s| {
-                    self.success(&[
-                        "--literal-pathspecs",
-                        "ls-files",
-                        "--error-unmatch",
-                        "--",
-                        s,
-                    ])
-                })
+            let full = self.repo.join(&file);
+            match fs::symlink_metadata(full) {
+                Ok(info) if info.is_file() && !linked(&info) => (),
+                Ok(_) => return Ok(false),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(e),
+            }
+            let name = file
+                .to_str()
+                .ok_or_else(|| Error::other("invalid manifest path"))?;
+            Ok(self
+                .query(&[
+                    "--literal-pathspecs",
+                    "ls-files",
+                    "--error-unmatch",
+                    "--",
+                    name,
+                ])?
+                .is_some())
         };
-        if !tracked(manifest) || !locks.iter().any(|name| tracked(name)) {
+        if !tracked(manifest)? {
+            return Ok(false);
+        }
+        let mut locked = false;
+        for lock in locks {
+            if tracked(lock)? {
+                locked = true;
+                break;
+            }
+        }
+        if !locked {
             return Ok(false);
         }
         if path.ends_with("target") {
@@ -266,13 +302,25 @@ impl Git<'_> {
     }
 }
 
+fn error(target: &Path, e: &Error) -> serde_json::Value {
+    serde_json::json!({"target":target.to_string_lossy(),"result":e.to_string()})
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn worktree_report_handles_invalid_owner_names_without_panicking() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"bad\xff"));
+    let row = error(path, &Error::other("invalid path"));
+    assert_eq!(row["target"], "bad\u{fffd}");
+    assert_eq!(row["result"], "invalid path");
+}
+
 pub(super) fn scan(
     runner: &Runner,
     open: &[PathBuf],
     idle: impl Fn(&Path, &Path) -> io::Result<&'static str>,
 ) -> io::Result<String> {
-    let error =
-        |target: &Path, e: &Error| serde_json::json!({"target":target,"result":e.to_string()});
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     let repos = owners(&runner.home.join("projects"), 2, true)?;
@@ -297,11 +345,9 @@ pub(super) fn scan(
                 .as_deref()
                 .map_err(|e| Error::other(e.to_string()))
                 .and_then(Remote::parse);
-            let history = remote
-                .as_ref()
-                .ok()
-                .filter(|r| git.success(&["cat-file", "-e", &format!("{}^{{commit}}", r.target)]));
-            if let Err(e) = &remote {
+            let history =
+                remote.and_then(|r| Ok(git.query(&["cat-file", "-e", r.target])?.map(|_| r)));
+            if let Err(e) = &history {
                 errors.push(error(&repo, e));
             }
             let mut result = Vec::new();
@@ -323,8 +369,8 @@ pub(super) fn scan(
                     "locked or missing"
                 } else if row.location == "external" {
                     "outside inspection roots"
-                } else if remote.is_ok() {
-                    git.assess(&mut row, history, open, &idle)
+                } else if let Ok(remote) = &history {
+                    git.assess(&mut row, remote.as_ref(), open, &idle)
                         .unwrap_or_else(|e| {
                             errors.push(error(tree.path, &e));
                             "inspection failed"

@@ -127,10 +127,12 @@ pub(super) fn report(runner: &Runner) {
     assert_eq!(scan(later).0["status"], "dirty");
     let hidden = h.join("projects/org/.hidden");
     git(h, &["clone", "origin", hidden.to_str().unwrap()]);
+    git(h, &["clone", "origin", "projects/.direct"]);
+    git(h, &["clone", "origin", "projects/.group/repo"]);
     let names = hygiene(runner, &["--worktrees".into()], now).unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&names).unwrap()["owners"],
-        2
+        4
     );
     assert_eq!(
         repositories::discover(&h.join("projects"), 2).unwrap(),
@@ -145,6 +147,62 @@ pub(super) fn report(runner: &Runner) {
             .1
             .is_empty()
     );
+}
+
+#[test]
+fn worktree_report_uses_physical_home_for_git_paths() {
+    check("report-alias");
+}
+
+pub(super) fn report_alias(runner: &Runner) {
+    let h = runner.home;
+    let real = h.join("physical/user");
+    fs::create_dir_all(&real).unwrap();
+    symlink(h.join("physical"), h.join("alias")).unwrap();
+    let home = h.join("alias/user");
+    Checkout::new(&real);
+    let runner = Runner {
+        home: &home,
+        signal: Arc::default(),
+    };
+    let text = repositories::report(&runner, clock()).unwrap();
+    let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(data["worktrees"][0]["location"], "projects");
+    assert_eq!(data["worktrees"][0]["landing"], "ancestor");
+}
+
+#[test]
+fn worktree_report_distinguishes_missing_history_from_git_errors() {
+    check("report-history");
+}
+
+pub(super) fn report_history(runner: &Runner) {
+    let h = runner.home;
+    Checkout::new(h);
+    fs::remove_file(h.join("bin/git")).unwrap();
+    for command in ["merge-base", "cat-file"] {
+        for code in [1, 128] {
+            script(
+                h,
+                "git",
+                &format!(
+                    "if [ \"$1\" = {command} ]; then exit {code}; fi\nexec /usr/bin/git \"$@\""
+                ),
+            );
+            let report = repositories::report(runner, clock());
+            if code == 1 {
+                let data: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+                let reason = if command == "merge-base" {
+                    "unverified history"
+                } else {
+                    "remote history unavailable locally"
+                };
+                assert_eq!(data["worktrees"][0]["status"], reason);
+            } else {
+                assert!(report.is_err(), "{command} failure went unreported");
+            }
+        }
+    }
 }
 
 #[test]
