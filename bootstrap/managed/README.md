@@ -1,8 +1,9 @@
 # Mise Delegation
 
 Chezmoi remains the only live file writer. The installer [backs up conflicts](../native/src/transaction/managed.rs),
-including the destination of a replaced link. A successful clean install alone
-cannot establish recovery after a conflict.
+preserving a replaced link and leaving its destination alone. Use mise to
+preview the static inventory in a disposable home. Keep live previews with
+chezmoi so they use the same profile and templates as apply.
 
 ## Reproduce the Comparison
 
@@ -12,26 +13,35 @@ Run from the repository root:
 
 ```sh
 mise run check:static
-cargo test --locked --manifest-path bootstrap/native/Cargo.toml --test mise_delegation -- --ignored
+cd bootstrap/native
+pins=../../chezmoi/.chezmoitemplates/mise.toml
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --features test-chezmoi --test mise_delegation -- --ignored
 ```
 
 The first check compares the [static candidates](static.toml) with chezmoi in
 separate temporary homes. The [second check](../native/tests/mise_delegation.rs)
-requires the exact CI pin, so it runs explicitly. It uses synthetic files,
-offline mise and an empty inherited environment. A separate `bootstrap files apply`
-control confirms the unrelated file that `dot apply` leaves alone can be written.
+requires the exact CI pin, so it runs explicitly. It previews a base home
+installed by chezmoi, then exercises mise writes in a different synthetic home.
+Both run mise offline with an empty inherited environment. A separate
+`bootstrap files apply` control confirms the unrelated file that `dot apply`
+leaves alone can be written.
 
 ## Results and Limits
 
-On Linux x86-64, mise 2026.12.19 and 2026.12.20 produced the same results:
+On Linux x86-64 with mise 2026.12.20:
 
-- **Preview:** `dot status --json` listed the four fixtures. A dry run left
-  content, permissions and a redirected link alone. Read-only inspection is a
-  candidate for static entries. Templates can [execute commands during inspection](https://github.com/jdx/mise/blob/v2026.12.19/docs/dotfiles/managed.md#templates).
+- **Static preview:** `dot status --json` reported all 12 entries as applied.
+  It identified an edited `.zprofile`, a loose `.ssh` mode and links at both
+  paths. `dot status --missing` exited 1 on drift. Repeated status and
+  `dot apply --dry-run` left the edits, permissions, links and linked content
+  intact. Limit this check to copies and modes. Templates can
+  [execute commands during inspection](https://github.com/jdx/mise/blob/v2026.12.20/docs/dotfiles/managed.md#templates).
 - **Directory permissions:** `dot apply` repaired an existing directory from
   `0755` to `0700`. It skipped a symlink and left its destination at `0755`.
-  Mode repair is a candidate only after validating directory ownership, type
-  and parents. The installer must still detect an unexpected link.
+  Status flagged a linked `.ssh` but reported its matching child `config`
+  as applied. Keep parent validation and permission repair with the installer.
 - **Copies:** repeat apply preserved the file inode and mode. An edit made
   `status --missing` fail. Unattended apply refused the edit; `--yes` replaced
   it. A template edit was replaced even without `--yes`.
