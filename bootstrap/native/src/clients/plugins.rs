@@ -93,14 +93,19 @@ impl Clients {
     }
     fn plugin_command(&self, h: Harness, args: &[&str]) -> io::Result<()> {
         let reply = self.run(h, args)?;
-        if reply.code == Some(0)
-            || (h == Harness::Claude
-                && args.get(1) == Some(&"uninstall")
-                && [&reply.stdout, &reply.stderr].iter().any(|s| {
-                    s.contains("not found in installed plugins")
-                        || s.contains("is not installed in user scope")
-                }))
+        if reply.code == Some(0) {
+            return Ok(());
+        }
+        if h == Harness::Claude
+            && args.get(1) == Some(&"uninstall")
+            && [&reply.stdout, &reply.stderr].iter().any(|s| {
+                s.contains("not found in installed plugins")
+                    || s.contains("is not installed in user scope")
+            })
         {
+            if let Some(key) = args.last() {
+                println!("Claude Code: {key} is already uninstalled");
+            }
             return Ok(());
         }
         let action = if let ["plugin", "marketplace", verb, source] = args {

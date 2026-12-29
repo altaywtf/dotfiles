@@ -120,9 +120,9 @@ impl<T: Item> Ledger<T> {
         for record in journal.records() {
             if record.state == State::Attempted {
                 eprintln!(
-                    "Unconfirmed {} install: {}. Check manually before cleanup.",
-                    T::KIND,
-                    record.entry.item.key()
+                    "Unconfirmed install: {}:{}. Check manually before cleanup.",
+                    record.entry.item.key(),
+                    format!("{:?}", record.entry.harnesses[0]).to_ascii_lowercase()
                 );
                 continue;
             }

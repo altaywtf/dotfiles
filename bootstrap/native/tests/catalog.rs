@@ -358,3 +358,69 @@ fn identical_servers_collapse_and_local_servers_append_without_shadowing() {
     .unwrap();
     rejected(home, "agents/local.json: local url must use https");
 }
+
+#[test]
+fn plugin_sources_require_safe_names_and_explicit_ids_outside_shorthand() {
+    let tmp = fixture();
+    let home = tmp.path();
+    let local = home.join("agents/local.json");
+    for source in [
+        "fixture/renamed",
+        "https://git.example.org/owner/market.git",
+        "ssh://git@git.example.org/owner/market.git",
+        "git@git.example.org:owner/market.git",
+        "/srv/fixture/market",
+    ] {
+        fs::write(
+            &local,
+            json!({"plugins":[{"marketplace":source,"marketplaceId":"market","name":"one"}]})
+                .to_string(),
+        )
+        .unwrap();
+        let c = load(home, home, Base).unwrap();
+        assert_eq!(c.plugins.entries.len(), 1);
+        let entry = &c.plugins.entries[0];
+        assert_eq!(entry.item.marketplace, source);
+        assert_eq!(entry.item.key(), "one@market");
+        assert_eq!(
+            entry.harnesses,
+            [Harness::Claude, Harness::Codex, Harness::Opencode]
+        );
+    }
+    let bad = "expected a marketplace source and a safe plugin name";
+    for (row, reason) in [
+        (json!({"marketplace":"fixture","name":"one"}), bad),
+        (
+            json!({"marketplace":"fixture/market","name":"../escape"}),
+            bad,
+        ),
+        (
+            json!({"marketplace":"https://user:private-value@git.example.org/m.git","name":"one","marketplaceId":"m"}), // trufflehog:ignore
+            bad,
+        ),
+        (json!({"marketplace":"./market","name":"one"}), bad),
+        (
+            json!({"marketplace":"https://git.example.org/m.git","name":"one"}),
+            "needs a marketplaceId",
+        ),
+        (
+            json!({"marketplace":"fixture/constructor","name":"one"}),
+            "marketplaceId must be a safe name",
+        ),
+        (
+            json!({"marketplace":"f/m","name":"one","harnesses":["windsurf"]}),
+            "harnesses must be a unique",
+        ),
+        (
+            json!({"marketplace":"f/m","name":"one","harnesses":["claude","claude"]}),
+            "harnesses must be a unique",
+        ),
+        (
+            json!({"marketplace":"f/m","name":"one","harnesses":[]}),
+            "harnesses must be a unique",
+        ),
+    ] {
+        fs::write(&local, json!({"plugins":[row]}).to_string()).unwrap();
+        rejected(home, reason);
+    }
+}

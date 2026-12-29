@@ -74,10 +74,6 @@ pub struct Catalog {
     pub mcps: Category<Server>,
 }
 
-fn invalid() -> Error {
-    Error::other("Invalid agent catalog or local overlay")
-}
-
 fn token(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
@@ -137,6 +133,7 @@ fn harnesses(value: Option<Value>, plugins: bool) -> io::Result<Vec<Harness>> {
 }
 
 pub(crate) fn plugin(mut value: Value) -> io::Result<Entry<Plugin>> {
+    let invalid = || Error::other("expected a marketplace source and a safe plugin name");
     let fields = value.as_object_mut().ok_or_else(invalid)?;
     let harnesses = harnesses(fields.remove("harnesses"), true)?;
     let source = fields
@@ -152,8 +149,14 @@ pub(crate) fn plugin(mut value: Value) -> io::Result<Entry<Plugin>> {
     } else if !marketplace(source) {
         return Err(invalid());
     }
+    if !fields.contains_key("marketplaceId") {
+        return Err(Error::other("plugin needs a marketplaceId for this source"));
+    }
     let item: Plugin = serde_json::from_value(value).map_err(|_| invalid())?;
-    if !name(&item.name) || !name(&item.marketplace_id) {
+    if !name(&item.marketplace_id) {
+        return Err(Error::other("marketplaceId must be a safe name"));
+    }
+    if !name(&item.name) {
         return Err(invalid());
     }
     Ok(Entry { item, harnesses })
@@ -380,11 +383,13 @@ pub fn load(repo: &Path, home: &Path, profile: Selection) -> io::Result<Catalog>
     let mut ids = BTreeMap::new();
     for entry in &plugins.entries {
         let p = &entry.item;
-        if ids
-            .insert(&p.marketplace, &p.marketplace_id)
-            .is_some_and(|id| id != &p.marketplace_id)
+        if let Some(id) = ids.insert(&p.marketplace, &p.marketplace_id)
+            && id != &p.marketplace_id
         {
-            return Err(invalid());
+            return Err(Error::other(format!(
+                "Marketplace is registered as both {id} and {}",
+                p.marketplace_id
+            )));
         }
     }
     Ok(Catalog {

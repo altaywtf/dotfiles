@@ -63,6 +63,10 @@ impl Reply {
             "not installed",
             "not found",
             "conflict",
+            "install failed",
+            "upgrade failed",
+            "stale cache locked",
+            "unavailable",
             "add failed",
             "remove failed",
         ]
@@ -132,4 +136,32 @@ pub(crate) fn capture_for(
         stdout: read(&mut stdout)?,
         stderr: read(&mut stderr)?,
     })
+}
+
+#[test]
+fn stalled_inventory_is_reaped_even_when_it_ignores_termination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut command = Command::new("/bin/sh");
+    command
+        .current_dir(tmp.path())
+        .env_clear()
+        .args(["-c", "trap '' TERM; echo $$ > pid; exec /bin/sleep 3"]);
+    let error = capture_for(&mut command, "plugin inventory", Duration::from_millis(300))
+        .err()
+        .expect("inventory returned");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        error
+            .to_string()
+            .contains("plugin inventory command timed out")
+    );
+    let pid = std::fs::read_to_string(tmp.path().join("pid")).unwrap();
+    assert!(
+        !Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 }
