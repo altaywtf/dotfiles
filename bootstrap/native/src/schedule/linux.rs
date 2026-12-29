@@ -80,10 +80,7 @@ impl Scheduler<'_> {
                     "Software maintenance enabled: {TIMER} runs every six hours."
                 ))
             }
-            Action::Disable => {
-                self.begin(b"disable")?;
-                disable(execute)
-            }
+            Action::Disable => disable(execute),
             Action::Run => {
                 execute(&["start", "--no-block", SERVICE])?;
                 Ok(format!(
