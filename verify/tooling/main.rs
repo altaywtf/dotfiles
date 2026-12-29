@@ -243,7 +243,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
     };
     // Restoring automatic promotion changes only the job after these profile checks.
     let restored = path == ".github/workflows/verify.yml"
-        && matches_blob(path, bytes, "cda2babc53b62c5fb7318e873494087a4921e938")?;
+        && matches_blob(path, bytes, "1f09e5de1eb6120a1eb1a48fd89cb647e9733186")?;
     Ok(if restored || matches_blob(path, bytes, expected)? {
         lines
     } else {
