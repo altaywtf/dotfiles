@@ -86,6 +86,59 @@ fn sandbox() {
 }
 
 #[test]
+fn log_cap_keeps_lines_inode_and_concurrent_appends() -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let tmp = tempfile::tempdir()?;
+    let log = tmp.path().join("worker.log");
+    let content = "line of output\n".repeat(CAP as usize / 10);
+    for concurrent in ["", "concurrent append\n"] {
+        fs::write(&log, &content)?;
+        let mut writer = append(&log)?;
+        let before = writer.metadata()?.ino();
+        let result = cap(&log, || writer.write_all(concurrent.as_bytes()).unwrap())?.unwrap();
+        let after = log.metadata()?;
+        assert_eq!(after.ino(), before);
+        assert!(after.len() <= CAP + concurrent.len() as u64);
+        assert_eq!(
+            result,
+            format!("capped from {} to {} bytes", content.len(), after.len())
+        );
+        let actual = fs::read_to_string(&log)?;
+        let tail = actual.strip_prefix(concurrent).unwrap();
+        assert!(tail.starts_with("line of output\n") && content.ends_with(tail));
+        writeln!(writer, "after cap")?;
+        assert_eq!(fs::read_to_string(&log)?, format!("{actual}after cap\n"));
+    }
+    Ok(())
+}
+
+#[test]
+fn state_recovers_only_from_missing_or_undecodable_records() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("state");
+    for invalid in [None, Some("{"), Some(r#"{"wrong":"shape"}"#)] {
+        if let Some(text) = invalid {
+            fs::write(&path, text)?;
+        }
+        let state = read_state(&path, true)?;
+        assert_eq!((state.last_run, state.last_cache), (0, 0));
+        assert!(state.candidates.is_empty());
+    }
+    let valid = serde_json::json!({"lastRun":5,"lastCache":6,"candidates":{"key":{"head":"a".repeat(40),"since":7}}});
+    fs::write(&path, valid.to_string())?;
+    assert_eq!(serde_json::to_value(read_state(&path, true)?)?, valid);
+    assert!(read_state(tmp.path(), true).is_err());
+    if !getuid().is_root() {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0))?;
+        assert_eq!(
+            read_state(&path, true).err().unwrap().kind(),
+            ErrorKind::PermissionDenied
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_receipts_and_retry() {
     check("receipts");
 }
@@ -174,7 +227,9 @@ fn interrupted_cache_waits_for_child_and_releases_lock() {
         script(
             home,
             "df",
-            &format!("trap ': > stopped; exit 0' TERM\nkill -{name} \"$PPID\"\n/bin/sleep 3"),
+            &format!(
+                "test -d .local/state/dotfiles/hygiene.lock || exit 1\necho $$ > pid\ntrap '/bin/sleep 0.05; : > stopped; exit 0' TERM\nkill -{name} \"$PPID\"\n/bin/sleep 3"
+            ),
         );
         let output = isolated(home, "signal").output().unwrap();
         assert_eq!(
@@ -184,6 +239,12 @@ fn interrupted_cache_waits_for_child_and_releases_lock() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(home.join("stopped").exists());
+        let child = fs::read_to_string(home.join("pid")).unwrap();
+        let pid = Pid::from_raw(child.trim().parse().unwrap()).unwrap();
+        assert_eq!(
+            rustix::process::test_kill_process(pid),
+            Err(rustix::io::Errno::SRCH)
+        );
         assert!(!home.join(".local/state/dotfiles/hygiene.lock").exists());
         assert!(!home.join(".local/state/dotfiles/hygiene.json").exists());
     }
@@ -212,9 +273,17 @@ fn receipts(runner: &Runner) {
     directory(&logs(home)).unwrap();
     let large = logs(home).join("active.log");
     fs::write(&large, format!("{}\ntail\n", "x".repeat(CAP as usize))).unwrap();
+    let notes = logs(home).join("notes.txt");
+    fs::copy(&large, &notes).unwrap();
+    symlink(&notes, logs(home).join("linked.log")).unwrap();
+    let small = logs(home).join("small.log");
+    fs::write(&small, "short\n").unwrap();
     let old = logs(home).join("software-update-history-2001-01-01.log");
     fs::write(&old, "old").unwrap();
-    hygiene(runner, &apply, now).unwrap();
+    let output = hygiene(runner, &apply, now).unwrap();
+    assert_eq!(output.matches("capped from").count(), 1);
+    assert_eq!(fs::read_to_string(small).unwrap(), "short\n");
+    assert_eq!(notes.metadata().unwrap().len(), CAP + 6);
     assert_eq!(fs::read_to_string(large).unwrap(), "tail\n");
     assert!(!old.exists());
     let first = fs::read(&log).unwrap();
