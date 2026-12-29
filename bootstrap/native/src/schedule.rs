@@ -20,6 +20,15 @@ const MARKER: &str = "software-update.disabled";
 const PENDING: &str = "software-update.pending";
 const RECOVERY: &str = "Updater entrypoint maintenance/run.ts is missing; see docs/software-updates.md#recover-an-older-schedule";
 
+struct EnrollmentLock(fs::File);
+
+impl Drop for EnrollmentLock {
+    fn drop(&mut self) {
+        // A concurrent fork can retain a copy of the descriptor until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 fn check_runner(argument: &str) -> Result<(), Failure> {
     let path = Path::new(argument.trim());
     if path.is_absolute() && path.ends_with("maintenance/run.ts") && !path.is_file() {
@@ -114,24 +123,44 @@ impl Scheduler<'_> {
         store(&self.home.join(UPDATES), PENDING, intent).map_err(fail)
     }
 
-    fn record(&self, action: Action) -> io::Result<()> {
+    fn record(&self, action: Action, lock: &fs::File) -> io::Result<()> {
         let dir = self.home.join(UPDATES);
         let path = dir.join(MARKER);
+        checked(&dir, true)?;
+        let disabled = checked(&path, false)?;
         match action {
-            Action::Disable => {
-                fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&dir)?;
-                checked(&dir, true)?;
-                checked(&path, false)?;
-                store(&dir, MARKER, b"")
+            Action::Disable => store(&dir, MARKER, b"")?,
+            Action::Enable if disabled => {
+                fs::remove_file(path)?;
+                lock.sync_all()?;
             }
-            Action::Enable if checked(&dir, true)? && checked(&path, false)? => {
-                fs::remove_file(path)
-            }
-            _ => Ok(()),
+            Action::Enable => (),
+            _ => unreachable!("only enrollment changes update the preference"),
         }
+        fs::remove_file(dir.join(PENDING))?;
+        lock.sync_all()
+    }
+
+    fn enrollment_status(&self) -> Result<(), Failure> {
+        let dir = self.home.join(UPDATES);
+        if !checked(&dir, true).map_err(fail)? {
+            return Ok(());
+        }
+        let lock = fs::File::open(&dir).map_err(fail)?;
+        lock.try_lock_shared().map_err(lock_error)?;
+        let _guard = EnrollmentLock(lock);
+        let pending = dir.join(PENDING);
+        if !checked(&pending, false).map_err(fail)? {
+            return Ok(());
+        }
+        let intent = match fs::read(pending).map_err(fail)?.as_slice() {
+            b"enable" => "enable",
+            b"disable" => "disable",
+            _ => return Err(fail("Invalid pending enrollment")),
+        };
+        Err(fail(format!(
+            "Incomplete schedule {intent}; retry ./dotfiles schedule {intent} or run ./dotfiles schedule disable to leave updates off"
+        )))
     }
 
     fn manage(&self, action: Action, mac: bool) -> Outcome {
@@ -150,11 +179,11 @@ impl Scheduler<'_> {
                 .map_err(fail)?;
             checked(&dir, true).map_err(fail)?;
             let lock = fs::File::open(&dir).map_err(fail)?;
-            lock.lock()
-                .map_err(|e| fail(format!("Cannot lock enrollment: {e}")))?;
+            lock.try_lock().map_err(lock_error)?;
+            let guard = EnrollmentLock(lock);
             checked(&pending, false).map_err(fail)?;
             checked(&dir.join(MARKER), false).map_err(fail)?;
-            Some(lock)
+            Some(guard)
         } else {
             None
         };
@@ -163,28 +192,29 @@ impl Scheduler<'_> {
         } else {
             self.systemd(action)
         };
+        // The first enrollment may have created the directory during the scheduler probe.
         if matches!(action, Action::Status)
-            && checked(&dir, true).map_err(fail)?
-            && checked(&pending, false).map_err(fail)?
+            && let Err((code, problem)) = self.enrollment_status()
         {
-            let intent = match fs::read(&pending).map_err(fail)?.as_slice() {
-                b"enable" => "enable",
-                b"disable" => "disable",
-                _ => return Err(fail("Invalid pending enrollment")),
+            let (code, report) = match result {
+                Ok(report) => (code, report),
+                Err(failure) => failure,
             };
-            let report = result.unwrap_or_else(|(_, msg)| msg);
-            return Err(fail(format!(
-                "{report}\nIncomplete schedule {intent}; retry ./dotfiles schedule {intent} or run ./dotfiles schedule disable to leave updates off"
-            )));
+            return Err((code, format!("{report}\n{problem}")));
         }
         let report = result?;
         if let Some(lock) = enrollment_lock {
-            self.record(action)
-                .and_then(|()| fs::remove_file(pending))
-                .and_then(|()| lock.sync_all())
+            self.record(action, &lock.0)
                 .map_err(|e| fail(format!("{report}\nCould not record enrollment: {e}")))?;
         }
         Ok(report)
+    }
+}
+
+fn lock_error(error: fs::TryLockError) -> Failure {
+    match error {
+        fs::TryLockError::WouldBlock => fail("Schedule enrollment in progress; retry shortly"),
+        fs::TryLockError::Error(e) => fail(format!("Cannot lock enrollment: {e}")),
     }
 }
 

@@ -53,7 +53,8 @@ fn timer_enrollment_requires_units_linger_and_reload() {
     let s = fixture(h);
     let marker = file(h, &format!("{UPDATES}/{MARKER}"), "");
     for suffix in ["timer", "service"] {
-        assert!(s.manage(Enable, false).unwrap_err().1.contains(suffix));
+        let error = s.manage(Enable, false).unwrap_err().1;
+        assert!(error.contains(suffix) && error.contains("run ./dotfiles apply first"));
         file(
             h,
             &format!(".config/systemd/user/dotfiles-software-update.{suffix}"),
@@ -63,6 +64,9 @@ fn timer_enrollment_requires_units_linger_and_reload() {
     assert_eq!(calls(h), "");
     fake(h, "loginctl", "echo no");
     assert!(s.manage(Enable, false).unwrap_err().1.contains("lingering"));
+    let linger = "loginctl show-user 501 --property=Linger --value\n";
+    assert_eq!(calls(h), linger);
+    fs::remove_file(h.join("calls")).unwrap();
     fake(h, "loginctl", "echo yes");
     fake(h, "systemctl", "exit 9");
     assert!(
@@ -72,10 +76,20 @@ fn timer_enrollment_requires_units_linger_and_reload() {
             .contains("daemon-reload exited 9")
     );
     assert!(marker.exists());
+    assert_eq!(
+        calls(h),
+        format!("{linger}systemctl --user daemon-reload\n")
+    );
     assert!(!calls(h).contains("--now"));
+    fs::remove_file(h.join("calls")).unwrap();
     fake(h, "systemctl", "exit 0");
     s.manage(Enable, false).unwrap();
-    assert!(calls(h).ends_with("loginctl show-user 501 --property=Linger --value\nsystemctl --user daemon-reload\nsystemctl --user enable --now dotfiles-software-update.timer\n"));
+    assert_eq!(
+        calls(h),
+        format!(
+            "{linger}systemctl --user daemon-reload\nsystemctl --user enable --now dotfiles-software-update.timer\n"
+        )
+    );
     assert!(!marker.exists());
 }
 
@@ -245,10 +259,116 @@ fn unsafe_marker_and_receipt_never_follow_links() {
     for name in [MARKER, "software-update.json"] {
         symlink(&target, updates.join(name)).unwrap();
     }
-    assert!(s.record(Disable).is_err());
-    assert!(s.record(Enable).is_err());
+    let lock = fs::File::open(&updates).unwrap();
+    assert!(
+        s.record(Disable, &lock)
+            .unwrap_err()
+            .to_string()
+            .contains("unsafe path")
+    );
+    assert!(
+        s.record(Enable, &lock)
+            .unwrap_err()
+            .to_string()
+            .contains("unsafe path")
+    );
     assert!(s.receipt().is_err());
     assert_eq!(fs::read_to_string(target).unwrap(), "unchanged");
+}
+
+#[test]
+fn status_during_first_enrollment_never_diagnoses_interruption() {
+    use std::time::{Duration, Instant};
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    let s = fixture(h);
+    let dir = h.join(UPDATES);
+    fake(
+        h,
+        "systemctl",
+        r#"
+if test "$2" = is-enabled; then
+    i=0
+    while ! test -f "$HOME/continue" && test "$i" -lt 500; do
+        /bin/sleep 0.01
+        i=$((i+1))
+    done
+fi
+echo inactive
+exit 3"#,
+    );
+    std::thread::scope(|scope| {
+        let (send, results) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let scheduler = fixture(h);
+            for action in [Status, Enable, Disable] {
+                if send.send(scheduler.manage(action, false)).is_err() {
+                    break;
+                }
+            }
+        });
+        let start = Instant::now();
+        while !calls(h).contains("is-enabled") {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!dir.exists());
+        fs::create_dir_all(&dir).unwrap();
+        let writer = fs::File::open(&dir).unwrap();
+        writer.try_lock().unwrap();
+        s.begin(b"disable").unwrap();
+        file(h, "continue", "");
+        let next_error = || {
+            results
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap_err()
+                .1
+        };
+        let error = next_error();
+        assert!(error.contains("is inactive"), "{error}");
+        assert!(error.contains("in progress"), "{error}");
+        assert!(!error.contains("Incomplete"));
+        assert!(next_error().contains("in progress"));
+        assert!(next_error().contains("in progress"));
+        assert!(!calls(h).contains("--now"));
+        assert_eq!(fs::read(dir.join(PENDING)).unwrap(), b"disable");
+        writer.unlock().unwrap();
+    });
+    let error = s.manage(Status, false).unwrap_err().1;
+    assert!(error.contains("Incomplete schedule disable"));
+    assert!(error.contains("is inactive"));
+    assert!(!dir.join(MARKER).exists());
+    fake(h, "systemctl", "exit 0");
+    s.manage(Disable, false).unwrap();
+    assert!(dir.join(MARKER).exists());
+    assert!(!dir.join(PENDING).exists());
+}
+
+#[test]
+fn run_and_status_leave_enrollment_untouched() {
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    let s = fixture(h);
+    let dir = h.join(UPDATES);
+    fake(h, "systemctl", "echo no");
+    fake(h, "loginctl", "echo yes");
+    s.manage(Run, false).unwrap();
+    assert_eq!(
+        calls(h),
+        "systemctl --user start --no-block dotfiles-software-update.service\n"
+    );
+    s.manage(Status, false).unwrap();
+    assert!(!dir.exists());
+    s.manage(Disable, false).unwrap();
+    s.manage(Status, false).unwrap();
+    assert!(dir.join(MARKER).exists());
+    s.begin(b"invalid").unwrap();
+    let error = s.manage(Status, false).unwrap_err().1;
+    assert!(error.contains("Invalid pending enrollment"));
+    assert!(error.contains("timer:"));
+    assert_eq!(fs::read(dir.join(PENDING)).unwrap(), b"invalid");
+    assert!(dir.join(MARKER).exists());
 }
 
 #[test]
@@ -349,6 +469,121 @@ esac"#,
 
 const AGENT: &str = "Library/LaunchAgents/local.dotfiles.software-update.plist";
 const DAEMON: &str = "local.dotfiles.software-update.fixture.plist";
+const GUI: &str = "gui/501/local.dotfiles.software-update";
+const SYSTEM_PROBES: &str =
+    "id -un 501\nlaunchctl print system/local.dotfiles.software-update.fixture\n";
+
+#[test]
+fn gui_kickstart_and_disable_only_touch_the_selected_job() {
+    for loaded in [false, true] {
+        let tmp = tempdir().unwrap();
+        let h = tmp.path();
+        let s = fixture(h);
+        fake(h, "id", "echo fixture");
+        private(
+            h,
+            "devbox.env",
+            "SUDO_AGE_CIPHERTEXT_FILE=/fixture/sudo.age\n",
+        );
+        fake(
+            h,
+            "launchctl",
+            r#"case "$1 $2" in
+"print system/"*) exit 113 ;;
+"print gui/"*) test -f "$HOME/loaded" ;;
+esac"#,
+        );
+        if loaded {
+            file(h, "loaded", "");
+            s.manage(Run, true).unwrap();
+            assert_eq!(
+                calls(h),
+                format!("launchctl print {GUI}\nlaunchctl kickstart {GUI}\n")
+            );
+        } else {
+            assert!(
+                s.manage(Run, true)
+                    .unwrap_err()
+                    .1
+                    .contains("enable the scheduler first")
+            );
+            assert_eq!(calls(h), format!("launchctl print {GUI}\n{SYSTEM_PROBES}"));
+        }
+        fs::remove_file(h.join("calls")).unwrap();
+        s.manage(Disable, true).unwrap();
+        let bootout = if loaded {
+            format!("launchctl bootout {GUI}\n")
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            calls(h),
+            format!("launchctl print {GUI}\nlaunchctl disable {GUI}\n{bootout}{SYSTEM_PROBES}")
+        );
+        assert!(h.join(UPDATES).join(MARKER).exists());
+    }
+}
+
+#[test]
+fn status_compares_the_loaded_domain_only() {
+    for domain in ["gui", "system", "missing"] {
+        let tmp = tempdir().unwrap();
+        let h = tmp.path();
+        let s = fixture(h);
+        fake(h, "id", "echo fixture");
+        fake(
+            h,
+            "launchctl",
+            &format!(
+                r#"case "$2" in
+{domain}/*) echo 'arguments = {{
+/checkout/dotfiles
+}}' ;;
+*) exit 113 ;;
+esac"#
+            ),
+        );
+        fake(
+            h,
+            "plutil",
+            r#"echo '{"ProgramArguments":["/checkout/dotfiles"]}'"#,
+        );
+        let agent = file(h, AGENT, "");
+        let daemon = file(h, DAEMON, "");
+        let date = time::OffsetDateTime::now_utc();
+        file(
+            h,
+            &format!("{UPDATES}/software-update.json"),
+            &format!(
+                r#"{{"finishedAt":"{}T{:02}:{:02}:{:02}Z"}}"#,
+                date.date(),
+                date.hour(),
+                date.minute(),
+                date.second()
+            ),
+        );
+        let mut expected = format!("launchctl print {GUI}\n");
+        if domain != "gui" {
+            expected.push_str(SYSTEM_PROBES);
+        }
+        let result = s.manage(Status, true);
+        if domain == "missing" {
+            assert!(
+                result
+                    .unwrap_err()
+                    .1
+                    .contains("not loaded in the GUI or system domain")
+            );
+        } else {
+            let report = result.unwrap();
+            assert!(report.contains("match the on-disk plist"));
+            assert!(!report.contains("WARNING"), "{report}");
+            let plist = if domain == "gui" { agent } else { daemon };
+            expected.push_str(&format!("plutil -convert json -o - {}\n", plist.display()));
+        }
+        assert_eq!(calls(h), expected);
+    }
+}
 
 #[test]
 fn agent_enrollment_checks_ownership_and_retains_loaded_job() {
@@ -379,6 +614,8 @@ esac"#,
             .contains("switch pending")
     );
     fs::remove_file(pending).unwrap();
+    fs::remove_file(h.join("calls")).unwrap();
+    let probes = format!("launchctl print {GUI}\nid -un 501\n");
     let plist = file(h, AGENT, "");
     fs::set_permissions(&plist, fs::Permissions::from_mode(0o622)).unwrap();
     assert!(
@@ -393,16 +630,19 @@ esac"#,
     fs::remove_file(&plist).unwrap();
     file(h, AGENT, "");
     let daemon = file(h, DAEMON, "");
-    assert!(
-        s.manage(Enable, true)
-            .unwrap_err()
-            .1
-            .contains("already enrolled")
-    );
-    assert!(!calls(h).contains("launchctl enable"));
+    let error = s.manage(Enable, true).unwrap_err().1;
+    assert!(error.contains("already enrolled"), "{error}");
+    assert_eq!(calls(h), probes.repeat(3));
+    fs::remove_file(h.join("calls")).unwrap();
     fs::remove_file(daemon).unwrap();
     s.manage(Enable, true).unwrap();
-    assert!(calls(h).ends_with(&format!("plutil -lint {0}\nlaunchctl enable gui/501/local.dotfiles.software-update\nlaunchctl bootstrap gui/501 {0}\nlaunchctl print gui/501/local.dotfiles.software-update\n",plist.display())));
+    assert_eq!(
+        calls(h),
+        format!(
+            "{probes}plutil -lint {0}\nlaunchctl enable {GUI}\nlaunchctl bootstrap gui/501 {0}\nlaunchctl print {GUI}\n",
+            plist.display()
+        )
+    );
     assert!(s.manage(Enable, true).unwrap().contains("retained"));
     assert_eq!(calls(h).matches("bootstrap").count(), 1);
 }
@@ -454,11 +694,21 @@ fn daemon_uses_terminal_aware_sudo_without_configuration() {
     fake(h, "id", "echo fixture");
     fake(h, "sudo", "exit 9");
     let args = "-- /bin/launchctl kickstart system/local.dotfiles.software-update.fixture\n";
-    assert_eq!(s.manage(Run, true).unwrap_err().0, 9);
-    assert!(calls(h).ends_with(&format!("sudo -n {args}")));
+    let config = private(h, "devbox.env", "DEVBOX_USER=fixture\n");
+    let error = s.manage(Run, true).unwrap_err();
+    assert_eq!(error.0, 9);
+    assert!(error.1.contains(
+        "run: sudo /bin/launchctl kickstart system/local.dotfiles.software-update.fixture"
+    ));
+    let probes = format!("launchctl print {GUI}\n{SYSTEM_PROBES}");
+    assert_eq!(calls(h), format!("{probes}sudo -n {args}"));
+    fs::remove_file(config).unwrap();
+    fs::remove_file(h.join("calls")).unwrap();
     s.interactive = true;
     assert_eq!(s.manage(Run, true).unwrap_err().0, 9);
-    assert!(calls(h).ends_with(&format!("sudo {args}")));
+    assert_eq!(calls(h), format!("{probes}sudo {args}"));
+    fake(h, "sudo", "exit 0");
+    s.manage(Run, true).unwrap();
 }
 
 pub(super) fn private(home: &Path, name: &str, text: &str) -> PathBuf {
@@ -513,6 +763,12 @@ fn configured_daemon_only_stages_ciphertext_for_fixed_kickstart() {
     let h = tmp.path();
     let s = configured_daemon(h);
     s.manage(Run, true).unwrap();
+    assert_eq!(
+        calls(h),
+        format!(
+            "launchctl print {GUI}\n{SYSTEM_PROBES}sudo -k -A -p  -- /bin/launchctl kickstart system/local.dotfiles.software-update.fixture\n"
+        )
+    );
     assert_eq!(
         fs::read_to_string(h.join("selected")).unwrap().trim(),
         h.join("identity fixture").to_str().unwrap()
