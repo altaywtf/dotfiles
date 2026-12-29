@@ -147,7 +147,7 @@ function validateLine(bytes: Buffer) {
   }
 }
 
-export async function portableSources(home: string, target: string, env: NodeJS.ProcessEnv = {}) {
+async function portableSources(home: string, target: string, env: NodeJS.ProcessEnv = {}) {
   for (const [name, path] of [
     ["CODEX_HOME", ".codex"],
     ["CLAUDE_CONFIG_DIR", ".claude"],
