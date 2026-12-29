@@ -154,11 +154,23 @@ fn read(command: &mut Command, label: &str) -> Result<String> {
 fn privileged(home: &Path, program: &Path, args: &[&str]) -> Result<()> {
     let configured = crate::identity::sudo::configured(home, program, args)?;
     finish_privileged(program, args, configured, || {
-        Command::new("sudo")
-            .arg("-n")
-            .arg(program)
-            .args(args)
-            .status()
+        let mut cmd = Command::new("/usr/bin/sudo");
+        for variable in [
+            "SUDO_ASKPASS",
+            "SUDO_PASSWORD_AGE",
+            "SUDO_AGE_BIN",
+            "SUDO_AGE_CIPHERTEXT_FILE",
+            "SUDO_AGE_IDENTITY_FILE",
+        ] {
+            cmd.env_remove(variable);
+        }
+        cmd.arg("-n").arg(program).args(args);
+        #[cfg(test)]
+        {
+            apply_tests::fake_sudo(&cmd)
+        }
+        #[cfg(not(test))]
+        cmd.status()
     })
 }
 
@@ -246,6 +258,9 @@ pub(super) fn run(home: &Path, repo: &Path, check: bool) -> Result<String> {
     )?;
     Ok(selected)
 }
+
+#[cfg(test)]
+mod apply_tests;
 
 #[cfg(test)]
 mod tests {
