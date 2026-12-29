@@ -308,6 +308,10 @@ flag "--release <archive>" help="Use a local release archive for ordinary profil
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+if [ -z "${usage_candidate:-}${usage_release:-}" ]; then
+  echo "The sandbox needs --candidate or --release" >&2
+  exit 2
+fi
 variant=()
 if [ "${usage_personal:-false}" = true ]; then
   if [ "${usage_managed:-false}" = true ]; then
@@ -345,10 +349,6 @@ rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
 inputs=(origin.git sandbox.sh)
 if [ -n "${usage_from:-}" ]; then
-  if [ -z "${usage_candidate:-}${usage_release:-}" ]; then
-    echo "--from needs --candidate or --release" >&2
-    exit 2
-  fi
   if [ "$from" != f4d4f616e4d9f5ecb7758000803a73aa1db5f5f1 ]; then
     : "${usage_previous:?native --from needs --previous with a verified archive}"
     cp -- "$usage_previous" "$work/previous.tar.gz"
