@@ -41,5 +41,3 @@ cask "raspberry-pi-imager"
 # Media utilities
 cask "spotify"
 cask "vlc"
-
-# Remote desktop

@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 const LOCAL: &str = "local login settings\n";
 const PROFILE: &str = include_str!("../../chezmoi/dot_zprofile");
 const PREVIOUS: &str = "# previous managed login settings\n";
-const RELEASE: &str = "https://github.com/altaywtf/dotfiles/releases/download/v14.50.0";
-const REVISION: &str = "a1f4c5da71c3904b54f707ac3e41f1a3e9aaeb62";
+pub const BASELINE: &str = "v17.0.1";
+const RELEASE: &str = "https://github.com/altaywtf/dotfiles/releases/download";
+const REVISION: &str = "dec1497e6072c5b361c857af86ba5892a02b189b";
 
 fn require(ok: bool, message: &str) -> io::Result<()> {
     if ok {
@@ -103,25 +104,25 @@ pub struct Lab {
 impl Lab {
     pub fn prepare(tmp: &Path) -> io::Result<Self> {
         let historical = |file: &str| {
-            let spec = format!("{REVISION}:bootstrap/native/{file}");
+            let spec = format!("{REVISION}:{file}");
             let out = output(Command::new("git").args(["show", &spec]), 0)?;
             String::from_utf8(out.stdout).map_err(Error::other)
         };
-        let entry = historical("entry.sh")?;
-        let launch = historical("launch.sh")?;
-        // Immutable v14.50.0 archive digests, checked before extraction or execution.
+        let entry = historical("dotfiles")?;
+        let launch = historical("bootstrap/native/launch.sh")?;
+        // Check the immutable release archives before extraction or execution.
         let (platform, sha) = match (env::consts::OS, env::consts::ARCH) {
             ("linux", "x86_64") => (
                 "Linux-x86_64",
-                "98c45b549a9a71220d0beb10365fdd41d6840f0cdc7c0e481913286cfe73e3be",
+                "f34278e080f3a9a9c6b4bb255f97e4b01b8e361f530cf1517181726c7fa5962a",
             ),
             ("linux", "aarch64") => (
                 "Linux-aarch64",
-                "32dcf896ee7302df8c025ee4aea00987cc864ce085c80537192f6a09870a27be",
+                "7febdeea5a9274f8c27059f25f8a53a24c9452bd8a3e18645dc9679be7ee74c6",
             ),
             ("macos", "aarch64") => (
                 "Darwin-arm64",
-                "4873bcea22c2ca4079858eef4192db9bab5bcaf74ee253431da912a759221a12",
+                "2e6a6d20bd4c16577bcb5647a71e29fd9b27294f326758ed112410e6ccd26795",
             ),
             _ => return Err(Error::other("unsupported platform")),
         };
@@ -133,7 +134,7 @@ impl Lab {
                 .env_clear()
                 .args(["-qfsSL", "--proto", "=https", "--max-time", "60", "-o"])
                 .arg(&release)
-                .arg(format!("{RELEASE}/{file}")),
+                .arg(format!("{RELEASE}/{BASELINE}/{file}")),
             0,
         )?;
         let download_us = start.elapsed().as_micros();
@@ -166,7 +167,7 @@ impl Lab {
         let candidate = Archive {
             hashes: format!("{} {candidate_digest}", digest(&candidate)?),
             path: candidate,
-            entry: include_str!("../../bootstrap/native/entry.sh").into(),
+            entry: include_str!("../../dotfiles").into(),
             launch: include_str!("../../bootstrap/native/launch.sh").into(),
         };
 

@@ -91,9 +91,9 @@ elif [ -n "${SANDBOX_PREVIOUS:-}" ]; then
 fi
 
 activated() {
-  test -f "$1/bootstrap/native/active"
+  test ! -L "$1/dotfiles"
   test -x "$1/dotfiles"
-  cmp "$1/bootstrap/native/entry.sh" "$1/dotfiles"
+  grep -Fxq "exec sh bootstrap/native/launch.sh \"\$@\"" "$1/dotfiles"
 }
 
 platform="$(uname -s)-$(uname -m)"

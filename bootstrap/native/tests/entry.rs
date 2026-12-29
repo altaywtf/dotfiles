@@ -16,20 +16,12 @@ fn platform() -> Option<&'static str> {
     }
 }
 
-#[test]
-fn launcher_and_installed_task_marker_switch_together() -> io::Result<()> {
-    let marker = Path::new("active");
-    assert!(marker.try_exists()?);
-    assert!(!marker.is_symlink());
-    assert!(marker.is_file());
-    let launcher = fs::read_to_string("../../dotfiles")?;
-    assert_eq!(launcher, include_str!("../entry.sh"));
-    Ok(())
-}
-
 fn checkout(home: &Path, launch: &str) -> io::Result<()> {
     fs::create_dir_all(home.join("repo/bootstrap/native"))?;
-    fs::write(home.join("repo/dotfiles"), include_str!("../entry.sh"))?;
+    fs::write(
+        home.join("repo/dotfiles"),
+        include_str!("../../../dotfiles"),
+    )?;
     fs::write(home.join("repo/bootstrap/native/launch.sh"), launch)?;
     fs::create_dir(home.join("bin"))?;
     for name in ["node", "pnpm", "cargo"] {
@@ -220,13 +212,8 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     fs::remove_file(&curl)?;
     symlink("forbidden", &curl)?;
     run(&archive, &["prepare"], 0);
-    fs::write(
-        archive.join("repo/dotfiles"),
-        include_str!("../../../dotfiles"),
-    )?;
     let usage = run(&archive, &["schedule", "invalid"], 2);
     assert!(String::from_utf8_lossy(&usage.stderr).contains("Usage: ./dotfiles schedule"));
-    fs::write(archive.join("repo/dotfiles"), include_str!("../entry.sh"))?;
     let cached = archive.join(format!(".cache/dotfiles/releases/v1.2.3/{platform}.pin"));
     fs::write(
         &cached,
@@ -279,7 +266,7 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
 }
 
 #[test]
-fn schedule_retries_a_missing_release_pin_through_both_launchers() -> io::Result<()> {
+fn schedule_retries_a_missing_release_pin_through_the_launcher() -> io::Result<()> {
     let Some(platform) = platform() else {
         return Ok(());
     };
@@ -341,43 +328,25 @@ fn schedule_retries_a_missing_release_pin_through_both_launchers() -> io::Result
     let published = mirror.join(format!("{platform}.pin"));
     let cache = home.join(".cache/dotfiles/releases/v1.2.3");
     let probes = home.join("probes");
-    let mut baseline = None;
-    for (i, entry) in [
-        include_str!("../../../dotfiles"),
-        include_str!("../entry.sh"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        fs::write(repo.join("dotfiles"), entry)?;
-        let args = ["schedule", "status"];
-        let miss = run(&home, &args, 37);
-        assert!(miss.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&miss.stderr).contains(&format!("{platform}.pin")));
-        assert!(fs::read_dir(&cache)?.next().is_none());
-        assert!(!probes.try_exists()?);
-        fs::write(&published, &pin)?;
-        let retry = run(&home, &args, 0);
-        assert_eq!(
-            fs::read_to_string(cache.join(format!("{platform}.pin")))?,
-            pin
-        );
-        let calls = fs::read(&probes)?;
-        assert!(!calls.is_empty());
-        fs::remove_file(&probes)?;
-        fs::remove_file(&published)?;
-        let cached = run(&home, &args, 0);
-        assert_eq!(cached.stdout, retry.stdout);
-        assert_eq!(fs::read(&probes)?, calls);
-        fs::remove_file(&probes)?;
-        let observed = (miss, retry.stdout, calls);
-        if let Some(previous) = &baseline {
-            assert_eq!(&observed, previous);
-        } else {
-            baseline = Some(observed);
-        }
-        fs::rename(&cache, home.join(format!("cache-{i}")))?;
-    }
+    let args = ["schedule", "status"];
+    let miss = run(&home, &args, 37);
+    assert!(miss.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&miss.stderr).contains(&format!("{platform}.pin")));
+    assert!(fs::read_dir(&cache)?.next().is_none());
+    assert!(!probes.try_exists()?);
+    fs::write(&published, &pin)?;
+    let retry = run(&home, &args, 0);
+    assert_eq!(
+        fs::read_to_string(cache.join(format!("{platform}.pin")))?,
+        pin
+    );
+    let calls = fs::read(&probes)?;
+    assert!(!calls.is_empty());
+    fs::remove_file(&probes)?;
+    fs::remove_file(&published)?;
+    let cached = run(&home, &args, 0);
+    assert_eq!(cached.stdout, retry.stdout);
+    assert_eq!(fs::read(&probes)?, calls);
     Ok(())
 }
 

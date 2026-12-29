@@ -129,7 +129,6 @@ esac
     for file in [
         "dotfiles",
         "bootstrap/native/launch.sh",
-        "bootstrap/native/active",
         "chezmoi/.chezmoiignore.tmpl",
         "chezmoi/private_dot_config/systemd/user/dotfiles-software-update.timer",
     ] {
@@ -199,7 +198,6 @@ ExecStart="node" "{{ .chezmoi.sourceDir | dir }}/maintenance/run.ts" software-up
     assert!(!runner.try_exists()?);
     assert_eq!(fs::read_to_string(&unit)?, legacy);
     assert_eq!(disabled.try_exists()?, !enabled);
-    assert!(repo.join("bootstrap/native/active").is_file());
     run(&["prepare"], 0)?;
     let report = run(&["schedule", "status"], 1)?;
     assert!(

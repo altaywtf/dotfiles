@@ -248,6 +248,7 @@ struct Manager {
     match_strings: Vec<String>,
     dep_name_template: Option<String>,
     datasource_template: Option<String>,
+    extract_version_template: Option<String>,
     versioning_template: Option<String>,
 }
 
@@ -275,6 +276,7 @@ fn renovate() -> Renovate {
             "currentValueTemplate",
             "depNameTemplate",
             "datasourceTemplate",
+            "extractVersionTemplate",
             "versioningTemplate",
         ] {
             assert!(manager.get(key).is_none_or(Value::is_string), "{key}");
@@ -404,6 +406,41 @@ fn renovate_extracts_every_custom_pattern_and_annotated_pin() {
             );
         }
     }
+}
+
+// The attachments datasource requests `releases/tags/{currentValue}` verbatim,
+// so a stripped `v` fails the whole lookup.
+#[cfg(feature = "test-chezmoi")]
+#[test]
+fn release_attachment_pins_are_literal_release_tags() {
+    let mut checked = BTreeSet::new();
+    for manager in renovate().custom_managers {
+        if manager.datasource_template.as_deref() != Some("github-release-attachments") {
+            continue;
+        }
+        let name = manager.dep_name_template.unwrap();
+        assert_eq!(manager.extract_version_template, None, "{name}");
+        let [file] = &manager.manager_file_patterns[..] else {
+            panic!("{name}: expected one file");
+        };
+        let path = file
+            .strip_prefix("/^")
+            .unwrap()
+            .strip_suffix("$/")
+            .unwrap()
+            .replace('\\', "");
+        let source = read(&path);
+        for pattern in &manager.match_strings {
+            let pins = matches(pattern, &[&source]);
+            assert!(!pins.is_empty(), "{name}");
+            for [_, tag, digest] in pins {
+                assert!(tag.starts_with('v'), "{name}: {tag}");
+                assert_eq!(digest.len(), 64, "{name}");
+            }
+        }
+        checked.insert(name);
+    }
+    assert!(checked.iter().any(|name| name.ends_with("/slopwake")));
 }
 
 #[cfg(feature = "test-chezmoi")]

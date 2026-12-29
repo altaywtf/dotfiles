@@ -29,6 +29,7 @@ echo '{"failed":1}'
 exit 17
 "#,
     )?;
+    executable(&repo.join("dotfiles"), include_str!("../../../dotfiles"))?;
     let path = std::env::join_paths(
         std::iter::once(repo.join("bin"))
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
@@ -88,15 +89,7 @@ exit 17
             &["agents", "doctor", "--profile", "devbox personal", "--json"],
         ),
     ] {
-        let mut entries = vec![include_str!("../entry.sh")];
-        if args[0] == "schedule" {
-            entries.push(include_str!("../../../dotfiles"));
-        }
-        for (entrypoint, via_mise) in entries
-            .into_iter()
-            .flat_map(|entry| [(entry, true), (entry, false)])
-        {
-            executable(&repo.join("dotfiles"), entrypoint)?;
+        for via_mise in [true, false] {
             let mut command = if via_mise {
                 let mut mise = Command::new("mise");
                 mise.current_dir(&repo).arg("run").args(task);
@@ -208,7 +201,7 @@ fn obsolete_service_requires_repair_and_explicit_reload_before_resuming() -> io:
     for dir in [&units, &bin, &repo.join("bootstrap/native")] {
         fs::create_dir_all(dir)?;
     }
-    executable(&repo.join("dotfiles"), include_str!("../entry.sh"))?;
+    executable(&repo.join("dotfiles"), include_str!("../../../dotfiles"))?;
     fs::write(
         repo.join("bootstrap/native/launch.sh"),
         "PATH=\"$HOME/bin\" exec \"$NATIVE\" \"$@\"\n",

@@ -75,9 +75,9 @@ jobs:
         run: |
           set -euo pipefail
           pins=../../chezmoi/.chezmoitemplates/mise.toml
-          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+          rust=$(mise --no-config config get -f "$pins" tools.rust)
           recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
-          mise --no-config x "${rust:?}" "${recall:?}" -- bash -ec '
+          mise --no-config x "rust[profile=default]@${rust:?}" "${recall:?}" -- bash -ec '
             DOTFILES_TEST_RECALL=$(command -v recall)
             export DOTFILES_TEST_RECALL
             cargo test --release --locked --test portable hosted_portable -- --ignored'

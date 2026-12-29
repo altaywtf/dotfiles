@@ -256,26 +256,19 @@ fn retention(runner: &Runner) {
     };
     let mut removed = vec![];
     let mut kept = vec![];
-    for (dir, days) in [
-        ("archived_sessions", 30),
-        ("sessions", 90),
-        ("visualizations", 30),
-        (".tmp", 7),
-    ] {
-        for other in [untouched.as_path(), home, &home.join("relative")] {
-            kept.push(other.join(dir).join("other"));
-        }
-        let path = root.join(dir);
-        for (name, age) in [("old/nested", days + 1), ("warm", days)] {
-            let file = path.join(name);
-            aged(&file, age);
-            if age > days {
-                removed.push(file);
-            }
-        }
+    for other in [untouched.as_path(), home, &home.join("relative")] {
+        kept.push(other.join("visualizations/other"));
     }
+    let old = root.join("visualizations/old/nested");
+    aged(&old, 31);
+    removed.push(old);
     for name in [
+        ".tmp/marketplaces/sample/plugin.json",
         ".tmp/plugins.lock",
+        "archived_sessions/rollout.jsonl",
+        "archived_sessions/nested/rollout.jsonl.zst",
+        "sessions/rollout.jsonl",
+        "sessions/2026/01/01/rollout.jsonl.zst",
         "config.toml",
         "history.jsonl",
         "session_index.jsonl",
@@ -305,9 +298,9 @@ fn retention(runner: &Runner) {
         removed.push(path.join("old"));
         kept.push(path.join("warm"));
     }
-    for dir in ["archived_sessions", "sessions", "visualizations", ".tmp"] {
-        kept.push(root.join(dir).join("warm"));
-    }
+    let warm = root.join("visualizations/warm");
+    aged(&warm, 30);
+    kept.push(warm);
     for apply in [false, true] {
         let (text, errors) = cache::cleanup(runner, apply, Duration::from_secs(10)).unwrap();
         assert!(errors.is_empty(), "{text}");
@@ -318,12 +311,12 @@ fn retention(runner: &Runner) {
             assert_eq!(path.exists(), !apply, "{}", path.display());
         }
     }
-    assert!(!root.join("archived_sessions/old").exists());
-    fs::remove_file(root.join("archived_sessions/warm")).unwrap();
-    aged(&root.join("archived_sessions/old/only"), 100);
+    assert!(!root.join("visualizations/old").exists());
+    fs::remove_file(root.join("visualizations/warm")).unwrap();
+    aged(&root.join("visualizations/old/only"), 100);
     cache::cleanup(runner, true, Duration::from_secs(10)).unwrap();
-    assert!(root.join("archived_sessions").is_dir());
-    assert!(!root.join("archived_sessions/old").exists());
+    assert!(root.join("visualizations").is_dir());
+    assert!(!root.join("visualizations/old").exists());
 }
 
 fn tools(runner: &Runner) {
@@ -350,27 +343,17 @@ fn tools(runner: &Runner) {
         "xcrun simctl delete unavailable",
         "pnpm store prune",
         "mise prune --yes",
-        "docker builder prune -f --filter until=168h",
     ] {
         assert!(read().lines().any(|s| s == action));
     }
-    assert!(
-        read()
-            .lines()
-            .filter(|s| s.starts_with("docker "))
-            .all(|s| matches!(
-                s,
-                "docker info" | "docker builder prune -f --filter until=168h"
-            ))
-    );
+    assert!(!read().contains("docker "));
     fs::remove_file(h.join("bin/mise")).unwrap();
     fs::remove_file(h.join("bin/pnpm")).unwrap();
     log("xcrun", "exit 1");
-    log("docker", "exit 1");
     fs::remove_file(&calls).unwrap();
     assert!(run(true).1.is_empty());
     assert!(!read().contains("prune") && !read().contains("delete"));
-    log("docker", "exit 0");
+    log("mise", "echo 2026.10.9");
     fs::create_dir_all(h.join(".gradle/daemon")).unwrap();
     fs::remove_file(h.join("bin/find")).unwrap();
     for (name, spawn) in [("find", true), ("find", false), ("pnpm", false)] {
@@ -393,7 +376,8 @@ fn tools(runner: &Runner) {
             assert!(text.contains(&format!("warning: {e}: {detail}")), "{text}");
         }
         assert_eq!(read().matches("df ").count(), 2);
-        assert!(read().contains("docker builder") && text.contains("done used="));
+        assert!(read().contains("mise prune --yes") && text.contains("done used="));
+        assert!(!read().contains("docker "));
     }
     log("find", "trap ': > cancelled; exit 0' TERM\n/bin/sleep 5");
     fs::remove_file(&calls).unwrap();
@@ -658,6 +642,8 @@ fn aliased_home(runner: &Runner) {
 
 fn caches(runner: &Runner) {
     let home = runner.home;
+    let stale = home.join("Library/Logs/CoreSimulator/old.log");
+    aged(&stale, 15);
     let tmp = home.join(".codex/.tmp");
     fs::create_dir_all(&tmp).unwrap();
     for name in ["old", "keep.lock", "new"] {
@@ -671,7 +657,7 @@ fn caches(runner: &Runner) {
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("protected"), "data").unwrap();
     age(&outside.join("protected"));
-    symlink(&outside, home.join(".codex/sessions")).unwrap();
+    symlink(&outside, home.join(".codex/visualizations")).unwrap();
     symlink(&outside, tmp.join("link")).unwrap();
     script(
         home,
@@ -706,13 +692,15 @@ fn caches(runner: &Runner) {
     let (dry, errors) = cache::cleanup(runner, false, Duration::from_secs(10)).unwrap();
     assert!(errors.is_empty(), "{dry}");
     assert!(dry.contains("would remove 1 files") && dry.contains("skip mise prune"));
+    assert!(stale.exists() && !dry.contains(".codex/.tmp"));
     assert!(tmp.join("old").exists() && cli.join("old").exists() && repo.join("target").exists());
     let (report, errors) = cache::cleanup(runner, true, Duration::from_secs(10)).unwrap();
     assert!(errors.is_empty(), "{report}");
-    assert!(
-        !tmp.join("old").exists() && !cli.join("old").exists() && !repo.join("target").exists()
-    );
+    assert!(!stale.exists() && !report.contains(".codex/.tmp"));
+    assert!(!cli.join("old").exists() && !repo.join("target").exists());
     for path in [
+        tmp.join("old"),
+        tmp.join("link"),
         tmp.join("keep.lock"),
         tmp.join("new"),
         outside.join("protected"),

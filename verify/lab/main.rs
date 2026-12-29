@@ -94,7 +94,7 @@ fn run() -> io::Result<ExitCode> {
         writeln!(
             File::create_new(path)?,
             r#"{{
-  "platform":"{}","baseline":"v14.50.0","candidate_sha256":"{}",
+  "platform":"{}","baseline":"{}","candidate_sha256":"{}",
   "mise":"{}","chezmoi":"{}","node":"{}","control":"{control}",
   "release_download_us":{},
   "workloads":{{
@@ -102,6 +102,7 @@ fn run() -> io::Result<ExitCode> {
   }}
 }}"#,
             lab.platform,
+            fixture::BASELINE,
             lab.candidate_digest,
             lab.mise,
             lab.chezmoi,

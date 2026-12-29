@@ -164,9 +164,14 @@ pub(crate) fn slopwake(home: &Path, check: bool) -> io::Result<()> {
     fs::create_dir_all(&dir)?;
     let stage = tempfile::tempdir_in(&dir)?;
     let archive = stage.path().join("app.zip");
+    // Renovate resolves the archive digest by release tag, so the pin keeps its `v`.
+    let version = app
+        .version
+        .strip_prefix('v')
+        .ok_or_else(|| Error::other("slopwake pin must be a release tag"))?;
     let url = format!(
-        "{}v{}/slopwake-{}-macos-universal.zip",
-        app.base, app.version, app.version
+        "{}{}/slopwake-{version}-macos-universal.zip",
+        app.base, app.version
     );
     download(&url, &archive, "120")?;
     verify(&archive, &app.digest)?;
@@ -178,8 +183,8 @@ pub(crate) fn slopwake(home: &Path, check: bool) -> io::Result<()> {
     )?;
     let bundle = stage.path().join("slopwake.app");
     for (key, value) in [
-        ("CFBundleIdentifier", app.identifier),
-        ("CFBundleShortVersionString", app.version),
+        ("CFBundleIdentifier", app.identifier.as_str()),
+        ("CFBundleShortVersionString", version),
     ] {
         let output = Command::new("/usr/bin/plutil")
             .args(["-extract", key, "raw", "-o", "-"])

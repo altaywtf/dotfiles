@@ -267,7 +267,7 @@ fn cap(path: &Path, after_truncate: impl FnOnce()) -> io::Result<Option<String>>
     )))
 }
 
-fn expired(name: &str, cutoff: &str) -> bool {
+pub(crate) fn expired(name: &str, cutoff: &str) -> bool {
     let Some((date, suffix)) = ["software-update-", "hygiene-"]
         .iter()
         .find_map(|prefix| name.strip_prefix(prefix))

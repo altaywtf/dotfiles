@@ -53,7 +53,7 @@ MIGRATION_LAB_OUTPUT="$out/measurements.json" mise run check:migration-lab
 
 Use a fresh absolute output path. Without it or a control, `verify:fast` skips
 the lab before compilation. The task alternates five runs each of the pinned
-v14.50.0 release and the local release build on the same machine. It saves both
+[baseline release](verify/lab/fixture.rs) and the local release build on the same machine. It saves both
 sets of samples, medians and ranges in microseconds. Record runner image and
 queue time separately. Upload only the measurements JSON as a CI artifact.
 
@@ -119,10 +119,12 @@ after a write attempt. Never move a tag or upload replacement assets.
 
 ## Verify
 
-`mise run check:static` compares [candidate mise entries](bootstrap/managed/static.toml)
-with chezmoi in two disposable homes. It checks file contents, modes and SSH
-permission repair. Keep chezmoi as the only live writer until edited files
-and replaced links have the same backup and recovery behavior.
+`mise run check:static` applies the base profile with chezmoi in a disposable
+home and checks contents, permissions and repair. Run the optional
+[mise comparison](bootstrap/managed/README.md#reproduce-the-comparison) with
+`mise run compare:static` when evaluating a change of file manager. Keep
+chezmoi as the only live writer until edited files and replaced links have
+the same backup and recovery behavior.
 
 ```zsh
 mise run verify:fast          # repository checks without compiling Rust

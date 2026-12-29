@@ -77,7 +77,7 @@ echo trust >> "$HOME/actions"
         fs::create_dir_all(origin.join("bootstrap/native"))?;
         fs::write(origin.join("policy"), "first\n")?;
         fs::write(origin.join("mise.toml"), "")?;
-        executable(&origin.join("dotfiles"), include_str!("../entry.sh"))?;
+        executable(&origin.join("dotfiles"), include_str!("../../../dotfiles"))?;
         fs::write(
             origin.join("bootstrap/native/launch.sh"),
             r#"set -eu

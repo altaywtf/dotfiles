@@ -7,10 +7,9 @@ fn cached_commands(lab: &Lab) -> Result<toml::Table> {
     link_tool(&lab.home.join("bin"), "chezmoi")?;
     let native = origin.join("bootstrap/native");
     fs::create_dir_all(&native)?;
-    fs::write(native.join("active"), "")?;
     fs::write(origin.join("mise.toml"), "")?;
     let launcher = origin.join("dotfiles");
-    fs::copy(root.join("bootstrap/native/entry.sh"), &launcher)?;
+    fs::copy(root.join("dotfiles"), &launcher)?;
     fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
     script(&native.join("launch.sh"), r#"exec candidate "$@""#)?;
     let config_dir = origin.join("chezmoi/private_dot_config");

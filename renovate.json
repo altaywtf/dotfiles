@@ -93,10 +93,9 @@
       "description": "Signed workstation app and its archive digest",
       "managerFilePatterns": ["/^bootstrap/darwin/slopwake\\.json$/"],
       "matchStrings": [
-        "\"version\": \"(?<currentValue>[0-9.]+)\",\\s+\"digest\": \"(?<currentDigest>[0-9a-f]{64})\""
+        "\"version\": \"(?<currentValue>v[0-9.]+)\",\\s+\"digest\": \"(?<currentDigest>[0-9a-f]{64})\""
       ],
       "depNameTemplate": "uinaf/slopwake",
-      "extractVersionTemplate": "^v(?<version>.+)$",
       "datasourceTemplate": "github-release-attachments",
       "versioningTemplate": "semver"
     },
