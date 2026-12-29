@@ -133,7 +133,10 @@ impl Job {
                 match last {
                     Some((date, snapshot)) if !stale(*date) => {
                         if tag == "transcripts"
-                            && (!snapshot.paths.contains(&self.archives)
+                            && ((!snapshot.paths.contains(&self.archives)
+                                && !archive.as_ref().is_some_and(|a| {
+                                    a.files.iter().all(|file| snapshot.paths.contains(file))
+                                }))
                                 || local.is_some_and(|mtime| *date < mtime))
                         {
                             problems.push("latest archive not backed up".into());
