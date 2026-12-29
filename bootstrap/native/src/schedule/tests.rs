@@ -346,6 +346,141 @@ exit 3"#,
 }
 
 #[test]
+fn completed_first_disable_invalidates_a_status_sample() {
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    let s = fixture(h);
+    fake(
+        h,
+        "systemctl",
+        r#"case "$2" in
+is-enabled)
+    if test -f "$HOME/disabled"; then echo disabled; exit 1; fi
+    echo enabled
+    : > "$HOME/sampled"
+    i=0
+    while ! test -f "$HOME/disabled" && test "$i" -lt 500; do
+        /bin/sleep 0.01
+        i=$((i+1))
+    done ;;
+is-active) echo inactive; exit 3 ;;
+esac"#,
+    );
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| s.manage(Status, false));
+        let start = std::time::Instant::now();
+        while !h.join("sampled").exists() {
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::yield_now();
+        }
+        s.manage(Disable, false).unwrap();
+        file(h, "disabled", "");
+        let report = reader.join().unwrap().unwrap_err().1;
+        assert!(report.contains("timer: disabled (inactive)"), "{report}");
+    });
+    assert!(h.join(UPDATES).join(MARKER).exists());
+}
+
+#[test]
+fn readers_yield_to_either_writer_without_admitting_a_second_writer() {
+    for action in [Enable, Disable] {
+        let tmp = tempdir().unwrap();
+        let h = tmp.path();
+        let s = fixture(h);
+        file(h, &format!("{UPDATES}/{MARKER}"), "");
+        for suffix in ["service", "timer"] {
+            file(
+                h,
+                &format!(".config/systemd/user/dotfiles-software-update.{suffix}"),
+                "",
+            );
+        }
+        fake(h, "loginctl", "echo yes");
+        fake(h, "systemctl", "exit 0");
+        let reader = s.reader().unwrap().unwrap();
+        let mut waited = false;
+        s.manage_with(action, false, || {
+            waited = true;
+            assert!(
+                s.manage(Disable, false)
+                    .unwrap_err()
+                    .1
+                    .contains("in progress")
+            );
+            assert!(calls(h).is_empty());
+            drop(reader);
+        })
+        .unwrap();
+        assert!(waited);
+        assert_eq!(
+            h.join(UPDATES).join(MARKER).exists(),
+            matches!(action, Disable)
+        );
+    }
+}
+
+#[test]
+fn missing_state_can_stop_but_never_follows_a_redirected_parent() {
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    let s = fixture(h);
+    fake(h, "systemctl", "exit 0");
+    let local = h.join(".local");
+    fs::create_dir(&local).unwrap();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o500)).unwrap();
+    let error = s.manage(Disable, false).unwrap_err().1;
+    assert!(error.contains(DISABLED) && error.contains("retry ./dotfiles schedule disable"));
+    assert_eq!(calls(h).lines().count(), 2);
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).unwrap();
+    let other = tempdir().unwrap();
+    symlink(other.path(), local.join("state")).unwrap();
+    for action in [Enable, Disable] {
+        assert!(
+            s.manage(action, false)
+                .unwrap_err()
+                .1
+                .contains("unsafe path")
+        );
+    }
+    assert_eq!(calls(h).lines().count(), 2);
+    assert!(fs::read_dir(other.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn stop_survives_read_only_state_and_preserves_scheduler_errors() {
+    for mac in [false, true] {
+        let tmp = tempdir().unwrap();
+        let h = tmp.path();
+        let s = fixture(h);
+        let dir = h.join(UPDATES);
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        fake(h, "systemctl", "exit 17");
+        fake(
+            h,
+            "launchctl",
+            r#"case "$1" in disable) exit 17 ;; bootout) exit 19 ;; esac"#,
+        );
+        let error = s.manage(Disable, mac).unwrap_err();
+        assert!(error.1.contains("Could not record enrollment"), "{error:?}");
+        assert!(error.1.contains("exited 17"));
+        if mac {
+            assert_eq!(error.0, 17);
+            assert!(error.1.contains("exited 19"));
+        } else {
+            assert_eq!(error.1.matches("exited 17").count(), 2);
+        }
+        assert!(!dir.join(MARKER).exists());
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        fake(h, "id", "echo fixture");
+        fake(h, "launchctl", r#"test "$1" != print"#);
+        fake(h, "systemctl", "exit 0");
+        s.manage(Disable, mac).unwrap();
+        assert!(dir.join(MARKER).exists());
+    }
+}
+
+#[test]
 fn run_and_status_leave_enrollment_untouched() {
     let tmp = tempdir().unwrap();
     let h = tmp.path();

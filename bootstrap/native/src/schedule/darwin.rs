@@ -106,11 +106,19 @@ impl Scheduler<'_> {
                 Ok(report)
             }
             Action::Disable => {
-                self.begin(b"disable")?;
-                self.require("launchctl", &["disable", &service])?;
-                if loaded {
-                    self.require("launchctl", &["bootout", &service])?;
+                let disabled = self.require("launchctl", &["disable", &service]);
+                let stopped = if loaded {
+                    self.require("launchctl", &["bootout", &service])
+                } else {
+                    Ok(String::new())
+                };
+                if let Err(error) = stopped {
+                    return match disabled {
+                        Err(first) => super::with_problem(Err(first), error),
+                        Ok(_) => Err(error),
+                    };
                 }
+                disabled?;
                 let (system, _) = self.daemon()?;
                 if self.query("launchctl", &["print", &system])?.code == Some(0) {
                     return Err(fail(format!(
