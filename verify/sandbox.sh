@@ -327,7 +327,8 @@ TASKS
     fi
     local status=0 trace
     trace="$(mktemp -d)"
-    strace -ff -qq -s 1 -e trace=execve,execveat -o "$trace/exec" ./dotfiles "$@" || status=$?
+    # Stop only for process launches. strace falls back to normal tracing if filtering is unavailable.
+    strace --seccomp-bpf -ff -qq -s 1 -e trace=execve,execveat -o "$trace/exec" ./dotfiles "$@" || status=$?
     awk -F'"' -v action="$1" -v root="$HOME/.local/share/mise/" '
       /execve(at)?\(.* = 0$/ {
         path = $2
