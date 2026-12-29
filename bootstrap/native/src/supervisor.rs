@@ -451,13 +451,21 @@ mod tests {
                     stderr: String::new(),
                 })
             });
-            if complete && code == 0 {
-                assert_eq!(samples, [serde_json::json!({"pid":42,"callGraph":graph})]);
+            let diagnostic: serde_json::Value =
+                serde_json::from_slice(&report(Duration::from_secs(1), &rows, samples)?)?;
+            assert_eq!(diagnostic["processes"][0]["pid"], 42);
+            let expected = if complete && code == 0 {
+                serde_json::json!([{"pid":42,"callGraph":graph}])
             } else {
-                assert!(samples.is_empty());
-            }
+                serde_json::json!([])
+            };
+            assert_eq!(diagnostic["stacks"], expected);
         }
-        assert!(stacks(&rows, |_| Err(io::ErrorKind::TimedOut.into())).is_empty());
+        let timed = stacks(&rows, |_| Err(io::ErrorKind::TimedOut.into()));
+        let partial: serde_json::Value =
+            serde_json::from_slice(&report(Duration::from_millis(100), &rows, timed)?)?;
+        assert_eq!(partial["processes"][0]["pid"], 42);
+        assert_eq!(partial["stacks"], serde_json::json!([]));
         Ok(())
     }
 

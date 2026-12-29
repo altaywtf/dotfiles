@@ -33,7 +33,7 @@ export type LockOptions = LockProbe & {
 const hasErrorCode = (cause: unknown, code: string) =>
   cause instanceof Error && "code" in cause && cause.code === code;
 
-export function processAlive(pid: number): boolean {
+function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
 
