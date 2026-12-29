@@ -12,6 +12,7 @@ use std::{
 use wait_timeout::ChildExt;
 
 mod brew;
+mod helium;
 mod host;
 mod xcode;
 pub(crate) use brew::{check_packages, maintain_packages};
@@ -308,6 +309,8 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
         ("packages", [flag, profile]) if flag == "--profile" => {
             return brew::packages(home, profile, check);
         }
+        ("helium", []) if !check => helium::apply(home, false),
+        ("helium", [flag]) if !check && flag == "--skip-running" => helium::apply(home, true),
         ("openmono", []) => openmono(home, check),
         ("slopwake", []) => slopwake(home, check),
         ("browse", []) => browse(home, check),
