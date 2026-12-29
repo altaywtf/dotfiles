@@ -75,11 +75,7 @@ impl Capability {
         Ok((kind, name))
     }
 
-    fn validate(&self) -> io::Result<()> {
-        self.validate_with(|cmd| capture(cmd, "external Homebrew capability"))
-    }
-
-    fn validate_with(
+    fn validate(
         &self,
         mut execute: impl FnMut(&mut Command) -> io::Result<crate::clients::Reply>,
     ) -> io::Result<()> {
@@ -192,8 +188,16 @@ fn files(repo: &Path, profile: Selection) -> io::Result<Vec<PathBuf>> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("Brewfile.local"));
-    if checked(&local, false)? {
-        fs::File::open(&local)?;
+    let exists = checked(&local, false).map_err(|e| {
+        Error::other(format!("Invalid local Brewfile: {e}; use a regular file owned by this user that is not group or world writable"))
+    })?;
+    if exists {
+        fs::File::open(&local).map_err(|e| {
+            Error::other(format!(
+                "Cannot read local Brewfile {}: {e}",
+                local.display()
+            ))
+        })?;
         files.push(local);
     }
     Ok(files)
@@ -242,7 +246,11 @@ fn skips(
         return Err(invalid());
     }
     // No current profile delegates a package exclusively to another installer.
-    validated_skips(external, profile, files, &[])
+    validated_skips(external, profile, files, &[], external_command)
+}
+
+fn external_command(cmd: &mut Command) -> io::Result<crate::clients::Reply> {
+    capture(cmd, "external Homebrew capability")
 }
 
 fn validated_skips(
@@ -250,6 +258,7 @@ fn validated_skips(
     profile: Selection,
     files: &[PathBuf],
     external_only: &[(&str, &str)],
+    mut execute: impl FnMut(&mut Command) -> io::Result<crate::clients::Reply>,
 ) -> io::Result<BTreeMap<String, String>> {
     let mut result = BTreeMap::new();
     let mut seen = BTreeSet::new();
@@ -259,7 +268,7 @@ fn validated_skips(
             return Err(invalid());
         }
         if external_only.contains(&(kind, name)) {
-            item.validate()?;
+            item.validate(&mut execute)?;
             continue;
         }
         let flag = if kind == "brew" {
@@ -269,9 +278,18 @@ fn validated_skips(
         };
         let mut found = false;
         for file in files {
-            let list = run(bundle_no_update(profile)
-                .args(["list", flag, "--file"])
-                .arg(file))?;
+            let reply = execute(
+                bundle_no_update(profile)
+                    .args(["list", flag, "--file"])
+                    .arg(file),
+            )?;
+            if reply.code != Some(0) {
+                return Err(Error::other(format!(
+                    "Cannot list packages in {}",
+                    file.display()
+                )));
+            }
+            let list = reply.stdout;
             if list.lines().any(|s| s == name)
                 || (name.contains('/')
                     && list.lines().any(|s| Some(s) == name.rsplit('/').next())
@@ -286,7 +304,7 @@ fn validated_skips(
         if !found {
             return Err(Error::other(format!("Undeclared external package: {name}")));
         }
-        item.validate()?;
+        item.validate(&mut execute)?;
         let key = format!("HOMEBREW_BUNDLE_{}_SKIP", kind.to_ascii_uppercase());
         let value = result.entry(key).or_insert_with(String::new);
         if !value.is_empty() {
@@ -510,6 +528,14 @@ mod tests {
         fs::create_dir(home.path().join(".dotfiles-profile.lock"))?;
         for args in [
             vec!["apply", "packages"],
+            vec!["maintain", "packages"],
+            vec![
+                "cleanup",
+                "packages",
+                "--maintenance",
+                "--profile",
+                "devbox",
+            ],
             vec!["apply", "packages", "--profile", "agent"],
             vec!["apply", "packages", "--profile", "devbox managed"],
             vec!["check", "packages", "--profile", "base --switch-profile"],
@@ -530,12 +556,15 @@ mod tests {
     }
 
     #[test]
-    fn package_commands() -> io::Result<()> {
+    fn package_fixture_entry() -> io::Result<()> {
         if let Ok(action) = env::var("FAKE_PACKAGE_ACTION") {
             let home = env::current_dir()?;
             assert_eq!(env::var_os("PATH").unwrap(), home.as_os_str());
             let result = if action == "maintain" {
-                maintain_packages(&home, &home, Selection::Base).map_err(|e| (1, e.to_string()))
+                let selection = serde_json::from_value(
+                    env::var("PROFILE").unwrap_or_else(|_| "base".into()).into(),
+                )?;
+                maintain_packages(&home, &home, selection).map_err(|e| (1, e.to_string()))
             } else {
                 super::super::run(
                     &home,
@@ -550,6 +579,9 @@ mod tests {
             };
             assert_eq!(
                 result.map_err(|(code, message)| {
+                    if let Ok(expected) = env::var("FAIL_MESSAGE") {
+                        assert!(message.contains(&expected), "{message}");
+                    }
                     eprintln!("{message}");
                     code
                 }),
@@ -559,6 +591,10 @@ mod tests {
             );
             return Ok(());
         }
+        Ok(())
+    }
+
+    fn fixture() -> io::Result<tempfile::TempDir> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().canonicalize()?;
         let fake = root.join("brew");
@@ -566,6 +602,9 @@ mod tests {
             &fake,
             r#"#!/bin/sh
 if [ "$1" = --prefix ]; then echo "${PREFIX:-$HOME}"; exit 0; fi
+if [ -n "$HOMEBREW_BUNDLE_BREW_SKIP$HOMEBREW_BUNDLE_CASK_SKIP" ]; then
+  printf '%s|%s\n' "$HOMEBREW_BUNDLE_BREW_SKIP" "$HOMEBREW_BUNDLE_CASK_SKIP" >> skips
+fi
 printf '%s|%s|%s|%s\n' "$*" "$HOMEBREW_BUNDLE_DOTFILES_PROFILE" "$HOMEBREW_NO_AUTO_UPDATE" "$HOMEBREW_BUNDLE_BREW_SKIP$HOMEBREW_BUNDLE_CASK_SKIP" >> calls
 case "$1 $2" in
   'trust --tap') exit "${TRUST_EXIT:-0}" ;;
@@ -573,6 +612,7 @@ case "$1 $2" in
   'bundle list')
     case "$3 $5" in
       "--formula "*/Brewfile) echo git ;;
+      "--formula "*/Brewfile.local) /usr/bin/grep -q '^brew "not-declared"' "$5" && echo not-declared; exit 0 ;;
       "--cask "*/Brewfile.personal-workstation) echo tailscale-app ;;
       "--cask "*/Brewfile.workstation) echo google-chrome ;;
       "--cask "*/Brewfile.local) echo managed-tool ;;
@@ -585,6 +625,36 @@ esac
 "#,
         )?;
         fs::set_permissions(fake, fs::Permissions::from_mode(0o755))?;
+        fs::write(root.join("input"), "yes\n".repeat(6))?;
+        Ok(temp)
+    }
+
+    fn fixture_run(root: &Path, action: &str, vars: &[(&str, &str)]) -> io::Result<String> {
+        fs::write(root.join("calls"), "")?;
+        let output = Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "darwin::brew::tests::package_fixture_entry",
+                "--nocapture",
+            ])
+            .current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("PATH", root)
+            .env("FAKE_PACKAGE_ACTION", action)
+            .envs(vars.iter().copied())
+            .stdin(fs::File::open(root.join("input"))?)
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        Ok(fs::read_to_string(root.join("calls"))?.replace(root.to_str().unwrap(), "ROOT"))
+    }
+
+    mod contract;
+
+    #[test]
+    fn package_commands() -> io::Result<()> {
+        let temp = fixture()?;
+        let root = temp.path().canonicalize()?;
         fs::create_dir(root.join("homebrew"))?;
         let files = [
             "homebrew/Brewfile",
@@ -608,26 +678,7 @@ esac
             root.join("homebrew/Brewfile.personal-workstation"),
             "cask \"tailscale-app\"",
         )?;
-        fs::write(root.join("input"), "yes\n".repeat(files.len() + 1))?;
-        let run = |action: &str, vars: &[(&str, &str)]| -> io::Result<String> {
-            fs::write(root.join("calls"), "")?;
-            let output = Command::new(env::current_exe()?)
-                .args([
-                    "--exact",
-                    "darwin::brew::tests::package_commands",
-                    "--nocapture",
-                ])
-                .current_dir(&root)
-                .env_clear()
-                .env("HOME", &root)
-                .env("PATH", &root)
-                .env("FAKE_PACKAGE_ACTION", action)
-                .envs(vars.iter().copied())
-                .stdin(fs::File::open(root.join("input"))?)
-                .output()?;
-            assert!(output.status.success(), "{output:?}");
-            Ok(fs::read_to_string(root.join("calls"))?.replace(root.to_str().unwrap(), "ROOT"))
-        };
+        let run = |action: &str, vars: &[(&str, &str)]| fixture_run(&root, action, vars);
         assert!(run("apply", &[("PREFIX", "/"), ("FAIL_CODE", "1")])?.is_empty());
         assert!(run("cleanup", &[("FAIL_CODE", "3")])?.is_empty());
         let calls = run("apply", &[])?;
@@ -808,6 +859,7 @@ esac
                 Selection::Workstation,
                 &[],
                 only,
+                external_command,
             )
         };
         let only = &[("cask", name)];
@@ -837,40 +889,58 @@ esac
         let path = root.path().join("Managed Browser.app");
         fs::create_dir(&path)?;
         let validate = |team: &str, id: &str, signature: i32| {
-            let item = Capability::Bundle {
-                package_type: "cask".into(),
-                name: "google-chrome".into(),
-                path: path.clone(),
-                bundle_identifier: "com.example.ManagedBrowser".into(),
-                team_identifier: team.into(),
-            };
-            item.validate_with(|cmd| {
-                let args: Vec<_> = cmd.get_args().collect();
-                let mut result = crate::clients::Reply {
-                    code: Some(0),
-                    stdout: String::new(),
-                    stderr: String::new(),
-                };
-                match cmd.get_program().to_str().unwrap() {
-                    "/usr/libexec/PlistBuddy" => {
-                        assert_eq!(args[1], "Print :CFBundleIdentifier");
-                        result.stdout = id.into();
+            let external: External = serde_json::from_value(serde_json::json!({
+                "version":1,
+                "capabilities":[{
+                    "validator":"bundle", "packageType":"cask", "name":"google-chrome", "path":path,
+                    "bundleIdentifier":"com.example.ManagedBrowser", "teamIdentifier":team
+                }]
+            }))?;
+            validated_skips(
+                external,
+                Selection::Workstation,
+                &[root.path().join("Brewfile.workstation")],
+                &[],
+                |cmd| {
+                    let args: Vec<_> = cmd.get_args().collect();
+                    let mut result = crate::clients::Reply {
+                        code: Some(0),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    };
+                    match cmd.get_program().to_str().unwrap() {
+                        "brew" => {
+                            assert_eq!(&args[..4], ["bundle", "list", "--cask", "--file"]);
+                            result.stdout = "google-chrome\n".into();
+                        }
+                        "/usr/libexec/PlistBuddy" => {
+                            assert_eq!(args[1], "Print :CFBundleIdentifier");
+                            result.stdout = id.into();
+                        }
+                        "/usr/bin/codesign" if args[0] == "--verify" => {
+                            assert_eq!(&args[..3], ["--verify", "--deep", "--strict"]);
+                            result.code = Some(signature);
+                        }
+                        "/usr/bin/codesign" => {
+                            assert_eq!(args[0], "-dv");
+                            let actual = if team == "not set" {
+                                "not set"
+                            } else {
+                                "MANAGEDTEAM"
+                            };
+                            result.stderr = format!("TeamIdentifier={actual}\n");
+                        }
+                        _ => panic!(),
                     }
-                    "/usr/bin/codesign" if args[0] == "--verify" => {
-                        assert_eq!(&args[..3], ["--verify", "--deep", "--strict"]);
-                        result.code = Some(signature);
-                    }
-                    "/usr/bin/codesign" => {
-                        assert_eq!(args[0], "-dv");
-                        result.stderr = "TeamIdentifier=MANAGEDTEAM\n".into();
-                    }
-                    _ => panic!(),
-                }
-                Ok(result)
-            })
+                    Ok(result)
+                },
+            )
         };
         let id = "com.example.ManagedBrowser";
-        validate("MANAGEDTEAM", id, 0)?;
+        assert_eq!(
+            validate("MANAGEDTEAM", id, 0)?,
+            BTreeMap::from([("HOMEBREW_BUNDLE_CASK_SKIP".into(), "google-chrome".into())])
+        );
         assert!(validate("WRONGTEAM", id, 0).is_err());
         assert!(validate("not set", id, 0).is_err());
         assert!(validate("MANAGEDTEAM", "com.example.Other", 0).is_err());
@@ -885,9 +955,9 @@ esac
     fn reject_unknown_fields_and_unsafe_commands() -> io::Result<()> {
         let mut data = serde_json::json!({"validator":"command","packageType":"brew","name":"git","path":"/usr/bin/true","arguments":[]});
         let parse = |v: &serde_json::Value| serde_json::from_value::<Capability>(v.clone());
-        parse(&data)?.validate()?;
+        parse(&data)?.validate(external_command)?;
         data["path"] = "relative".into();
-        assert!(parse(&data)?.validate().is_err());
+        assert!(parse(&data)?.validate(external_command).is_err());
         data["extra"] = true.into();
         assert!(parse(&data).is_err());
         Ok(())
