@@ -19,7 +19,7 @@ import { errorMessage } from "../lib/diagnostics.ts";
 const defaultRepoRoot = resolve(import.meta.dirname, "..");
 const trufflehogAllowlist = resolve(import.meta.dirname, "secrets/trufflehog-allowlist.json");
 
-export type RepoAuditOptions = {
+type RepoAuditOptions = {
   format: AuditFormat;
   mscp: boolean;
   mscpDir: string;
@@ -45,7 +45,7 @@ Options:
 This command never runs mSCP remediation. It only runs --check.
 `;
 
-export function parseRepoArgs(
+function parseRepoArgs(
   args: ReadonlyArray<string>,
   env: NodeJS.ProcessEnv = process.env,
 ): RepoAuditOptions | "help" {
@@ -80,7 +80,7 @@ export function parseRepoArgs(
   };
 }
 
-export function mscpPlatformVersion(version: string): string | undefined {
+function mscpPlatformVersion(version: string): string | undefined {
   const major = version.split(".", 1)[0];
 
   return /^\d+$/.test(major) ? `${major}.0` : undefined;
@@ -185,7 +185,7 @@ function worktreeFiles(repoRoot: string, command: CommandRunner): Array<string> 
     .filter((path) => existsSync(path));
 }
 
-export function runRepoAudit(
+function runRepoAudit(
   options: RepoAuditOptions,
   dependencies: AuditDependencies & { repoRoot?: string } = {},
 ) {

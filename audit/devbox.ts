@@ -26,7 +26,7 @@ const homeDotfiles = {
 
 const sshConfigs = { kind: "files", path: ".ssh", maxDepth: 0, namePrefix: "config" } as const;
 
-export function devboxPolicy(
+function devboxPolicy(
   user: string,
   devboxUser: string,
   configPath: string,
