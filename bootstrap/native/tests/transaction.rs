@@ -178,6 +178,43 @@ fn profile_lock_distinguishes_dead_processes_and_reused_pids() -> std::io::Resul
 }
 
 #[test]
+fn runtime_check_reports_reclaim_and_preserves_the_next_failure() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let lock = home.join(".dotfiles-profile.lock");
+    let mut tx = begin(home, "plan apply base")?;
+    tx.select_initial()?;
+    let check = || {
+        Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .current_dir(home)
+            .env_clear()
+            .env("HOME", home)
+            .args(["runtimes", "check"])
+            .output()
+    };
+    let blocked = check()?;
+    assert_eq!(blocked.status.code(), Some(3));
+    let error = String::from_utf8_lossy(&blocked.stderr);
+    assert!(error.contains("profile lock is held"), "{error}");
+    assert!(!error.contains("reclaiming stale lock"), "{error}");
+    drop(tx);
+
+    seed_lock(&lock, r#"{"pid":2147483647,"bootTime":0}"#)?;
+    let failed = check()?;
+    assert_eq!(failed.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&failed.stderr);
+    let (_, after) = error
+        .split_once(&format!("reclaiming stale lock: {}", lock.display()))
+        .unwrap_or_else(|| panic!("missing reclaim notice: {error}"));
+    assert!(
+        after.contains("Missing managed mise configuration"),
+        "{error}"
+    );
+    assert!(!lock.exists());
+    Ok(())
+}
+
+#[test]
 fn missing_or_invalid_ownership_never_authorizes_reclaim() -> std::io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path();

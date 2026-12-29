@@ -18,7 +18,7 @@ const bootSkewMs = 300_000;
 const initialRetryDelayMs = 5000;
 const maxRetryDelayMs = 60_000;
 
-export type LockProbe = {
+type LockProbe = {
   readonly now?: () => number;
   readonly uptimeMs?: () => number;
   readonly processAlive?: (pid: number) => boolean;
