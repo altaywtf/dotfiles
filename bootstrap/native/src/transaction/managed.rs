@@ -414,6 +414,21 @@ pub(super) fn renderer(source: &Path) -> io::Result<PathBuf> {
 
 pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, String)> {
     let preview = args[0] == "diff";
+    let conflict = |e: Error| (3, e.to_string());
+    let state = super::inspect(home).map_err(conflict)?;
+    // Only the direct file installer accepts a first-run environment default.
+    // Keep the selection in args so the locked transaction parses it too.
+    if let [cmd, action] = args.as_slice()
+        && cmd == "files"
+        && matches!(action.as_str(), "apply" | "diff")
+        && state.recorded.is_none()
+        && let Some(name) = std::env::var_os("DOTFILES_PROFILE")
+    {
+        let name = name
+            .into_string()
+            .map_err(|_| (2, "Invalid profile".to_owned()))?;
+        args.extend(["--profile".to_owned(), name]);
+    }
     if preview {
         args.insert(0, "plan".into());
     } else if let [_, _, flag, name] = args.as_slice()
@@ -449,8 +464,6 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
     }
     let fail = |e: Error| (1, e.to_string());
     let request = super::Request::parse(&args)?;
-    let conflict = |e: Error| (3, e.to_string());
-    let state = super::inspect(home).map_err(conflict)?;
     let target = request.decide(state)?.target;
     let steps = match target.installation() {
         crate::plan::Installation::AgentRuntime if preview => {
@@ -523,6 +536,9 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
         return Ok(format!("Previewed {}", target.name()));
     }
     let mut tx = Transaction::begin(home, &args).map_err(fail)?;
+    if tx.expected != state {
+        return Err((3, "profile changed during setup; retry".into()));
+    }
     tx.install_files(&source, binary, temporary).map_err(fail)?;
     tx.publish().map_err(fail)?;
     let target = tx.target();
