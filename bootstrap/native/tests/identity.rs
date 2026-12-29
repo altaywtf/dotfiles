@@ -78,7 +78,22 @@ fn invoke(home: &Path, args: &[&str], success: bool) -> Value {
     for marker in ["PRIVATE KEY", "AGE-SECRET", "fixture-secret"] {
         assert!(!stdout.contains(marker), "sensitive identity output");
     }
-    serde_json::from_str(&stdout).unwrap()
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert!(report["status"].is_string());
+    for field in ["completed", "pending"] {
+        if field == "completed" || report.get(field).is_some() {
+            assert!(
+                report[field]
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string)),
+                "{field} must be an array of strings"
+            );
+        }
+    }
+    if let Some(principal) = report.get("principal") {
+        assert!(principal["email"].is_string());
+    }
+    report
 }
 
 #[test]

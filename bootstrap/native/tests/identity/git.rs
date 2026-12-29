@@ -1,37 +1,44 @@
 use super::*;
 
 #[cfg(feature = "test-chezmoi")]
+fn devbox_ssh(home: &Path, os: Option<&str>) -> String {
+    let source = Path::new("../../chezmoi").canonicalize().unwrap();
+    let mut data = json!({
+        "temporarySource": false,
+        "profile": {
+            "personal": false, "devbox": true, "workstation": false, "managed": false,
+            "personalHost": false, "tailscale": true, "agent": false
+        }
+    });
+    if let Some(os) = os {
+        data["chezmoi"] = json!({"os": os});
+    }
+    let out = isolated(home, "chezmoi")
+        .arg("--source")
+        .arg(&source)
+        .arg("--destination")
+        .arg(home)
+        .arg("--override-data")
+        .arg(data.to_string())
+        .arg("cat")
+        .arg(home.join(".ssh/config"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{os:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[cfg(feature = "test-chezmoi")]
 #[test]
 fn rendered_devbox_ssh_uses_the_same_includes_on_both_platforms() {
     let tmp = tempfile::tempdir().unwrap();
-    let source = Path::new("../../chezmoi").canonicalize().unwrap();
     let home = tmp.path().canonicalize().unwrap();
     for os in ["darwin", "linux"] {
-        let data = json!({
-            "temporarySource": false,
-            "chezmoi": {"os": os},
-            "profile": {
-                "personal": false, "devbox": true, "workstation": false, "managed": false,
-                "personalHost": false, "tailscale": true, "agent": false
-            }
-        });
-        let out = isolated(&home, "chezmoi")
-            .arg("--source")
-            .arg(&source)
-            .arg("--destination")
-            .arg(&home)
-            .arg("--override-data")
-            .arg(data.to_string())
-            .arg("cat")
-            .arg(home.join(".ssh/config"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{os}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let rendered = String::from_utf8(out.stdout).unwrap();
+        let rendered = devbox_ssh(&home, Some(os));
         assert_eq!(
             rendered.lines().next(),
             Some("Include ~/.ssh/github.config")
@@ -95,11 +102,19 @@ fn explicit_setup_keeps_directory_authors_and_ssh_aliases_separate() {
         "workstation personal\n",
     )
     .unwrap();
-    fs::write(home.join(".gitconfig"), "[gpg]\nformat = ssh\n[include]\npath = ~/.gitconfig.local\n[include]\npath = ~/.config/git/identities\n").unwrap();
+    let global = home.join(".gitconfig");
+    fs::write(
+        &global,
+        "[gpg]\nformat = ssh\n[include]\npath = ~/.gitconfig.local\n",
+    )
+    .unwrap();
     let signer = home.join(".local/libexec/dotfiles/git-ssh-sign-agentless");
     fs::copy("../../chezmoi/private_dot_local/private_libexec/private_dotfiles/private_executable_git-ssh-sign-agentless", &signer).unwrap();
     fs::set_permissions(&signer, fs::Permissions::from_mode(0o700)).unwrap();
     let ssh = home.join(".ssh/config");
+    #[cfg(feature = "test-chezmoi")]
+    let template = devbox_ssh(home, None);
+    #[cfg(not(feature = "test-chezmoi"))]
     let template = fs::read_to_string("../../chezmoi/private_dot_ssh/private_config.tmpl").unwrap();
     assert_eq!(
         template.lines().next(),
@@ -147,6 +162,7 @@ fn explicit_setup_keeps_directory_authors_and_ssh_aliases_separate() {
             .unwrap()
     };
     let invalid = home.join(".ssh/invalid");
+    fs::copy(home.join(".ssh/signing.pub"), home.join(".ssh/invalid.pub")).unwrap();
     fs::write(&invalid, "fixture-secret").unwrap();
     fs::set_permissions(&invalid, fs::Permissions::from_mode(0o600)).unwrap();
     fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
@@ -166,21 +182,17 @@ fn explicit_setup_keeps_directory_authors_and_ssh_aliases_separate() {
     }
     fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(configure(&key, "workstation personal").status.success());
-    let program = isolated(home, "git")
-        .args([
-            "config",
-            "--file",
-            ".gitconfig.local",
-            "--get",
-            "gpg.ssh.program",
-        ])
-        .output()
-        .unwrap();
-    assert!(program.status.success());
-    assert_eq!(
-        String::from_utf8(program.stdout).unwrap().trim(),
-        signer.to_str().unwrap()
-    );
+    for (field, expected) in [("user.signingkey", &key), ("gpg.ssh.program", &signer)] {
+        let program = isolated(home, "git")
+            .args(["config", "--file", ".gitconfig.local", "--get", field])
+            .output()
+            .unwrap();
+        assert!(program.status.success());
+        assert_eq!(
+            String::from_utf8(program.stdout).unwrap().trim(),
+            expected.to_str().unwrap()
+        );
+    }
     assert!(
         fs::read_to_string(&signer)
             .unwrap()
@@ -189,7 +201,13 @@ fn explicit_setup_keeps_directory_authors_and_ssh_aliases_separate() {
     );
     let github = home.join(".ssh/github.config");
     let original = fs::read_to_string(&github).unwrap();
-    assert_eq!(original.matches("# dotfiles: github-ssh begin").count(), 1);
+    assert_eq!(
+        original
+            .lines()
+            .filter(|line| *line == "# dotfiles: github-ssh begin")
+            .count(),
+        1
+    );
     let profile = home.join(".config/dotfiles/profile");
     fs::write(&profile, "workstation\n").unwrap();
     assert!(configure(&key, "workstation").status.success());
@@ -209,6 +227,14 @@ fn explicit_setup_keeps_directory_authors_and_ssh_aliases_separate() {
             .lines()
             .any(|line| line == format!("identityfile {}", key.display()))
     );
+    assert!(
+        isolated(home, "git")
+            .args(["init", "-q", "proof"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    signed_commit(home, "proof", &key, "Example User", "example@example.org");
     fs::write(&profile, "workstation personal\n").unwrap();
     let identities = home.join(".config/git/identities");
     let include = format!(
@@ -221,6 +247,14 @@ fn explicit_setup_keeps_directory_authors_and_ssh_aliases_separate() {
         "[user]\nname = Work User\nemail = work@example.org\nsigningkey = ~/.ssh/work\n",
     )
     .unwrap();
+    assert!(
+        isolated(home, "git")
+            .args(["config", "--global", "--add", "include.path"])
+            .arg(&identities)
+            .status()
+            .unwrap()
+            .success()
+    );
     let rerun = configure(&key, "workstation personal");
     assert!(rerun.status.success());
     assert_eq!(
