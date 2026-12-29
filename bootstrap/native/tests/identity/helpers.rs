@@ -1,8 +1,22 @@
 use super::*;
 
+fn install(source: &Path, path: &Path) {
+    // A concurrent fork can inherit the test process's writable descriptors until
+    // exec, making the next exec of that script fail with ETXTBSY on Linux.
+    let status = Command::new("/usr/bin/install")
+        .env_clear()
+        .args(["-m", "700"])
+        .arg(source)
+        .arg(path)
+        .status()
+        .unwrap_or_else(|e| panic!("install {}: {e}", path.display()));
+    assert!(status.success(), "install {}: {status}", path.display());
+}
+
 fn executable(path: &Path, script: &str) {
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let source = path.with_extension("fixture");
+    fs::write(&source, script).unwrap();
+    install(&source, path);
 }
 
 fn installed_helper(direct: bool, status: Option<i32>) {
@@ -11,20 +25,41 @@ fn installed_helper(direct: bool, status: Option<i32>) {
     let bin = home.join("bin");
     fs::create_dir(&bin).unwrap();
     let helper = home.join("mise-github-token");
-    fs::copy("../../chezmoi/private_dot_local/private_libexec/private_dotfiles/private_executable_mise-github-token", &helper).unwrap();
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    install(
+        Path::new(
+            "../../chezmoi/private_dot_local/private_libexec/private_dotfiles/private_executable_mise-github-token",
+        ),
+        &helper,
+    );
     let invoke = || {
-        isolated(home, helper.to_str().unwrap())
+        let result = isolated(home, helper.to_str().unwrap())
             .env("PATH", &bin)
             .env("MISE_CREDENTIAL_HOST", "github.example.com")
             .env("MISE_GITHUB_CREDENTIAL_COMMAND", "must not recurse")
             .output()
-            .unwrap()
+            .unwrap_or_else(|e| {
+                panic!(
+                    "launch installed mise-github-token (direct={direct}, status={status:?}): {e}"
+                )
+            });
+        // Report known shell errors without copying credential output into CI logs.
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let cause = ["Text file busy", "Permission denied", "not found"]
+            .into_iter()
+            .find(|&message| stderr.contains(message))
+            .unwrap_or("unexpected helper result");
+        assert_eq!(
+            result.status.code(),
+            Some(status.unwrap_or(127)),
+            "mise-github-token (direct={direct}): {cause}"
+        );
+        if status.is_some() {
+            assert!(stderr.is_empty(), "unexpected helper stderr: {cause}");
+        }
+        result.stdout
     };
     let Some(status) = status else {
-        let missing = invoke();
-        assert!(!missing.status.success());
-        assert!(missing.stdout.is_empty());
+        assert!(invoke().is_empty());
         return;
     };
     executable(
@@ -46,15 +81,15 @@ printf '%s\n' "$HOME/gh"
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/args\"\nif [ {status} = 0 ]; then printf fixture-credential; fi\nexit {status}\n"
         ),
     );
-    let result = invoke();
-    assert_eq!(result.status.code(), Some(status));
-    assert!(result.stderr.is_empty());
     let expected = if status == 0 {
         "fixture-credential"
     } else {
         ""
     };
-    assert_eq!(result.stdout, expected.as_bytes());
+    assert!(
+        invoke() == expected.as_bytes(),
+        "unexpected credential output"
+    );
     let args = home.join("args");
     assert_eq!(
         fs::read_to_string(&args).unwrap(),
