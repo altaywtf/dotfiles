@@ -127,3 +127,69 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
     assert_eq!(fs::read_link(link)?, dir);
     Ok(())
 }
+
+#[test]
+fn claude_links_retire_only_after_all_selected_paths_are_safe() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let market = home.join(".claude/plugins/marketplaces/fixture");
+    let source = market.join("rules");
+    let rules = home.join(".claude/rules");
+    for path in [&source, &rules, &market.join(".claude-plugin")] {
+        fs::create_dir_all(path)?;
+    }
+    fs::write(
+        market.join(".claude-plugin/marketplace.json"),
+        r#"{"plugins":[{"name":"kit","source":"./"}]}"#,
+    )?;
+    fs::write(
+        home.join(".claude/plugins/known_marketplaces.json"),
+        json!({"fixture":{"installLocation":market}}).to_string(),
+    )?;
+    let text = source.join("comms.md");
+    fs::write(&text, "## Comms\n")?;
+    let link = rules.join("kit@fixture");
+    let old = rules.join("dropped@fixture");
+    symlink(&source, &old)?;
+    fs::write(rules.join("mine.md"), "## Mine\n")?;
+    symlink(&text, rules.join("my-rule.md"))?;
+    let selected = [Entry {
+        item: Plugin {
+            name: "kit".into(),
+            marketplace: "example/fixture".into(),
+            marketplace_id: "fixture".into(),
+        },
+        harnesses: vec![Claude],
+    }];
+    let clients = Clients {
+        claude: Some("claude".into()),
+        codex: None,
+        opencode: false,
+    };
+    let sync = || clients.claude_rules(home, &selected);
+    fs::create_dir(&link)?;
+    assert!(sync().unwrap_err().to_string().contains("not a link"));
+    assert_eq!(fs::read_link(&old)?, source);
+    fs::remove_dir(&link)?;
+    symlink(home, &link)?;
+    assert!(sync().unwrap_err().to_string().contains("Unmanaged"));
+    assert_eq!(fs::read_link(&link)?, home);
+    assert_eq!(fs::read_link(&old)?, source);
+    fs::remove_file(&link)?;
+    sync()?;
+    sync()?;
+    assert_eq!(fs::read_dir(&rules)?.count(), 3);
+    assert!(!old.is_symlink());
+    assert_eq!(fs::read_link(&link)?, source);
+    let moved = home.join("missing");
+    fs::rename(&market, &moved)?;
+    sync()?;
+    assert_eq!(fs::read_link(&link)?, source);
+    fs::rename(moved, &market)?;
+    clients.claude_rules(home, &[])?;
+    assert_eq!(fs::read_dir(&rules)?.count(), 2);
+    assert_eq!(fs::read_link(rules.join("my-rule.md"))?, text);
+    assert_eq!(fs::read_to_string(text)?, "## Comms\n");
+    assert_eq!(fs::read_to_string(rules.join("mine.md"))?, "## Mine\n");
+    Ok(())
+}
