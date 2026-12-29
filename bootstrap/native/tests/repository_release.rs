@@ -300,6 +300,35 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
 
     assert!(promotion_matches(&verify["jobs"]));
     let automatic = jobs.contains_key("promote");
+    // Retire the reviewed one-time writer in the same change that restores automation.
+    let workflows = Path::new("../../.github/workflows");
+    let manual = workflows.join("certify.yml");
+    assert_eq!(manual.try_exists().unwrap(), !automatic);
+    if !automatic {
+        let digest = Sha256::digest(fs::read(manual).unwrap());
+        assert_eq!(
+            hex::encode(digest),
+            "aedac43c9633fcaaf22135c0f4572d94b6e8d664c28d623ee4fc5f008416c0e1"
+        );
+    }
+    for entry in fs::read_dir(workflows).unwrap() {
+        let path = entry.unwrap().path();
+        if !matches!(
+            path.extension().and_then(|x| x.to_str()),
+            Some("yml" | "yaml")
+        ) || matches!(
+            path.file_name().unwrap().to_str().unwrap(),
+            "verify.yml" | "release.yml" | "certify.yml"
+        ) {
+            continue;
+        }
+        let other: Value = serde_saphyr::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        for scope in std::iter::once(&other).chain(other["jobs"].as_object().unwrap().values()) {
+            let permissions = &scope["permissions"];
+            assert_ne!(permissions, "write-all", "{}", path.display());
+            assert_ne!(permissions["contents"], "write", "{}", path.display());
+        }
+    }
     let source = fs::read_to_string("../../.github/workflows/verify.yml").unwrap();
     assert!(!source.contains("write-all"));
     assert_eq!(
