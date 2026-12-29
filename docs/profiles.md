@@ -140,9 +140,9 @@ as one quoted argument to internal tools: `./homebrew/brew-bundle.ts 'devbox per
 ## Externally Managed Homebrew Capabilities
 
 For packages another trusted installer supplies, create
-`~/.config/dotfiles/external-homebrew.plist`. `ExternalHomebrew` in
-[external-capabilities.ts](../homebrew/external-capabilities.ts) owns the
-schema; the [fixtures](../homebrew/verify/external-homebrew.test.ts) show examples.
+`~/.config/dotfiles/external-homebrew.plist`. See the
+[Homebrew schema](../bootstrap/native/src/darwin/brew.rs) and
+[example configurations](../bootstrap/native/src/darwin/brew/tests/contract.rs).
 Packages only an outside installer supplies go in the profile's
 `externalHomebrew` list, so the bundle never trusts their tap.
 

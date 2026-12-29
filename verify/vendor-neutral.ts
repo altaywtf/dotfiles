@@ -53,8 +53,6 @@ function allowed(file: string, content: string): boolean {
       return content.trim() === '- "@uinaf/*"';
     case "vite.config.ts":
       return containsAny(content, ["@uinaf/oxlint-config", '"uinaf/no-comments"']);
-    case "homebrew/verify/brew-bundle.test.ts":
-      return content.includes("uinaf/tap");
     default:
       return false;
   }

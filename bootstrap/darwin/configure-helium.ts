@@ -143,10 +143,7 @@ export const configureDefaultBrowser = Effect.fn("configureDefaultBrowser")(func
   );
 });
 
-const configureHelium = Effect.fn("configureHelium")(function* (
-  root: string,
-  skipRunning = false,
-) {
+const configureHelium = Effect.fn("configureHelium")(function* (root: string, skipRunning = false) {
   const runner = yield* CommandRunner;
   const fs = yield* FileSystem.FileSystem;
 

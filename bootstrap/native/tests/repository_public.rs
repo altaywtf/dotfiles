@@ -12,9 +12,7 @@ fn allowed(file: &str, line: &str) -> bool {
             "github.com/{owner}/slopwake/releases/download/",
             "dev.{owner}.slopwake",
         ],
-        "homebrew/Brewfile.personal"
-        | "homebrew/Brewfile.personal-workstation"
-        | "homebrew/verify/brew-bundle.test.ts" => &["{owner}/tap"],
+        "homebrew/Brewfile.personal" | "homebrew/Brewfile.personal-workstation" => &["{owner}/tap"],
         "chezmoi/.chezmoitemplates/mise.toml"
         | "chezmoi/private_dot_config/mise/config.toml.tmpl"
         | "docs/software-updates.md" => &["{owner}/recall"],
