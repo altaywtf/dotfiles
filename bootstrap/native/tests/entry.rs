@@ -7,6 +7,22 @@ use std::{fs, io};
 
 const CLI: &str = env!("CARGO_BIN_EXE_dotfiles");
 
+#[test]
+fn launcher_and_installed_task_marker_switch_together() -> io::Result<()> {
+    let marker = Path::new("active");
+    let active = marker.try_exists()?;
+    assert!(!marker.is_symlink());
+    assert_eq!(active, marker.is_file());
+    let launcher = fs::read_to_string("../../dotfiles")?;
+    if active {
+        assert_eq!(launcher, include_str!("../entry.sh"));
+    } else {
+        assert!(launcher.contains("bootstrap/cli.ts"));
+        assert_ne!(launcher, include_str!("../entry.sh"));
+    }
+    Ok(())
+}
+
 fn checkout(home: &Path, launch: &str) -> io::Result<()> {
     fs::create_dir_all(home.join("repo/bootstrap/native"))?;
     fs::write(home.join("repo/dotfiles"), include_str!("../entry.sh"))?;
@@ -112,6 +128,15 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
         "#!/bin/sh\ncase \"$*\" in\n  '--no-config where http:dotfiles-native['*) dirname \"$CLI\";;\n  *) exit 99;;\nesac\n",
     )?;
     fs::set_permissions(mise, fs::Permissions::from_mode(0o755))?;
+    // A failed first download must not publish even a syntactically valid pin.
+    let download = fs::read_to_string(&curl)?;
+    fs::write(&curl, format!("{download}exit 22\n"))?;
+    let failure = run(&home, &["software-update", "--", "forbidden"], 22);
+    assert!(failure.stdout.is_empty());
+    for revision in fs::read_dir(home.join(".cache/dotfiles/releases"))? {
+        assert!(fs::read_dir(revision?.path())?.next().is_none());
+    }
+    fs::write(&curl, download)?;
     let out = run(&home, &["prepare"], 0);
     assert!(out.stdout.is_empty() && out.stderr.is_empty());
     fs::write(repo.join("README.md"), "documentation")?;
@@ -253,6 +278,45 @@ fn maintenance_dispatch_needs_no_checkout_packages() -> io::Result<()> {
     assert_eq!(result["profile"], "base");
     assert_eq!(result["failed"], 0);
     assert_eq!(result["unverified"], 2);
+    Ok(())
+}
+
+#[test]
+fn scheduled_launcher_preserves_child_arguments_and_records_its_status() -> io::Result<()> {
+    let tmp = tempfile::Builder::new()
+        .prefix("scheduled user ")
+        .tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    checkout(&home, "exec \"$CLI\" \"$@\"\n")?;
+    symlink("forbidden", home.join("bin/mise"))?;
+    let task = home.join("installed task");
+    fs::write(
+        &task,
+        "#!/bin/sh\nprintf '%s\\0' \"$PWD\" \"$HOME\" \"$@\" > \"$HOME/args\"\nexit 23\n",
+    )?;
+    fs::set_permissions(task, fs::Permissions::from_mode(0o755))?;
+    run(
+        &home,
+        &[
+            "software-update",
+            "--",
+            "./installed task",
+            "",
+            "two words",
+            "$HOME",
+            "--",
+        ],
+        23,
+    );
+    assert_eq!(
+        fs::read(home.join("args"))?,
+        format!("{0}\0{0}\0\0two words\0$HOME\0--\0", home.display()).as_bytes()
+    );
+    let receipt: Value = serde_json::from_slice(&fs::read(
+        home.join(".local/state/dotfiles/updates/software-update.json"),
+    )?)?;
+    assert_eq!(receipt["exitCode"], 23);
+    assert_eq!(receipt["state"], "finished");
     Ok(())
 }
 
