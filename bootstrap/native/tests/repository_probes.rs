@@ -157,10 +157,10 @@ echo "$RENDERER""#,
     fs::write(&target, "{}")?;
     fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
     symlink(&target, &link)?;
-    run("diff", "base", 0);
+    assert!(run("diff", "base", 0).contains("would restrict local agent fragment"));
     assert_eq!(target.metadata()?.permissions().mode() & 0o777, 0o644);
     assert!(!dir.join("profile").try_exists()?);
-    run("apply", "base", 0);
+    assert!(run("apply", "base", 0).contains("restricted local agent fragment"));
     assert_eq!(target.metadata()?.permissions().mode() & 0o777, 0o600);
     assert_eq!(fs::read_link(&link)?, target);
     fs::remove_file(&link)?;
@@ -173,7 +173,10 @@ echo "$RENDERER""#,
         symlink(&target, &fragment)?;
         for action in ["diff", "apply"] {
             let error = run(action, "base", 1);
-            assert!(error.contains("unsafe local agent fragment"), "{error}");
+            assert!(
+                error.contains("must not have multiple hard links"),
+                "{error}"
+            );
             assert!(error.contains(name), "{error}");
             assert_eq!(alias.metadata()?.permissions().mode() & 0o777, 0o644);
             assert_eq!(fs::read_to_string(&alias)?, "{}");
@@ -185,20 +188,20 @@ echo "$RENDERER""#,
     fs::rename(&target, &link)?;
     for mode in [0o660, 0o602] {
         fs::set_permissions(&link, fs::Permissions::from_mode(mode))?;
-        assert!(run("apply", "base", 1).contains("unsafe local agent fragment"));
+        assert!(run("apply", "base", 1).contains("must not grant group or other write access"));
         assert_eq!(link.metadata()?.permissions().mode() & 0o777, mode);
     }
     fs::remove_file(&link)?;
     symlink(&target, &link)?;
     for profile in ["base", "devbox personal"] {
-        assert!(run("diff", profile, 1).contains("No such file"));
+        assert!(run("diff", profile, 1).contains("local agent fragment link is broken"));
     }
     fs::create_dir(&target)?;
-    assert!(run("apply", "base", 1).contains("unsafe local agent fragment"));
+    assert!(run("apply", "base", 1).contains("must resolve to a regular file"));
     fs::remove_file(&link)?;
     if !rustix::process::getuid().is_root() {
         symlink("/usr/bin/true", &link)?;
-        assert!(run("diff", "base", 1).contains("unsafe local agent fragment"));
+        assert!(run("diff", "base", 1).contains("must be owned by the current user"));
     }
     Ok(())
 }
