@@ -13,7 +13,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::sleep,
     time::{Duration, Instant},
@@ -219,12 +219,9 @@ pub enum Completion {
     Cancelled,
 }
 
-pub fn run(
-    command: &mut Command,
-    dir: &Path,
-    timeout: Duration,
-    grace: Duration,
-) -> io::Result<Outcome> {
+pub(crate) fn with_cancellation<T>(
+    operation: impl FnOnce(&AtomicUsize) -> io::Result<T>,
+) -> io::Result<(T, usize)> {
     static IDLE: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
     let mut guard = IDLE
         .lock()
@@ -238,13 +235,33 @@ pub fn run(
         *guard = Some(idle);
     }
     let idle = guard.as_ref().expect("registered default handlers");
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = Arc::new(AtomicUsize::new(0));
     let mut handlers = Vec::new();
     let result = (|| {
         for signal in signals {
-            handlers.push(signal_hook::flag::register(signal, cancelled.clone())?);
+            handlers.push(signal_hook::flag::register_usize(
+                signal,
+                cancelled.clone(),
+                signal as usize,
+            )?);
         }
         idle.store(false, Ordering::SeqCst);
+        operation(&cancelled)
+    })();
+    idle.store(true, Ordering::SeqCst);
+    for id in handlers {
+        signal_hook::low_level::unregister(id);
+    }
+    result.map(|value| (value, cancelled.load(Ordering::SeqCst)))
+}
+
+pub fn run(
+    command: &mut Command,
+    dir: &Path,
+    timeout: Duration,
+    grace: Duration,
+) -> io::Result<Outcome> {
+    with_cancellation(|cancelled| {
         let mut child = command.stdin(Stdio::null()).process_group(0).spawn()?;
         let group = Pid::from_raw(child.id() as i32)
             .ok_or_else(|| Error::other("Invalid process group"))?;
@@ -255,7 +272,7 @@ pub fn run(
         let deadline = Instant::now() + timeout;
         let mut next_inventory = Instant::now();
         let result = loop {
-            if cancelled.load(Ordering::Relaxed) {
+            if cancelled.load(Ordering::Relaxed) != 0 {
                 break Ok((130, Completion::Cancelled));
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -270,7 +287,7 @@ pub fn run(
                 Ok(None) => {
                     if Instant::now() >= next_inventory
                         && deadline.saturating_duration_since(Instant::now()) > tick
-                        && !cancelled.load(Ordering::Relaxed)
+                        && cancelled.load(Ordering::Relaxed) == 0
                     {
                         if let Ok(rows) = inventory(tick) {
                             family.members(rows);
@@ -315,12 +332,8 @@ pub fn run(
             survivors,
             diagnostics,
         })
-    })();
-    idle.store(true, Ordering::SeqCst);
-    for id in handlers {
-        signal_hook::low_level::unregister(id);
-    }
-    result
+    })
+    .map(|(outcome, _)| outcome)
 }
 
 #[cfg(test)]
