@@ -199,7 +199,11 @@ exec candidate "$@""#,
     }
 
     fn restore(&self, snapshot: &Snapshot, expected: &[PathBuf]) -> Result<PathBuf> {
-        assert_eq!(snapshot.paths, expected);
+        // Older snapshots name the directory. A filtered backup may name the exports.
+        let individual_exports = snapshot.tags == ["transcripts"] && snapshot.paths != expected;
+        if !individual_exports {
+            assert_eq!(snapshot.paths, expected);
+        }
         let target = self.home.join(&snapshot.id);
         fs::create_dir(&target)?;
         run(
@@ -217,6 +221,11 @@ exec candidate "$@""#,
         files.sort();
         if snapshot.tags == ["transcripts"] {
             assert!(files.iter().all(|p| p.parent() == Some(&expected[0])));
+            if individual_exports {
+                let mut paths = snapshot.paths.clone();
+                paths.sort();
+                assert_eq!(paths, files);
+            }
         } else {
             assert_eq!(files, expected);
         }
@@ -418,13 +427,16 @@ fn restore_before_and_after_interrupted_update() -> Result<()> {
                 .map(|e| e.map(|f| f.path()))
                 .collect::<std::io::Result<Vec<_>>>()?;
             exports.sort();
-            // Recall keeps its writer lock alongside the numbered exports.
-            let mut expected = vec![dir.join(".lock"), dir.join("recall-000001.jsonl")];
+            // Legacy whole-directory snapshots also carried Recall's writer lock.
+            if exports.first() == Some(&dir.join(".lock")) {
+                exports.remove(0);
+            }
+            let mut expected = vec![dir.join("recall-000001.jsonl")];
             if !prior {
                 expected.push(dir.join("recall-000002.jsonl"));
             }
             assert_eq!(exports, expected);
-            assert_eq!(fs::read(&exports[1])?, original);
+            assert_eq!(fs::read(&exports[0])?, original);
             let latest = exports.last().unwrap();
             let contents = fs::read_to_string(latest)?;
             assert!(contents.contains("first prompt"));
@@ -440,5 +452,47 @@ fn restore_before_and_after_interrupted_update() -> Result<()> {
             )?;
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "opt-in Recall upload exclusion regression; requires pinned Restic and Recall"]
+fn scheduled_archive_restores_only_recall_exports() -> Result<()> {
+    assert!(!rustix::process::getuid().is_root());
+    let tmp = tempfile::tempdir()?;
+    let lab = Lab::prepare(tmp.path().canonicalize()?)?;
+    let (_db, _rollout) = seed(&lab)?;
+    let archives = lab.state.join("recall");
+    fs::create_dir(&archives)?;
+    fs::write(lab.state.join("enabled"), "")?;
+    fs::remove_file(lab.state.join("codex-history"))?;
+    let stray = archives.join("unrelated.txt");
+    fs::write(&stray, EXCLUDED)?;
+    run(
+        lab.command("candidate")
+            .args(["transcripts", "--scheduled"]),
+        0,
+    )?;
+    assert_eq!(fs::read_to_string(stray)?, EXCLUDED);
+    let snapshots = lab.snapshots()?;
+    assert_eq!(snapshots.len(), 1);
+    let snapshot = &snapshots[0];
+    assert_eq!(snapshot.tags, ["transcripts"]);
+    let export = archives.join("recall-000001.jsonl");
+    let restored = lab
+        .restore(snapshot, std::slice::from_ref(&archives))?
+        .join("recall");
+    let restored_export = restored.join(export.file_name().unwrap());
+    assert_eq!(fs::read(&restored_export)?, fs::read(export)?);
+    assert_eq!(
+        fs::read_dir(&restored)?.count(),
+        1,
+        "only the export may be restored"
+    );
+    run(lab.command("recall").arg("verify").arg(restored_export), 0)?;
+    run(
+        lab.command("candidate").args(["transcripts", "--health"]),
+        0,
+    )?;
     Ok(())
 }

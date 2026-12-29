@@ -59,3 +59,15 @@ are fixtures. The host hygiene command is never executed.
 Retire `legacy.rs`, its module declaration and this section when support for
 cached Node commands ends. Run it before removing the legacy implementations
 or changing the template. Keep the native recovery test after retirement.
+
+## Recall Upload Exclusions
+
+Using the same native tool variables, run the exclusion regression separately:
+
+```sh
+mise --no-config x "$rust" "$restic" "$recall" -- cargo test --locked --test backup_recovery -- --ignored --exact scheduled_archive_restores_only_recall_exports
+```
+
+An unrelated file must survive locally. The restored snapshot must contain
+only the verified JSONL export. Uploading the whole directory also captures
+the unrelated file and Recall's writer lock, which fails this test.
