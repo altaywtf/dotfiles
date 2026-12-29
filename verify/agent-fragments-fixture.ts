@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,11 +50,4 @@ export function runWrapperResult(
       },
     },
   );
-}
-
-export function runWrapper(home: string, profile = "base"): string {
-  const result = runWrapperResult(home, profile);
-  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-
-  return result.stdout;
 }

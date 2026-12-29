@@ -212,3 +212,222 @@ fn release_policy_rejects_drift_and_coordinated_bypasses() {
         );
     }
 }
+
+#[test]
+fn xcode_pin_names_a_release_and_build() {
+    let pin: Value = serde_json::from_str(&read("chezmoi/.chezmoidata/xcode.json")).unwrap();
+    assert_eq!(pin["version"], 1);
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (major, minor) = pin["release"].as_str().unwrap().split_once('.').unwrap();
+    assert!(digits(major) && digits(minor));
+    let build = pin["build"].as_str().unwrap();
+    let (major, rest) = build.split_at(build.find(|c: char| c.is_ascii_uppercase()).unwrap());
+    let suffix = &rest[1..];
+    assert!(
+        digits(major)
+            && digits(
+                suffix
+                    .strip_suffix(|c: char| c.is_ascii_lowercase())
+                    .unwrap_or(suffix)
+            )
+    );
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Renovate {
+    package_rules: Vec<Value>,
+    custom_managers: Vec<Manager>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manager {
+    custom_type: String,
+    manager_file_patterns: Vec<String>,
+    match_strings: Vec<String>,
+    dep_name_template: Option<String>,
+    datasource_template: Option<String>,
+    versioning_template: Option<String>,
+}
+
+fn renovate() -> Renovate {
+    serde_json::from_str(&read("renovate.json")).unwrap()
+}
+
+#[test]
+fn pnpm_release_schedule_and_age_are_shared_across_managers() {
+    let rules = renovate().package_rules;
+    let settle = |manager: &str| {
+        let mut merged = BTreeMap::new();
+        for rule in &rules {
+            if rule
+                .get("matchManagers")
+                .is_some_and(|managers| !managers.as_array().unwrap().iter().any(|m| m == manager))
+            {
+                continue;
+            }
+            if ["matchDepNames", "matchPackageNames"].iter().any(|key| {
+                rule.get(key).is_some_and(|names| {
+                    let names = names.as_array().unwrap();
+                    names.iter().any(|n| n == "!pnpm")
+                        || (!names.iter().any(|n| n == "pnpm")
+                            && !names.iter().all(|n| n.as_str().unwrap().starts_with('!')))
+                })
+            }) {
+                continue;
+            }
+            for key in ["minimumReleaseAge", "schedule", "groupName"] {
+                if let Some(value) = rule.get(key) {
+                    merged.insert(key, value.clone());
+                }
+            }
+        }
+        merged
+    };
+    let mise = settle("mise");
+    assert_eq!(mise, settle("npm"));
+    assert_eq!(mise["groupName"], "pnpm");
+}
+
+// Renovate accepts RE2 patterns. Use the Go regexp engine in the pinned
+// chezmoi test dependency. Patterns and repository bytes are data, never code.
+#[cfg(feature = "test-chezmoi")]
+fn matches(pattern: &str, text: &str) -> Vec<[String; 3]> {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("input.json");
+    fs::write(
+        &input,
+        serde_json::to_vec(&serde_json::json!({"pattern":pattern,"text":text})).unwrap(),
+    )
+    .unwrap();
+    let template = r#"{{ $input := include .inputFile | fromJson }}
+{{ $matches := list }}
+{{ range regexFindAll $input.pattern $input.text -1 }}
+{{ $matches = append $matches (list . (regexReplaceAll $input.pattern . "${currentValue}") (regexReplaceAll $input.pattern . "${currentDigest}")) }}
+{{ end }}
+{{ $matches | toJson }}"#;
+    let out = std::process::Command::new("chezmoi")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", tmp.path())
+        .arg("--override-data")
+        .arg(serde_json::json!({"inputFile":input}).to_string())
+        .args(["execute-template", template])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}: {}",
+        pattern,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[cfg(feature = "test-chezmoi")]
+#[test]
+fn renovate_extracts_every_custom_pattern_and_annotated_pin() {
+    let output = std::process::Command::new("git")
+        .args(["-C", "../..", "ls-files", "-z"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let files = String::from_utf8(output.stdout).unwrap();
+    let mut extracted = BTreeSet::new();
+    for manager in renovate().custom_managers {
+        assert_eq!(manager.custom_type, "regex");
+        let mut owned = BTreeSet::new();
+        for pattern in &manager.manager_file_patterns {
+            let regex = pattern
+                .strip_prefix('/')
+                .unwrap()
+                .strip_suffix('/')
+                .unwrap();
+            // Evaluate each anchored path expression against whole filenames.
+            let paths = files.replace('\0', "\n");
+            assert!(!files.contains('\n'));
+            for [path, ..] in matches(&format!("(?m)^(?:{regex})$"), &paths) {
+                assert!(files.split_terminator('\0').any(|p| p == path));
+                owned.insert(path);
+            }
+        }
+        for pattern in &manager.match_strings {
+            let mut found = false;
+            for path in &owned {
+                if !matches(pattern, &read(path)).is_empty() {
+                    extracted.insert(path.clone());
+                    found = true;
+                }
+            }
+            assert!(found, "unmatched Renovate pattern: {pattern}");
+        }
+    }
+    for path in files
+        .split_terminator('\0')
+        .filter(|path| path.ends_with(".ts") || path.ends_with(".toml"))
+    {
+        if read(path)
+            .lines()
+            .any(|line| line.starts_with("// renovate: ") || line.starts_with("# renovate: "))
+        {
+            assert!(
+                extracted.contains(path),
+                "missing Renovate coverage: {path}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "test-chezmoi")]
+#[test]
+fn bootstrap_pins_match_ci_and_renovate_for_both_architectures() {
+    let verify: Value = serde_saphyr::from_str(&read(".github/workflows/verify.yml")).unwrap();
+    let version = verify["env"]["MISE_VERSION"].as_str().unwrap();
+    assert!(version.starts_with('v'));
+    let guide = read("docs/bootstrap.md");
+    let versions: Vec<_> = guide
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("mise_version="))
+        .collect();
+    assert_eq!(versions, [version, version]);
+    let config = renovate();
+    let manager = config
+        .custom_managers
+        .iter()
+        .find(|m| {
+            m.custom_type == "regex"
+                && m.dep_name_template.as_deref() == Some("jdx/mise")
+                && m.manager_file_patterns
+                    .iter()
+                    .any(|p| p == r"/^docs/bootstrap\.md$/")
+        })
+        .unwrap();
+    assert_eq!(
+        manager.datasource_template.as_deref(),
+        Some("github-release-attachments")
+    );
+    assert_eq!(manager.versioning_template.as_deref(), Some("semver"));
+    let extracted: Vec<_> = manager
+        .match_strings
+        .iter()
+        .flat_map(|pattern| matches(pattern, &guide))
+        .collect();
+    assert_eq!(extracted.len(), 2);
+    for [_, value, digest] in &extracted {
+        assert_eq!(value, version);
+        assert_eq!(digest.len(), 64);
+        assert!(
+            digest
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+    }
+    assert_ne!(extracted[0][2], extracted[1][2]);
+    assert!(config.package_rules.iter().any(|rule| {
+        rule["groupName"] == "mise"
+            && rule["matchPackageNames"]
+                .as_array()
+                .is_some_and(|packages| packages.iter().any(|p| p == "jdx/mise"))
+    }));
+}

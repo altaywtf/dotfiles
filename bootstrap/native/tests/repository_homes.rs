@@ -630,3 +630,73 @@ fn gateway_is_scoped_to_personal_hosts_and_preserves_local_environment() {
         assert_eq!(settings(&f), expected, "{profile}: gateway={gateway}");
     }
 }
+
+fn source_fixture() -> (Fixture, PathBuf, PathBuf) {
+    let f = Fixture::new("base");
+    let source = f.home.join("agent source");
+    let target = source.join("settings/claude-settings.json");
+    let link = f.home.join(".config/dotfiles/claude-settings.json");
+    f.write(
+        ".config/dotfiles/agent-source",
+        &format!("{}\n", source.display()),
+    );
+    f.write(
+        "agent source/settings/claude-settings.json",
+        r#"{"model":"local-model","env":{"LOCAL":"1"}}"#,
+    );
+    (f, target, link)
+}
+
+fn apply_source(f: &Fixture) -> std::io::Result<()> {
+    let mut tx =
+        dotfiles::Transaction::begin(&f.home, &["plan", "apply", "base"].map(String::from))?;
+    tx.prepare_fragments()?;
+    tx.apply_managed(&f.source, false)?;
+    tx.finish()
+}
+
+#[test]
+fn stored_source_links_before_render_and_retires_missing_targets() {
+    let (f, target, link) = source_fixture();
+    apply_source(&f).unwrap();
+    assert_eq!(fs::read_link(&link).unwrap(), target);
+    let settings: Value = serde_json::from_str(&f.read(SETTINGS)).unwrap();
+    assert_eq!(settings["model"], "local-model");
+    assert_eq!(settings["env"]["LOCAL"], "1");
+    assert_eq!(settings["env"]["DISABLE_ERROR_REPORTING"], "1");
+    fs::remove_file(target).unwrap();
+    apply_source(&f).unwrap();
+    assert_eq!(
+        link.symlink_metadata().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+}
+
+#[test]
+fn stored_source_never_replaces_a_handwritten_fragment() {
+    let (f, _, link) = source_fixture();
+    f.write(".config/dotfiles/claude-settings.json", "{}");
+    let error = apply_source(&f).unwrap_err().to_string();
+    assert!(
+        error.contains("refusing to replace local file") && error.contains("claude-settings.json"),
+        "{error}"
+    );
+    assert!(link.symlink_metadata().unwrap().is_file());
+    assert_eq!(fs::read(link).unwrap(), b"{}");
+}
+
+#[test]
+fn devbox_saves_selection_and_renders_git_sections() {
+    let f = Fixture::new("devbox");
+    let mut tx =
+        dotfiles::Transaction::begin(&f.home, &["plan", "apply", "devbox"].map(String::from))
+            .unwrap();
+    tx.prepare_fragments().unwrap();
+    tx.apply_managed(&f.source, false).unwrap();
+    tx.finish().unwrap();
+    assert_eq!(f.read(".config/dotfiles/profile").trim(), "devbox");
+    let config = f.read(".gitconfig");
+    for section in ["[core]", "[gpg]", "[include]"] {
+        assert!(config.lines().any(|line| line == section), "{section}");
+    }
+}
