@@ -27,7 +27,7 @@ const XcodePin = Schema.Struct({
 
 type XcodePin = typeof XcodePin.Type;
 
-export type XcodeRelease = {
+type XcodeRelease = {
   version: string;
   build: string;
   selected: boolean;
@@ -67,18 +67,18 @@ function parseCatalogLine(line: string): XcodeRelease | undefined {
   return release;
 }
 
-export function parseCatalog(contents: string): Array<XcodeRelease> {
+function parseCatalog(contents: string): Array<XcodeRelease> {
   return contents
     .split(/\r?\n/)
     .map(parseCatalogLine)
     .filter((entry): entry is XcodeRelease => entry !== undefined);
 }
 
-export function satisfiesPin(version: string, pin: string): boolean {
+function satisfiesPin(version: string, pin: string): boolean {
   return version === pin;
 }
 
-export function pickInstallTarget(
+function pickInstallTarget(
   releases: ReadonlyArray<XcodeRelease>,
   pin: string,
 ): XcodeRelease | undefined {
