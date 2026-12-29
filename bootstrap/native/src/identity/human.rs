@@ -36,7 +36,7 @@ fn private(path: &Path) -> Result<bool> {
         return Ok(false);
     }
     if fs::metadata(path).map_err(|_| IO)?.mode() & 0o077 != 0 {
-        return Err("Unsafe identity file permissions");
+        return Err("Identity file permissions must be owner-only");
     }
     Ok(true)
 }
@@ -210,7 +210,17 @@ fn create(path: &Path, text: &str) -> Result<()> {
 }
 
 fn key_pair(home: &Path, path: &str, public: &Path) -> Result<(String, Option<String>)> {
-    let text = run(home, "ssh-keygen", &["-y", "-P", "", "-f", path])?;
+    let text = match run(home, "ssh-keygen", &["-y", "-P", "", "-f", path]) {
+        Err("Identity tool failed") => {
+            // Encrypted OpenSSH keys still expose a public fingerprint.
+            return Err(if fingerprint(home, Path::new(path)).is_ok() {
+                "Key must be an unencrypted SSH private key"
+            } else {
+                "Key file is not an SSH private key"
+            });
+        }
+        result => result?,
+    };
     let temp = tempfile::tempdir().map_err(|_| IO)?;
     let derived = temp.path().join("derived.pub");
     fs::write(&derived, format!("{text}\n")).map_err(|_| IO)?;

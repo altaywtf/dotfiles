@@ -116,6 +116,49 @@ exit 17
 }
 
 #[test]
+fn license_uses_default_identity_and_only_unconfigured_hosts_allow_fallback() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let sudo = fixture(home);
+    put(
+        &sudo.config,
+        "SUDO_AGE_CIPHERTEXT_FILE='$HOME/test file'",
+        0o600,
+    );
+    let execute = || {
+        sudo.execute(
+            Path::new("/usr/bin/xcodebuild"),
+            &["-license", "accept"],
+            false,
+        )
+    };
+    assert!(execute().is_err());
+    put(
+        &home.join(".config/dotfiles/sudo-age-identity.txt"),
+        "fixture-key",
+        0o600,
+    );
+    // Spawn failure after staging must also remove the temporary helper.
+    assert_eq!(execute().unwrap_err().1, "Cannot run sudo command");
+    assert_eq!(fs::read_dir(&sudo.temporary).unwrap().count(), 0);
+    put(
+        &home.join("usr/bin/sudo"),
+        r#"#!/bin/sh
+set -eu
+test "$#" = 8
+test "$*" = '-k -A -p  -- /usr/bin/xcodebuild -license accept'
+test -z "${SUDO_PASSWORD_AGE-}${SUDO_AGE_BIN-}${SUDO_AGE_IDENTITY_FILE-}${SUDO_AGE_CIPHERTEXT_FILE-}"
+test "$("$SUDO_ASKPASS")" = synthetic
+"#,
+        0o700,
+    );
+    assert!(execute().unwrap().unwrap().success());
+    assert_eq!(fs::read_dir(&sudo.temporary).unwrap().count(), 0);
+    fs::remove_file(home.join("usr/bin/age")).unwrap();
+    assert_eq!(execute().unwrap_err().1, "Missing age");
+}
+
+#[test]
 fn nested_validation_gates_the_unprivileged_child() {
     let tmp = tempfile::tempdir().unwrap();
     let h = tmp.path();

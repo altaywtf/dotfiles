@@ -67,7 +67,7 @@ pub(super) fn ready(
     }
     check_local(home)?;
     let current = fs::read_to_string(allowed).map_err(|_| IO)?;
-    Ok(signers(home, user, paths)?
+    Ok(signers(home, user, paths, false)?
         .lines()
         .all(|expected| current.lines().any(|line| line == expected)))
 }
@@ -154,7 +154,7 @@ fn resolve(home: &Path, source: &Path, value: &str) -> Result<PathBuf> {
     Ok(source.parent().ok_or(IO)?.join(expand(home, value)))
 }
 
-fn signers(home: &Path, user: &Principal, paths: &Keys) -> Result<String> {
+fn signers(home: &Path, user: &Principal, paths: &Keys, warn_missing: bool) -> Result<String> {
     let public = run(home, "ssh-keygen", &["-y", "-P", "", "-f", &paths.signing])?;
     let mut entries = format!("{} {public}\n", user.email);
     let identities = home.join(".config/git/identities");
@@ -177,6 +177,12 @@ fn signers(home: &Path, user: &Principal, paths: &Keys) -> Result<String> {
         let (_, value) = entry.split_once('\n').ok_or(IO)?;
         let include = resolve(home, &identities, value)?;
         if !checked(&include, false).map_err(|_| IO)? {
+            if warn_missing {
+                eprintln!(
+                    "warning: directory identity include file is missing: {}",
+                    include.to_string_lossy().escape_debug()
+                );
+            }
             continue;
         }
         let key = git_value(home, &include, "user.signingkey")?;
@@ -226,7 +232,7 @@ pub(super) fn configure(
         return Err("A settled human profile is required");
     }
     check_local(home)?;
-    let contents = signers(home, user, paths)?;
+    let contents = signers(home, user, paths, profile.is_some())?;
     let mut settings = fields(home, user, paths)?;
     if profile.is_some() && profile != state.recorded {
         return Err("Profile changed during Git setup");
