@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -11,17 +11,6 @@ export function cleanupFixtures(): void {
   for (const path of temporaryDirectories.splice(0)) {
     rmSync(path, { force: true, recursive: true });
   }
-}
-
-type AgentFragmentsFixture = { home: string; root: string };
-
-export function createFixture(): AgentFragmentsFixture {
-  const root = mkdtempSync(join(tmpdir(), "dotfiles-agents-local-"));
-  temporaryDirectories.push(root);
-  const home = join(root, "home");
-  mkdirSync(home, { recursive: true });
-
-  return { home, root };
 }
 
 export function runWrapperResult(

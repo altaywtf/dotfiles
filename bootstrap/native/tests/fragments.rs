@@ -433,3 +433,97 @@ fn unsafe_fragment_diagnostics_explain_the_rejected_target() -> std::io::Result<
     }
     Ok(())
 }
+
+#[cfg(feature = "test-chezmoi")]
+#[test]
+fn fragment_messages_and_modes_follow_preview_and_apply() -> std::io::Result<()> {
+    use std::{env, os::unix::fs::symlink, process::Command};
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let config = home.join(".config/dotfiles");
+    fs::create_dir_all(&config)?;
+    let renderer = env::split_paths(&env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("chezmoi"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let mise = home.join("mise");
+    fs::write(
+        &mise,
+        "#!/bin/sh\ntest \"$1 $2 $3\" = '--no-config which chezmoi' || exit 1\necho \"$RENDERER\"\n",
+    )?;
+    fs::set_permissions(mise, fs::Permissions::from_mode(0o700))?;
+    let run = |action: &str, profile: &str, status: i32| -> std::io::Result<String> {
+        let out = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .current_dir("../..")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+            .env("DOTFILES_TEMPORARY_SOURCE", "1")
+            .env("RENDERER", &renderer)
+            .args(["files", action, "--profile", profile])
+            .output()?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(status), "{stderr}");
+        Ok(stderr.into_owned())
+    };
+    let link = config.join("claude-settings.json");
+    let target = home.join("checkout-settings");
+    symlink(&target, &link)?;
+    for profile in ["base", "devbox personal"] {
+        assert!(run("apply", profile, 1)?.contains("local agent fragment link is broken"));
+        assert!(!config.join("profile").exists());
+    }
+    fs::write(&target, "{}")?;
+    let mode = || fs::metadata(&target).map(|m| m.permissions().mode() & 0o777);
+    for bits in [0o660, 0o602] {
+        fs::set_permissions(&target, fs::Permissions::from_mode(bits))?;
+        assert!(
+            run("apply", "base", 1)?
+                .contains("local agent fragment must not grant group or other write access")
+        );
+        assert_eq!(mode()?, bits);
+    }
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
+    // An unsafe later fragment must block even the first permission repair.
+    let last = config.join("opencode.json");
+    symlink(&home, &last)?;
+    assert!(
+        run("apply", "base", 1)?.contains("local agent fragment must resolve to a regular file")
+    );
+    fs::remove_file(&last)?;
+    if !rustix::process::getuid().is_root() {
+        symlink("/usr/bin/true", &last)?;
+        assert!(
+            run("apply", "base", 1)?
+                .contains("local agent fragment must be owned by the current user")
+        );
+        fs::remove_file(&last)?;
+    }
+    let alias = home.join("other-file");
+    fs::write(&alias, "{}")?;
+    fs::set_permissions(&alias, fs::Permissions::from_mode(0o644))?;
+    fs::hard_link(&alias, &last)?;
+    for action in ["diff", "apply"] {
+        let error = run(action, "base", 1)?;
+        assert!(error.contains("local agent fragment must not have multiple hard links"));
+        assert!(!error.contains("owner-only access"));
+        assert_eq!(mode()?, 0o644);
+        assert_eq!(fs::metadata(&alias)?.permissions().mode() & 0o777, 0o644);
+        assert!(!config.join("profile").exists());
+    }
+    fs::remove_file(last)?;
+    let notice = |verb: &str| {
+        format!(
+            "{verb} local agent fragment to owner-only access: {}",
+            link.display()
+        )
+    };
+    assert!(run("diff", "base", 0)?.contains(&notice("would restrict")));
+    assert_eq!(mode()?, 0o644);
+    assert!(!config.join("profile").exists());
+    assert!(run("apply", "base", 0)?.contains(&notice("restricted")));
+    assert_eq!(mode()?, 0o600);
+    assert_eq!(fs::read_link(link)?, target);
+    assert!(!run("apply", "base", 0)?.contains("local agent fragment"));
+    Ok(())
+}
