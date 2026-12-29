@@ -297,19 +297,22 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
     let usage = || {
         (
             2,
-            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode|desktop|power\n       dotfiles darwin apply helium [--skip-running]\n       dotfiles darwin apply app-store [--dry-run]\n       dotfiles darwin check|apply packages --profile PROFILE".to_string(),
+            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode|desktop|power\n       dotfiles darwin apply helium [--skip-running]\n       dotfiles darwin apply app-store [--dry-run]\n       dotfiles darwin check|apply|cleanup packages --profile PROFILE".to_string(),
         )
     };
     let [action, name, rest @ ..] = args else {
         return Err(usage());
     };
-    if !home.is_absolute() || !matches!(action.as_str(), "check" | "apply") {
+    if !home.is_absolute()
+        || !(matches!(action.as_str(), "check" | "apply")
+            || (action == "cleanup" && name == "packages"))
+    {
         return Err(usage());
     }
     let check = action == "check";
     match (name.as_str(), rest) {
         ("packages", [flag, profile]) if flag == "--profile" => {
-            return brew::packages(home, profile, check);
+            return brew::packages(home, profile, action);
         }
         ("power", []) => policy::power(check),
         ("desktop", []) => host::desktop(Path::new("."), home, check),

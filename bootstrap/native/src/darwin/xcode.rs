@@ -2,7 +2,6 @@ use crate::clients::capture;
 use serde::Deserialize;
 use std::{
     env, fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -123,22 +122,6 @@ fn read(command: &mut Command, label: &str) -> Result<String> {
     Ok(reply.stdout)
 }
 
-fn owned_xcodes() -> Result<PathBuf> {
-    let output = read(Command::new("brew").arg("--prefix"), "brew --prefix")?;
-    let prefix = Path::new(output.trim());
-    if !prefix.is_absolute() || !prefix.is_dir() {
-        return Err((1, "Invalid Homebrew prefix".into()));
-    }
-    let owner = prefix.metadata().map_err(|e| (1, e.to_string()))?.uid();
-    if owner != rustix::process::getuid().as_raw() {
-        return Err((
-            1,
-            format!("Homebrew mutations must run as prefix owner (uid {owner})"),
-        ));
-    }
-    Ok(prefix.join("bin/xcodes"))
-}
-
 fn privileged(program: &Path, args: &[&str]) -> Result<()> {
     let status = Command::new("sudo")
         .arg("-n")
@@ -165,7 +148,9 @@ pub(super) fn run(repo: &Path, check: bool) -> Result<String> {
     let binary = if check {
         PathBuf::from("xcodes")
     } else {
-        owned_xcodes()?
+        super::brew::owned_prefix()
+            .map_err(|e| (1, e.to_string()))?
+            .join("bin/xcodes")
     };
     let query = |arg: &str| {
         read(
