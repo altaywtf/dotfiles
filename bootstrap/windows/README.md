@@ -17,8 +17,16 @@ cargo test --locked
 ```
 
 The tests use temporary files, `tar` and simulated downloads and registrations.
-On Windows the junction test also needs PowerShell 7. For real downloads
-and registry writes, run [verify.ps1](verify.ps1) on fresh GitHub-hosted
+On Windows the junction test also needs PowerShell 7. While the legacy
+backup command ships, Windows tests need the [pinned Node version](../../.node-version)
+for the [compatibility test](tests/portable/legacy.rs). On Linux run that
+comparison with `cargo test --locked --test portable legacy_portable -- --ignored`.
+It uses a synthetic home and checks both staging commands against the same
+expected reports, database rows, files and rejection cases. The Rust command
+also strips top-level `credentialID` from OpenCode parts; the legacy filter
+only removes that field on messages.
+
+For real downloads and registry writes, run [verify.ps1](verify.ps1) on fresh GitHub-hosted
 Windows runners after checkout and the same Node setup as
 [Windows verification](../../.github/workflows/verify.yml). From the checkout
 root in a `pwsh` step with `matrix.first: [Rust, Node]`:

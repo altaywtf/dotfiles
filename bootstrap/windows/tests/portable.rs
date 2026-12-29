@@ -10,6 +10,9 @@ use std::{
 #[path = "portable/recall.rs"]
 mod recall;
 
+#[path = "portable/legacy.rs"]
+mod legacy;
+
 const DB: &str = ".local/share/opencode/opencode.db";
 const CLAUDE: &str = ".claude/projects/p/one.jsonl";
 const SESSION: &str = ".codex/sessions/2026/session.jsonl";
@@ -325,9 +328,7 @@ fn fresh_destination_default_locations_and_complete_records_required() {
     rejected(f.cmd("no-messages").output().unwrap(), "Empty OpenCode");
 }
 
-#[test]
-fn linked_transcripts_are_rejected() {
-    let f = Fixture::new();
+fn link_transcripts(f: &Fixture) {
     let link = f.home.join(".claude/projects/link");
     let source = f.home.join(".codex");
     #[cfg(unix)]
@@ -336,5 +337,11 @@ fn linked_transcripts_are_rejected() {
     assert!(Command::new("pwsh.exe")
         .args(["-NoProfile", "-Command", "New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_SOURCE -ErrorAction Stop | Out-Null"])
         .env("LINK_PATH", link).env("LINK_SOURCE", source).status().unwrap().success());
+}
+
+#[test]
+fn linked_transcripts_are_rejected() {
+    let f = Fixture::new();
+    link_transcripts(&f);
     rejected(f.cmd("linked").output().unwrap(), "Linked transcript");
 }
