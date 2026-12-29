@@ -84,11 +84,27 @@ fn owned(path: &Path) -> io::Result<bool> {
     Ok(!super::linked(&fs::symlink_metadata(path)?))
 }
 
+#[cfg(windows)]
+fn git_home(path: &Path) -> io::Result<std::path::PathBuf> {
+    // Git expands DOS short names and prints drive paths without the verbatim prefix.
+    let canonical = path.canonicalize()?;
+    let text = canonical
+        .to_str()
+        .ok_or_else(|| Error::other("invalid profile path"))?;
+    let drive = Path::new(text.strip_prefix(r"\\?\").unwrap_or(text));
+    if !drive.is_absolute() || !inventory::real(drive)? {
+        return Err(Error::other("expected an unlinked drive path"));
+    }
+    Ok(drive.to_owned())
+}
+
 pub(super) fn run() -> super::Result<()> {
     let home = std::path::PathBuf::from(env::var_os("USERPROFILE").ok_or("missing USERPROFILE")?);
     if !home.is_absolute() || home.parent().is_none() || !inventory::real(&home)? {
         return Err("expected an absolute, unlinked user profile".into());
     }
+    #[cfg(windows)]
+    let home = git_home(&home)?;
     let runner = Runner {
         home: &home,
         deadline: Instant::now() + Duration::from_secs(900),
