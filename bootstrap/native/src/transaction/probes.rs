@@ -266,16 +266,27 @@ fn check_node(mut login: impl FnMut(&str) -> io::Result<String>) -> io::Result<(
     for (command, expected) in [
         ("npm config get prefix", root.clone()),
         ("npm root --global", root.join("lib/node_modules")),
-        (
-            "npm exec --yes -- node -p process.execPath",
-            root.join("bin/node"),
-        ),
     ] {
         if Path::new(&login(command)?) != expected {
             return Err(Error::other(format!(
                 "{command} resolves outside mise Node"
             )));
         }
+    }
+    // npm prepends local bin directories. Resolve links without requesting a package.
+    let command = "npm exec --offline --call 'command -v node'";
+    let node = PathBuf::from(login(command)?);
+    let expected = root.join("bin/node").canonicalize()?;
+    let metadata = expected.metadata()?;
+    if !node.is_absolute()
+        || node.canonicalize()? != expected
+        || !expected.starts_with(root.canonicalize()?)
+        || !metadata.is_file()
+        || metadata.permissions().mode() & 0o111 == 0
+    {
+        return Err(Error::other(format!(
+            "{command} resolves outside mise Node"
+        )));
     }
     Ok(())
 }
@@ -357,6 +368,43 @@ esac
     }
 
     #[test]
+    fn npm_exec_must_resolve_to_the_physical_mise_node() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("mise node");
+        fs::create_dir_all(root.join("bin"))?;
+        let node = root.join("bin/node");
+        fs::copy("/bin/sh", &node)?;
+        let link = tmp.path().join("node");
+        let check = || {
+            check_node(|command| {
+                let path = match command {
+                    "mise where node" | "npm config get prefix" => root.clone(),
+                    "mise which node" => node.clone(),
+                    "npm root --global" => root.join("lib/node_modules"),
+                    "npm exec --offline --call 'command -v node'" => link.clone(),
+                    _ => panic!("unexpected probe: {command}"),
+                };
+                Ok(path.display().to_string())
+            })
+        };
+        symlink("mise node/bin/node", &link)?;
+        check()?;
+        fs::remove_file(&link)?;
+        symlink("/bin/sh", &link)?;
+        assert!(
+            check()
+                .unwrap_err()
+                .to_string()
+                .contains("outside mise Node")
+        );
+        fs::remove_file(&node)?;
+        symlink("/bin/sh", &node)?;
+        assert!(check().is_err());
+        Ok(())
+    }
+
+    #[test]
     fn every_human_profile_runs_exactly_its_shell_commands() -> io::Result<()> {
         use Selection::*;
         let temp = tempfile::tempdir()?;
@@ -366,6 +414,8 @@ esac
         let android = home.join("android");
         fs::create_dir_all(ghostty.parent().unwrap())?;
         fs::create_dir(&android)?;
+        fs::create_dir_all(home.join("runtime/bin"))?;
+        fs::copy("/bin/sh", home.join("runtime/bin/node"))?;
         let shell = home.join("shell");
         fs::write(
             &shell,
@@ -373,9 +423,9 @@ esac
 set -eu
 echo "$1 $2" >> "$HOME/commands"
 case "$2" in
-    'mise where node'|'npm config get prefix') echo /runtime;;
-    'mise which node'|'npm exec --yes -- node -p process.execPath') echo /runtime/bin/node;;
-    'npm root --global') echo /runtime/lib/node_modules;;
+    'mise where node'|'npm config get prefix') echo "$HOME/runtime";;
+    'mise which node'|"npm exec --offline --call 'command -v node'") echo "$HOME/runtime/bin/node";;
+    'npm root --global') echo "$HOME/runtime/lib/node_modules";;
     'gh auth status '*) echo 0;;
     'printf %s "$ANDROID_HOME"') echo "$HOME/android";;
     'command -v adb') echo "$HOME/android/platform-tools/adb";;
@@ -476,7 +526,7 @@ esac
                 "mise which node",
                 "npm config get prefix",
                 "npm root --global",
-                "npm exec --yes -- node -p process.execPath",
+                "npm exec --offline --call 'command -v node'",
                 "printf %s \"$ANDROID_HOME\"",
                 "command -v adb",
                 "command -v emulator",

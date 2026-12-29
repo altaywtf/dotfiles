@@ -10,8 +10,8 @@ use std::{
     time::SystemTime,
 };
 
-#[path = "../../../verify/lab/legacy.rs"]
-mod legacy;
+#[path = "../../../verify/lab/cached.rs"]
+mod cached_native;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CANDIDATE: &str = env!("CARGO_BIN_EXE_dotfiles");

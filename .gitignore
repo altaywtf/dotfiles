@@ -12,6 +12,5 @@ agents/local.json
 /chezmoi/*dot_config/*dotfiles/*zshenv.local*
 Brewfile.composed.*
 Brewfile.local
-.vitest/
 .claude/worktrees/
 /.worktrees/

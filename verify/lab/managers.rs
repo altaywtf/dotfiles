@@ -49,13 +49,16 @@ fn check_loaded(mac: bool, report: &str, args: &[String]) -> io::Result<()> {
 
 #[test]
 fn stale_loaded_jobs_are_rejected() {
-    let old = ["node", "run.ts", "software-update"].map(String::from);
-    let new = ["dotfiles", "software-update"].map(String::from);
+    let old = ["/initial/dotfiles", "software-update", "--"].map(String::from);
+    let new = ["/replacement/dotfiles", "software-update", "--"].map(String::from);
     for (mac, report) in [
-        (true, "arguments = {\n node\n run.ts\n software-update\n}"),
+        (
+            true,
+            "arguments = {\n /initial/dotfiles\n software-update\n --\n}",
+        ),
         (
             false,
-            "{ path=node ; argv[]=node run.ts software-update ; }",
+            "{ path=/initial/dotfiles ; argv[]=/initial/dotfiles software-update -- ; }",
         ),
     ] {
         check_loaded(mac, report, &old).unwrap();

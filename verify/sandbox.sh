@@ -125,43 +125,64 @@ local_release() {
   cp "$HOME/v${2:-0.0.1}/$platform.pin" "$dir/$platform.pin"
 }
 
+check_backup() {
+  local backups=("$HOME"/.zprofile.backup.*)
+  test "${#backups[@]}" -eq 1
+  test -f "${backups[0]}"
+  test ! -L "${backups[0]}"
+  printf 'local login settings\n' | cmp - "${backups[0]}"
+}
+
+check_upgrade() {
+  test "$(git symbolic-ref HEAD)" = refs/heads/main
+  test "$(git rev-parse --symbolic-full-name '@{upstream}')" = refs/remotes/origin/main
+  test "$(git symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/main
+  test "$(git -C "$HOME/upgrade.git" symbolic-ref HEAD)" = refs/heads/main
+  test "$(git rev-parse HEAD)" = "$1"
+  printf '%s\n' "${profile[*]/--/}" | cmp - ~/.config/dotfiles/profile
+  test ! -e ~/.config/dotfiles/profile.pending
+}
+
 apply_previous() {
+  : "${SANDBOX_PREVIOUS:?supply the certified native predecessor archive}"
   : "${input:?supply the new release or candidate archive}"
   test "$(git symbolic-ref --short HEAD)" = verified
   git merge-base --is-ancestor HEAD "$next"
-  # The synthetic origin retains the tree of the held f4d4f616 revision.
-  if [ "$(git rev-parse 'HEAD^{tree}')" = 27cfcf6a43b8a99920310113ec2ad822dc636f47 ]; then
-    if [ -n "${SANDBOX_PREVIOUS:-}" ]; then
-      echo 'Unexpected native archive for the held legacy revision' >&2
-      exit 2
-    fi
-    legacy=true
-    mise trust
-  else
-    legacy=false
-    activated "$PWD"
-    : "${SANDBOX_PREVIOUS:?supply the verified native predecessor archive}"
-    mirror 0.0.0 "$SANDBOX_PREVIOUS"
-    local_release "$PWD" 0.0.0
-    git add -f bootstrap/native/launch.sh "bootstrap/native/$platform.pin"
-    git -c user.name=sandbox -c user.email=sandbox@localhost commit -qm 'Mirror predecessor locally'
-    # Keep the next tree intact and the update a fast-forward.
-    next="$(git -c user.name=sandbox -c user.email=sandbox@localhost commit-tree "$next^{tree}" -p HEAD -m next)"
-  fi
+  mirror 0.0.0 "$SANDBOX_PREVIOUS"
+  local_release "$PWD" 0.0.0
+  cmp "$HOME/v0.0.0/$platform.pin" "bootstrap/native/$platform.pin"
+  git add -f bootstrap/native/launch.sh "bootstrap/native/$platform.pin"
+  git -c user.name=sandbox -c user.email=sandbox@localhost commit -qm 'Mirror predecessor locally'
+  baseline="$(git rev-parse HEAD)"
+  git branch -m main
+  git push -qu origin main
+  git -C "$HOME/upgrade.git" symbolic-ref HEAD refs/heads/main
+  git remote set-head origin main
+  # Parent the exact next tree on the mirrored baseline for a clean fast-forward.
+  next="$(git -c user.name=sandbox -c user.email=sandbox@localhost commit-tree "$next^{tree}" -p HEAD -m next)"
+  test "$(git rev-parse "$next^")" = "$baseline"
   git worktree add -q --detach "$HOME/release" "$next"
   activated "$HOME/release"
+  test ! -e node_modules
   ./dotfiles prepare
+  printf 'local login settings\n' > ~/.zprofile
   ./dotfiles apply "${profile[@]}"
-  if ! "$legacy"; then test ! -e node_modules; fi
+  check_upgrade "$baseline"
+  check_backup
+  cmp chezmoi/dot_zprofile ~/.zprofile
   printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
 }
 
-converge_previous() {
-  if "$legacy"; then
-    mise -C "$HOME" exec -- node "$HOME/dotfiles/maintenance/converge.ts"
-  else
-    ./dotfiles converge
-  fi
+publish_upgrade() {
+  revision="$(git -C "$HOME/release" rev-parse HEAD)"
+  git merge-base --is-ancestor "$next" "$revision"
+  # An updater following the default branch would consume this extra commit.
+  git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit --allow-empty -qm unapproved
+  git -C "$HOME/release" push -q origin "$revision:refs/heads/verified" HEAD:refs/heads/main
+  git worktree remove "$HOME/release"
+  test "$(git rev-parse origin/verified)" = "$revision"
+  test "$(git rev-parse origin/main^)" = "$revision"
+  check_upgrade "$baseline"
 }
 
 if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
@@ -172,25 +193,12 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   test ! -e node_modules
   if [ -n "$next" ]; then
     apply_previous
-    if "$legacy"; then
-      # Reproduce the obsolete setting that the installed Node caller repairs.
-      sed -i '/^\[misc\]$/a no_self_update = true' "$HOME/.config/topgrade.toml"
-      grep -Fx 'no_self_update = true' "$HOME/.config/topgrade.toml"
-    fi
     cp "$HOME/.config/topgrade.toml" "$HOME/previous.toml"
     # Redirect both downloads without selecting the launcher's file:// pin shortcut.
     sed -e "s|[$]base/|file://\$HOME/|g" -e "s|'=https'|'=file'|" \
       "$HOME/release/bootstrap/native/launch.sh" > "$HOME/local-launch.sh"
     cat "$HOME/local-launch.sh" > "$HOME/release/bootstrap/native/launch.sh"
-    config=chezmoi/private_dot_config/topgrade.toml.tmpl
-    if "$legacy"; then
-      printf '%s\n' '[misc]' 'only = ["custom_commands"]' '[commands]' \
-        '"Managed dotfiles" = "'"$HOME"'/update converge"' \
-        '"Codex history" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --history --scheduled"' \
-        '"Transcript archive" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --scheduled"' \
-        '"Host hygiene" = "node '"$HOME"'/dotfiles/maintenance/hygiene.ts --apply --scheduled"' > "$HOME/release/$config"
-    fi
-    git -C "$HOME/release" add -f dotfiles bootstrap/native/active bootstrap/native/launch.sh "$config"
+    git -C "$HOME/release" add bootstrap/native/launch.sh
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm candidate
     # Simulate a verified push that skipped publication after the stable release.
     git init -q --bare "$HOME/tags.git"
@@ -198,12 +206,11 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     git -C "$HOME/release" push -q "$HOME/tags.git" HEAD:refs/tags/v0.0.1
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit --allow-empty -qm 'docs: skip release'
     git -C "$HOME/release" push -q "$HOME/tags.git" HEAD:refs/tags/v0.0.2-rc.1
-    revision="$(git -C "$HOME/release" rev-parse HEAD)"
-    git -C "$HOME/release" push -q origin HEAD:verified
-    git worktree remove "$HOME/release"
+    publish_upgrade
+    test "$(git -C "$HOME/tags.git" rev-parse refs/tags/v0.0.1)" = "$(git rev-parse "$revision^")"
     mv "$archive" "$archive.offline"
-    if converge_previous > ~/upgrade.log 2>&1; then exit 1; fi
-    test "$(git rev-parse HEAD)" = "$revision"
+    if ./dotfiles converge > ~/upgrade.log 2>&1; then exit 1; fi
+    check_upgrade "$revision"
     grep -qF "dotfiles-$platform.tar.gz" ~/upgrade.log
     cached_pin="$HOME/.cache/dotfiles/releases/$revision/$platform.pin"
     cmp "$HOME/$platform.pin" "$cached_pin"
@@ -211,64 +218,36 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     mv "$HOME/tags.git" "$HOME/tags.offline"
     mv "$HOME/v0.0.1/$platform.pin" "$HOME/pin.offline"
     test ! -e .git/dotfiles-converge.lock
-    if "$legacy"; then mv node_modules "$HOME/old-dependencies"; fi
     test ! -e node_modules
+    check_backup
     cmp "$HOME/previous.toml" "$HOME/.config/topgrade.toml"
     glab_config="$HOME/.config/glab-cli/config.yml"
     if [ -f "$glab_config" ]; then cp "$glab_config" "$HOME/glab.before"; fi
     receipt="$HOME/.local/state/dotfiles/updates/software-update.json"
+    # Run the scheduled native entry point with a private task list, never Topgrade.
+    ln -s "$HOME/dotfiles/dotfiles" "$HOME/update"
     scheduled() (
       cd "$HOME"
-      if ! "$legacy"; then exec ./update software-update -- "$@"; fi
-      env PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" \
-        "$HOME/.local/share/mise/installs/node/latest/bin/node" "$HOME/dotfiles/maintenance/run.ts" software-update -- "$@"
+      ./update software-update -- "$@"
     )
-    # Exercise the installed job's exact command, but only run the four fixture tasks.
-    # Replace the shim by rename: writing through a mise link can overwrite mise itself.
     cat > "$HOME/fixture-tasks" <<'TASKS'
 #!/bin/sh
 set -eu
-if [ "$0" = "$HOME/fixture-tasks" ]; then
-  task() { "$HOME/update" "$@"; }
-else
-  steps="github_cli_extensions custom_commands"
-  if [ "$(uname)" = Darwin ]; then steps="brew_formula brew_cask $steps"; fi
-  test "$*" = "--config $HOME/.config/topgrade.toml --no-tmux --no-ask-retry --only $steps --notify-end on_failure --yes"
-  task() {
-    script=$1
-    shift
-    node "$HOME/dotfiles/maintenance/$script.ts" "$@"
-  }
-fi
 "$HOME/update" converge
-task transcripts --history --scheduled
+"$HOME/update" transcripts --history --scheduled
 echo 'Fixture completed: Codex history'
-task transcripts --scheduled
+"$HOME/update" transcripts --scheduled
 echo 'Fixture completed: Transcript archive'
-task hygiene --apply --scheduled
+"$HOME/update" hygiene --apply --scheduled
 echo 'Fixture completed: Host hygiene'
 TASKS
     chmod 755 "$HOME/fixture-tasks"
-    slot() (
-      if ! "$legacy"; then
-        scheduled "$HOME/fixture-tasks"
-        exit $?
-      fi
-      shim="$HOME/.local/share/mise/shims/topgrade"
-      if [ -e "$shim" ] || [ -L "$shim" ]; then
-        mv "$shim" "$HOME/saved-shim" || exit 1
-        trap 'mv -f "$HOME/saved-shim" "$shim"' EXIT
-      else
-        trap 'rm -f "$shim"' EXIT
-      fi
-      cp "$HOME/fixture-tasks" "$shim" || exit 1
-      scheduled "$shim" --config "$HOME/.config/topgrade.toml" \
-        --no-tmux --no-ask-retry --no-self-update --notify-end on_failure --yes
-    )
-    ln -s "$HOME/dotfiles/dotfiles" "$HOME/update"
+    slot() { scheduled "$HOME/fixture-tasks"; }
     if slot > ~/retry.log 2>&1; then exit 1; fi
+    check_upgrade "$revision"
     grep -qF "dotfiles-$platform.tar.gz" ~/retry.log
     test ! -e "$receipt"
+    check_backup
     cmp "$HOME/previous.toml" "$HOME/.config/topgrade.toml"
     test ! -e .git/dotfiles-converge.lock
     mv "$archive.offline" "$archive"
@@ -276,9 +255,11 @@ TASKS
     scheduled sh -c 'exit 23' || status=$?
     test "$status" -eq 23
     grep -qF '"exitCode":23,' "$receipt"
-    if "$legacy"; then slot; else scheduled "$HOME/update" converge; fi 2>&1 | tee ~/first-slot.log
+    scheduled "$HOME/update" converge 2>&1 | tee ~/first-slot.log
+    check_upgrade "$revision"
     grep -F "Dotfiles converged at $revision" ~/first-slot.log
-    if "$legacy"; then cmp "$config" "$HOME/.config/topgrade.toml"; else ./dotfiles files verify; fi
+    ./dotfiles files verify
+    check_backup
     grep -qF '"exitCode":0,' "$receipt"
     test -n "$(find "$receipt" -type f -perm 0600)"
     if [ "$(uname)" = Darwin ]; then ./dotfiles files check; else ./dotfiles check; fi
@@ -301,10 +282,12 @@ TASKS
       ./update hygiene --apply --scheduled | grep -F 'next run is not due'
       if [ "$(uname)" = Darwin ]; then ./dotfiles/dotfiles files check; else ./dotfiles/dotfiles check; fi
     )
+    check_upgrade "$revision"
     awk '/"exitCode":0,/ { successes++ } END { exit successes != 2 }' \
       "$logs"/software-update-history-*.log
     snapshot > ~/after
     diff -u ~/before ~/after
+    check_backup
     cmp "$HOME/$platform.pin" "$cached_pin"
     # A cached executable alone cannot authorize this checkout offline.
     mv "$cached_pin" "$HOME/cached.pin"
@@ -400,13 +383,13 @@ if [ -n "$next" ]; then
   local_release "$HOME/release"
   git -C "$HOME/release" add -f bootstrap/native/launch.sh "bootstrap/native/$platform.pin"
   git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm 'Use local release archive'
-  next="$(git -C "$HOME/release" rev-parse HEAD)"
-  git -C "$HOME/release" push -q origin HEAD:verified
-  git worktree remove "$HOME/release"
-  converge_previous
-  if ! "$legacy"; then test ! -e node_modules; fi
+  publish_upgrade
+  ./dotfiles converge
+  check_upgrade "$revision"
+  cmp "$HOME/$platform.pin" "bootstrap/native/$platform.pin"
+  check_backup
+  test ! -e node_modules
   export PATH="$HOME/.local/share/mise/shims:$PATH"
-  test "$(git rev-parse HEAD)" = "$next"
   activated "$PWD"
   ./dotfiles prepare
   grep -qx 'export MINE=1' ~/.zshrc

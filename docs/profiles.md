@@ -71,22 +71,25 @@ access requires separate setup.
 
 ## Windows Terminal
 
-On Windows 11, install Windows Terminal and PowerShell 7. Use the repository
-[Node](../.node-version) and [pnpm](../package.json) versions. Run these commands
-from the checkout as the desktop user. Replace `my-terminal` with a unique
-profile name and keep the same name for updates.
+On Windows 11, install Windows Terminal and PowerShell 7. Build the
+[Windows executable](../bootstrap/windows/README.md#build) from the checkout.
+As the desktop user, run these commands from the checkout root. Replace
+`my-terminal` with a unique profile name. For an existing installation,
+reuse its exact name so the installer can check the fragment and repair
+missing font registrations in place.
 
 ```powershell
-pnpm install --frozen-lockfile
-node bootstrap/windows/apply.ts my-terminal
-node bootstrap/windows/apply.ts my-terminal --check
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+.\bootstrap\windows\target\release\dotfiles-windows.exe my-terminal
+.\bootstrap\windows\target\release\dotfiles-windows.exe my-terminal --check
 ```
 
-The [installer](../bootstrap/windows/apply.ts) registers [OpenMono Nerd](../bootstrap/openmono.json)
+The [installer](../bootstrap/windows/src/main.rs) registers [OpenMono Nerd](../bootstrap/openmono.json)
 for this user. Sign out and back in to load new fonts. Open `wt.exe -p my-terminal`
 and check the font and colors. To make it the default, select it in **Settings → Startup**.
 
-The [fragment](../bootstrap/windows/terminal.ts) uses the
+The [fragment](../bootstrap/windows/src/terminal.json.tmpl) uses the
 [GitHub Dark High Contrast palette](https://github.com/mbadolato/iTerm2-Color-Schemes/blob/master/windowsterminal/GitHub%20Dark%20High%20Contrast.json)
 on black. Terminal keeps personal overrides in `settings.json`. The check
 compares the fragment, font files and user registrations. It cannot see

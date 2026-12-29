@@ -1,4 +1,4 @@
-# Run through brew-bundle.ts so the shared Brewfile installs first.
+# The native installer applies the shared Brewfile before this one.
 
 tap "anomalyco/tap", trusted: true
 

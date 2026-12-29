@@ -19,16 +19,11 @@ fn platform() -> Option<&'static str> {
 #[test]
 fn launcher_and_installed_task_marker_switch_together() -> io::Result<()> {
     let marker = Path::new("active");
-    let active = marker.try_exists()?;
+    assert!(marker.try_exists()?);
     assert!(!marker.is_symlink());
-    assert_eq!(active, marker.is_file());
+    assert!(marker.is_file());
     let launcher = fs::read_to_string("../../dotfiles")?;
-    if active {
-        assert_eq!(launcher, include_str!("../entry.sh"));
-    } else {
-        assert!(launcher.contains("bootstrap/cli.ts"));
-        assert_ne!(launcher, include_str!("../entry.sh"));
-    }
+    assert_eq!(launcher, include_str!("../entry.sh"));
     Ok(())
 }
 

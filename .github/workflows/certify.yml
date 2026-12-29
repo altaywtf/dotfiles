@@ -111,7 +111,7 @@ jobs:
           evidence
           gh api "$repo/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" | jq -e '
             ["verify","verify-linux","Apply base","Apply devbox --managed",
-             "Apply devbox --managed --from FETCH_HEAD","Apply workstation","Report the held verified revision",
+             "Apply upgrade","Apply workstation","Report the held verified revision",
              ("Package CLI on "+("macos-26","ubuntu-24.04","ubuntu-24.04-arm")),
              ("publish / "+("plan","sign","smoke (macos-26)","smoke (ubuntu-24.04)",
                "smoke (ubuntu-24.04-arm)","prepare","attest","publish","inspect","check"))] as $names |

@@ -70,18 +70,21 @@ fn dependency(line: &str) -> Option<&'static str> {
 
 fn reference(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
+    // Module syntax can survive a copy into an extensionless hook or a template.
+    if let Some(module) = lower.trim_start().strip_prefix("import ")
+        && (module.contains(" from ") || module.trim_start().starts_with(['"', '\'']))
+    {
+        return true;
+    }
     lower
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .any(|word| {
-            matches!(
+            word.strip_prefix("node").is_some_and(|version| {
+                !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit())
+            }) || matches!(
                 word,
                 "node"
                     | "nodejs"
-                    | "node12"
-                    | "node16"
-                    | "node20"
-                    | "node24"
-                    | "node26"
                     | "node_options"
                     | "node_path"
                     | "node_modules"
@@ -94,6 +97,11 @@ fn reference(line: &str) -> bool {
                     | "bunx"
                     | "deno"
                     | "yarn"
+                    | "yarnpkg"
+                    | "jiti"
+                    | "webpack"
+                    | "eslint"
+                    | "prettier"
                     | "tsx"
                     | "tsc"
                     | "tsserver"
@@ -122,12 +130,34 @@ fn reference(line: &str) -> bool {
             "process.env",
             "process.argv",
             "process.exit(",
+            "process.exitcode",
+            "process.stdout",
+            "process.stderr",
+            "process.execpath",
+            "process.platform",
+            "process.versions",
+            "process.cwd(",
+            "globalthis.",
+            "buffer.from(",
+            "json.stringify(",
+            "import(",
+            "import (",
+            "import.meta.",
+            "export default ",
+            "export const ",
+            "export function ",
+            "export async function ",
+            "export class ",
+            "new promise(",
             "module.exports",
             "exports.handler",
             "require(",
             "require (",
             "console.log(",
             "console.error(",
+            "console.warn(",
+            "console.info(",
+            "console.debug(",
             "actions/core",
         ]
         .iter()
@@ -195,6 +225,14 @@ pub fn findings(path: &str, text: &str) -> Vec<(usize, &'static str)> {
                     || line.contains("'''"))
             {
                 tools = false;
+            }
+            // The table describes file effects. Column widths change with the links.
+            if path == "docs/agents.md"
+                && line
+                    .split_whitespace()
+                    .eq(["|", "File", "|", "Effect", "|"])
+            {
+                return None;
             }
             let kind = if tools && profile_pin(path, line) {
                 "profile-pin"

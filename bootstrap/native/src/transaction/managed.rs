@@ -468,8 +468,7 @@ pub(crate) fn files(home: &Path, mut args: Vec<String>) -> Result<String, (u8, S
             return Err((2, "use dotfiles agent for dedicated accounts".into()));
         }
     };
-    let temporary = super::services::omit_updater(&std::env::current_dir().map_err(fail)?, target)
-        .map_err(fail)?;
+    let temporary = super::services::detached();
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
     let source = Path::new("chezmoi").canonicalize().map_err(fail)?;
     let binary = renderer(&source).map_err(fail)?;

@@ -167,9 +167,9 @@ exec "$HOME/bin/renderer" "$@""#,
 case "$*" in
   '--no-config which chezmoi '*) echo lookup >> "$HOME/lookups"; echo "$HOME/bin/chezmoi";;
   'where node@24.0.0') exit 1;;
-  'install') test ! -f "$HOME/fail-runtime"; /bin/mkdir -p "$HOME/runtime"; echo '#!/bin/sh
-echo v24.0.0' > "$HOME/runtime/node"; /bin/chmod +x "$HOME/runtime/node";;
-  'which node') echo "$HOME/runtime/node";;
+  'install') test ! -f "$HOME/fail-runtime"; /bin/mkdir -p "$HOME/runtime/bin"; echo '#!/bin/sh
+echo v24.0.0' > "$HOME/runtime/bin/node"; /bin/chmod +x "$HOME/runtime/bin/node";;
+  'which node') echo "$HOME/runtime/bin/node";;
   'where node') echo "$HOME/runtime";;
   'run --global dotfiles:runtime-packages')
     test -f "$HOME/.scheduled"
@@ -260,11 +260,12 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
     assert!(invoke("agents", &["sync"], 3)?.contains("profile lock"));
     assert!(!home.join("actions").exists());
     drop(lock);
+    // A leftover legacy runner without its dependencies must not hide native jobs.
     fs::create_dir(repo.join("maintenance"))?;
     fs::write(repo.join("maintenance/run.ts"), "")?;
     fs::write(
         repo.join("chezmoi/dot_scheduled.tmpl"),
-        "{{ if .temporarySource }}omitted{{ else }}enabled{{ end }}",
+        "{{ if .temporarySource }}omitted{{ else }}rendered{{ end }}",
     )?;
     let first = home.join("initial");
     fs::create_dir(&first)?;
@@ -274,10 +275,14 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
             .current_dir(&repo)
             .env_clear()
             .env("HOME", &first)
+            .env("DOTFILES_TEMPORARY_SOURCE", "1")
             .env("PATH", &bin)
             .args(args)
             .output()?;
         assert_eq!(result.status.code(), Some(code), "{result:?}");
+        if code == 1 {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("runs updates from"));
+        }
         if code == 2 && args.contains(&"--agent-source") {
             assert!(String::from_utf8_lossy(&result.stderr).contains("existing directory"));
         }
@@ -308,7 +313,19 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
         "devbox personal"
     };
     assert!(initial(&["apply"], 0)?.contains(&format!("Applied {role}")));
+    assert_eq!(fs::read_to_string(first.join(".scheduled"))?, "omitted");
     assert_eq!(fs::read_to_string(&initial_marker)?, format!("{role}\n"));
+    let job = first.join(".config/systemd/user/dotfiles-software-update.service");
+    fs::create_dir_all(job.parent().unwrap())?;
+    let legacy = format!(
+        "ExecStart=\"node\" \"{}/maintenance/run.ts\"",
+        repo.display()
+    );
+    fs::write(&job, &legacy)?;
+    initial(&["diff"], 1)?;
+    initial(&["apply"], 1)?;
+    assert_eq!(fs::read_to_string(&job)?, legacy);
+    fs::remove_file(job)?;
     let compare = |args: &[&str]| -> io::Result<()> {
         let actions = home.join("actions");
         fs::write(&actions, "")?;
@@ -371,11 +388,13 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
             expected
         );
     }
+    let disabled = home.join(".local/state/dotfiles/updates/software-update.disabled");
+    fs::create_dir_all(disabled.parent().unwrap())?;
+    fs::write(&disabled, "opt-out")?;
     compare(&[])?;
-    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "omitted");
+    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "rendered");
+    assert_eq!(fs::read(&disabled)?, b"opt-out");
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base");
-    fs::create_dir_all(repo.join("bootstrap/native"))?;
-    fs::write(repo.join("bootstrap/native/active"), "")?;
     let switch = ["base", "--personal", "--switch-profile"];
     let lookups = fs::read(home.join("lookups"))?;
     let config = marker.parent().unwrap();
@@ -446,7 +465,8 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
     run(&switch, 0)?;
     assert!(!pending.exists());
     run(&[], 0)?;
-    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "enabled");
+    assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "rendered");
+    assert_eq!(fs::read(&disabled)?, b"opt-out");
     assert_eq!(
         fs::read_to_string(home.join(".claude/settings.json"))?,
         "{}"
@@ -498,7 +518,7 @@ test -z "${UNRELATED:-}"
 case "$2" in
     'mise doctor') if [ -e "$HOME/bad-path" ]; then echo 'tool paths are not first in PATH' >&2; fi;;
     'mise where node'|'npm config get prefix') echo "$HOME/runtime";;
-    'mise which node'|'npm exec '*) echo "$HOME/runtime/bin/node";;
+    'mise which node'|"npm exec --offline --call 'command -v node'") echo "$HOME/runtime/bin/node";;
     'npm root --global') echo "$HOME/runtime/lib/node_modules";;
     'gh auth status '*) echo 0;;
     'printf %s "$ANDROID_HOME"') echo "$HOME/android";;
@@ -697,6 +717,7 @@ if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
     );
     assert_eq!(value["localPreference"], "keep");
     initial(&["files", "apply", "--profile", role], 0)?;
+    assert_eq!(fs::read_to_string(first.join(".scheduled"))?, "omitted");
     assert_eq!(fs::read(&settings)?, settled);
     #[cfg(target_os = "linux")]
     verify_gateway_switches(&first, &bin, &repo)?;
