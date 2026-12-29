@@ -12,6 +12,7 @@ pub mod clients;
 mod codex;
 #[cfg(target_os = "macos")]
 mod darwin;
+mod devbox_services;
 mod doctor;
 mod hygiene;
 mod identity;
@@ -152,6 +153,11 @@ pub fn run() -> Result<String, (u8, String)> {
         && cmd == "audit"
     {
         return audit::run(&home, rest);
+    }
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "devbox-services"
+    {
+        return devbox_services::run(&home, rest);
     }
     if let [command, name] = args.as_slice()
         && command == "profile-data"

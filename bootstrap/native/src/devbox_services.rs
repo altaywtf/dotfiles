@@ -78,7 +78,7 @@ fn check_updater(
     Ok("ok software updates are not enrolled".into())
 }
 
-pub fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
+pub(crate) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
     match args {
         [flag] if flag == "-h" || flag == "--help" => {
             return Ok("Usage: dotfiles devbox-services".into());
