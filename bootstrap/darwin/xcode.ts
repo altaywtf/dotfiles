@@ -231,7 +231,6 @@ const installRelease = Effect.fn("installXcodeRelease")(function* (pin: XcodePin
       target.version,
       "--update",
       "--experimental-unxip",
-      "--empty-trash",
       "--no-superuser",
       "--no-color",
     ],

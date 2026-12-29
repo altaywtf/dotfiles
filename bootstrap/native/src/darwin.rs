@@ -14,9 +14,11 @@ use wait_timeout::ChildExt;
 mod brew;
 mod helium;
 mod host;
+mod policy;
 mod xcode;
 pub(crate) use brew::{check_packages, maintain_packages};
 pub(crate) use host::check_host;
+pub(crate) use policy::apply_photos;
 
 fn require(command: &mut Command) -> io::Result<()> {
     let mut child = command.stdin(Stdio::null()).spawn()?;
@@ -295,7 +297,7 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
     let usage = || {
         (
             2,
-            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode\n       dotfiles darwin check|apply packages --profile PROFILE".to_string(),
+            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode|desktop|power\n       dotfiles darwin apply helium [--skip-running]\n       dotfiles darwin apply app-store [--dry-run]\n       dotfiles darwin check|apply packages --profile PROFILE".to_string(),
         )
     };
     let [action, name, rest @ ..] = args else {
@@ -309,6 +311,10 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
         ("packages", [flag, profile]) if flag == "--profile" => {
             return brew::packages(home, profile, check);
         }
+        ("power", []) => policy::power(check),
+        ("desktop", []) => host::desktop(Path::new("."), home, check),
+        ("app-store", []) if !check => policy::app_store(false),
+        ("app-store", [flag]) if !check && flag == "--dry-run" => policy::app_store(true),
         ("helium", []) if !check => helium::apply(home, false),
         ("helium", [flag]) if !check && flag == "--skip-running" => helium::apply(home, true),
         ("openmono", []) => openmono(home, check),

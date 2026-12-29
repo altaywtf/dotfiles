@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-fn power(text: &str) -> bool {
+pub(super) fn power(text: &str) -> bool {
     let mut ac = false;
     let mut settings = BTreeMap::new();
     for line in text.lines() {
@@ -25,7 +25,7 @@ fn power(text: &str) -> bool {
         .all(|k| settings.get(k) == Some(&"0"))
 }
 
-fn disabled(text: &str) -> bool {
+pub(super) fn disabled(text: &str) -> bool {
     text.lines().any(|line| {
         line.split_once("=>").is_some_and(|(service, value)| {
             service.trim() == "\"com.apple.photoanalysisd\""
@@ -80,20 +80,78 @@ fn wallpaper(index: &Path) -> io::Result<bool> {
     Ok(config["systemColor"]["black"].is_object())
 }
 
+fn defaults_command(repo: &Path, baseline: &str, check: bool) -> Command {
+    let mut cmd = Command::new("mise");
+    cmd.arg("-C")
+        .arg(repo)
+        .args(["-E", baseline, "bootstrap", "macos", "defaults"]);
+    cmd.args(if check {
+        ["status", "--missing"]
+    } else {
+        ["apply", "--yes"]
+    });
+    cmd
+}
+
 fn defaults(repo: &Path, baseline: &str) -> io::Result<()> {
-    if output(Command::new("mise").arg("-C").arg(repo).args([
-        "-E",
-        baseline,
-        "bootstrap",
-        "macos",
-        "defaults",
-        "status",
-        "--missing",
-    ]))?
-    .trim()
-    .is_empty()
-    {
+    let status = output(&mut defaults_command(repo, baseline, true))?;
+    if status.trim().is_empty() {
         return Err(Error::other(format!("mise loaded no {baseline} settings")));
+    }
+    Ok(())
+}
+
+fn install_wallpaper(source: &Path, index: &Path) -> io::Result<()> {
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+    let parent = index.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    let mut replacement = tempfile::NamedTempFile::new_in(parent)?;
+    let contents = fs::read(source)?;
+    replacement.write_all(&contents)?;
+    replacement
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))?;
+    if crate::checked(index, false)? {
+        let old = fs::read(index)?;
+        if old == contents {
+            return Ok(());
+        }
+        let mut backup = tempfile::Builder::new()
+            .prefix("Index.plist.backup.")
+            .tempfile_in(parent)?;
+        backup.write_all(&old)?;
+        backup.as_file().sync_all()?;
+        let (_, path) = backup.keep()?;
+        eprintln!("Previous wallpaper saved to {}", path.display());
+    }
+    replacement.persist(index)?;
+    Ok(())
+}
+
+pub(super) fn desktop(repo: &Path, home: &Path, check: bool) -> io::Result<()> {
+    let index = home.join("Library/Application Support/com.apple.wallpaper/Store/Index.plist");
+    if !check {
+        let source = repo.join("bootstrap/darwin/assets/black-wallpaper.plist");
+        output(Command::new("/usr/bin/plutil").arg("-lint").arg(&source))?;
+        if !wallpaper(&source)? {
+            return Err(Error::other("Invalid black wallpaper source"));
+        }
+        super::require(&mut defaults_command(repo, "desktop", false))?;
+        install_wallpaper(&source, &index)?;
+        for name in ["Dock", "Finder", "WallpaperAgent"] {
+            let _ = capture(
+                Command::new("/usr/bin/killall").arg(name),
+                "desktop refresh",
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    defaults(repo, "desktop")?;
+    if !wallpaper(&index)? {
+        return Err(Error::other("desktop wallpaper is not black"));
+    }
+    if !check {
+        super::helium::default_browser()?;
     }
     Ok(())
 }
@@ -102,38 +160,20 @@ pub(crate) fn check_host(
     repo: &Path,
     home: &Path,
     profile: Selection,
-    desktop: bool,
+    check_desktop: bool,
 ) -> io::Result<()> {
     super::xcode::run(repo, true).map_err(|(_, message)| Error::other(message))?;
     if profile.facts().devbox {
-        if !power(&output(
-            Command::new("/usr/bin/pmset").args(["-g", "custom"]),
-        )?) {
-            return Err(Error::other("Plugged-in power policy drift detected"));
-        }
-        let uid = rustix::process::getuid().as_raw();
-        if uid == 0
-            || !disabled(&output(
-                Command::new("/bin/launchctl").args(["print-disabled", &format!("gui/{uid}")]),
-            )?)
-        {
-            return Err(Error::other(
-                "Photos analysis policy drift: run ./dotfiles apply",
-            ));
-        }
+        super::policy::power(true)?;
+        super::policy::check_photos(profile)?;
     }
     if env::var_os("DOTFILES_SKIP_SPOTLIGHT_CHECK").is_some_and(|v| v == "1") {
         eprintln!("skipped Spotlight check (DOTFILES_SKIP_SPOTLIGHT_CHECK=1)");
     } else {
         defaults(repo, "spotlight")?;
     }
-    if desktop {
-        defaults(repo, "desktop")?;
-        if !wallpaper(
-            &home.join("Library/Application Support/com.apple.wallpaper/Store/Index.plist"),
-        )? {
-            return Err(Error::other("desktop wallpaper is not black"));
-        }
+    if check_desktop {
+        desktop(repo, home, true)?;
     }
     Ok(())
 }
@@ -141,6 +181,51 @@ pub(crate) fn check_host(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preserves_previous_wallpaper_and_rejects_links() -> io::Result<()> {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("source");
+        let store = dir.path().join("Store");
+        let index = store.join("Index.plist");
+        fs::create_dir(&store)?;
+        fs::write(&source, "new")?;
+        fs::write(&index, "previous")?;
+        install_wallpaper(&source, &index)?;
+        assert_eq!(fs::read_to_string(&index)?, "new");
+        assert_eq!(index.metadata()?.mode() & 0o777, 0o644);
+        install_wallpaper(&source, &index)?;
+        let backup = fs::read_dir(&store)?.collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(backup.len(), 2);
+        let backup = backup.iter().find(|e| e.path() != index).unwrap().path();
+        assert_eq!(fs::read_to_string(&backup)?, "previous");
+        assert_eq!(backup.metadata()?.mode() & 0o777, 0o600);
+        fs::remove_file(&index)?;
+        symlink(&backup, &index)?;
+        assert!(install_wallpaper(&source, &index).is_err());
+        assert!(index.is_symlink());
+        Ok(())
+    }
+
+    #[test]
+    fn delegates_only_selected_defaults_to_mise() {
+        for (baseline, check, expected) in [
+            ("desktop", false, "apply --yes"),
+            ("desktop", true, "status --missing"),
+            ("spotlight", true, "status --missing"),
+        ] {
+            let cmd = defaults_command(Path::new("/repo"), baseline, check);
+            assert_eq!(cmd.get_program(), "mise");
+            assert_eq!(
+                cmd.get_args()
+                    .map(|s| s.to_str().unwrap())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                format!("-C /repo -E {baseline} bootstrap macos defaults {expected}")
+            );
+        }
+    }
+
     #[test]
     fn desktop_requires_the_black_color_provider() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
