@@ -134,9 +134,13 @@ exec "$RENDERER" "$@"
         );
         if !files && success {
             let text = String::from_utf8(output.stdout).unwrap();
-            assert!(
-                text.contains("apply-dotfiles\ninstall-runtimes\nconfigure-codex\nsync-agents")
-            );
+            if cfg!(target_os = "macos") && args.contains(&"devbox") {
+                assert!(text.contains("apply-dotfiles\ndisable-photo-analysis\ninstall-runtimes"));
+            } else {
+                assert!(
+                    text.contains("apply-dotfiles\ninstall-runtimes\nconfigure-codex\nsync-agents")
+                );
+            }
             assert!(!text.contains("install-repository-dependencies"));
         }
         String::from_utf8(output.stderr).unwrap()
@@ -208,18 +212,13 @@ exec "$RENDERER" "$@"
     assert_eq!(fs::read(&marker).unwrap(), b"base\n");
     let devbox = tempfile::tempdir().unwrap();
     invoke_in(devbox.path(), &["apply", "devbox"], true, true);
+    // The full apply uses /bin/launchctl in the real GUI domain regardless of HOME.
+    // Exercise its failure path with injected actions in transaction::install.
+    invoke_in(devbox.path(), &["diff", "devbox"], true, false);
     for dir in [home.as_path(), devbox.path()] {
         assert!(
             !dir.join("service-calls").exists(),
             "file apply called a service manager"
         );
-    }
-    #[cfg(target_os = "macos")]
-    if !rustix::process::getuid().is_root() {
-        let error = invoke_in(devbox.path(), &["apply", "devbox"], false, false);
-        assert!(error.contains("launchctl failed"), "{error}");
-        let calls = fs::read_to_string(devbox.path().join("service-calls")).unwrap();
-        assert!(calls.contains("launchctl disable gui/"));
-        assert!(calls.ends_with("/com.apple.photoanalysisd\n"));
     }
 }
