@@ -37,25 +37,36 @@ fn pin(repo: &Path) -> Result<Pin> {
     Ok(pin)
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct Release<'a> {
     version: &'a str,
     build: &'a str,
     selected: bool,
+    installed: bool,
+    path: Option<&'a Path>,
 }
 
 fn catalog(text: &str) -> impl Iterator<Item = Release<'_>> {
     text.lines().filter_map(|line| {
-        let row = line.split('\t').next()?.trim();
+        let mut fields = line.trim().split('\t');
+        let row = fields.next()?.trim();
+        let path = fields
+            .next()
+            .filter(|value| !value.is_empty())
+            .map(Path::new);
         let (label, suffix) = row.split_once(") [")?;
         let (arch, flags) = suffix.split_once(']')?;
         if !matches!(arch, "Apple Silicon" | "Intel" | "Universal") {
             return None;
         }
         let (version, build) = label.rsplit_once(" (")?;
+        let selected = flags.contains("(Selected)") || flags.contains("(Installed, Selected)");
         Some(Release {
             version,
             build,
-            selected: flags.contains("(Selected)") || flags.contains("(Installed, Selected)"),
+            selected,
+            installed: selected || flags.contains("(Installed)") || path.is_some(),
+            path,
         })
     })
 }
@@ -71,7 +82,25 @@ fn selected(installed: &str) -> Result<Option<Release<'_>>> {
 
 fn verify(pin: &Pin, installed: &str) -> Result<String> {
     let Some(row) = selected(installed)? else {
-        return Err((1, "no Xcode is selected; run mise run xcode:install".into()));
+        // Only use catalog paths for diagnostics. Selection always uses the validated pin.
+        let detail = catalog(installed)
+            .find(|row| row.installed && row.version == pin.release && row.build == pin.build)
+            .map(|row| {
+                let location = row
+                    .path
+                    .filter(|path| path.is_absolute())
+                    .map(|path| format!(" at {path:?}"))
+                    .unwrap_or_default();
+                format!(
+                    " Xcode {} ({}) is installed{location};",
+                    row.version, row.build
+                )
+            })
+            .unwrap_or_default();
+        return Err((
+            1,
+            format!("no Xcode is selected;{detail} run mise run xcode:install"),
+        ));
     };
     if row.version != pin.release || row.build != pin.build {
         return Err((
@@ -238,6 +267,69 @@ mod tests {
                 if code == 0 { None } else { Some(17) }
             );
         }
+    }
+
+    #[test]
+    fn catalog_separates_installed_paths_from_selection_flags() {
+        let text = "26.6 (17F113) [Apple Silicon] (Selected)\t/Applications/Xcode-26.6.0.app\r\n\
+                    26.7 (17F114) [Intel]\t/Applications/Xcode (Selected).app\n\
+                    26.8 (17F115) [Universal] (Installed)\n\
+                    27.0 (27A300) [Apple Silicon] (Installed, Selected)\n\
+                    27.1 (27A301) [Universal]\n";
+        let rows: Vec<_> = catalog(text).collect();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(
+            rows[0],
+            Release {
+                version: "26.6",
+                build: "17F113",
+                selected: true,
+                installed: true,
+                path: Some(Path::new("/Applications/Xcode-26.6.0.app"))
+            }
+        );
+        assert_eq!(
+            rows[1],
+            Release {
+                version: "26.7",
+                build: "17F114",
+                selected: false,
+                installed: true,
+                path: Some(Path::new("/Applications/Xcode (Selected).app"))
+            }
+        );
+        assert!(rows[2].installed && !rows[2].selected && rows[2].path.is_none());
+        assert!(rows[3].installed && rows[3].selected && rows[3].path.is_none());
+        assert!(!rows[4].installed && !rows[4].selected && rows[4].path.is_none());
+    }
+
+    #[test]
+    fn only_the_exact_numbered_release_is_a_stable_target() {
+        let pin = Pin {
+            version: 1,
+            release: "27.0".into(),
+            build: "27A300".into(),
+        };
+        for label in [
+            "26.6",
+            "27.0 Release Candidate",
+            "27.0 Beta 6",
+            "27.0 GM",
+            "27.0.1",
+        ] {
+            assert!(
+                !present(&pin, &format!("{label} (27A300) [Apple Silicon]")).unwrap(),
+                "{label}"
+            );
+        }
+        assert!(
+            present(
+                &pin,
+                "27.0 Beta 6 (27A266a) [Apple Silicon]\n27.0 (27A300) [Universal]"
+            )
+            .unwrap()
+        );
+        assert!(present(&pin, "27.0 (27A300) [Universal]\n27.0 (27A301) [Intel]").is_err());
     }
 
     #[test]

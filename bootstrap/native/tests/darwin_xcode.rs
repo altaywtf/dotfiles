@@ -95,12 +95,22 @@ fn check_only_reads_the_installed_catalog_and_honors_the_override() -> io::Resul
         (
             "27.2 (27C47) [Universal] (Selected)",
             1,
-            "selected Xcode is 27.2",
+            "selected Xcode is 27.2 (27C47); pin is 27.3 (27C47)",
         ),
         (
             "27.3 (27C47) [Universal] (Installed)\t/Applications/(Selected)",
             1,
-            "no Xcode is selected",
+            "no Xcode is selected; Xcode 27.3 (27C47) is installed at \"/Applications/(Selected)\";",
+        ),
+        (
+            "27.3 (27C47) [Universal] (Installed)",
+            1,
+            "no Xcode is selected; Xcode 27.3 (27C47) is installed;",
+        ),
+        (
+            "27.3 (27C48) [Universal] (Installed)\t/Applications/Xcode.app",
+            1,
+            "no Xcode is selected; run mise run xcode:install",
         ),
         (
             "27.3 (27C47) [Universal] (Selected)\n27.2 (27C46) [Intel] (Selected)",
@@ -206,6 +216,7 @@ fn preserve_install_and_sudo_errors_and_stop_on_drift() -> io::Result<()> {
     fs::write(home.join("installed"), RELEASE)?;
     let out = command(&dir, "apply").env("REFUSE", "1").output()?;
     assert_eq!(out.status.code(), Some(17));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("SUDO_AGE_CIPHERTEXT_FILE"));
     assert!(String::from_utf8_lossy(&out.stderr).contains(&format!(
         "run `sudo {}/bin/xcodes select --no-color 27.3` in a terminal",
         home.display()
