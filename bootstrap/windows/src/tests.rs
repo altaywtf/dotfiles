@@ -1,6 +1,9 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
+#[path = "../tests/support/terminal.rs"]
+mod scenario;
+
 const PERSONAL: &str = "{ \"defaultProfile\": \"custom\" } // personal\r\n";
 const SETTINGS: &str = "Microsoft/Windows Terminal/settings.json";
 const PROFILE: &str = "Microsoft/Windows Terminal/Fragments/Dotfiles/terminal.json";
@@ -204,6 +207,46 @@ impl Fixture {
         }
         terminal(self, local, "my-terminal", check, &release)
     }
+}
+
+impl scenario::Installer for Fixture {
+    fn invoke(&self, local: &Path, check: bool) -> std::result::Result<(), String> {
+        self.run(local, check).map_err(|e| e.to_string())
+    }
+
+    fn fonts(&self) -> scenario::Registry {
+        self.registrations
+            .borrow()
+            .iter()
+            .map(|(name, path)| {
+                (
+                    name.clone(),
+                    serde_json::json!({"kind":"String","value":path}),
+                )
+            })
+            .collect()
+    }
+
+    fn remove_regular(&self, expected: &Path) {
+        let value = self
+            .registrations
+            .borrow_mut()
+            .remove("OpenMono Nerd Regular (TrueType)")
+            .unwrap();
+        assert_eq!(value, expected);
+    }
+}
+
+#[test]
+fn terminal_ci_scenario_preserves_unrelated_state() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let windows = Fixture::default();
+    windows
+        .registrations
+        .borrow_mut()
+        .insert("Personal".into(), "other.ttf".into());
+    scenario::verify(&windows, dir.path());
+    Ok(())
 }
 
 #[test]

@@ -44,6 +44,35 @@ repair. The drift control plants a private invalid font before installation.
 The Node-first run checks and repairs any missing legacy registrations.
 Never run this harness on a workstation.
 
+### Native Windows CI
+
+Run the [release executable test](tests/desktop.rs) in a separate fresh
+GitHub-hosted Windows job with read-only checkout and no Node setup.
+Use `pwsh` from `bootstrap/windows`:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$pin = Select-String -Path ../../chezmoi/.chezmoitemplates/mise.toml -Pattern '^rust = "([^"]+)"$'
+$version = $pin.Matches[0].Groups[1].Value
+rustup toolchain install $version --profile minimal
+$env:RUSTUP_TOOLCHAIN = $version
+cargo test --release --locked -- --skip legacy::
+$env:DOTFILES_RUNNER_ENVIRONMENT = '${{ runner.environment }}'
+cargo test --release --locked --test desktop -- --ignored
+```
+
+The first Cargo command excludes only the transitional Node comparison,
+which still runs in both installer orders above. The second uses a private
+`LOCALAPPDATA` under `RUNNER_TEMP` and the disposable runner's **real HKCU**
+font key. It checks both drift modes before registering fonts, installs
+twice, removes only its own Regular registration and verifies detection
+and repair. It compares the entire font key and checks the bytes and
+modification times of the installed files, synthetic personal settings
+and an unrelated fragment. Registered files remain until runner disposal.
+The [same checks](tests/support/terminal.rs) run with simulated registrations
+in the ordinary Rust suite.
+
 ## Portable Sources
 
 The candidate command is `dotfiles-windows.exe --portable-sources NEW_DIRECTORY`.
