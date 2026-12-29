@@ -44,6 +44,15 @@ jobs:
           mise run smoke:pinned
           test ! -e "$MISE_DATA_DIR/installs/node"
           test ! -e "$MISE_DATA_DIR/installs/pnpm"
+      - name: Install age for identity tests
+        run: |
+          if ! command -v age-keygen >/dev/null; then
+            case "$RUNNER_OS" in
+              Linux) sudo apt-get install -y -qq age ;;
+              macOS) brew install age ;;
+            esac
+          fi
+          age-keygen --version
       - run: mise run package:native
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -133,6 +142,47 @@ jobs:
           node bootstrap/windows/apply.ts test-terminal
           node bootstrap/windows/apply.ts test-terminal
           node bootstrap/windows/apply.ts test-terminal --check
+      - name: Preserve the existing Terminal profile and repair missing registrations
+        shell: pwsh
+        working-directory: bootstrap/windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pin = Select-String -Path ../../chezmoi/.chezmoitemplates/mise.toml -Pattern '^rust = "([^"]+)"$'
+          $version = $pin.Matches[0].Groups[1].Value
+          rustup toolchain install $version --profile minimal
+          $env:RUSTUP_TOOLCHAIN = $version
+          cargo test --locked
+          cargo build --release --locked
+          $exe = '.\target\release\dotfiles-windows.exe'
+          $fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Dotfiles\terminal.json'
+          $before = (Get-FileHash $fragment).Hash
+          function MissingFonts {
+            $key = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+            $fonts = Get-Item $key -ErrorAction SilentlyContinue
+            foreach ($style in 'Regular', 'Bold', 'Italic', 'Bold Italic') {
+              if (!$fonts -or $null -eq $fonts.GetValue("OpenMono Nerd $style (TrueType)")) {
+                $style
+              }
+            }
+          }
+          $missing = @(MissingFonts)
+          if ($missing.Count) {
+            $err = Join-Path $env:RUNNER_TEMP 'registration-error.txt'
+            $probe = Start-Process $exe -ArgumentList 'test-terminal','--check' -Wait -PassThru -NoNewWindow -RedirectStandardError $err
+            if ($probe.ExitCode -ne 1 -or (Get-Content $err -Raw) -notmatch '^Missing registration:' -or
+                ($missing -join ',') -ne (@(MissingFonts) -join ',')) {
+              throw 'Expected read-only registration failure'
+            }
+          } else {
+            & $exe test-terminal --check
+          }
+          & $exe test-terminal
+          & $exe test-terminal
+          & $exe test-terminal --check
+          if ((MissingFonts) -or (Get-FileHash $fragment).Hash -ne $before) {
+            throw 'Missing font registration or changed Terminal profile'
+          }
+          node apply.ts test-terminal --check
 
   verify-linux:
     runs-on: ubuntu-26.04

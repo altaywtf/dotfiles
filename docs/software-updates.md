@@ -2,7 +2,8 @@
 
 Topgrade updates installed software and applies the enrolled profile, on a
 launchd agent (macOS) or systemd user timer (Linux).
-[schedule.ts](../maintenance/schedule.ts) routes the commands below;
+The [Rust scheduler](../bootstrap/native/src/schedule.rs) handles enrollment,
+status and on-demand requests;
 the [Topgrade config](../chezmoi/private_dot_config/topgrade.toml.tmpl) selects
 steps.
 
@@ -16,6 +17,20 @@ mise run maintenance:enable
 mise run maintenance:status
 mise run maintenance:update   # starts a run; check status and logs for the result
 ```
+
+The mise tasks call `./dotfiles schedule` with `enable`, `disable`, `status`
+or `run` (`maintenance:update`). Replace direct calls to the removed
+`maintenance/schedule.ts` and platform scripts with these commands. Use a
+full `verified` checkout or a [marked release archive](bootstrap.md#source-archive-without-git).
+The first invocation at each new checkout revision needs mise and network
+access to verify the release. Unpublished native changes can prevent startup.
+Existing jobs still use `maintenance/run.ts` and their installed Node runtime.
+Switching the command leaves enrollment and disabled preferences unchanged.
+
+If a change is in progress, wait for it to finish before checking status
+again. If status reports an incomplete change, the scheduler may already
+have acted. Retry the same command to finish recording the result, or run
+`./dotfiles schedule disable` to keep updates off. Check status again.
 
 - Linux needs systemd lingering (`sudo loginctl enable-linger <user>`), or the
   timer stops at logout.
@@ -46,6 +61,32 @@ mise trust, dependency preparation and independent Topgrade tasks can still run.
 
 ### Recover an Older Schedule
 
+If the checkout advanced and maintenance failed after `maintenance/run.ts`
+was removed, the old job cannot repair itself. From the persistent checkout
+as its owner, confirm that `bootstrap/native/active` exists. Run
+`./dotfiles prepare` and then `./dotfiles schedule status`. Note whether
+updates were enabled before the failure. Status can exit nonzero for a
+disabled, obsolete or interrupted job.
+
+For a user timer or LaunchAgent, wait for any active update to finish.
+Disable the old job before refreshing the managed files:
+
+```sh
+./dotfiles schedule disable
+./dotfiles maintain
+```
+
+Stop on any error. Check that `ExecStart` in
+`~/.config/systemd/user/dotfiles-software-update.service` or `ProgramArguments`
+in `~/Library/LaunchAgents/local.dotfiles.software-update.plist` now calls
+this checkout's `dotfiles software-update`. Leave disabled jobs off. Only
+if you want to resume updates, run `./dotfiles schedule enable` and then
+`./dotfiles schedule status`. Enabling can start an update immediately.
+For a system LaunchDaemon, ask the administrator to refresh and reload
+the job through host provisioning instead of enrolling a user agent.
+
+#### Checkouts With the TypeScript Runner
+
 If Topgrade rejects `--no-self-update` or the runner cannot import checkout
 packages, work from the enrolled checkout as its owner. On a TypeScript
 checkout, run:
@@ -73,7 +114,8 @@ If macOS reports `Reload required`, wait for the job to finish. For a user
 agent, run `mise run maintenance:disable` then `mise run maintenance:enable`.
 For a system daemon, have the host administrator reload it through host
 provisioning. Run `mise run maintenance:status` again to confirm the loaded
-arguments match. If the job is disabled, follow [Enable and Use](#enable-and-use).
+arguments match. If the job was disabled, leave it off unless you want to
+[enable updates](#enable-and-use).
 
 Avoid running Topgrade directly with the obsolete `no_self_update` setting:
 Topgrade 18 can ignore the configured step list and run unrelated updates.
@@ -259,6 +301,41 @@ sends nothing; check `maintenance:status` for freshness.
 mise run maintenance:status
 mise run maintenance:disable
 ```
+
+If the launcher cannot start or the command fails, check the service manager
+directly. Wait for any enrollment change to finish and keep other operators
+from changing enrollment while you stop the job. As the job owner, run each
+command separately, even if an earlier command fails. Wait for running work
+to finish first if you need it to complete.
+
+On Linux, disable the timer and stop the service. Check both even if a
+command fails. Expect a disabled, inactive timer and an inactive service.
+
+```sh
+systemctl --user disable --now dotfiles-software-update.timer
+systemctl --user stop dotfiles-software-update.service
+systemctl --user is-enabled dotfiles-software-update.timer
+systemctl --user is-active dotfiles-software-update.timer dotfiles-software-update.service
+```
+
+On macOS, disable the user agent and boot it out if loaded. Confirm that
+`print-disabled` lists the label as disabled and `print` reports that the
+service cannot be found. A [system daemon](#headless-devbox-updates)
+requires the administrator to stop it separately.
+
+```sh
+domain="gui/$(id -u)"
+job="$domain/local.dotfiles.software-update"
+launchctl disable "$job"
+launchctl bootout "$job"
+launchctl print-disabled "$domain"
+launchctl print "$job"
+launchctl print "system/local.dotfiles.software-update.$(id -un)"
+```
+
+These commands leave the checkout's enrollment records unchanged. Once the
+release and state directory are accessible, run `./dotfiles schedule disable`
+again to record the preference. Leave backups and receipts in place.
 
 - macOS: to reload changed plists, wait for idle, disable, apply dotfiles, then
   enable. Keep the standard process class so transcript indexing can read

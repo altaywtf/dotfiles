@@ -60,10 +60,16 @@ valid() {
   cli="$root/dotfiles"
   [ -f "$cli" ] && [ ! -L "$cli" ] && [ -x "$cli" ] || return 1
   case "$platform" in
-    Darwin-*) sum=$(shasum -a 256 "$cli") || return 1 ;;
-    Linux-*) sum=$(sha256sum "$cli") || return 1 ;;
+    Darwin-*)
+      sum=$(/usr/bin/openssl dgst -sha256 < "$cli") || return 1
+      sum=${sum##* }
+      ;;
+    Linux-*)
+      sum=$(sha256sum "$cli") || return 1
+      sum=${sum%% *}
+      ;;
   esac
-  [ "${sum%% *}" = "$binary" ] || return 1
+  [ "$sum" = "$binary" ] || return 1
   bytes=$(od -An -tx1 -N20 "$cli" | tr -d '[:space:]')
   case "$platform:$bytes" in
     Darwin-arm64:cffaedfe0c000001????????02000000????????|\

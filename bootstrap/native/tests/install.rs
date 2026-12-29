@@ -5,6 +5,84 @@ use std::{
     process::Command,
 };
 
+#[cfg(target_os = "linux")]
+#[test]
+fn dedicated_account_preview_matches_runtime_operations() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path();
+    let repo = home.join("repo");
+    fs::create_dir_all(repo.join("bootstrap"))?;
+    fs::create_dir_all(repo.join("chezmoi/.chezmoitemplates"))?;
+    fs::write(repo.join(".node-version"), "24.0.0")?;
+    fs::write(
+        repo.join("package.json"),
+        r#"{"packageManager":"pnpm@10.0.0"}"#,
+    )?;
+    fs::write(
+        repo.join("bootstrap/agent.json"),
+        r#"{"@steipete/summarize":"1.0.0"}"#,
+    )?;
+    fs::write(
+        repo.join("chezmoi/.chezmoitemplates/mise.toml"),
+        "[tools]\n'github:anomalyco/tear'='2.0.0'\n",
+    )?;
+    let bin = home.join(".local/share/mise/installs/node/24.0.0/bin");
+    fs::create_dir_all(&bin)?;
+    for name in ["mise", "npm"] {
+        let tool = bin.join(name);
+        fs::write(
+            &tool,
+            r#"#!/bin/sh
+set -eu
+test "$CI" = true
+test -f "$HOME/.config/mise/config.toml"
+case "${0##*/} $*" in
+    'mise install github:anomalyco/tear@2.0.0') echo tear.install;;
+    'mise install node@24.0.0') echo node.install;;
+    'npm install --global pnpm@10.0.0') echo pnpm.install;;
+    'npm install --global @steipete/summarize@1.0.0') echo summarize.install;;
+    'mise reshim') echo mise.reshim;;
+    *) exit 1;;
+esac >> "$HOME/actions"
+"#,
+        )?;
+        fs::set_permissions(tool, fs::Permissions::from_mode(0o755))?;
+    }
+    let invoke = |command| -> io::Result<serde_json::Value> {
+        let out = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .current_dir(&repo)
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", &bin)
+            .args([command, "agent"])
+            .output()?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let preview = invoke("diff")?;
+    assert!(!home.join(".config/mise/config.toml").exists());
+    assert!(!home.join(".config/dotfiles/profile").exists());
+    assert!(!home.join("actions").exists());
+    assert_eq!(invoke("apply")?, preview);
+    let config = fs::read_to_string(home.join(".config/mise/config.toml"))?;
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    assert_eq!(config["tools"]["node"].as_str(), Some("24.0.0"));
+    assert_eq!(
+        fs::read_to_string(home.join(".config/dotfiles/profile"))?.trim(),
+        "agent"
+    );
+    let observed = fs::read_to_string(home.join("actions"))?;
+    let mut changes = vec!["mise.config"];
+    changes.extend(observed.lines());
+    changes.push("profile.record");
+    assert_eq!(preview, serde_json::json!({"changes":changes}));
+    Ok(())
+}
+
 #[test]
 fn desktop_is_opt_in_for_mac_devbox_checks_only() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -45,8 +123,9 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
         .find(|p| p.is_file())
         .unwrap()
         .canonicalize()?;
-    symlink(chez, bin.join("chezmoi"))?;
+    symlink(chez, bin.join("renderer"))?;
     symlink("/usr/bin/false", bin.join("systemctl"))?;
+    symlink("/usr/bin/true", bin.join("launchctl"))?;
     fs::write(
         repo.join("chezmoi/.chezmoitemplates/mise.toml"),
         "[tools]\nchezmoi='2.60.0'\n",
@@ -66,6 +145,14 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     script(
+        "chezmoi",
+        r#"
+case "$*" in
+  *' --force apply') echo apply-dotfiles >> "$HOME/actions";;
+esac
+exec "$HOME/bin/renderer" "$@""#,
+    )?;
+    script(
         "mise",
         r#"
 case "$*" in
@@ -75,7 +162,10 @@ case "$*" in
 echo v24.0.0' > "$HOME/runtime/node"; /bin/chmod +x "$HOME/runtime/node";;
   'which node') echo "$HOME/runtime/node";;
   'where node') echo "$HOME/runtime";;
-  'run --global dotfiles:runtime-packages') echo "$MISE_ENV" >> "$HOME/runs";;
+  'run --global dotfiles:runtime-packages')
+    test -f "$HOME/.scheduled"
+    echo "$MISE_ENV" >> "$HOME/runs"
+    echo install-runtimes >> "$HOME/actions";;
   'ls --current --missing --no-header') ;;
   *) exit 2;;
 esac"#,
@@ -84,6 +174,7 @@ esac"#,
         "codex",
         r#"
 test "$1" = app-server
+echo configure-codex >> "$HOME/actions"
 read -r line
 echo '{"id":0,"result":{}}'
 read -r line
@@ -97,10 +188,11 @@ echo '{"id":1,"result":{}}'"#,
         "recall",
         r#"
 test -f "$HOME/.dotfiles-profile.lock/owner.json"
+echo sync-agents >> "$HOME/actions"
 echo 'plugin' > "$HOME/.claude/settings.json"
 test ! -f "$HOME/fail""#,
     )?;
-    let invoke = |command: &str, args: &[&str], code| -> io::Result<()> {
+    let invoke = |command: &str, args: &[&str], code| -> io::Result<String> {
         let owner = home.join(".dotfiles-profile.lock/owner.json");
         let before = fs::read(&owner).ok();
         let result = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
@@ -124,7 +216,7 @@ test ! -f "$HOME/fail""#,
             home.join(".dotfiles-profile.lock").exists(),
             before.is_some()
         );
-        Ok(())
+        Ok(String::from_utf8(result.stdout).unwrap())
     };
     let run = |args: &[&str], code| invoke("apply", args, code);
     invoke("maintain", &[], 2)?;
@@ -140,7 +232,60 @@ test ! -f "$HOME/fail""#,
         repo.join("chezmoi/dot_scheduled.tmpl"),
         "{{ if .temporarySource }}omitted{{ else }}enabled{{ end }}",
     )?;
-    run(&[], 0)?;
+    let compare = |args: &[&str]| -> io::Result<()> {
+        let actions = home.join("actions");
+        fs::write(&actions, "")?;
+        let before = fs::read(&marker).ok();
+        let preview = invoke("diff", args, 0)?;
+        assert_eq!(fs::read(&marker).ok(), before);
+        assert!(!pending.exists());
+        assert_eq!(fs::read_to_string(&actions)?, "");
+        let mut apply = args.to_vec();
+        if before.is_some() {
+            apply.push("--switch-profile");
+        } else {
+            assert!(!home.join(".scheduled").exists());
+        }
+        run(&apply, 0)?;
+        let observed = fs::read_to_string(actions)?;
+        assert_eq!(
+            preview
+                .lines()
+                .skip(1)
+                .take_while(|s| !s.is_empty())
+                .collect::<Vec<_>>(),
+            observed.lines().collect::<Vec<_>>(),
+            "{args:?}"
+        );
+        Ok(())
+    };
+    #[cfg(target_os = "macos")]
+    for (args, first, browse) in [
+        (&["devbox", "--personal"][..], "install-openmono", false),
+        (&["workstation"][..], "install-slopwake", true),
+        (&["workstation", "--personal"][..], "install-openmono", true),
+    ] {
+        let preview = invoke("diff", args, 0)?;
+        let mut expected = vec![
+            first,
+            "apply-dotfiles",
+            "install-runtimes",
+            "configure-codex",
+        ];
+        if browse {
+            expected.push("install-browse");
+        }
+        expected.push("sync-agents");
+        assert_eq!(
+            preview
+                .lines()
+                .skip(1)
+                .take_while(|s| !s.is_empty())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    compare(&[])?;
     assert_eq!(fs::read_to_string(home.join(".scheduled"))?, "omitted");
     assert_eq!(fs::read_to_string(&marker)?.trim(), "base");
     fs::create_dir_all(repo.join("bootstrap/native"))?;
@@ -280,6 +425,13 @@ esac"#,
             fs::read_to_string(home.join("packages"))?,
             "trust\ninstall\n"
         );
+    }
+    compare(&["devbox"])?;
+    compare(&["base", "--personal"])?;
+    #[cfg(target_os = "linux")]
+    {
+        compare(&["devbox", "--managed"])?;
+        compare(&["devbox", "--personal"])?;
     }
     Ok(())
 }

@@ -13,6 +13,7 @@ use wait_timeout::ChildExt;
 
 mod brew;
 mod host;
+mod xcode;
 pub(crate) use brew::{check_packages, maintain_packages};
 pub(crate) use host::check_host;
 
@@ -293,7 +294,7 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
     let usage = || {
         (
             2,
-            "Usage: dotfiles darwin check|apply openmono|slopwake|browse\n       dotfiles darwin check|apply packages --profile PROFILE".to_string(),
+            "Usage: dotfiles darwin check|apply openmono|slopwake|browse|xcode\n       dotfiles darwin check|apply packages --profile PROFILE".to_string(),
         )
     };
     let [action, name, rest @ ..] = args else {
@@ -310,6 +311,7 @@ pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
         ("openmono", []) => openmono(home, check),
         ("slopwake", []) => slopwake(home, check),
         ("browse", []) => browse(home, check),
+        ("xcode", []) => return xcode::run(Path::new("."), check),
         _ => return Err(usage()),
     }
     .map_err(|e| (1, e.to_string()))?;

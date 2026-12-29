@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod agent;
+pub mod audit;
 pub mod clients;
 mod codex;
 #[cfg(target_os = "macos")]
