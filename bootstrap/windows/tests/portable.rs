@@ -6,7 +6,7 @@ use std::{
     process::{Command, Output},
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 #[path = "portable/recall.rs"]
 mod recall;
 
@@ -34,7 +34,10 @@ fn write(file: &Path, bytes: &[u8]) {
 
 impl Fixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::in_dir(tempfile::tempdir().unwrap())
+    }
+
+    fn in_dir(dir: tempfile::TempDir) -> Self {
         let home = dir.path().join("synthetic #1 %20");
         for path in [CLAUDE, ARCHIVED] {
             write(&home.join(path), RECORDS);
@@ -70,12 +73,15 @@ impl Fixture {
 
     fn cmd(&self, target: &str) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_dotfiles-windows"));
+        cmd.env_clear();
+        #[cfg(windows)]
+        cmd.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
         cmd.current_dir(self.dir.path())
             .env("USERPROFILE", &self.home)
             .env("HOME", &self.home)
-            .env_remove("CODEX_HOME")
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("XDG_DATA_HOME")
+            .env("TEMP", self.dir.path())
+            .env("TMP", self.dir.path())
+            .env("TMPDIR", self.dir.path())
             .args(["--portable-sources", target]);
         cmd
     }
@@ -108,10 +114,13 @@ fn restored(root: &Path, path: &str) -> Connection {
 
 fn inventory(root: &Path, path: &Path, files: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(path).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
             inventory(root, &path, files);
         } else {
+            assert!(kind.is_file(), "Unexpected link or special file");
             let bytes = fs::read(&path).unwrap();
             assert!(!bytes.windows(8).any(|window| window == b"excluded"));
             files.push(path.strip_prefix(root).unwrap().to_owned());
