@@ -164,6 +164,24 @@ echo "$RENDERER""#,
     assert_eq!(target.metadata()?.permissions().mode() & 0o777, 0o600);
     assert_eq!(fs::read_link(&link)?, target);
     fs::remove_file(&link)?;
+    // A second name for the same inode would also be changed by chmod.
+    let alias = home.join("alias");
+    fs::hard_link(&target, &alias)?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
+    for name in ["claude-settings.json", "codex.json", "opencode.json"] {
+        let fragment = dir.join(name);
+        symlink(&target, &fragment)?;
+        for action in ["diff", "apply"] {
+            let error = run(action, "base", 1);
+            assert!(error.contains("unsafe local agent fragment"), "{error}");
+            assert!(error.contains(name), "{error}");
+            assert_eq!(alias.metadata()?.permissions().mode() & 0o777, 0o644);
+            assert_eq!(fs::read_to_string(&alias)?, "{}");
+            assert_eq!(fs::read_link(&fragment)?, target);
+        }
+        fs::remove_file(fragment)?;
+    }
+    fs::remove_file(alias)?;
     fs::rename(&target, &link)?;
     for mode in [0o660, 0o602] {
         fs::set_permissions(&link, fs::Permissions::from_mode(mode))?;
