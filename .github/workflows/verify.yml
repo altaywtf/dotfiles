@@ -14,82 +14,9 @@ env:
   MISE_VERSION: "v2026.12.20"
 
 jobs:
-  scope:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      attestations: read
-    outputs:
-      platforms: ${{ steps.changes.outputs.platforms == 'true' || steps.preview.outputs.version != '' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: changes
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          platforms=true
-          case "$GITHUB_EVENT_NAME" in
-            pull_request) base="$PR_BASE" ;;
-            push) base=refs/remotes/origin/verified ;;
-            *) base="" ;;
-          esac
-          if [ -n "$base" ] && git merge-base --is-ancestor "$base" HEAD &&
-             git diff --quiet --no-renames "$base" HEAD -- . \
-               ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' \
-               ':(exclude,glob).github/workflows/*.yml' \
-               ':(exclude)bootstrap/native/tests/repository_checks.rs' \
-               ':(exclude)bootstrap/native/tests/repository_release.rs'; then
-            platforms=false
-          fi
-          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
-      # Even a workflow-only fix can require three fresh release archives.
-      # Publication replans under its lock after the selected checks pass.
-      - if: github.event_name == 'push' && steps.changes.outputs.platforms == 'false'
-        uses: uinaf/wax/setup@1b499761439356bb6def36d5d68c28c8c8d8f43d # v0.30.1
-        with:
-          version: "0.30.1"
-          sha256: b53379ff83dc9325f57e5ff7ec893ffeaa7b0ca8f5c4b551c838c5b6a25284f2
-      - id: preview
-        if: github.event_name == 'push' && steps.changes.outputs.platforms == 'false'
-        run: |
-          cd "$(mktemp -d)"
-          wax plan-track stable "$GITHUB_WORKSPACE"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-  # Full runs already exercise these suites when packaging each archive.
-  repository:
-    needs: scope
-    if: needs.scope.outputs.platforms == 'false'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
-        with:
-          version: ${{ env.MISE_VERSION }}
-          install: false
-          cache: false
-      - run: mise trust && mise run check:code
-      - name: Test runtime pins and release policy
-        working-directory: bootstrap/native
-        run: |
-          pins=../../chezmoi/.chezmoitemplates/mise.toml
-          rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
-          chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
-          mise --no-config x "${rust:?}" "${chezmoi:?}" -- cargo test --locked --features test-chezmoi --test repository_checks --test repository_release --test repository_public
-
+  # Every platform and release job needs this one, so pull requests run only `verify`.
   native:
-    needs: scope
-    if: needs.scope.outputs.platforms == 'true'
+    if: github.event_name != 'pull_request'
     name: Package CLI on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -213,8 +140,6 @@ jobs:
             bash verify/sandbox.sh workstation
 
   verify:
-    needs: scope
-    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
@@ -239,14 +164,11 @@ jobs:
           printf '%s\n' "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
 
       - name: Verify repository
-        run: |
-          mise trust
-          mise run --continue-on-error verify:fast
-          test "${{ needs.scope.result }}" = success
+        run: mise trust && mise run --continue-on-error verify:fast
 
       - name: Scan
         if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@298e43ad0ae5538a837fde2d30486e6906e8fb0d # v4.30.0
+        uses: uinaf/.github/.github/actions/scan@01918f6de1ba90a5abab7b597e5ce1c6c37efb47 # v5.1.0
 
   verify-linux:
     needs: native
@@ -254,9 +176,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    concurrency:
-      group: verify-linux-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -424,9 +343,6 @@ jobs:
       fail-fast: false
       matrix:
         profile: [base, devbox --managed, upgrade]
-    concurrency:
-      group: sandbox-${{ matrix.profile }}-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -471,9 +387,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    concurrency:
-      group: sandbox-macos-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
@@ -494,31 +407,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" SANDBOX_RELEASE="$RUNNER_TEMP/dotfiles-Darwin-arm64.tar.gz" bash verify/sandbox.sh workstation
 
-  eligible:
-    needs: [scope, repository, native, verify, verify-linux, sandbox, sandbox-macos]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
-    permissions: {}
-    steps:
-      - name: Require exactly the planned checks
-        env:
-          SCOPE: ${{ needs.scope.result }}
-          VERIFY: ${{ needs.verify.result }}
-          PLATFORMS: ${{ needs.scope.outputs.platforms }}
-          RESULTS: ${{ needs.repository.result }} ${{ needs.native.result }} ${{ needs.verify-linux.result }} ${{ needs.sandbox.result }} ${{ needs.sandbox-macos.result }}
-        run: |
-          test "$SCOPE" = success
-          test "$VERIFY" = success
-          case "$PLATFORMS" in
-            true) test "$RESULTS" = "skipped success success success success" ;;
-            false) test "$RESULTS" = "success skipped skipped skipped skipped" ;;
-            *) exit 1 ;;
-          esac
-
   promote:
     name: Advance verified after release checks
     needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -562,8 +454,8 @@ jobs:
           test "$main" = "$GITHUB_SHA"
 
   publish:
-    needs: eligible
-    if: ${{ !cancelled() && needs.eligible.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    needs: [native, verify, verify-linux, sandbox, sandbox-macos]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     concurrency:
       group: release-${{ github.repository }}-main
       cancel-in-progress: false

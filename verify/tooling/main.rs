@@ -52,9 +52,9 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
     let (expected, lines): (&str, &[usize]) = match path {
         // Profile package installation, runtime repair and their assertions.
         ".github/workflows/verify.yml" => (
-            "0a66d91e30459a014f99173b19e439015cefc810",
+            "dd69af332575aeebda4203a38bb7683093a19e89",
             &[
-                121, 122, 169, 305, 335, 340, 342, 344, 345, 358, 362, 363, 366, 377, 381, 386, 390,
+                48, 49, 96, 224, 254, 259, 261, 263, 264, 277, 281, 282, 285, 296, 300, 305, 309,
             ],
         ),
         "bootstrap/native/src/agent.rs" => (
@@ -216,7 +216,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
         "bootstrap/native/tests/caller_bridges.rs" => {
             ("0797d1a958942f3ee2b7b976eb4ca29e74102df5", &[30])
         }
-        "bootstrap/native/tests/entry.rs" => ("646ac470b6d5b9d6cbbb58ab15783b2e2e8d9887", &[35]),
+        "bootstrap/native/tests/entry.rs" => ("bf113e6f2f00529b3fde687974c09a781e7ec527", &[35]),
         "verify/lab/published.rs" => ("9e3d2687f4751c42b0c23fb9fcb312006a8e678e", &[172, 180]),
         "verify/release.sh" => ("39bbfb5266e4805b26378ddbc178bce759773e99", &[31, 43]),
         "verify/sandbox.sh" => (
@@ -228,7 +228,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
         // Profile guidance, historical recovery notes and ordinary prose.
         "AGENTS.md" => ("5ab7682f4fd80438e6d9ff0fb060d4677d5c78bb", &[19]),
         "CONTRIBUTING.md" => (
-            "1bd917d7d4704bc6c8c72a195ce8f7e11880cd1d",
+            "69d491860c1938dff51a855de5951efd2c998a42",
             &[62, 64, 65, 69],
         ),
         "chezmoi/.chezmoitemplates/zshenv" => ("80a9e7908679f02908a853348540718dd112df12", &[1]),
@@ -237,7 +237,7 @@ fn reviewed_lines(path: &str, bytes: &[u8]) -> Result<&'static [usize]> {
             "7324bc2c83258a40a377b4cfaaf16ee51cf27e98",
             &[87, 137, 153, 154, 165, 181],
         ),
-        "docs/software-updates.md" => ("6a20e4eecf82fe365942a1fe78d7545ad88e7d78", &[23, 67]),
+        "docs/software-updates.md" => ("cbfe02d3df5143b5b38c4619625dd1c94148c2ab", &[23, 113]),
         "verify/lab/PUBLISHED.md" => ("dbd5b7cdfb9f3ed68088a7745c08c3b2f890176e", &[81]),
         _ => return Ok(&[]),
     };

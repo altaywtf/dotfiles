@@ -144,7 +144,6 @@ fn regular_releases_plan_without_retirement_overrides() {
     let plan = &release["jobs"]["plan"];
     read_only(plan);
     assert_eq!(plan["permissions"]["contents"], "read");
-    assert_eq!(plan["permissions"]["attestations"], "read");
     assert!(runs(plan, "wax plan-track stable project"));
     let source = fs::read_to_string("../../.github/workflows/release.yml")
         .unwrap()
@@ -163,34 +162,26 @@ fn regular_releases_plan_without_retirement_overrides() {
 }
 
 #[test]
-fn main_previews_platform_skips_with_the_publishers_pinned_wax_and_stable_track() {
+fn platform_checks_run_on_main_and_dispatch_without_delaying_prs() {
     let verify = workflow("verify");
-    let scope = &verify["jobs"]["scope"];
-    read_only(scope);
-    assert!(!scope.to_string().contains("secrets."));
-    let setup = action(scope, "/wax/setup@");
-    let release = workflow("release");
-    assert_eq!(scope["permissions"], release["jobs"]["plan"]["permissions"]);
-    let publisher = action(&release["jobs"]["plan"], "/wax/setup@");
-    assert_eq!(setup["uses"], publisher["uses"]);
-    assert_eq!(setup["with"], publisher["with"]);
-    assert_eq!(
-        scope["outputs"]["platforms"],
-        "${{ steps.changes.outputs.platforms == 'true' || steps.preview.outputs.version != '' }}"
-    );
-    let preview = scope["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|step| step["id"] == "preview")
-        .unwrap();
-    let condition = "github.event_name == 'push' && steps.changes.outputs.platforms == 'false'";
-    assert_eq!(setup["if"], condition);
-    assert_eq!(preview["if"], condition);
-    assert_eq!(
-        preview["run"].as_str().unwrap().trim(),
-        "cd \"$(mktemp -d)\"\nwax plan-track stable \"$GITHUB_WORKSPACE\""
-    );
+    let windows = workflow("windows");
+    for workflow in [&verify, &windows] {
+        assert_eq!(
+            workflow["on"]["push"],
+            serde_json::json!({"branches":["main"]})
+        );
+        assert!(workflow["on"].get("workflow_dispatch").is_some());
+    }
+    assert!(windows["on"].get("pull_request").is_none());
+    assert!(verify["on"].get("pull_request").is_some());
+    let jobs = &verify["jobs"];
+    assert!(jobs["verify"].get("needs").is_none());
+    assert!(jobs["verify"].get("if").is_none());
+    assert_eq!(jobs["native"]["if"], "github.event_name != 'pull_request'");
+    for job in ["verify-linux", "sandbox", "sandbox-macos"] {
+        assert_eq!(jobs[job]["needs"], "native");
+        assert!(jobs[job].get("if").is_none());
+    }
 }
 
 // Match the entire privileged job, including its environment and all steps.
@@ -214,7 +205,7 @@ steps:
 
 const PROMOTE: &str = r#"name: Advance verified after release checks
 needs: publish
-if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
+if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
 runs-on: ubuntu-26.04
 timeout-minutes: 5
 permissions:
@@ -284,7 +275,6 @@ fn reject_ambiguous_or_modified_promotion_jobs() {
     for guard in [
         "beforeOid:$old,",
         "force:false",
-        "needs.publish.result == 'success' && ",
         "github.run_attempt == '1' && ",
         "needs.publish.outputs.ready == 'true'",
     ] {
@@ -297,64 +287,13 @@ fn reject_ambiguous_or_modified_promotion_jobs() {
 }
 
 #[test]
-fn publication_requires_the_selected_checks_and_rejects_unexpected_skips() {
-    let verify = workflow("verify");
-    let jobs = &verify["jobs"];
-    let gate = &jobs["eligible"]["steps"][0];
-    assert_eq!(gate["env"]["SCOPE"], "${{ needs.scope.result }}");
-    assert_eq!(gate["env"]["VERIFY"], "${{ needs.verify.result }}");
-    assert_eq!(
-        gate["env"]["PLATFORMS"],
-        "${{ needs.scope.outputs.platforms }}"
-    );
-    assert_eq!(
-        gate["env"]["RESULTS"],
-        "${{ needs.repository.result }} ${{ needs.native.result }} ${{ needs.verify-linux.result }} ${{ needs.sandbox.result }} ${{ needs.sandbox-macos.result }}"
-    );
-    let accepts = |scope: &str, verify: &str, platforms: &str, results: &str| {
-        std::process::Command::new("bash")
-            .args(["-ec", gate["run"].as_str().unwrap()])
-            .env_clear()
-            .env("SCOPE", scope)
-            .env("VERIFY", verify)
-            .env("PLATFORMS", platforms)
-            .env("RESULTS", results)
-            .status()
-            .unwrap()
-            .success()
-    };
-    for (platforms, results) in [
-        ("true", "skipped success success success success"),
-        ("false", "success skipped skipped skipped skipped"),
-    ] {
-        assert!(accepts("success", "success", platforms, results));
-        assert!(!accepts("failure", "success", platforms, results));
-        assert!(!accepts("success", "skipped", platforms, results));
-        assert!(!accepts("success", "success", "", results));
-        for (i, expected) in results.split_whitespace().enumerate() {
-            for other in ["failure", "cancelled", "success", "skipped"] {
-                let mut altered = results.split_whitespace().collect::<Vec<_>>();
-                altered[i] = other;
-                assert_eq!(
-                    accepts("success", "success", platforms, &altered.join(" ")),
-                    other == expected
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
     let verify = workflow("verify");
     let jobs = verify["jobs"].as_object().unwrap();
     let publish = &jobs["publish"];
-    assert_eq!(publish["needs"], "eligible");
     assert_eq!(
-        jobs["eligible"]["needs"],
+        publish["needs"],
         serde_json::json!([
-            "scope",
-            "repository",
             "native",
             "verify",
             "verify-linux",
@@ -375,7 +314,7 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
     assert_eq!(publish["uses"], "$/.github/workflows/release.yml");
     assert_eq!(
         publish["if"],
-        "${{ !cancelled() && needs.eligible.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}"
+        "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}"
     );
     let queue = &publish["concurrency"];
     assert_eq!(queue["group"], "release-${{ github.repository }}-main");

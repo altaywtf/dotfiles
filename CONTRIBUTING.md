@@ -98,8 +98,8 @@ The workflow attests the archives and publishes them with checksums using
 the repository token in the `release` environment.
 
 After Wax inspects the immutable release, CI checks the platform files
-and advances `verified` only on the first run while `main` still points to
-the tested commit. A concurrent change to `verified` stops the update.
+and advances `verified`, only on the run's first attempt and while `main`
+still points to the tested commit.
 On a skipped release, the [resolver](bootstrap/native/release.sh)
 requires unchanged bootstrap inputs since the last stable tag on this
 checkout's first-parent history. Use a full Git checkout or a
@@ -146,18 +146,14 @@ live line `trufflehog:ignore`.
 ## Deliver
 
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
-- Every PR needs the macOS `verify` job of [verify.yml](.github/workflows/verify.yml).
-  It runs `verify:fast` and the secret scan independently of platform builds.
-- Run `mise run verify` before a direct push. CI compares the proposed merge with
-  its base on PRs and the whole outstanding change since `verified` on main.
-  Only root Markdown, Markdown under `docs/`, workflow `.yml` files and the
-  `repository_checks.rs` and `repository_release.rs` tests qualify for skipping
-  platform jobs. Unknown ranges run all platform jobs.
-  On main, Wax previews eligible skips. A planned release always builds
-  all platforms. Publication plans again under the release lock.
-- When platform jobs skip, Linux checks Rust sources, runtime pins, release
-  policy and public names. Full runs cover these checks during packaging and
-  reuse the archives for Linux account checks and profile sandboxes. Windows
-  verification runs independently. Publication requires every selected job
-  in the Verify workflow to pass on main.
+- PRs run only the required macOS `verify` job of [verify.yml](.github/workflows/verify.yml): `verify:fast` and the secret scan, without compiling Rust.
+- Deep checks are optional before merging. Run them on the branch for native, profile, release or Windows changes; they never publish:
+
+  ```sh
+  gh workflow run verify.yml --ref <branch>   # packages, native tests and profile sandboxes
+  gh workflow run windows.yml --ref <branch>  # Windows tests and restore
+  ```
+
+- Run `mise run verify` before a direct push. Each push to `main` runs every platform check in `verify.yml` before it publishes the archives they tested. Windows runs separately and does not block publication.
+- After a merge, follow the `main` run. If it fails or never starts, `verified` stays put until a later push passes; a re-run can publish but not advance it.
 - A new workflow blocks merges only after you add it to the ruleset.

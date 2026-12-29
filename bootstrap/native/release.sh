@@ -32,8 +32,10 @@ match=$(git rev-list --first-parent HEAD | awk '
   exit 1
 }
 revision=${match% *}
-git diff --quiet "$revision" HEAD -- bootstrap/native identity/sudo-age-askpass.sh agents/codex/defaults.json \
-  bootstrap/openmono.json bootstrap/darwin/slopwake.json chezmoi/.chezmoitemplates/mise.toml || {
+# Cargo never builds integration tests into the released executable.
+git diff --quiet "$revision" HEAD -- dotfiles bootstrap/native ':(exclude)bootstrap/native/tests' \
+  identity/sudo-age-askpass.sh agents/codex/defaults.json bootstrap/openmono.json \
+  bootstrap/darwin/slopwake.json chezmoi/.chezmoitemplates/mise.toml || {
   echo "Unreleased bootstrap inputs; use the verified branch" >&2
   exit 1
 }

@@ -46,9 +46,9 @@ have acted. Retry the same command to finish recording the result, or run
 ## Dotfiles Convergence
 
 [`./dotfiles converge`](../bootstrap/native/src/transaction/converge.rs) requires an existing `verified`
-branch on `origin`. During the [migration](https://github.com/altaywtf/dotfiles/issues/863),
-[CI](../.github/workflows/verify.yml) publishes and inspects releases while
-`verified` stays on the last approved revision. The updater fast-forwards
+branch on `origin`. After the checks and any release pass,
+[CI](../.github/workflows/verify.yml) advances `verified` to the tested commit
+if it is still the tip of `main`. The updater fast-forwards
 local `main` only to `origin/verified`. Checking out `verified` directly
 skips convergence because it is not the default branch. A
 [marked archive](bootstrap.md#source-archive-without-git) cannot follow Git updates.
@@ -61,6 +61,52 @@ their default branch.
 An interrupted switch pauses managed profile changes.
 Follow [Switch or Recover](profiles.md#switch-or-recover). Checkout updates,
 mise trust, dependency preparation and independent Topgrade tasks can still run.
+
+### Follow a Push to Verified
+
+Whoever merges or pushes to `main` follows the commit until `verified`
+contains it. The repository maintainer owns automerged updates. CI sends no
+alert for a missing run or a `verified` branch that stops moving.
+
+From a full checkout, set `sha` to the full commit ID on `main`:
+
+```sh
+git ship watch "https://github.com/altaywtf/dotfiles/commit/$sha" --branch main
+gh run list --workflow verify.yml --branch main --event push --commit "$sha"
+git fetch origin main verified
+git rev-parse origin/main origin/verified
+git merge-base --is-ancestor "$sha" origin/verified && echo "$sha is verified"
+```
+
+`git ship watch` only waits. It exits 0 when it
+finds no runs, and can pass on checks from the pull request. It also reports
+Windows failures, which do not hold `verified`. Require a Verify run in the
+`gh` list, then trust the ancestry check over the run's color.
+
+If `verified` does not contain the commit:
+
+- **No run:** check the commit message for `[skip ci]` and [GitHub status](https://www.githubstatus.com).
+- **Failed check:** use `gh run view RUN_ID` to find the first failure. For a
+  [release failure](../CONTRIBUTING.md#publish-with-wax), inspect the run, tag and draft before retrying anything.
+- **Failed or interrupted promotion:** fetch both branches again. A write
+  may have succeeded even if the log ends before `After promotion:`.
+  If `main` advanced, follow the newer run. Never push `verified` by hand or retry the write.
+
+If still behind, fix the cause and land a fresh reviewed push. Reruns cannot
+promote, and manual dispatches cannot publish or promote. For a bad commit
+that already reached `verified`, [revert and fix forward](#disable-reload-and-recover).
+
+To time delivery, measure from the pull request's `createdAt` to `completedAt`
+of the first successful `Advance verified` job that covers its commit. That
+includes queues, failed runs and waiting for a later commit:
+
+```sh
+gh pr view PR --json createdAt,mergedAt,mergeCommit
+gh run view RUN_ID --json jobs --jq '.jobs[] | select(.name | startswith("Advance verified")) | [.conclusion, .completedAt] | @tsv'
+```
+
+Machines update later, on their own schedule. Confirm one with its checkout
+revision and [receipt](#logs-and-alerts).
 
 ### Recover an Older Schedule
 

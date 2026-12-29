@@ -19,10 +19,7 @@ fn allowed(file: &str, line: &str) -> bool {
         "renovate.json" => &["{owner}/recall", "{owner}/slopwake"],
         "LICENSE" => &["Copyright (c) 2026 {owner}"],
         "mise.toml" => &["identifier \"dev.{owner}.dotfiles\""],
-        ".github/workflows/verify.yml" => &[
-            "uses: {owner}/.github/.github/actions/scan@",
-            "uses: {owner}/wax/setup@",
-        ],
+        ".github/workflows/verify.yml" => &["uses: {owner}/.github/.github/actions/scan@"],
         ".github/workflows/release.yml" => &[
             "uses: {owner}/wax/setup@",
             "uses: {owner}/.github/.github/actions/sign-macos@",

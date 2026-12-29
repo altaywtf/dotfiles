@@ -99,6 +99,8 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
         repo.join("bootstrap/native/release.sh"),
         include_str!("../release.sh"),
     )?;
+    fs::create_dir(repo.join("bootstrap/native/src"))?;
+    fs::write(repo.join("bootstrap/native/src/main.rs"), "released")?;
     let git = |args: &[&str]| {
         let output = Command::new("git")
             .args(args)
@@ -185,6 +187,12 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     git(&["commit", "-qm", "docs"]);
     git(&["tag", "native/v9.9.9"]);
     run(&home, &["prepare"], 0);
+    let tests = repo.join("bootstrap/native/tests");
+    fs::create_dir(&tests)?;
+    fs::write(tests.join("entry.rs"), "integration test")?;
+    git(&["add", "."]);
+    git(&["commit", "-qm", "integration test"]);
+    run(&home, &["prepare"], 0);
 
     // Extract inside an unrelated checkout. Neither its HEAD nor a cached
     // Git pin can identify this source archive.
@@ -229,19 +237,44 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     fs::remove_file(home.join("bin/git"))?;
     fs::remove_dir_all(archive)?;
     run(&home, &["prepare"], 0);
-    fs::create_dir(repo.join("identity"))?;
-    fs::write(repo.join("identity/sudo-age-askpass.sh"), "changed")?;
-    git(&["add", "identity"]);
-    git(&["commit", "-qm", "change embedded helper"]);
-    let failure = run(&home, &["prepare"], 1);
-    assert!(String::from_utf8_lossy(&failure.stderr).contains("Unreleased bootstrap inputs"));
+    let rejected = || {
+        let failure = run(&home, &["prepare"], 1);
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("Unreleased bootstrap inputs"));
+    };
+    for path in [
+        "dotfiles",
+        "identity/sudo-age-askpass.sh",
+        "bootstrap/native/Cargo.toml",
+        "bootstrap/native/launch.sh",
+        "bootstrap/native/src/main.rs",
+        "bootstrap/native/src/tests/entry.rs",
+        "bootstrap/native/tests.rs",
+    ] {
+        // Test changes in the same commit must not hide a production input.
+        fs::write(tests.join("entry.rs"), path)?;
+        let path = repo.join(path);
+        fs::create_dir_all(path.parent().unwrap())?;
+        let mut changed = fs::read(&path).unwrap_or_default();
+        changed.extend_from_slice(b"\n# changed\n");
+        fs::write(path, changed)?;
+        git(&["add", "."]);
+        git(&["commit", "-qm", "change input"]);
+        rejected();
+        git(&["revert", "--no-edit", "HEAD"]);
+    }
+    git(&[
+        "mv",
+        "bootstrap/native/src/main.rs",
+        "bootstrap/native/tests",
+    ]);
+    git(&["commit", "-qm", "move source into tests"]);
+    rejected();
     git(&["revert", "--no-edit", "HEAD"]);
     fs::write(repo.join(".release-tag"), "v1.2.3\n")?;
     fs::write(repo.join("bootstrap/native/Cargo.lock"), "changed")?;
     git(&["add", "."]);
     git(&["commit", "-qm", "unreleased"]);
-    let failure = run(&home, &["prepare"], 1);
-    assert!(String::from_utf8_lossy(&failure.stderr).contains("Unreleased bootstrap inputs"));
+    rejected();
     Ok(())
 }
 
