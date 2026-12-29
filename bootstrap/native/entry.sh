@@ -50,14 +50,14 @@ case "${1:-}" in
       shift
       prefix=
       case "$arg" in
-        --keep-artifacts=*|--mscp-script=*)
+        --keep-artifacts=*|--mscp-script=*|--mscp-dir=*|--config=*)
           previous=${arg%%=*}
           prefix=$previous=
           arg=${arg#*=}
           ;;
       esac
       case "$previous" in
-        --keep-artifacts|--mscp-script)
+        --keep-artifacts|--mscp-script|--mscp-dir|--config)
           case "$arg" in
             ''|-*|/*) ;;
             *) arg="$caller/$arg" ;;

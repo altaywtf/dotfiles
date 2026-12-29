@@ -179,7 +179,7 @@ if [ "$1" = true ]; then exit 0; fi
 exec zsh "$2" "$3""#,
     )?;
     stub("zsh", r#"exec sh "$1" "$2""#)?;
-    fs::create_dir_all(home.join("projects/security/macos_security/.git"))?;
+    fs::create_dir_all(base.join("security checkout/.git"))?;
     for (dir, label) in [(&base, "caller"), (&repo, "checkout")] {
         let script = dir.join("check me");
         fs::write(
@@ -191,12 +191,17 @@ exec zsh "$2" "$3""#,
     for (keep, script, dest) in [
         (
             vec!["--keep-artifacts", "kept one"],
-            vec!["--mscp-script", "check me"],
+            vec![
+                "--mscp-dir",
+                "security checkout",
+                "--mscp-script",
+                "check me",
+            ],
             "kept one",
         ),
         (
             vec!["--keep-artifacts=kept two"],
-            vec!["--mscp-script=check me"],
+            vec!["--mscp-dir=security checkout", "--mscp-script=check me"],
             "kept two",
         ),
     ] {
@@ -204,6 +209,10 @@ exec zsh "$2" "$3""#,
         let scan = audit(&[&["repo", "--json"][..], &script].concat(), "0", "")?;
         assert!(host.status.success(), "{host:?}");
         assert!(scan.status.success(), "{scan:?}");
+        assert!(
+            home.join("ran").is_file(),
+            "mSCP script did not run: {scan:?}"
+        );
         assert_eq!(
             (
                 repo.join(dest).exists(),
@@ -255,5 +264,18 @@ exec zsh "$2" "$3""#,
     assert_eq!(fs::read_to_string(&allowlist)?, policy);
     assert!(!home.join(".config").exists());
     assert_eq!(fs::read_dir(&repo)?.count(), 4);
+    fs::create_dir_all(home.join(".config/dotfiles"))?;
+    fs::write(home.join(".config/dotfiles/profile"), "devbox\n")?;
+    for (dir, user) in [(&base, "caller"), (&repo, "checkout")] {
+        fs::write(dir.join("local config"), format!("DEVBOX_USER={user}\n"))?;
+    }
+    for args in [
+        &["--config", "local config"][..],
+        &["--config=local config"][..],
+    ] {
+        let result = audit(&[&["devbox", "--json"][..], args].concat(), "0", "")?;
+        let summary: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(summary["devbox_user"], "caller", "{result:?}");
+    }
     Ok(())
 }
