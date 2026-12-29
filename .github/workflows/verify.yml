@@ -327,7 +327,7 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
+          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
           chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
           MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
 
@@ -338,7 +338,7 @@ jobs:
           set -euo pipefail
           home="$(mktemp -d)"
           units="$home/.config/systemd/user"
-          data="$(node --input-type=module -e 'import {templateData} from "./profiles/selection.ts"; console.log(JSON.stringify(templateData("devbox")))')"
+          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
           mkdir -p "$units" "$HOME/.local/share/mise/installs/node/latest/bin"
           install -m 0755 /dev/null "$HOME/.local/share/mise/installs/node/latest/bin/node"
           for unit in dotfiles-software-update.service dotfiles-software-update.timer; do
