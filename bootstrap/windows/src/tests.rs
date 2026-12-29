@@ -123,6 +123,11 @@ fn repeat_apply_and_check_preserve_settings_and_reject_edits() -> Result<()> {
         windows.registrations.borrow()["OpenMono Nerd Bold Italic (TrueType)"],
         local.join(FONTS).join("OpenMonoNerd-BoldItalic.ttf")
     );
+    fs::remove_file(&target)?;
+    assert!(windows.run(local, true).is_err());
+    assert!(!target.exists());
+    windows.run(local, false)?;
+    assert_eq!(fs::read_to_string(&target)?, fragment("my-terminal")?);
     fs::File::options()
         .write(true)
         .open(&target)?

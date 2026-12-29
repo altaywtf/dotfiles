@@ -51,6 +51,23 @@ By default it uses `tar`. To exercise an encrypted local repository, set
 and run `cargo test --locked --test portable restore_committed`. This backs
 up only synthetic files and restores the returned snapshot ID with `--verify`.
 
+### Recall Restore on Linux
+
+In a disposable Linux account, use the [pinned tools](../../chezmoi/.chezmoitemplates/mise.toml)
+and run this separate integration test from `bootstrap/windows`:
+
+```sh
+DOTFILES_TEST_RECALL="$(command -v recall)" DOTFILES_TEST_RESTIC="$(command -v restic)" \
+  cargo test --locked --test portable encrypted_restore -- --ignored
+```
+
+The test checks both versions and creates two synthetic snapshots in a
+temporary local repository. It indexes the second restore with Recall,
+verifies the exported archive and restores it to a separate index. It checks
+the identities of all four messages and sessions across OpenCode, Claude
+and active and archived Codex rollouts. Finally it restores the first
+snapshot by ID and compares every file to the original bytes.
+
 ## Distribution
 
 Test native `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` builds

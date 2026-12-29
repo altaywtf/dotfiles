@@ -6,6 +6,10 @@ use std::{
     process::{Command, Output},
 };
 
+#[cfg(target_os = "linux")]
+#[path = "portable/recall.rs"]
+mod recall;
+
 const DB: &str = ".local/share/opencode/opencode.db";
 const CLAUDE: &str = ".claude/projects/p/one.jsonl";
 const SESSION: &str = ".codex/sessions/2026/session.jsonl";
@@ -112,45 +116,72 @@ fn inventory(root: &Path, path: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+struct Repository<'a> {
+    exe: PathBuf,
+    root: &'a Path,
+}
+
+impl<'a> Repository<'a> {
+    fn init(root: &'a Path, exe: PathBuf) -> Self {
+        assert!(exe.is_absolute());
+        let repo = Self { exe, root };
+        repo.run(root, &["init"]);
+        repo
+    }
+
+    fn run(&self, cwd: &Path, args: &[&str]) -> String {
+        // Never inherit repository locations, password commands or cloud config.
+        let mut command = Command::new(&self.exe);
+        command.env_clear();
+        #[cfg(windows)]
+        command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+        let output = command
+            .current_dir(cwd)
+            .env("RESTIC_PASSWORD", self.root.file_name().unwrap())
+            .env("TEMP", self.root)
+            .env("TMP", self.root)
+            .env("TMPDIR", self.root)
+            .args(["--no-cache", "--repo"])
+            .arg(self.root.join("repository"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn backup(&self, source: &Path) -> String {
+        let log = self.run(
+            source,
+            &["backup", "--json", "--tag", "transcript-sources", "."],
+        );
+        let summary: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        summary["snapshot_id"].as_str().unwrap().to_owned()
+    }
+
+    fn restore(&self, id: &str, restore: &Path) {
+        self.run(
+            self.root,
+            &[
+                "restore",
+                id,
+                "--verify",
+                "--target",
+                restore.to_str().unwrap(),
+            ],
+        );
+    }
+}
+
 fn restore_archive(root: &Path, restore: &Path) {
     if let Some(exe) = std::env::var_os("DOTFILES_TEST_RESTIC") {
-        // Only the synthetic fixture is visible to the backup command. Avoid
-        // inheriting repository locations, password commands or cloud config.
-        assert!(Path::new(&exe).is_absolute());
-        let run = |args: &[&str]| {
-            let mut command = Command::new(&exe);
-            command.env_clear();
-            #[cfg(windows)]
-            command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
-            let output = command
-                .current_dir(root.join("stage"))
-                .env("RESTIC_PASSWORD", root.file_name().unwrap())
-                .env("TEMP", root)
-                .env("TMP", root)
-                .env("TMPDIR", root)
-                .args(["--no-cache", "--repo"])
-                .arg(root.join("repository"))
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            String::from_utf8(output.stdout).unwrap()
-        };
-        run(&["init"]);
-        let log = run(&["backup", "--json", "--tag", "transcript-sources", "."]);
-        let summary: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
-        let id = summary["snapshot_id"].as_str().unwrap();
-        run(&[
-            "restore",
-            id,
-            "--verify",
-            "--target",
-            restore.to_str().unwrap(),
-        ]);
+        let repo = Repository::init(root, exe.into());
+        let id = repo.backup(&root.join("stage"));
+        repo.restore(&id, restore);
     } else {
         for args in [
             ["-cf", "backup.tar", "-C", "stage", "."].as_slice(),
@@ -268,6 +299,11 @@ fn fresh_destination_default_locations_and_complete_records_required() {
         );
         assert!(!f.dir.path().join("custom").exists());
     }
+    write(&f.home.join(ARCHIVED), b"{");
+    rejected(
+        f.cmd("partial-codex").output().unwrap(),
+        "Incomplete transcript",
+    );
     fs::remove_file(f.home.join(ARCHIVED)).unwrap();
     rejected(f.cmd("no-codex").output().unwrap(), "Missing transcript");
     let db = Connection::open(f.home.join(HISTORY)).unwrap();
