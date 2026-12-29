@@ -315,7 +315,7 @@ expect_clean
 if [ "$1" = workstation ]; then
   grep -q '"browse"' ~/.config/opencode/opencode.jsonc
   font_home="$(mktemp -d)"
-  node_bin="$(node -p process.execPath)"
+  node_bin="$(mise -C "$HOME" which node)"
   fonts="$font_home/Library/Fonts"
   mkdir -p "$fonts"
   echo keep > "$fonts/existing.ttf"
