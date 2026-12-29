@@ -1,6 +1,7 @@
 use super::{Selection, Transaction};
 use std::io::{self, Error, ErrorKind};
 use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 fn detached() -> bool {
@@ -125,6 +126,7 @@ impl std::fmt::Display for ServiceFailure {
 
 impl std::error::Error for ServiceFailure {}
 
+#[cfg(target_os = "linux")]
 fn require(cmd: &mut Command, operation: &'static str) -> io::Result<()> {
     let status = cmd
         .status()
@@ -145,18 +147,6 @@ impl Transaction {
         self.check()?;
         if self.target == Selection::Agent || self.expected.recorded.is_none() {
             return Err(Error::other("services require a reserved human account"));
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let uid = rustix::process::getuid().as_raw();
-            if uid != 0 && matches!(self.target, Selection::Devbox | Selection::DevboxPersonal) {
-                require(
-                    Command::new("launchctl")
-                        .args(["disable", &format!("gui/{uid}/com.apple.photoanalysisd")]),
-                    "launchctl",
-                )?;
-                eprintln!("Photos analysis disabled; an existing process may remain until logout");
-            }
         }
         #[cfg(target_os = "linux")]
         {

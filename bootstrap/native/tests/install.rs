@@ -145,7 +145,7 @@ if [ "$2" = daemon-reload ]; then exit 91; fi"#,
     )?;
     script(
         "launchctl",
-        r#"if [ "$1" = disable ] && [ -f "$HOME/fail-policy" ]; then exit 91; fi"#,
+        r#"echo "$*" >> "$HOME/launchctl-calls"; exit 91"#,
     )?;
     script(
         "chezmoi",
@@ -272,14 +272,23 @@ test ! -f "$HOME/fail""#,
     assert!(!initial_marker.exists());
     assert!(!first.join("lookups").exists());
     assert!(!initial_marker.with_file_name("agent-source").exists());
-    assert!(!initial(&["apply", "devbox"], 91)?.contains("Applied"));
-    assert_eq!(fs::read(&initial_marker)?, b"devbox\n");
-    assert!(!initial_marker.with_file_name("profile.pending").exists());
-    assert!(initial(&["diff"], 0)?.contains("steps for devbox:"));
-    initial(&["apply", "base"], 2)?;
+    // A macOS devbox apply invokes the user's actual launchd domain, even with a temporary HOME.
+    #[cfg(target_os = "linux")]
+    {
+        assert!(!initial(&["apply", "devbox"], 91)?.contains("Applied"));
+        assert_eq!(fs::read(&initial_marker)?, b"devbox\n");
+        assert!(!initial_marker.with_file_name("profile.pending").exists());
+        assert!(initial(&["diff"], 0)?.contains("steps for devbox:"));
+        initial(&["apply", "base"], 2)?;
+    }
     fs::remove_file(stop)?;
-    assert!(initial(&["apply"], 0)?.contains("Applied devbox"));
-    assert_eq!(fs::read(&initial_marker)?, b"devbox\n");
+    let role = if cfg!(target_os = "macos") {
+        "base"
+    } else {
+        "devbox"
+    };
+    assert!(initial(&["apply"], 0)?.contains(&format!("Applied {role}")));
+    assert_eq!(fs::read_to_string(&initial_marker)?, format!("{role}\n"));
     let compare = |args: &[&str]| -> io::Result<()> {
         let actions = home.join("actions");
         fs::write(&actions, "")?;
@@ -309,17 +318,26 @@ test ! -f "$HOME/fail""#,
     };
     #[cfg(target_os = "macos")]
     for (args, first, browse) in [
-        (&["devbox", "--personal"][..], "install-openmono", false),
-        (&["workstation"][..], "install-slopwake", true),
-        (&["workstation", "--personal"][..], "install-openmono", true),
+        (&["devbox"][..], None, false),
+        (
+            &["devbox", "--personal"][..],
+            Some("install-openmono"),
+            false,
+        ),
+        (&["workstation"][..], Some("install-slopwake"), true),
+        (
+            &["workstation", "--personal"][..],
+            Some("install-openmono"),
+            true,
+        ),
     ] {
         let preview = invoke("diff", args, 0)?;
-        let mut expected = vec![
-            first,
-            "apply-dotfiles",
-            "install-runtimes",
-            "configure-codex",
-        ];
+        let mut expected = Vec::from_iter(first);
+        expected.push("apply-dotfiles");
+        if args[0] == "devbox" {
+            expected.push("disable-photo-analysis");
+        }
+        expected.extend(["install-runtimes", "configure-codex"]);
         if browse {
             expected.push("install-browse");
         }
@@ -487,6 +505,7 @@ esac"#,
             "trust\ninstall\n"
         );
     }
+    #[cfg(target_os = "linux")]
     compare(&["devbox"])?;
     compare(&["base", "--personal"])?;
     #[cfg(target_os = "macos")]
@@ -577,7 +596,7 @@ if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
         fs::read_to_string(initial_marker.with_file_name("agent-source"))?,
         format!("{}\n", repo.display())
     );
-    assert_eq!(fs::read(initial_marker)?, b"devbox\n");
+    assert_eq!(fs::read_to_string(initial_marker)?, format!("{role}\n"));
     let settings = first.join(".claude/settings.json");
     let settled = fs::read(&settings)?;
     let value: serde_json::Value = serde_json::from_slice(&settled)?;
@@ -586,7 +605,9 @@ if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
         serde_json::json!({"kit@kit":true,"kit@inline":false})
     );
     assert_eq!(value["localPreference"], "keep");
-    initial(&["files", "apply", "devbox"], 0)?;
+    initial(&["files", "apply", role], 0)?;
     assert_eq!(fs::read(settings)?, settled);
+    assert!(!home.join("launchctl-calls").exists());
+    assert!(!first.join("launchctl-calls").exists());
     Ok(())
 }

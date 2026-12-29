@@ -12,7 +12,7 @@ pub(crate) enum Installation {
 pub(crate) enum Step {
     OpenMono,
     Slopwake,
-    Files,
+    Files { photos: bool },
     Runtimes,
     Codex,
     Browse,
@@ -33,7 +33,8 @@ impl Step {
         match self {
             Self::OpenMono => "install-openmono",
             Self::Slopwake => "install-slopwake",
-            Self::Files => "apply-dotfiles",
+            Self::Files { photos: false } => "apply-dotfiles",
+            Self::Files { photos: true } => "apply-dotfiles\ndisable-photo-analysis",
             Self::Runtimes => "install-runtimes",
             Self::Codex => "configure-codex",
             Self::Browse => "install-browse",
@@ -83,7 +84,13 @@ impl Selection {
         } else if macos && self == Self::Workstation {
             steps.push(Step::Slopwake);
         }
-        steps.extend([Step::Files, Step::Runtimes, Step::Codex]);
+        steps.extend([
+            Step::Files {
+                photos: macos && matches!(self, Self::Devbox | Self::DevboxPersonal),
+            },
+            Step::Runtimes,
+            Step::Codex,
+        ]);
         if macos && self.facts().workstation {
             steps.push(Step::Browse);
         }
