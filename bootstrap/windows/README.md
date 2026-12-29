@@ -46,6 +46,10 @@ The [synthetic restore test](tests/portable.rs) stages twice during open
 SQLite transactions, archives and extracts one copy, then reads the restored
 databases and JSONL files. It checks the file inventory and searches the
 restored bytes for planted account, credential and unrelated state values.
+By default it uses `tar`. To exercise an encrypted local repository, set
+`DOTFILES_TEST_RESTIC` to the absolute path of the pinned restic executable
+and run `cargo test --locked --test portable restore_committed`. This backs
+up only synthetic files and restores the returned snapshot ID with `--verify`.
 
 ## Distribution
 

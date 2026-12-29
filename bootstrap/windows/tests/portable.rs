@@ -112,6 +112,62 @@ fn inventory(root: &Path, path: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+fn restore_archive(root: &Path, restore: &Path) {
+    if let Some(exe) = std::env::var_os("DOTFILES_TEST_RESTIC") {
+        // Only the synthetic fixture is visible to the backup command. Avoid
+        // inheriting repository locations, password commands or cloud config.
+        assert!(Path::new(&exe).is_absolute());
+        let run = |args: &[&str]| {
+            let mut command = Command::new(&exe);
+            command.env_clear();
+            #[cfg(windows)]
+            command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+            let output = command
+                .current_dir(root.join("stage"))
+                .env("RESTIC_PASSWORD", root.file_name().unwrap())
+                .env("TEMP", root)
+                .env("TMP", root)
+                .env("TMPDIR", root)
+                .args(["--no-cache", "--repo"])
+                .arg(root.join("repository"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        run(&["init"]);
+        let log = run(&["backup", "--json", "--tag", "transcript-sources", "."]);
+        let summary: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        let id = summary["snapshot_id"].as_str().unwrap();
+        run(&[
+            "restore",
+            id,
+            "--verify",
+            "--target",
+            restore.to_str().unwrap(),
+        ]);
+    } else {
+        for args in [
+            ["-cf", "backup.tar", "-C", "stage", "."].as_slice(),
+            &["-xf", "backup.tar", "-C", "restore"],
+        ] {
+            assert!(
+                Command::new(if cfg!(windows) { "tar.exe" } else { "tar" })
+                    .current_dir(root)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+    }
+}
+
 #[test]
 fn restore_committed_wal_and_only_portable_sources() {
     let f = Fixture::new();
@@ -144,19 +200,7 @@ fn restore_committed_wal_and_only_portable_sources() {
     let root = f.dir.path();
     let restore = root.join("restore");
     fs::create_dir(&restore).unwrap();
-    for args in [
-        ["-cf", "backup.tar", "-C", "stage", "."].as_slice(),
-        &["-xf", "backup.tar", "-C", "restore"],
-    ] {
-        assert!(
-            Command::new(if cfg!(windows) { "tar.exe" } else { "tar" })
-                .current_dir(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    restore_archive(root, &restore);
     let mut files = vec![];
     inventory(&restore, &restore, &mut files);
     files.sort();
