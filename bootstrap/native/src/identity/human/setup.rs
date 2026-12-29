@@ -38,7 +38,7 @@ pub(in crate::identity) fn configure_git(
         name: env("GIT_USER_NAME").ok_or("Set GIT_USER_NAME")?,
         email: env("GIT_USER_EMAIL").ok_or("Set GIT_USER_EMAIL")?,
     };
-    if !user.valid() || user.name.trim() != user.name || user.name.chars().any(char::is_control) {
+    if !user.valid() {
         return Err("Invalid GIT_USER_NAME or GIT_USER_EMAIL");
     }
     let paths = Keys {
@@ -48,9 +48,6 @@ pub(in crate::identity) fn configure_git(
             &env("GIT_SSH_IDENTITY_FILE").ok_or("Set GIT_SSH_IDENTITY_FILE")?,
         )?,
     };
-    for dir in [".local", ".local/libexec", ".local/libexec/dotfiles"] {
-        checked(&home.join(dir), true).map_err(|_| IO)?;
-    }
     github_settings(home, true)?;
     for path in [&paths.signing, &paths.authentication] {
         if !private(Path::new(path))? {

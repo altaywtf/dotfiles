@@ -6,6 +6,9 @@ fn fields<'a>(
     user: &'a Principal,
     paths: &'a Keys,
 ) -> Result<Vec<(&'static str, String)>> {
+    for dir in [".local", ".local/libexec", ".local/libexec/dotfiles"] {
+        checked(&home.join(dir), true).map_err(|_| IO)?;
+    }
     let signer = home.join(".local/libexec/dotfiles/git-ssh-sign-agentless");
     if !checked(&signer, false).map_err(|_| IO)?
         || fs::metadata(&signer).map_err(|_| IO)?.mode() & 0o100 == 0
@@ -34,8 +37,8 @@ pub(super) fn ready(
     has_git: bool,
 ) -> Result<bool> {
     let expected = fields(home, user, paths)?;
-    let signers = home.join(".config/git/allowed_signers.local");
-    let present = checked(&signers, false).map_err(|_| IO)?;
+    let allowed = home.join(".config/git/allowed_signers.local");
+    let present = checked(&allowed, false).map_err(|_| IO)?;
     if !has_git {
         return Ok(false);
     }
@@ -62,12 +65,11 @@ pub(super) fn ready(
             return Ok(false);
         }
     }
-    let public = run(home, "ssh-keygen", &["-y", "-P", "", "-f", &paths.signing])?;
-    let line = format!("{} {public}", user.email);
-    Ok(fs::read_to_string(signers)
-        .map_err(|_| IO)?
+    check_local(home)?;
+    let current = fs::read_to_string(allowed).map_err(|_| IO)?;
+    Ok(signers(home, user, paths)?
         .lines()
-        .any(|s| s == line))
+        .all(|expected| current.lines().any(|line| line == expected)))
 }
 
 #[derive(PartialEq)]
@@ -182,7 +184,7 @@ fn signers(home: &Path, user: &Principal, paths: &Keys) -> Result<String> {
             continue;
         }
         let email = git_value(home, &include, "user.email")?;
-        if email.is_empty() || email.chars().any(char::is_whitespace) {
+        if !crate::identity::valid_email(&email) {
             return Err("Check directory identity email");
         }
         let path = resolve(home, &include, &key)?;

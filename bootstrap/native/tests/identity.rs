@@ -4,6 +4,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 
+#[path = "identity/git.rs"]
+mod git;
 #[path = "identity/helpers.rs"]
 mod helpers;
 #[path = "identity/human.rs"]
@@ -201,6 +203,35 @@ fn application_checks_every_destination_before_writing() {
     );
     assert!(!home.join(".ssh").exists());
     assert!(!home.join(".config/fnox").exists());
+    for name in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_CONFIG_DIR",
+        "GIT_CONFIG_GLOBAL",
+        "XDG_CONFIG_HOME",
+    ] {
+        let output = isolated(home, env!("CARGO_BIN_EXE_dotfiles"))
+            .env(name, "fixture-secret")
+            .args(["identity", "doctor", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture-secret"));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["status"], "failed");
+        assert_eq!(report["completed"], json!([]));
+    }
+    fs::write(&helper, "#!/bin/sh\necho fixture-secret\necho fixture-secret >&2\ntest -z \"${SSH_AUTH_SOCK-}${FNOX_AGE_KEY-}\"\n").unwrap();
+    let verify = isolated(home, env!("CARGO_BIN_EXE_dotfiles"))
+        .env("SSH_AUTH_SOCK", "fixture-secret")
+        .env("FNOX_AGE_KEY", "fixture-secret")
+        .args(["identity", "doctor", "--json"])
+        .output()
+        .unwrap();
+    assert!(verify.status.success());
+    assert!(verify.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&verify.stdout).contains("fixture-secret"));
     fs::write(&helper, "#!/bin/sh\nexit 1\n").unwrap();
     assert_eq!(call("doctor", 1)["status"], "failed");
 }
@@ -287,6 +318,8 @@ fn invalid_inputs_leave_the_home_unconfigured() {
     let home = tmp.path();
     for bad in [
         format!("{HUMAN}unexpected='fixture-secret'"),
+        HUMAN.replace("Example", " Example "),
+        HUMAN.replace("Example", r"Example\u0000"),
         format!("{HUMAN}[ssh]\nauthentication='~/.ssh/key.pub'\nsigning='~/.ssh/key'"),
         APP.replace("other/*", "example/*"),
         APP.replace("id=2", "id=0"),

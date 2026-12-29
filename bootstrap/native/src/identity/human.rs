@@ -44,6 +44,10 @@ fn private(path: &Path) -> Result<bool> {
 fn run(home: &Path, program: &str, args: &[&str]) -> Result<String> {
     let mut result = tempfile::tempfile().map_err(|_| IO)?;
     let mut child = Command::new(program)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var_os("PATH").ok_or(IO)?)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(args)
         .current_dir(home)
         .stdin(Stdio::null())
@@ -242,6 +246,13 @@ fn ssh(
             "ssh.signing.public",
         ),
     ] {
+        if role == "signing" && paths.authentication == paths.signing {
+            keys.signing.clone_from(&keys.authentication);
+            if pins.is_some_and(|p| p.keys.signing != keys.signing) {
+                return Err("SSH fingerprint changed");
+            }
+            continue;
+        }
         let file = Path::new(path);
         let public = PathBuf::from(format!("{path}.pub"));
         if !private(file)? {
@@ -253,6 +264,7 @@ fn ssh(
             }
             steps.step(generate_step, || generate(home, file, Some(role)))?;
             if !steps.apply {
+                steps.planned.push(public_step);
                 continue;
             }
         }
@@ -357,6 +369,15 @@ fn evaluate(
     completed: &mut Vec<&'static str>,
 ) -> Result<Value> {
     let configured = principal.is_some();
+    if configured {
+        let profile = crate::inspect(home).map_err(|_| IO)?;
+        if profile.pending.is_some()
+            || profile.recorded == Some(crate::Selection::Agent)
+            || checked(&home.join(".config/git/github-app.gitconfig"), false).map_err(|_| IO)?
+        {
+            return Err("A settled human profile is required");
+        }
+    }
     if configured
         && ["FNOX_AGE_KEY", "FNOX_AGE_KEY_FILE", "FNOX_CONFIG_DIR"]
             .iter()
