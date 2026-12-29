@@ -1,8 +1,9 @@
 # Published Candidate Rehearsal
 
-Run [published.rs](published.rs) in a disposable non-root Linux x64 Cloudflare
-Crabbox with Git, curl, coreutils and the CI version of mise. Start from the
-checkout root. No account, credentials or repository dependencies are needed.
+Run [published.rs](published.rs) in a disposable non-root account on Ubuntu
+x64, Ubuntu ARM64 or macOS ARM64 with Git, curl and the CI version of mise.
+Use the same command on each native runner. Start from the checkout root.
+No account, credentials or repository dependencies are needed.
 Only public downloads and the two pinned Git commits are required.
 
 ```sh
@@ -27,7 +28,10 @@ Git history. The rehearsal creates its own file-only origin with `main` and
 both branch tips, the checkout revision and checkout cleanliness after each
 launch. Git tag resolution uses that origin. The release's unmodified native
 launcher uses the public pin and archive endpoints with a fresh home and a
-PATH containing only mise and selected system tools.
+PATH containing only mise and selected system tools. This release uses
+`shasum -a 256` on macOS and `sha256sum` on Linux. Its archive and executable
+digests were measured separately from the three public release archives and
+compared with the corresponding pins.
 
 The first `prepare` sends HTTPS through an unavailable loopback proxy and
 must leave no partial pin. The second uses a planted wrong archive checksum;

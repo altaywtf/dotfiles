@@ -1,4 +1,4 @@
-//! Standalone Linux x64 release rehearsal. See PUBLISHED.md.
+//! Standalone native release rehearsal. See PUBLISHED.md.
 use std::{
     env, fs, io,
     os::unix::fs::symlink,
@@ -10,9 +10,35 @@ use std::{
 const REVISION: &str = "f4d4f616e4d9f5ecb7758000803a73aa1db5f5f1";
 const HELD: &str = "7b7100b64efa87a56edc392f366e6f915e9c5217";
 const VERSION: &str = "14.50.4";
-const ARCHIVE: &str = "eac2208fb8c711ca1e46c59931af627d427e45558c28b0217129608425720cab";
-const BINARY: &str = "76cfc0868e4548a03ed42f4d9bd0c0db0e3058ba8da871a2038542265369eaec";
 const REPOSITORY: &str = "https://github.com/altaywtf/dotfiles.git";
+
+// v14.50.4 predates the switch to openssl on macOS.
+const DIGEST: &[&str] = if cfg!(target_os = "macos") {
+    &["shasum", "-a", "256"]
+} else {
+    &["sha256sum"]
+};
+
+fn subject() -> (&'static str, &'static str, &'static str) {
+    match (env::consts::OS, env::consts::ARCH) {
+        ("linux", "x86_64") => (
+            "Linux-x86_64",
+            "eac2208fb8c711ca1e46c59931af627d427e45558c28b0217129608425720cab",
+            "76cfc0868e4548a03ed42f4d9bd0c0db0e3058ba8da871a2038542265369eaec",
+        ),
+        ("linux", "aarch64") => (
+            "Linux-aarch64",
+            "f99e8a52058239f4c83a18806fd991449579cd2bf7872f3e860b4578b95f3bfb",
+            "9a3396c67b2b1d6248a849d2862dc12d8398f7c348be78dc7389c573e3812270",
+        ),
+        ("macos", "aarch64") => (
+            "Darwin-arm64",
+            "5065328c72e059140ff777187b45d01dd9836617df26dfd88596668e904fdba8",
+            "2bc78060cc0cb3c8467abdd48b91297cbed3ea117d470c9887046edf8cc11e2d",
+        ),
+        _ => panic!("expected Linux x64, Linux ARM64 or macOS ARM64"),
+    }
+}
 
 struct Lab {
     home: PathBuf,
@@ -37,6 +63,8 @@ impl Lab {
         cmd.current_dir(dir)
             .env_clear()
             .env("HOME", &self.home)
+            .env("MISE_DATA_DIR", self.home.join(".local/share/mise"))
+            .env("MISE_CACHE_DIR", self.home.join(".cache/mise"))
             .env("PATH", &self.bin)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -68,21 +96,15 @@ impl Lab {
         }
         // Deliberately omit the build toolchain, Node and all shims.
         for name in [
-            "awk",
-            "curl",
-            "dirname",
-            "git",
-            "mkdir",
-            "mktemp",
-            "mv",
-            "od",
-            "rm",
-            "sh",
-            "sha256sum",
-            "tr",
-            "uname",
+            "awk", "curl", "dirname", "git", "mkdir", "mktemp", "mv", "od", "rm", "sh", DIGEST[0],
+            "tr", "uname",
         ] {
-            symlink(Path::new("/usr/bin").join(name), self.bin.join(name))?;
+            let system = ["/usr/bin", "/bin"]
+                .into_iter()
+                .map(|dir| Path::new(dir).join(name))
+                .find(|path| path.is_file())
+                .ok_or_else(|| io::Error::other(format!("missing system tool: {name}")))?;
+            symlink(system, self.bin.join(name))?;
         }
         symlink(mise, self.bin.join("mise"))?;
         self.git(&self.origin, &["init", "--bare", "-b", "main"])?;
@@ -131,10 +153,11 @@ impl Lab {
     }
 
     fn rehearse(&self) -> io::Result<()> {
+        let (platform, archive, binary) = subject();
         let pin = self.home.join(format!(
-            ".cache/dotfiles/releases/{REVISION}/Linux-x86_64.pin"
+            ".cache/dotfiles/releases/{REVISION}/{platform}.pin"
         ));
-        let expected = format!("{VERSION} {ARCHIVE} {BINARY}\n");
+        let expected = format!("{VERSION} {archive} {binary}\n");
         let failed = self.launch(&["prepare"], true)?;
         assert_eq!(failed.status.code(), Some(7), "{failed:?}");
         assert!(!pin.try_exists()?);
@@ -143,11 +166,11 @@ impl Lab {
 
         // Exercise mise's checksum check against the actual public archive.
         let wrong = "0".repeat(64);
-        fs::write(&pin, expected.replace(ARCHIVE, &wrong))?;
+        fs::write(&pin, expected.replace(archive, &wrong))?;
         let rejected = self.launch(&["prepare"], false)?;
         let error = String::from_utf8_lossy(&rejected.stderr);
         assert!(
-            !rejected.status.success() && error.contains(&wrong) && error.contains(ARCHIVE),
+            !rejected.status.success() && error.contains(&wrong) && error.contains(archive),
             "{error}"
         );
         println!("Rejected wrong archive SHA-256");
@@ -164,8 +187,12 @@ impl Lab {
         let cli = Path::new(installed.trim()).join("dotfiles");
         assert!(cli.canonicalize()?.starts_with(&self.home));
         let check_binary = || -> io::Result<()> {
-            let sum = success(self.command(&self.checkout, "sha256sum").arg(&cli))?;
-            assert_eq!(sum.split_whitespace().next(), Some(BINARY));
+            let sum = success(
+                self.command(&self.checkout, DIGEST[0])
+                    .args(&DIGEST[1..])
+                    .arg(&cli),
+            )?;
+            assert_eq!(sum.split_whitespace().next(), Some(binary));
             Ok(())
         };
         check_binary()?;
@@ -185,7 +212,7 @@ impl Lab {
         let lost = self.launch(&["prepare"], true)?;
         let error = String::from_utf8_lossy(&lost.stderr);
         assert!(
-            !lost.status.success() && error.contains("dotfiles-Linux-x86_64.tar.gz"),
+            !lost.status.success() && error.contains(&format!("dotfiles-{platform}.tar.gz")),
             "{lost:?}"
         );
         assert!(!cli.try_exists()?);
@@ -204,14 +231,13 @@ impl Lab {
             eprintln!("{}", String::from_utf8_lossy(&plan.stderr));
         }
         println!(
-            "v{VERSION} main={REVISION} verified={HELD} binary={BINARY}: retry and cached plan passed"
+            "v{VERSION} {platform} main={REVISION} verified={HELD} binary={binary}: retry and cached plan passed"
         );
         Ok(())
     }
 }
 
 fn main() -> io::Result<()> {
-    assert!(cfg!(all(target_os = "linux", target_arch = "x86_64")));
     assert_ne!(
         success(Command::new("/usr/bin/id").env_clear().arg("-u"))?.trim(),
         "0"
@@ -222,6 +248,8 @@ fn main() -> io::Result<()> {
     let root = args.next().expect("fresh directory");
     assert!(root.is_absolute() && args.next().is_none());
     fs::create_dir(&root)?;
+    // macOS temporary paths can traverse /var -> /private/var.
+    let root = root.canonicalize()?;
     let lab = Lab {
         home: root.join("home"),
         bin: root.join("bin"),
