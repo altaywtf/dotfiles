@@ -30,6 +30,57 @@ fn backup(path: &Path) -> PathBuf {
 }
 
 #[test]
+fn pruning_keeps_the_current_backup_even_with_a_future_timestamp() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let home = root.join("home");
+    let source = root.join("source");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("dot_zprofile"), "managed").unwrap();
+    let mut tx = Transaction::begin(&home, &["plan", "apply", "base"].map(String::from)).unwrap();
+    tx.select_initial().unwrap();
+    let apply = || tx.apply_managed(&source, false).unwrap();
+    let profile = home.join(".zprofile");
+    apply();
+    assert!(
+        !entries(&home)
+            .iter()
+            .any(|p| p.to_string_lossy().contains(".backup."))
+    );
+
+    let old = home.join(".zprofile.backup.20000101000000");
+    let future = home.join(".zprofile.backup.29990101000000");
+    let directory = home.join(".zprofile.backup.20010101000000");
+    let link = home.join(".zprofile.backup.20020101000000");
+    let unrelated = home.join("other.backup.20000101000000");
+    let suffix = home.join(".zprofile.backup.notatimestamp");
+    for file in [&old, &future, &unrelated, &suffix] {
+        fs::write(file, "keep unless superseded").unwrap();
+    }
+    fs::create_dir(&directory).unwrap();
+    symlink(&unrelated, &link).unwrap();
+    fs::write(&profile, "local edit").unwrap();
+    apply();
+    for path in [old, future, directory, link] {
+        assert_eq!(
+            path.symlink_metadata().unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+    for path in [unrelated, suffix.clone()] {
+        assert_eq!(fs::read(path).unwrap(), b"keep unless superseded");
+    }
+    fs::remove_file(suffix).unwrap();
+    let saved = backup(&profile);
+    let before = identity(&saved);
+    apply();
+    assert_eq!(backup(&profile), saved);
+    assert_eq!(identity(&saved), before);
+    assert_eq!(fs::read(&saved).unwrap(), b"local edit");
+}
+
+#[test]
 fn replacing_a_link_preserves_its_destination_and_one_restorable_link() {
     let source = Path::new("../../chezmoi").canonicalize().unwrap();
     let expected = fs::read(source.join("dot_zprofile")).unwrap();
