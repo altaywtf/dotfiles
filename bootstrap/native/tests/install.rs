@@ -507,7 +507,7 @@ case "$2" in
     'command -v sdkmanager') echo "$HOME/android/cmdline-tools/latest/bin/sdkmanager";;
 esac"#,
     )?;
-    let check = || {
+    let check_with = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_dotfiles"))
             .current_dir(&repo)
             .env_clear()
@@ -518,8 +518,24 @@ esac"#,
             .env("CODEX_HOME", home.join("custom-codex"))
             .env("DOTFILES_SKIP_SPOTLIGHT_CHECK", "1")
             .arg("check")
+            .args(args)
             .output()
     };
+    let check = || check_with(&[]);
+    let installed = fs::metadata(&marker)?;
+    let actions = fs::read(home.join("actions"))?;
+    let explicit = check_with(&["--profile", "base personal"])?;
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(
+        explicit.stdout,
+        b"Checked base personal files, agents, runtimes and shell\n"
+    );
+    assert_eq!(fs::read(&marker)?, b"base personal\n");
+    assert_eq!(fs::metadata(&marker)?.ino(), installed.ino());
+    assert_eq!(fs::metadata(&marker)?.modified()?, installed.modified()?);
+    assert!(!pending.try_exists()?);
+    assert!(!home.join(".dotfiles-profile.lock").try_exists()?);
+    assert_eq!(fs::read(home.join("actions"))?, actions);
     let result = check()?;
     assert!(
         result.status.success(),
@@ -552,6 +568,9 @@ esac"#,
     let result = check()?;
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("tool paths are not first"));
+    let explicit = check_with(&["--profile", "base personal"])?;
+    assert_eq!(explicit.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&explicit.stderr).contains("tool paths are not first"));
     assert_eq!(fs::read_to_string(home.join("runs"))?.lines().count(), 5);
     invoke("maintain", &["base"], 2)?;
     let installed = fs::metadata(&marker)?.ino();

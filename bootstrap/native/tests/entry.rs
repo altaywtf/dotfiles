@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::{fs, io};
@@ -310,6 +310,46 @@ fn schedule_retries_a_missing_release_pin_through_both_launchers() -> io::Result
             baseline = Some(observed);
         }
         fs::rename(&cache, home.join(format!("cache-{i}")))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn check_profile_rejects_missing_mismatched_and_invalid_selections() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    checkout(&home, "exec \"$CLI\" \"$@\"\n")?;
+    symlink("forbidden", home.join("bin/mise"))?;
+    let marker = home.join(".config/dotfiles/profile");
+    let saved = || -> io::Result<_> {
+        if !marker.try_exists()? {
+            return Ok(None);
+        }
+        let metadata = fs::metadata(&marker)?;
+        Ok(Some((
+            fs::read(&marker)?,
+            metadata.ino(),
+            metadata.modified()?,
+        )))
+    };
+    let reject = |name: &str, code, message: &str| -> io::Result<()> {
+        let before = saved()?;
+        let out = run(&home, &["check", "--profile", name], code);
+        assert!(out.stdout.is_empty());
+        assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), message);
+        assert_eq!(saved()?, before);
+        assert!(!marker.with_file_name("profile.pending").try_exists()?);
+        assert!(!home.join(".dotfiles-profile.lock").try_exists()?);
+        Ok(())
+    };
+    let mismatch = "Expected a matching installed profile";
+    reject("base", 3, mismatch)?;
+    fs::create_dir_all(marker.parent().unwrap())?;
+    fs::write(&marker, "base personal\n")?;
+    reject("base", 3, mismatch)?;
+    reject("devbox personal", 3, mismatch)?;
+    for name in ["", "unknown", "base --personal", "base --switch-profile"] {
+        reject(name, 2, "Invalid profile")?;
     }
     Ok(())
 }
