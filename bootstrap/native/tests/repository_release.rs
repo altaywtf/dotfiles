@@ -285,7 +285,11 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
             .unwrap()
             .keys()
             .collect::<Vec<_>>(),
-        ["MISE_VERSION"]
+        ["LEGACY_VERIFIED", "MISE_VERSION"]
+    );
+    assert_eq!(
+        verify["env"]["LEGACY_VERIFIED"],
+        "f4d4f616e4d9f5ecb7758000803a73aa1db5f5f1"
     );
     assert!(verify.get("defaults").is_none());
     assert_eq!(publish["uses"], "$/.github/workflows/release.yml");

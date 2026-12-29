@@ -9,6 +9,10 @@ if [ "$(id -u)" = 0 ]; then
   curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
   useradd --create-home --skel "$(mktemp -d)" --shell /usr/bin/zsh sandbox
   chown -R sandbox: origin.git
+  if [ -f previous.tar.gz ]; then
+    chmod 644 previous.tar.gz
+    export_previous="$PWD/previous.tar.gz"
+  fi
   if [ -f release.tar.gz ]; then
     chmod 644 release.tar.gz
     export_release="$PWD/release.tar.gz"
@@ -20,6 +24,7 @@ if [ "$(id -u)" = 0 ]; then
   fi
   exec setpriv --reuid sandbox --regid sandbox --init-groups env -i HOME=/home/sandbox USER=sandbox TERM=xterm \
     PATH=/usr/local/bin:/usr/bin:/bin GITHUB_TOKEN="${GITHUB_TOKEN:-}" SANDBOX_ORIGIN="$PWD/origin.git" \
+    SANDBOX_PREVIOUS="${export_previous:-}" \
     SANDBOX_CANDIDATE="${export_candidate:-}" SANDBOX_RELEASE="${export_release:-}" bash "$PWD/sandbox.sh" "$@"
 fi
 
@@ -43,21 +48,23 @@ managed() {
 }
 
 expect() {
-  local status=0
-  ./dotfiles check > ~/check.log 2>&1 || status=$?
-  if [ "$1" = pass ]; then
-    test "$status" -eq 0
-  else
-    test "$status" -ne 0
+  local status=0 expected=0 line="$2"
+  if [ "$1" = fail ]; then expected=1; fi
+  shift 2
+  if [ "$#" = 0 ]; then set -- ./dotfiles check; fi
+  ( "$@" ) > ~/check.log 2>&1 || status=$?
+  if [ "$status" -ne "$expected" ] || ! grep -Fxq -- "$line" ~/check.log; then
+    printf '%s: expected exit %s and line "%s"; got exit %s:\n' "$*" "$expected" "$line" "$status" >&2
+    cat ~/check.log >&2
+    exit 1
   fi
-  grep -qF -- "$2" ~/check.log
 }
 
 expect_clean() {
   managed verify
   if [ "$(uname)" = Darwin ]; then return; fi
-  expect pass 'to do: Git identity'
-  if grep -q 'warning:' ~/check.log; then exit 1; fi
+  expect pass 'to do: Git identity: see docs/identities.md#developer-git-and-ssh'
+  if grep -q 'warning:' ~/check.log; then cat ~/check.log >&2; exit 1; fi
 }
 
 snapshot() {
@@ -78,6 +85,9 @@ if [ -n "$next" ]; then
   # Only advance a private copy, even if CI supplied its own working checkout.
   git clone -q --bare --no-local "$SANDBOX_ORIGIN" "$HOME/upgrade.git"
   git remote set-url origin "$HOME/upgrade.git"
+elif [ -n "${SANDBOX_PREVIOUS:-}" ]; then
+  echo 'SANDBOX_PREVIOUS requires an origin with a next branch' >&2
+  exit 2
 fi
 
 activated() {
@@ -86,16 +96,23 @@ activated() {
   cmp "$1/bootstrap/native/entry.sh" "$1/dotfiles"
 }
 
+platform="$(uname -s)-$(uname -m)"
+digest() { openssl dgst -sha256 | awk '{print $NF}'; }
+mirror() {
+  local version="$1" directory="$HOME/v$1" archive_hash binary_hash
+  local file="$directory/dotfiles-$platform.tar.gz"
+  mkdir "$directory"
+  cp "$2" "$file"
+  archive_hash="$(digest < "$file")"
+  binary_hash="$(tar -xOf "$file" dotfiles | digest)"
+  printf '%s %s %s\n' "$version" "$archive_hash" "$binary_hash" > "$directory/$platform.pin"
+}
+
 input="${SANDBOX_RELEASE:-${SANDBOX_CANDIDATE:-}}"
 if [ -n "$input" ]; then
-  platform="$(uname -s)-$(uname -m)"
-  mkdir "$HOME/v0.0.1"
+  mirror 0.0.1 "$input"
   archive="$HOME/v0.0.1/dotfiles-$platform.tar.gz"
-  cp "$input" "$archive"
-  digest() { openssl dgst -sha256 | awk '{print $NF}'; }
-  archive_hash="$(digest < "$archive")"
-  binary_hash="$(tar -xOf "$archive" dotfiles | digest)"
-  printf '0.0.1 %s %s\n' "$archive_hash" "$binary_hash" > "$HOME/$platform.pin"
+  cp "$HOME/v0.0.1/$platform.pin" "$HOME/$platform.pin"
 fi
 
 # The disposable checkout alone gets a local mirror. Keep the entry point intact.
@@ -105,26 +122,47 @@ local_release() {
   sed "s|^base=.*|base=file://\$HOME|" "$dir/launch.sh" > "$HOME/local-launch.sh"
   grep -Fxq "base=file://\$HOME" "$HOME/local-launch.sh"
   cat "$HOME/local-launch.sh" > "$dir/launch.sh"
-  cp "$HOME/$platform.pin" "$dir/$platform.pin"
+  cp "$HOME/v${2:-0.0.1}/$platform.pin" "$dir/$platform.pin"
 }
 
-apply_previous() (
-  # The verified revision may still request the retired ffss marketplace.
-  # Serve its last compatible snapshot only during the pre-upgrade install.
-  local source
-  source="$(sed -n 's|.*"marketplace": "\([^"]*/ffss\)".*|\1|p' agents/layers.json)"
-  if [[ -n "$source" && "$source" != altaywtf/ffss ]]; then
-    git init -q -b main "$HOME/previous-ffss"
-    git -C "$HOME/previous-ffss" fetch -q --depth=1 https://github.com/altaywtf/ffss.git 0e8f1d0a4dc8be3e81c0418dc78825daee3ce601
-    git -C "$HOME/previous-ffss" checkout -q -B main FETCH_HEAD
-    export GIT_CONFIG_COUNT=2
-    export GIT_CONFIG_KEY_0="url.file://$HOME/previous-ffss.insteadOf"
-    export GIT_CONFIG_KEY_1="$GIT_CONFIG_KEY_0"
-    export GIT_CONFIG_VALUE_0="https://github.com/$source.git"
-    export GIT_CONFIG_VALUE_1="https://github.com/$source"
+apply_previous() {
+  : "${input:?supply the new release or candidate archive}"
+  test "$(git symbolic-ref --short HEAD)" = verified
+  git merge-base --is-ancestor HEAD "$next"
+  # The synthetic origin retains the tree of the held f4d4f616 revision.
+  if [ "$(git rev-parse 'HEAD^{tree}')" = 27cfcf6a43b8a99920310113ec2ad822dc636f47 ]; then
+    if [ -n "${SANDBOX_PREVIOUS:-}" ]; then
+      echo 'Unexpected native archive for the held legacy revision' >&2
+      exit 2
+    fi
+    legacy=true
+    mise trust
+  else
+    legacy=false
+    activated "$PWD"
+    : "${SANDBOX_PREVIOUS:?supply the verified native predecessor archive}"
+    mirror 0.0.0 "$SANDBOX_PREVIOUS"
+    local_release "$PWD" 0.0.0
+    git add -f bootstrap/native/launch.sh "bootstrap/native/$platform.pin"
+    git -c user.name=sandbox -c user.email=sandbox@localhost commit -qm 'Mirror predecessor locally'
+    # Keep the next tree intact and the update a fast-forward.
+    next="$(git -c user.name=sandbox -c user.email=sandbox@localhost commit-tree "$next^{tree}" -p HEAD -m next)"
   fi
+  git worktree add -q --detach "$HOME/release" "$next"
+  activated "$HOME/release"
+  ./dotfiles prepare
   ./dotfiles apply "${profile[@]}"
-)
+  if ! "$legacy"; then test ! -e node_modules; fi
+  printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
+}
+
+converge_previous() {
+  if "$legacy"; then
+    mise -C "$HOME" exec -- node "$HOME/dotfiles/maintenance/converge.ts"
+  else
+    ./dotfiles converge
+  fi
+}
 
 if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   for tool in node pnpm; do
@@ -133,23 +171,25 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   if [ "$(uname)" != Darwin ] && command -v cargo; then exit 1; fi
   test ! -e node_modules
   if [ -n "$next" ]; then
-    mise trust
-    ./dotfiles prepare
     apply_previous
-    printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
-    git worktree add -q --detach "$HOME/release" "$next"
-    activated "$HOME/release"
+    if "$legacy"; then
+      # Reproduce the obsolete setting that the installed Node caller repairs.
+      sed -i '/^\[misc\]$/a no_self_update = true' "$HOME/.config/topgrade.toml"
+      grep -Fx 'no_self_update = true' "$HOME/.config/topgrade.toml"
+    fi
+    cp "$HOME/.config/topgrade.toml" "$HOME/previous.toml"
     # Redirect both downloads without selecting the launcher's file:// pin shortcut.
     sed -e "s|[$]base/|file://\$HOME/|g" -e "s|'=https'|'=file'|" \
       "$HOME/release/bootstrap/native/launch.sh" > "$HOME/local-launch.sh"
     cat "$HOME/local-launch.sh" > "$HOME/release/bootstrap/native/launch.sh"
-    cp "$HOME/$platform.pin" "$HOME/v0.0.1/"
     config=chezmoi/private_dot_config/topgrade.toml.tmpl
-    printf '%s\n' '[misc]' 'only = ["custom_commands"]' '[commands]' \
-      '"Managed dotfiles" = "'"$HOME"'/update converge"' \
-      '"Codex history" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --history --scheduled"' \
-      '"Transcript archive" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --scheduled"' \
-      '"Host hygiene" = "node '"$HOME"'/dotfiles/maintenance/hygiene.ts --apply --scheduled"' > "$HOME/release/$config"
+    if "$legacy"; then
+      printf '%s\n' '[misc]' 'only = ["custom_commands"]' '[commands]' \
+        '"Managed dotfiles" = "'"$HOME"'/update converge"' \
+        '"Codex history" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --history --scheduled"' \
+        '"Transcript archive" = "node '"$HOME"'/dotfiles/maintenance/transcripts.ts --scheduled"' \
+        '"Host hygiene" = "node '"$HOME"'/dotfiles/maintenance/hygiene.ts --apply --scheduled"' > "$HOME/release/$config"
+    fi
     git -C "$HOME/release" add -f dotfiles bootstrap/native/active bootstrap/native/launch.sh "$config"
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm candidate
     # Simulate a verified push that skipped publication after the stable release.
@@ -162,7 +202,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     git -C "$HOME/release" push -q origin HEAD:verified
     git worktree remove "$HOME/release"
     mv "$archive" "$archive.offline"
-    if mise -C "$HOME" exec -- node "$HOME/dotfiles/maintenance/converge.ts" > ~/upgrade.log 2>&1; then exit 1; fi
+    if converge_previous > ~/upgrade.log 2>&1; then exit 1; fi
     test "$(git rev-parse HEAD)" = "$revision"
     grep -qF "dotfiles-$platform.tar.gz" ~/upgrade.log
     cached_pin="$HOME/.cache/dotfiles/releases/$revision/$platform.pin"
@@ -171,12 +211,15 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     mv "$HOME/tags.git" "$HOME/tags.offline"
     mv "$HOME/v0.0.1/$platform.pin" "$HOME/pin.offline"
     test ! -e .git/dotfiles-converge.lock
-    mv node_modules "$HOME/old-dependencies"
+    if "$legacy"; then mv node_modules "$HOME/old-dependencies"; fi
+    test ! -e node_modules
+    cmp "$HOME/previous.toml" "$HOME/.config/topgrade.toml"
     glab_config="$HOME/.config/glab-cli/config.yml"
     if [ -f "$glab_config" ]; then cp "$glab_config" "$HOME/glab.before"; fi
     receipt="$HOME/.local/state/dotfiles/updates/software-update.json"
     scheduled() (
       cd "$HOME"
+      if ! "$legacy"; then exec ./update software-update -- "$@"; fi
       env PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" \
         "$HOME/.local/share/mise/installs/node/latest/bin/node" "$HOME/dotfiles/maintenance/run.ts" software-update -- "$@"
     )
@@ -185,19 +228,32 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     cat > "$HOME/fixture-tasks" <<'TASKS'
 #!/bin/sh
 set -eu
-steps="github_cli_extensions custom_commands"
-if [ "$(uname)" = Darwin ]; then steps="brew_formula brew_cask $steps"; fi
-test "$*" = "--config $HOME/.config/topgrade.toml --no-tmux --no-ask-retry --only $steps --notify-end on_failure --yes"
+if [ "$0" = "$HOME/fixture-tasks" ]; then
+  task() { "$HOME/update" "$@"; }
+else
+  steps="github_cli_extensions custom_commands"
+  if [ "$(uname)" = Darwin ]; then steps="brew_formula brew_cask $steps"; fi
+  test "$*" = "--config $HOME/.config/topgrade.toml --no-tmux --no-ask-retry --only $steps --notify-end on_failure --yes"
+  task() {
+    script=$1
+    shift
+    node "$HOME/dotfiles/maintenance/$script.ts" "$@"
+  }
+fi
 "$HOME/update" converge
-node "$HOME/dotfiles/maintenance/transcripts.ts" --history --scheduled
+task transcripts --history --scheduled
 echo 'Fixture completed: Codex history'
-node "$HOME/dotfiles/maintenance/transcripts.ts" --scheduled
+task transcripts --scheduled
 echo 'Fixture completed: Transcript archive'
-node "$HOME/dotfiles/maintenance/hygiene.ts" --apply --scheduled
+task hygiene --apply --scheduled
 echo 'Fixture completed: Host hygiene'
 TASKS
     chmod 755 "$HOME/fixture-tasks"
     slot() (
+      if ! "$legacy"; then
+        scheduled "$HOME/fixture-tasks"
+        exit $?
+      fi
       shim="$HOME/.local/share/mise/shims/topgrade"
       if [ -e "$shim" ] || [ -L "$shim" ]; then
         mv "$shim" "$HOME/saved-shim" || exit 1
@@ -210,19 +266,19 @@ TASKS
         --no-tmux --no-ask-retry --no-self-update --notify-end on_failure --yes
     )
     ln -s "$HOME/dotfiles/dotfiles" "$HOME/update"
-    grep -F 'no_self_update = true' "$HOME/.config/topgrade.toml"
     if slot > ~/retry.log 2>&1; then exit 1; fi
     grep -qF "dotfiles-$platform.tar.gz" ~/retry.log
     test ! -e "$receipt"
+    cmp "$HOME/previous.toml" "$HOME/.config/topgrade.toml"
     test ! -e .git/dotfiles-converge.lock
     mv "$archive.offline" "$archive"
     status=0
     scheduled sh -c 'exit 23' || status=$?
     test "$status" -eq 23
     grep -qF '"exitCode":23,' "$receipt"
-    slot 2>&1 | tee ~/first-slot.log
+    if "$legacy"; then slot; else scheduled "$HOME/update" converge; fi 2>&1 | tee ~/first-slot.log
     grep -F "Dotfiles converged at $revision" ~/first-slot.log
-    cmp "$config" "$HOME/.config/topgrade.toml"
+    if "$legacy"; then cmp "$config" "$HOME/.config/topgrade.toml"; else ./dotfiles files verify; fi
     grep -qF '"exitCode":0,' "$receipt"
     test -n "$(find "$receipt" -type f -perm 0600)"
     if [ "$(uname)" = Darwin ]; then ./dotfiles files check; else ./dotfiles check; fi
@@ -327,40 +383,29 @@ TASKS
     test ! -e ~/.config/glab-cli
     candidate files verify
     printf '\n# mine\n' >> ~/.gitconfig
-    if candidate files verify > ~/verify.log 2>&1; then exit 1; fi
-    grep -F 'chezmoi verification failed' ~/verify.log
-    candidate check > ~/check.log 2>&1
-    grep -F "warning: $HOME/.gitconfig differs" ~/check.log
+    expect fail 'chezmoi verification failed' candidate files verify
+    expect pass "warning: $HOME/.gitconfig differs; the next apply overwrites it" candidate check
     : > ~/.gitconfig
-    if candidate check > ~/check.log 2>&1; then exit 1; fi
-    grep -F "empty $HOME/.gitconfig" ~/check.log
+    expect fail "empty $HOME/.gitconfig; remove it, then run ./dotfiles apply" candidate check
     rm ~/.gitconfig
-    if candidate files verify > ~/verify.log 2>&1; then exit 1; fi
-    grep -F 'chezmoi verification failed' ~/verify.log
-    if candidate check > ~/check.log 2>&1; then exit 1; fi
-    grep -F "missing $HOME/.gitconfig" ~/check.log
+    expect fail 'chezmoi verification failed' candidate files verify
+    expect fail "missing $HOME/.gitconfig; run ./dotfiles apply" candidate check
   fi
   test ! -e node_modules
   printf 'SANDBOX PASSED: candidate %s\n' "$*"
   exit
 fi
 if [ -n "$next" ]; then
-  mise trust
-  ./dotfiles prepare
   apply_previous
-  export PATH="$HOME/.local/share/mise/shims:$PATH"
-  printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
-  git worktree add -q --detach "$HOME/release" "$next"
-  activated "$HOME/release"
-  if [ -n "${SANDBOX_RELEASE:-}" ]; then
-    local_release "$HOME/release"
-    git -C "$HOME/release" add -f bootstrap/native/launch.sh "bootstrap/native/$platform.pin"
-    git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm 'Use local release archive'
-    next="$(git -C "$HOME/release" rev-parse HEAD)"
-  fi
+  local_release "$HOME/release"
+  git -C "$HOME/release" add -f bootstrap/native/launch.sh "bootstrap/native/$platform.pin"
+  git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm 'Use local release archive'
+  next="$(git -C "$HOME/release" rev-parse HEAD)"
   git -C "$HOME/release" push -q origin HEAD:verified
   git worktree remove "$HOME/release"
-  node maintenance/converge.ts
+  converge_previous
+  if ! "$legacy"; then test ! -e node_modules; fi
+  export PATH="$HOME/.local/share/mise/shims:$PATH"
   test "$(git rev-parse HEAD)" = "$next"
   activated "$PWD"
   ./dotfiles prepare
@@ -431,17 +476,21 @@ diff ~/before ~/after
 
 if [ "$(uname)" != Darwin ]; then
   printf '\n# mine\n' >> ~/.gitconfig
-  expect pass "warning: $HOME/.gitconfig differs"
+  expect pass "warning: $HOME/.gitconfig differs; the next apply overwrites it"
   : > ~/.gitconfig
-  expect fail "empty $HOME/.gitconfig"
+  expect fail "empty $HOME/.gitconfig; remove it, then run ./dotfiles apply"
   printf '\nmine\n' >> ~/.codex/AGENTS.md
   ./dotfiles apply
-  expect pass "warning: $HOME/.codex/AGENTS.md differs"
-  for path in ~/.codex/AGENTS.md ~/.claude/rules/* ~/.claude/plugins/marketplaces/altaywtf-ffss/.claude-plugin/marketplace.json; do
+  expect pass "warning: $HOME/.codex/AGENTS.md differs; review it, then run mise run agents:sync"
+  for path in ~/.codex/AGENTS.md ~/.claude/rules/*; do
     mv "$path" ~/kept
-    expect fail "missing $path"
+    expect fail "missing $path; run mise run agents:sync"
     mv ~/kept "$path"
   done
+  manifest="$HOME/.claude/plugins/marketplaces/altaywtf-ffss/.claude-plugin/marketplace.json"
+  mv "$manifest" ~/kept
+  expect fail "missing $manifest or plugin ffss@altaywtf-ffss; run mise run agents:sync"
+  mv ~/kept "$manifest"
   rm ~/.codex/AGENTS.md
   ./dotfiles apply
   expect_clean

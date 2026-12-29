@@ -300,6 +300,7 @@ arg "<profile>" help="Profile to apply: base or devbox"
 flag "--managed" help="Use the managed variant"
 flag "--personal" help="Use the personal variant"
 flag "--from <revision>" help="Apply this older revision first, then update to the checkout"
+flag "--previous <archive>" help="Use the verified native archive for --from"
 flag "--include-untracked" help="Also send untracked files to the container"
 flag "--candidate <archive>" help="Trace cold bootstrap and exercise update recovery"
 flag "--release <archive>" help="Use a local release archive for ordinary profile checks"
@@ -325,7 +326,7 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 head="$(git rev-parse HEAD)"
-from="$(git rev-parse --verify "${usage_from:-HEAD}^{commit}")"
+from="$(git rev-parse --verify --end-of-options "${usage_from:-HEAD}^{commit}")"
 git init -q --bare --initial-branch verified "$work/origin.git"
 git rev-parse --path-format=absolute --git-path objects > "$work/origin.git/objects/info/alternates"
 origin() { git --git-dir="$work/origin.git" --work-tree="$PWD" -c user.name=sandbox -c user.email=sandbox@localhost "$@"; }
@@ -343,6 +344,23 @@ origin repack -adq
 rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
 inputs=(origin.git sandbox.sh)
+if [ -n "${usage_from:-}" ]; then
+  if [ -z "${usage_candidate:-}${usage_release:-}" ]; then
+    echo "--from needs --candidate or --release" >&2
+    exit 2
+  fi
+  if [ "$from" != f4d4f616e4d9f5ecb7758000803a73aa1db5f5f1 ]; then
+    : "${usage_previous:?native --from needs --previous with a verified archive}"
+    cp -- "$usage_previous" "$work/previous.tar.gz"
+    inputs+=(previous.tar.gz)
+  elif [ -n "${usage_previous:-}" ]; then
+    echo "The held legacy revision cannot use --previous" >&2
+    exit 2
+  fi
+elif [ -n "${usage_previous:-}" ]; then
+  echo "--previous requires --from" >&2
+  exit 2
+fi
 if [ -n "${usage_release:-}" ]; then
   if [ -n "${usage_candidate:-}" ]; then
     echo "Choose either --candidate or --release" >&2
