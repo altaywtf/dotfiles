@@ -250,7 +250,11 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          node_bin="$(dirname "$(realpath "$(command -v node)")")"
+          # A setup-vp shim resolves relative to HOME. Keep its runtime outside the test account.
+          version=$(cat .node-version)
+          mise --no-config install "node@${version:?}"
+          node_bin="$(mise --no-config where "node@$version")/bin"
+          test "$("$node_bin/node" --version)" = "v$version"
           agent() {
             env -i HOME="$home" CI=true PATH="$node_bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
               MISE_DATA_DIR="$home/.local/share/mise" \
@@ -299,7 +303,7 @@ jobs:
           grep -F 'node.install' "$home/drift"
           native apply | grep -F 'node.install'
           native check | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" CI=true PATH="$(dirname "$(realpath "$(command -v node)")"):$RUNNER_TEMP/bin:/usr/bin:/bin" \
+          env -i HOME="$home" CI=true PATH="$data/installs/node/$version/bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
             ./dotfiles check agent | grep -Fx '{"changes":[]}'
           mv "$data" "$home/custom-mise"
           data="$home/custom-mise"
