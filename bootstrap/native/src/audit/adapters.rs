@@ -664,3 +664,49 @@ fn history_diagnostics_never_include_raw_finding() {
     f.tool("trufflehog", "exit 0");
     assert_eq!(f.json(&["repo", "--skip-mscp"], 1)["failed"], 1);
 }
+
+#[test]
+fn repo_formats_preserve_failure_and_streams() {
+    let f = Fixture::new();
+    f.tool("gitleaks", "echo hidden; echo hidden >&2; exit 1");
+    let args = &["repo", "--skip-mscp"];
+    let text = f.run(args, 1);
+    assert_eq!(text, f.run(&["repo", "--skip-mscp", "--format", "text"], 1));
+    assert!(
+        text.0
+            .ends_with("security audit summary: 1 failed, 0 warnings\n")
+    );
+    assert_eq!(
+        text.1,
+        "FAILED: gitleaks reported possible leaks or failed\n"
+    );
+    let json = f.run(&["repo", "--skip-mscp", "--json"], 1);
+    assert_eq!(json, f.run(&["repo", "--format", "json", "--skip-mscp"], 1));
+    assert_eq!(json, f.run(&["repo", "--skip-mscp", "--format=json"], 1));
+    assert!(json.1.is_empty());
+    assert_eq!(json.0.lines().count(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&json.0).unwrap(),
+        json!({
+            "audit": "repo-security", "status": "fail", "mscp": "skipped", "failed": 1, "warnings": 0
+        })
+    );
+}
+
+#[test]
+fn invalid_format_or_scope_options_do_not_start_commands() {
+    let f = Fixture::new();
+    for args in [
+        &["repo", "--format", "yaml"][..],
+        &["host", "--format"],
+        &["repo", "--format", "--json"],
+        &["workstation", "--json=false"],
+        &["devbox", "--allow-sudo-prompt"],
+        &["host", "--skip-mscp"],
+        &["repo", "--skip-mscp=false"],
+    ] {
+        let (stdout, _) = f.run(args, 2);
+        assert!(stdout.is_empty());
+        assert!(f.read("calls").is_empty());
+    }
+}
