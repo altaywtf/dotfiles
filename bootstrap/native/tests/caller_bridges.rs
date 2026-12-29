@@ -263,6 +263,7 @@ fn unmarked_repair_runs_legacy_convergence_and_rechecks_the_config() -> io::Resu
     Ok(())
 }
 
+#[cfg(feature = "test-chezmoi")]
 const TOPGRADE: &str = "private_dot_config/topgrade.toml.tmpl";
 
 fn render(home: &Path, repo: &Path, template: &str, temporary: bool) -> io::Result<String> {
@@ -411,7 +412,14 @@ fn cached_topgrade_commands_follow_the_new_launcher_after_upgrade() -> io::Resul
         &home,
         &["installed-task", "converge", "transcripts", "hygiene"],
     )?;
-    let config: toml::Table = render(&home, &repo, TOPGRADE, false)?.parse().unwrap();
+    let config: toml::Table = render(
+        &home,
+        &repo,
+        "../verify/lab/legacy-topgrade.toml.tmpl",
+        false,
+    )?
+    .parse()
+    .unwrap();
     let cached = config["commands"].as_table().unwrap();
     assert_eq!(cached.len(), 4);
 

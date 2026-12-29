@@ -146,67 +146,6 @@ jobs:
         if: ${{ !cancelled() }}
         uses: uinaf/.github/.github/actions/scan@298e43ad0ae5538a837fde2d30486e6906e8fb0d # v4.30.0
 
-  verify-windows:
-    runs-on: windows-2025
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
-        with:
-          node-version-file: ".node-version"
-      - name: Apply Windows Terminal twice and check the user fonts
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          node bootstrap/windows/apply.ts test-terminal
-          node bootstrap/windows/apply.ts test-terminal
-          node bootstrap/windows/apply.ts test-terminal --check
-      - name: Preserve the existing Terminal profile and repair missing registrations
-        shell: pwsh
-        working-directory: bootstrap/windows
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $pin = Select-String -Path ../../chezmoi/.chezmoitemplates/mise.toml -Pattern '^rust = "([^"]+)"$'
-          $version = $pin.Matches[0].Groups[1].Value
-          rustup toolchain install $version --profile minimal
-          $env:RUSTUP_TOOLCHAIN = $version
-          cargo test --locked
-          cargo build --release --locked
-          $exe = '.\target\release\dotfiles-windows.exe'
-          $fragment = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Dotfiles\terminal.json'
-          $before = (Get-FileHash $fragment).Hash
-          function MissingFonts {
-            $key = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
-            $fonts = Get-Item $key -ErrorAction SilentlyContinue
-            foreach ($style in 'Regular', 'Bold', 'Italic', 'Bold Italic') {
-              if (!$fonts -or $null -eq $fonts.GetValue("OpenMono Nerd $style (TrueType)")) {
-                $style
-              }
-            }
-          }
-          $missing = @(MissingFonts)
-          if ($missing.Count) {
-            $err = Join-Path $env:RUNNER_TEMP 'registration-error.txt'
-            $probe = Start-Process $exe -ArgumentList 'test-terminal','--check' -Wait -PassThru -NoNewWindow -RedirectStandardError $err
-            if ($probe.ExitCode -ne 1 -or (Get-Content $err -Raw) -notmatch '^Missing registration:' -or
-                ($missing -join ',') -ne (@(MissingFonts) -join ',')) {
-              throw 'Expected read-only registration failure'
-            }
-          } else {
-            & $exe test-terminal --check
-          }
-          & $exe test-terminal
-          & $exe test-terminal
-          & $exe test-terminal --check
-          if ((MissingFonts) -or (Get-FileHash $fragment).Hash -ne $before) {
-            throw 'Missing font registration or changed Terminal profile'
-          }
-          node apply.ts test-terminal --check
-
   verify-linux:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -250,16 +189,12 @@ jobs:
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
-          # A setup-vp shim resolves relative to HOME. Keep its runtime outside the test account.
-          version=$(cat .node-version)
-          mise --no-config install "node@${version:?}"
-          node_bin="$(mise --no-config where "node@$version")/bin"
-          test "$("$node_bin/node" --version)" = "v$version"
+          trap 'rm -rf "$home"' EXIT
           agent() {
-            env -i HOME="$home" CI=true PATH="$node_bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
               MISE_DATA_DIR="$home/.local/share/mise" \
               MISE_GLOBAL_CONFIG_FILE="$home/.config/mise/config.toml" \
-              ./dotfiles "$@" agent
+              bootstrap/native/target/release/dotfiles "$@" agent
           }
           agent diff | grep -F 'node.install'
           test ! -e "$home/.config/dotfiles/profile"
@@ -303,8 +238,8 @@ jobs:
           grep -F 'node.install' "$home/drift"
           native apply | grep -F 'node.install'
           native check | grep -Fx '{"changes":[]}'
-          env -i HOME="$home" CI=true PATH="$data/installs/node/$version/bin:$RUNNER_TEMP/bin:/usr/bin:/bin" \
-            ./dotfiles check agent | grep -Fx '{"changes":[]}'
+          env -i HOME="$home" CI=true PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" \
+            bootstrap/native/target/release/dotfiles check agent | grep -Fx '{"changes":[]}'
           mv "$data" "$home/custom-mise"
           data="$home/custom-mise"
           native check | grep -Fx '{"changes":[]}'
@@ -358,24 +293,23 @@ jobs:
           chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
           MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
 
-      # chezmoi resolves .chezmoi.homeDir from the real user, and systemd-analyze
-      # requires the ExecStart binary, so a stub node lives in the runner's home.
       - name: Verify the rendered systemd user units
         run: |
           set -euo pipefail
           home="$(mktemp -d)"
           units="$home/.config/systemd/user"
           data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
-          mkdir -p "$units" "$HOME/.local/share/mise/installs/node/latest/bin"
-          install -m 0755 /dev/null "$HOME/.local/share/mise/installs/node/latest/bin/node"
+          mkdir -p "$units"
           for unit in dotfiles-software-update.service dotfiles-software-update.timer; do
             rendered="$(chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$units/$unit")"
             printf '%s\n' "$rendered" > "$units/$unit"
           done
+          grep -F "ExecStart=\"$PWD/dotfiles\" software-update -- " "$units/dotfiles-software-update.service"
           systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
 
   sandbox:
     name: Apply ${{ matrix.profile }}
+    needs: native
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -393,6 +327,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-ubuntu-24.04
+          path: ${{ runner.temp }}
       - name: Apply the profile to a new account
         env:
           SANDBOX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -401,10 +339,11 @@ jobs:
           git fetch --quiet --depth=1 origin verified
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/mise" sh
           "$RUNNER_TEMP/mise" trust
-          "$RUNNER_TEMP/mise" run verify:sandbox ${{ matrix.profile }}
+          "$RUNNER_TEMP/mise" run verify:sandbox ${{ matrix.profile }} --release "$RUNNER_TEMP/dotfiles-Linux-x86_64.tar.gz"
 
   sandbox-macos:
     name: Apply workstation
+    needs: native
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
@@ -420,13 +359,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-macos-26
+          path: ${{ runner.temp }}
       - name: Install the prerequisites
         run: brew install mise && brew install --cask opencode-desktop
 
       - name: Apply the profile to the runner's account
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" bash verify/sandbox.sh workstation
+        run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" SANDBOX_RELEASE="$RUNNER_TEMP/dotfiles-Darwin-arm64.tar.gz" bash verify/sandbox.sh workstation
 
   promotion-hold:
     name: Report the held verified revision
@@ -447,7 +390,7 @@ jobs:
           echo "::notice::Promotion on hold for $GITHUB_SHA; verified is $held"
 
   publish:
-    needs: [native, verify, verify-linux, verify-windows, sandbox, sandbox-macos]
+    needs: [native, verify, verify-linux, sandbox, sandbox-macos]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     concurrency:
       group: release-${{ github.repository }}-main

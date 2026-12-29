@@ -24,8 +24,10 @@ or `run` (`maintenance:update`). Replace direct calls to the removed
 full `verified` checkout or a [marked release archive](bootstrap.md#source-archive-without-git).
 The first invocation at each new checkout revision needs mise and network
 access to verify the release. Unpublished native changes can prevent startup.
-Existing jobs still use `maintenance/run.ts` and their installed Node runtime.
-Switching the command leaves enrollment and disabled preferences unchanged.
+New user jobs call `./dotfiles software-update`. Older jobs may still use
+`maintenance/run.ts` and their installed Node runtime. Keep those files until
+you [verify the loaded command](#recover-an-older-schedule) and the current
+Topgrade run finishes. Leave disabled jobs off.
 
 If a change is in progress, wait for it to finish before checking status
 again. If status reports an incomplete change, the scheduler may already
@@ -44,7 +46,7 @@ have acted. Retry the same command to finish recording the result, or run
 
 ## Dotfiles Convergence
 
-[converge.ts](../maintenance/converge.ts) requires an existing `verified`
+[`./dotfiles converge`](../bootstrap/native/src/transaction/converge.rs) requires an existing `verified`
 branch on `origin`. During the [migration](https://github.com/altaywtf/dotfiles/issues/863),
 [CI](../.github/workflows/verify.yml) publishes and inspects releases while
 `verified` stays on the last approved revision. Keep enrolled machines on

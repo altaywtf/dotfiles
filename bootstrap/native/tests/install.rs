@@ -96,14 +96,13 @@ fn desktop_is_opt_in_for_mac_devbox_checks_only() -> io::Result<()> {
     Ok(())
 }
 
-#[test]
-fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path().canonicalize()?;
+#[cfg(target_os = "linux")]
+#[path = "install/obsolete_repair.rs"]
+mod obsolete_repair;
+
+fn install_fixture(home: &std::path::Path) -> io::Result<impl Fn(&str, &str) -> io::Result<()>> {
     let bin = home.join("bin");
     let repo = home.join("repo");
-    let marker = home.join(".config/dotfiles/profile");
-    let pending = marker.with_file_name("profile.pending");
     for dir in [
         "agents",
         "chezmoi/.chezmoitemplates",
@@ -132,7 +131,7 @@ fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()>
         repo.join("agents/layers.json"),
         r#"{"base":{},"workstation":{},"devbox":{},"personal":{}}"#,
     )?;
-    let script = |name: &str, contents: &str| -> io::Result<()> {
+    let script = move |name: &str, contents: &str| -> io::Result<()> {
         let path = bin.join(name);
         fs::write(&path, format!("#!/bin/sh\nset -eu\n{contents}\n"))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
@@ -208,6 +207,18 @@ else
 fi
 test ! -f "$HOME/fail""#,
     )?;
+    Ok(script)
+}
+
+#[test]
+fn switch_commits_only_after_client_sync_and_settings_render() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let bin = home.join("bin");
+    let repo = home.join("repo");
+    let script = install_fixture(&home)?;
+    let marker = home.join(".config/dotfiles/profile");
+    let pending = marker.with_file_name("profile.pending");
     let invoke = |command: &str, args: &[&str], code| -> io::Result<String> {
         let owner = home.join(".dotfiles-profile.lock/owner.json");
         let before = fs::read(&owner).ok();

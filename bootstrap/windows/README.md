@@ -31,7 +31,7 @@ only removes that field on messages.
 
 For real downloads and registry writes, run [verify.ps1](verify.ps1) on fresh GitHub-hosted
 Windows runners after checkout and the same Node setup as
-[Windows verification](../../.github/workflows/verify.yml). From the checkout
+[Windows verification](../../.github/workflows/windows.yml). From the checkout
 root in a `pwsh` step with `matrix.first: [Rust, Node]`:
 
 ```powershell

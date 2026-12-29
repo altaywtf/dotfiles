@@ -226,18 +226,6 @@ compare
 dot status --missing
 '''
 
-[tasks."check:identity-native"]
-description = "Run the same identity lifecycle against the native candidate"
-depends = ["check:native"]
-env.DOTFILES_TEST_NATIVE = "1"
-run = "pnpm exec vp test run identity/cli.test.ts"
-
-[tasks."check:writer-native"]
-description = "Compare both installers in the same disposable home"
-depends = ["check:native"]
-env.DOTFILES_TEST_NATIVE = "1"
-run = "pnpm exec vp test run bootstrap/writer.test.ts"
-
 [tasks."check:test"]
 description = "Run every test; pass paths to focus"
 run = "pnpm exec vp test run"
@@ -273,7 +261,7 @@ description = "Verify one live profile"
 usage = '''
 arg "<profile>" help="Profile to verify"
 '''
-run = './verify/bootstrap.ts --profile "$usage_profile"'
+run = './dotfiles check --profile "$usage_profile"'
 
 [tasks."check:migration-lab"]
 description = "Compare disposable native installs (set MIGRATION_LAB_OUTPUT to a fresh absolute JSON path)"
@@ -313,7 +301,8 @@ flag "--managed" help="Use the managed variant"
 flag "--personal" help="Use the personal variant"
 flag "--from <revision>" help="Apply this older revision first, then update to the checkout"
 flag "--include-untracked" help="Also send untracked files to the container"
-flag "--candidate <archive>" help="Exercise a packaged Linux CLI instead of the installed launcher"
+flag "--candidate <archive>" help="Trace cold bootstrap and exercise update recovery"
+flag "--release <archive>" help="Use a local release archive for ordinary profile checks"
 '''
 run = '''
 #!/usr/bin/env bash
@@ -354,6 +343,14 @@ origin repack -adq
 rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
 inputs=(origin.git sandbox.sh)
+if [ -n "${usage_release:-}" ]; then
+  if [ -n "${usage_candidate:-}" ]; then
+    echo "Choose either --candidate or --release" >&2
+    exit 2
+  fi
+  cp "$usage_release" "$work/release.tar.gz"
+  inputs+=(release.tar.gz)
+fi
 if [ -n "${usage_candidate:-}" ]; then
   cp "$usage_candidate" "$work/candidate.tar.gz"
   inputs+=(candidate.tar.gz)
@@ -365,7 +362,7 @@ COPYFILE_DISABLE=1 tar -C "$work" -c "${inputs[@]}" | GITHUB_TOKEN="${SANDBOX_GI
 
 [tasks."verify:devbox-services"]
 description = "Verify live devbox services"
-run = "./verify/darwin/devbox-services.ts"
+run = "./dotfiles devbox-services"
 
 [tasks.audit]
 description = "Run one repository or live-host audit"
@@ -384,9 +381,7 @@ case "$usage_scope" in
   *) set -- "$usage_scope" ;;
 esac
 test "$usage_format" = text || set -- "$@" --json
-script="$1"
-shift
-exec node "./audit/$script.ts" "$@"
+exec ./dotfiles audit "$@"
 '''
 
 [tasks."maintenance:check"]
@@ -457,51 +452,51 @@ description = "Apply the repo-local chezmoi source state"
 usage = '''
 arg "<profile>" help="Profile to apply"
 '''
-run = './bootstrap/apply-dotfiles.ts --profile "$usage_profile"'
+run = './dotfiles files apply --profile "$usage_profile"'
 
 [tasks."dotfiles:diff"]
 description = "Preview the repo-local chezmoi source state"
 usage = '''
 arg "<profile>" help="Profile to preview"
 '''
-run = './bootstrap/apply-dotfiles.ts --profile "$usage_profile" --dry-run --verbose'
+run = './dotfiles files diff --profile "$usage_profile"'
 
 [tasks."agents:sync"]
 description = "Sync selected coding-agent plugins and MCPs"
-run = "./agents/sync.ts"
+run = "./dotfiles agents sync"
 
 [tasks."agents:update"]
 description = "Update selected coding-agent plugins and sync MCPs"
-run = "./agents/sync.ts --update"
+run = "./dotfiles agents sync --update"
 
 [tasks."agents:doctor"]
 description = "Check local agent configuration, OpenCode health and managed MCP connections"
-run = "./agents/doctor.ts"
+run = "./dotfiles agents doctor"
 
 [tasks."xcode:install"]
 description = "Install and select the declared Xcode release"
-run = "node ./bootstrap/darwin/xcode.ts"
+run = "./dotfiles darwin apply xcode"
 
 [tasks."xcode:check"]
 description = "Verify the selected Xcode matches the declared release pin"
-run = "node ./bootstrap/darwin/xcode.ts --check"
+run = "./dotfiles darwin check xcode"
 
 [tasks."maintenance:transcript-health"]
 description = "Verify local archives and remote snapshot freshness"
-run = "node ./maintenance/transcripts.ts --health"
+run = "./dotfiles transcripts --health"
 
 [tasks."maintenance:transcript-history"]
 description = "Back up native Codex thread history"
-run = "node ./maintenance/transcripts.ts --history"
+run = "./dotfiles transcripts --history"
 
 [tasks."maintenance:transcripts"]
 description = "Index local agent transcripts and verify a private snapshot"
-run = "node ./maintenance/transcripts.ts"
+run = "./dotfiles transcripts"
 
 [tasks."maintenance:hygiene"]
 description = "Preview host worktree, branch, and cache cleanup"
-run = "node ./maintenance/hygiene.ts --dry-run"
+run = "./dotfiles hygiene --dry-run"
 
 [tasks."maintenance:clean"]
 description = "Apply eligible host cleanup with a three-day Git grace period"
-run = "node ./maintenance/hygiene.ts --apply"
+run = "./dotfiles hygiene --apply"

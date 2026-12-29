@@ -13,11 +13,20 @@ mise run dotfiles:diff workstation
 mise run dotfiles:apply workstation
 ```
 
-- Pass the full saved selection as one argument, e.g. `mise run dotfiles:apply 'devbox personal'`.
+- Pass the saved human selection as one argument, for example
+  `mise run dotfiles:diff 'devbox personal'`. These tasks call
+  `./dotfiles files diff --profile 'devbox personal'` and
+  `./dotfiles files apply --profile 'devbox personal'` for that selection.
   Use [the guarded installer](profiles.md#switch-or-recover) to change it.
-- `./dotfiles apply` also runs the remaining
-  [bootstrap steps](bootstrap.md).
-- Apply backs up conflicting files, keeping the newest backup per target.
+- To preview the profile steps and install the saved selection, run `./dotfiles diff` and
+  `./dotfiles apply`. The file tasks alone do not install runtimes or sync
+  agents. See [Bootstrap](bootstrap.md) for first-time setup.
+- Close editors before applying. Apply backs up conflicts beside each target
+  as `NAME.backup.YYYYMMDDhhmmss`. When it creates a new backup, a successful
+  file apply prunes older backups for that target. To recover edits, copy the
+  needed backup somewhere private before retrying, compare it with the new
+  file and move local settings into [overrides](#local-overrides). A symlink
+  backup preserves only the link. Back up its target separately.
 - Use `private_` for owner-only files. `exact_` at home-directory scope deletes
   unmanaged files; keep live app and auth state out of `chezmoi add`.
 
@@ -51,14 +60,11 @@ mise trust
 mise tasks
 ```
 
-Run [`./dotfiles prepare`](../dotfiles) in each checkout before using the
-[file tasks](../bootstrap/apply-dotfiles.ts) or [audits](security-audits.md).
-These run TypeScript with Node and the checkout dependencies. Testing a
-[native candidate](../CONTRIBUTING.md#test-a-native-candidate) skips that setup.
-
-Keep the checkout and its dependencies available to [scheduled updates](software-updates.md#dotfiles-convergence).
-[Topgrade](../chezmoi/private_dot_config/topgrade.toml.tmpl) runs the checkout's
-TypeScript commands for convergence, archives and cleanup.
+Run [`./dotfiles prepare`](../dotfiles) to verify the native CLI for this
+checkout. The [file tasks](../bootstrap/native/src/transaction/managed.rs)
+and [audits](security-audits.md) use the same CLI. Keep the checkout in place
+for [scheduled updates](software-updates.md#dotfiles-convergence). Before
+removing old runtimes or scripts, check the [scheduled commands](#scheduled-command-handoff).
 
 Live checks inspect the current user's machine; run them only for the
 installed profile:
@@ -68,26 +74,24 @@ mise run verify:bootstrap workstation # the installed profile
 mise run verify:devbox-services       # macOS only
 ```
 
+`mise run verify:bootstrap 'devbox personal'` passes the saved selection to
+`./dotfiles check --profile 'devbox personal'`. For the same check, run
+`./dotfiles check devbox --personal`. The macOS service task runs
+`./dotfiles devbox-services`.
+
 ### Provisioning
 
-The [current launcher](../dotfiles) runs a frozen pnpm install on `prepare`.
-It does not write a checkout revision marker. Provisioners that cache a revision
-under `node_modules` own that marker. Keep the pinned Node path available for
-[macOS setup](bootstrap.md#apply-a-profile), scheduled updates and
-`agents:doctor -- --json`. The [maintenance tasks](../mise.toml) delegate
-to the Rust scheduler without loading checkout packages.
+The [native launcher](../bootstrap/native/launch.sh) needs mise. Use a full
+Git clone or a stable [source archive](bootstrap.md#source-archive-without-git)
+marked with `.release-tag`. `./dotfiles prepare` verifies the executable
+without installing Node or checkout packages. It writes no revision marker
+under `node_modules`. Update provisioners that depended on the old frozen
+pnpm install. Profiles can still install Node for applications.
 
-For the [native candidate](../bootstrap/native/launch.sh), use a checkout with
-full Git history or follow [Source Archive Without Git](bootstrap.md#source-archive-without-git)
-to download a stable release and mark it with `.release-tag`. Unmarked branch
-ZIPs are unsupported. Candidate `prepare` verifies the CLI without installing
-Node or checkout packages.
+Test the native doctor in a disposable account before switching a provisioner.
+Use the [mise tasks](../mise.toml) or call the CLI directly:
 
-The schedule commands work in the current launcher. Test the native doctor
-in a disposable account with the candidate installed as `./dotfiles` before
-switching a provisioner:
-
-| Current command                    | Native candidate                  |
+| Mise task                          | Native command                    |
 | ---------------------------------- | --------------------------------- |
 | `mise run maintenance:enable`      | `./dotfiles schedule enable`      |
 | `mise run maintenance:disable`     | `./dotfiles schedule disable`     |
@@ -110,20 +114,21 @@ mismatched profile. Usage errors can leave stdout empty.
 For a disposable clone, pass `DOTFILES_TEMPORARY_SOURCE=1` to both `apply`
 and `check` as described in [Bootstrap](bootstrap.md#apply-a-profile).
 Keep persistent checkouts in place while installed jobs still reference
-[`maintenance/run.ts`](../maintenance/run.ts) or cached Topgrade commands.
+`maintenance/run.ts` or cached Topgrade commands.
 
 ### Scheduled Command Handoff
 
 Topgrade reads its command list before convergence can advance the checkout.
 Wait for the current run to finish before retiring any referenced script.
-Updating the file on disk affects the next run. For a native cutover, ship
-the [candidate entry point](../bootstrap/native/entry.sh) as `./dotfiles`
-and `bootstrap/native/active` in the same revision. The installed bridges
-use the marker to choose the launcher. Keep the old Node runtime available
-while a loaded job or cached command still calls it.
+Updating the file on disk affects the next run. Ship the
+[native entry point](../bootstrap/native/entry.sh) as `./dotfiles` and
+`bootstrap/native/active` in the same revision. Never create the marker by hand.
+Installed bridges use it to choose the launcher. Keep the old Node runtime,
+checkout dependencies and scripts available while a loaded job or cached
+command still calls them.
 
-After activation, check all four commands in `~/.config/topgrade.toml`
-against the [template](../chezmoi/private_dot_config/topgrade.toml.tmpl).
+After applying from a persistent checkout, check all four commands in
+`~/.config/topgrade.toml` against the [template](../chezmoi/private_dot_config/topgrade.toml.tmpl).
 The native equivalents, relative to the persistent checkout, are:
 
 | Topgrade step      | Native command                                 |
@@ -164,11 +169,13 @@ preview with `mise run dotfiles:diff <profile>`, and run `mise run verify`.
 [mise-tasks.toml](../chezmoi/.chezmoitemplates/mise-tasks.toml) owns packages
 installed inside runtimes, the GitHub CLI extension and the Oh My Zsh pin.
 
-- Keep [.node-version](../.node-version) and the pnpm pin in
-  [package.json](../package.json). The [Linux agent](../bootstrap/native/src/agent.rs)
-  reads both. [Windows Terminal](profiles.md#windows-terminal) uses the same pins
+- The [Linux agent](../bootstrap/native/src/agent.rs) reads its Node and pnpm
+  pins from the profile template. [Windows Terminal](profiles.md#windows-terminal)
+  still uses [.node-version](../.node-version), [package.json](../package.json)
   and a separate `pnpm install --frozen-lockfile`.
-- Apply landed pin updates with [`node maintenance/converge.ts`](../maintenance/converge.ts).
+- Run `./dotfiles converge` to fast-forward a clean default branch to
+  `verified` and maintain the saved profile. Check for a skipped update or
+  failure before assuming the new pins are installed.
 - [renovate.json](../renovate.json) owns holds and pins that move together.
 - Package-only pin changes converge through `./dotfiles apply`; a plain
   `mise install` skips the `dotfiles:runtime-packages` task.

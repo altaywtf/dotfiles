@@ -1,8 +1,9 @@
 # User Profiles
 
 A profile configures one Unix user; host permissions provide isolation.
-[profiles/model.ts](../profiles/model.ts) declares each role's install steps and
-Brewfiles and adds the personal option.
+The [installation plan](../bootstrap/native/src/plan.rs) selects each role's
+steps. The [Homebrew policy](../bootstrap/native/src/darwin/brew.rs) selects
+package layers on macOS.
 
 ## Choose a Profile
 
@@ -22,18 +23,20 @@ platform owns networking and updates; see
 [Managed Linux devbox](devbox.md#managed-linux-devbox). The Linux `agent` requires its own
 account. It cannot switch to or from a human role or use `--personal`.
 
-To add an install step, add it to a role in [profiles/model.ts](../profiles/model.ts)
-and handle it in the [installer](../bootstrap/install.ts). To add a role, also
-name it in [selection.ts](../profiles/selection.ts) and [agents/layers.json](../agents/layers.json).
+To add an install step, update the [plan](../bootstrap/native/src/plan.rs)
+and [installer](../bootstrap/native/src/transaction/install.rs). For a new
+role, also update [profile selection](../bootstrap/native/src/lib.rs),
+[profile capabilities](../bootstrap/native/src/transaction/cleanup.rs) and
+[agent layers](../agents/layers.json).
 
-Both devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
+Devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
 Both workstation profiles install [OpenCode](https://opencode.ai/download)
 through Homebrew. OpenCode handles updates after installation.
-Standard workstations install the [pinned slopwake archive](../bootstrap/darwin/install-slopwake.ts)
+Standard workstations install the [pinned slopwake archive](../bootstrap/darwin/slopwake.json)
 in `~/Applications` on first use. Personal workstations use Homebrew. Open slopwake once to configure it.
 
 If `./dotfiles check` reports an extra slopwake cask on a standard workstation,
-run `./dotfiles apply` and `bootstrap/darwin/install-slopwake.ts --check` before
+run `./dotfiles apply` and `./dotfiles darwin check slopwake` before
 Homebrew cleanup. Quit the old copy, remove it with `brew uninstall --cask slopwake`,
 then open `~/Applications/slopwake.app` and check its login setting.
 Run `./dotfiles check` again. If it reports the old tap under `Would untap`,
@@ -96,9 +99,10 @@ Windows Settings. Windows runs separately from Unix profiles and their updater.
 
 ## Switch or Recover
 
-The first apply records your selection before setup. If setup fails, rerun
-`./dotfiles apply` and then `./dotfiles check`. The marker records your
-selection even when setup is incomplete.
+Run `./dotfiles profile` to see the saved selection. A recorded selection
+can outlast a failed setup. If the first apply fails, repeat the original
+command with the same role and options, then run `./dotfiles check`. Save
+any [file backups](managed-files.md#chezmoi) you need before retrying.
 
 Preview the target with `./dotfiles diff devbox --personal`. The preview
 omits switch cleanup.
@@ -123,7 +127,7 @@ from a trusted backup before retrying.
 - Each Mac has one Homebrew owner. Profiles manage that owner's package layers
   and leave other users' permissions alone.
 - For a dedicated Linux user with Git and mise, run `./dotfiles diff agent`,
-  `./dotfiles apply agent` and `./dotfiles check agent`. The [runtime](../bootstrap/agent.ts)
+  `./dotfiles apply agent` and `./dotfiles check agent`. The [runtime](../bootstrap/native/src/agent.rs)
   skips interactive shell setup, plugins and logins. Provision [App access](identities.md#github-apps)
   separately. The host owns system packages, service units and secrets.
 
@@ -135,7 +139,10 @@ runs on every bundle, so review it before setup or cleanup.
 
 `HOMEBREW_BUNDLE_DOTFILES_PROFILE` matches the single line in
 `~/.config/dotfiles/profile`, for example `devbox personal`. Pass this
-as one quoted argument to internal tools: `./homebrew/brew-bundle.ts 'devbox personal'`.
+as one quoted value: `./dotfiles darwin apply packages --profile 'devbox personal'`.
+Before cleanup, run `./dotfiles darwin check packages --profile 'devbox personal'`
+with your saved selection and review all extras. Cleanup applies the bundle
+and forcibly removes packages outside it. It requires the recorded profile.
 
 ## Externally Managed Homebrew Capabilities
 

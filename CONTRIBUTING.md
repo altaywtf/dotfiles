@@ -2,19 +2,18 @@
 
 ## Prepare
 
-The stable [./dotfiles](dotfiles) launcher uses the published Rust CLI for
-`schedule`. Other commands still run TypeScript. `prepare`
-uses mise to install checkout dependencies with pinned Node and pnpm.
-`maintain` repeats that install before it applies the saved profile.
+The stable [./dotfiles](dotfiles) launcher uses mise to install and verify
+the published Rust CLI. `maintain` applies the saved profile. For unpublished
+bootstrap changes, [test the candidate](#test-a-native-candidate) directly.
 
 Install the [platform prerequisites](docs/bootstrap.md) and clone the repo.
 In each checkout or worktree, prepare for development without applying a profile:
 
 ```zsh
 mise --no-config use --global $(sed -nE 's/^"?(chezmoi|shellcheck|github:jdx\/arbitre|gitleaks|trufflehog)"? = "([^"]+)"$/\1@\2/p' chezmoi/.chezmoitemplates/mise.toml)
-./dotfiles prepare
-export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 mise trust
+mise exec -- pnpm install --frozen-lockfile
+export PATH="$(mise --no-config where node@"$(cat .node-version)")/bin:$PATH"
 ```
 
 ### Test a Native Candidate

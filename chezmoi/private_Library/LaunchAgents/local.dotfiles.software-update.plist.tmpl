@@ -9,11 +9,7 @@
     <true/>
     <key>ProgramArguments</key>
     <array>
-      <!-- macOS App Management keys on the executing binary's code signature. The
-           mise shim is the ad-hoc signed mise binary, so every mise release became a
-           new TCC entry. The real Node binary carries a stable Developer ID. -->
-      <string>{{ .chezmoi.homeDir | html }}/.local/share/mise/installs/node/latest/bin/node</string>
-      <string>{{ .chezmoi.sourceDir | dir | html }}/maintenance/run.ts</string>
+      <string>{{ .chezmoi.sourceDir | dir | html }}/dotfiles</string>
       <string>software-update</string>
       <string>--</string>
       <string>{{ $topgrade }}</string>

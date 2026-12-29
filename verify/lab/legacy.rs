@@ -23,12 +23,17 @@ fn cached_commands(lab: &Lab) -> Result<toml::Table> {
         "maintenance/transcripts.ts",
         "maintenance/transcripts-legacy.ts",
         "maintenance/transcript-history.ts",
-        "chezmoi/private_dot_config/topgrade.toml.tmpl",
     ] {
         let dest = origin.join(file);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::copy(root.join(file), dest)?;
     }
+    let config_dir = origin.join("chezmoi/private_dot_config");
+    fs::create_dir_all(&config_dir)?;
+    fs::write(
+        config_dir.join("topgrade.toml.tmpl"),
+        include_str!("legacy-topgrade.toml.tmpl"),
+    )?;
     lab.git(&["init", "-b", "main"])?;
     lab.git(&["add", "."])?;
     lab.git(&["commit", "-m", "legacy scheduled commands"])?;
