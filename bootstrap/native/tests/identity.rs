@@ -4,6 +4,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 
+#[path = "identity/helpers.rs"]
+mod helpers;
 #[path = "identity/human.rs"]
 mod human;
 

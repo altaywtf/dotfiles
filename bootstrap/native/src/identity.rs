@@ -8,6 +8,7 @@ use std::path::Path;
 use tempfile::NamedTempFile;
 mod application;
 mod human;
+pub(crate) mod sudo;
 
 const INVALID: &str = "Invalid identity TOML: check principal and SSH or GitHub App settings";
 const IO: &str =
@@ -257,6 +258,11 @@ fn save(
 }
 
 pub(super) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
+    if let [action, options @ ..] = args
+        && action == "sudo"
+    {
+        return sudo::run(home, options);
+    }
     let mut completed = Vec::new();
     inspect(home, args, &mut completed)
         .map_err(|error| {
