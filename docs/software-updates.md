@@ -248,6 +248,11 @@ mise run maintenance:transcript-history
 mise run maintenance:transcript-health
 ```
 
+The job runs `recall snapshot codex --to DIR` in private staging. This
+includes raw records outside Recall's searchable index. Dotfiles uploads
+the verified history files and project map with Restic. The raw snapshot
+does not change Recall's indexing preferences.
+
 Remove the `codex-history` marker to stop that job. The `enabled` marker
 controls both scheduled jobs. Health verifies local exports and checks live
 per-host snapshots for gaps over 48 hours. It reports count drops and bytes
