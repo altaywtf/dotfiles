@@ -188,6 +188,13 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     fs::remove_file(home.join("bin/git"))?;
     fs::remove_dir_all(archive)?;
     run(&home, &["prepare"], 0);
+    fs::create_dir(repo.join("identity"))?;
+    fs::write(repo.join("identity/sudo-age-askpass.sh"), "changed")?;
+    git(&["add", "identity"]);
+    git(&["commit", "-qm", "change embedded helper"]);
+    let failure = run(&home, &["prepare"], 1);
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("Unreleased bootstrap inputs"));
+    git(&["revert", "--no-edit", "HEAD"]);
     fs::write(repo.join(".release-tag"), "v1.2.3\n")?;
     fs::write(repo.join("bootstrap/native/Cargo.lock"), "changed")?;
     git(&["add", "."]);
