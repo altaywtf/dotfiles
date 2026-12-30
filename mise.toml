@@ -60,10 +60,10 @@ run = '''
 set -eu
 pins=../../chezmoi/.chezmoitemplates/mise.toml
 rust=$(mise --no-config config get -f "$pins" tools.rust)
+rust="rust[profile=default]@${rust:?}"
 mkdir -p target
-mise --no-config x "rust[profile=default]@${rust:?}" -- cargo test --locked --release --features test-chezmoi --no-run --message-format=json-render-diagnostics > target/native-tests.json
-sed -nE 's/.*"kind":\["test"\].*"name":"([^"]+)".*"executable":"([^"]+)".*/\1 \2/p' target/native-tests.json > target/native-tests
-test -s target/native-tests
+mise --no-config x "$rust" -- cargo metadata --locked --no-deps --format-version 1 > target/native-metadata.json
+mise --no-config x "$rust" -- cargo test --locked --release --features test-chezmoi --no-run --message-format=json-render-diagnostics > target/native-tests.json
 '''
 
 [tasks."lint:native"]
@@ -94,7 +94,8 @@ mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "${r
 
 # On macOS every `cargo test --test` deletes and recopies target/release/dotfiles,
 # even when nothing changed. Run the compiled tests directly so parallel groups
-# never launch a missing or half-replaced CLI.
+# never launch a missing or half-replaced CLI. Cargo metadata selects the targets,
+# so one without a compiled executable fails the task.
 [tasks."native:tests"]
 hide = true
 dir = "bootstrap/native"
@@ -102,28 +103,35 @@ usage = '''
 flag "--ignored" help="Run only ignored tests"
 flag "--include-ignored" help="Also run ignored tests"
 flag "--with <tool>" help="Put one more pinned tool on PATH"
-arg "<targets>..." help="Regular expressions for whole integration target names"
+arg "<targets>" help="Integration target names or patterns, separated by |"
 '''
 run = '''
-set -euf
+set -eu
 pins=../../chezmoi/.chezmoitemplates/mise.toml
 rust=$(mise --no-config config get -f "$pins" tools.rust)
 chezmoi=$(mise --no-config config get -f "$pins" tools.chezmoi)
+jq=$(mise --no-config config get -f "$pins" tools.jq)
 recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
 filter=
 if [ "${usage_ignored:-false}" = true ]; then filter=--ignored; fi
 if [ "${usage_include_ignored:-false}" = true ]; then filter=--include-ignored; fi
+tests=$(mise --no-config x "jq@${jq:?}" -- jq -nr --arg targets "${usage_targets:?}" \
+  --slurpfile metadata target/native-metadata.json --slurpfile artifacts target/native-tests.json '
+  [$metadata[].packages[].targets[] | select(.kind == ["test"]).name] as $names
+  | ([$artifacts[] | select(.reason == "compiler-artifact" and .target.kind == ["test"])
+      | {(.target.name): .executable}] | add) as $compiled
+  | ($targets | split("|"))[] as $target
+  | [$names[] | select(test("^(?:" + $target + ")$"))]
+  | if . == [] then error("No integration target matches " + $target) else .[] end
+  | . + " " + ($compiled[.] // error("Cargo did not compile integration target " + .))
+')
 failed=
-eval "set -- $usage_targets"
-for target do
-  tests=$(grep -E "^($target) " target/native-tests) || { echo "No integration target matches $target" >&2; exit 1; }
-  while read -r name executable <&3; do
-    echo "Running $name"
-    mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "${recall:?}" ${usage_with:+"$usage_with"} -- "$executable" $filter 3<&- || failed="$failed $name"
-  done 3<<TESTS
+while read -r name executable <&3; do
+  echo "Running $name"
+  mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "${recall:?}" ${usage_with:+"$usage_with"} -- "$executable" $filter 3<&- || failed="$failed $name"
+done 3<<TESTS
 $tests
 TESTS
-done
 if [ -n "$failed" ]; then echo "Failed integration targets:$failed" >&2; exit 1; fi
 '''
 
@@ -152,7 +160,7 @@ run = '''
 set -eu
 pins=../../chezmoi/.chezmoitemplates/mise.toml
 restic=$(mise --no-config config get -f "$pins" tools.restic)
-mise run native:tests --include-ignored --with "restic@${restic:?}" caller_bridges caller_install caller_converge updates backup_recovery rendered_tasks
+mise run native:tests --include-ignored --with "restic@${restic:?}" 'caller_bridges|caller_install|caller_converge|updates|backup_recovery|rendered_tasks'
 '''
 
 [tasks."package:native"]
