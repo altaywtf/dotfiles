@@ -10,7 +10,7 @@ use std::{
 };
 
 const EXECUTABLE: &str = "Contents/MacOS/dotfiles";
-const IDENTITY: &str = r#"identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = "54QY62678F""#;
+const IDENTITY: &str = r#"-R=identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = "54QY62678F""#;
 
 fn validate(app: &Path) -> io::Result<()> {
     for dir in [
@@ -37,7 +37,7 @@ fn validate(app: &Path) -> io::Result<()> {
     }
     require(
         Command::new("/usr/bin/codesign")
-            .args(["--verify", "--strict", "-R", IDENTITY])
+            .args(["--verify", "--strict", IDENTITY])
             .arg(app),
     )
 }
