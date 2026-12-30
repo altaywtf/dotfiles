@@ -139,6 +139,9 @@ directory. Transcript text and native Codex history can contain private data.
 Keep using the [existing backup job](../../docs/software-updates.md#portable-windows-transcript-sources)
 until a separate encrypted backup and Recall restore have been verified.
 
+Each Codex history copy reads a snapshot taken at the start of that copy.
+Writes committed later belong to the next backup.
+
 The [synthetic restore test](tests/portable.rs) stages twice during open
 SQLite transactions, archives and extracts one copy, then reads the restored
 databases and JSONL files. It checks the file inventory and searches the

@@ -241,6 +241,8 @@ fn codex(home: &Path, target: &Path, report: &mut Report) -> Result<()> {
             )?;
             input.busy_timeout(Duration::from_secs(5))?;
             input.execute_batch("PRAGMA trusted_schema=OFF; BEGIN;")?;
+            // BEGIN defers the read. Pin the snapshot before writes can restart each backup step.
+            input.query_row("SELECT 1 FROM sqlite_schema LIMIT 1", [], |_| Ok(()))?;
             input.backup(MAIN_DB, &dest, NO_PROGRESS)?;
             histories.push(dest);
         }
