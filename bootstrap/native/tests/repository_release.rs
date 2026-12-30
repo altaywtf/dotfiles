@@ -1,6 +1,6 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{fs, path::Path};
 
 fn workflow(name: &str) -> Value {
     let source = fs::read_to_string(format!("../../.github/workflows/{name}.yml")).unwrap();
@@ -70,42 +70,33 @@ fn pinned_publisher_isolates_signing_from_checkout_write_and_inspection() {
         .unwrap()
         .remove("sign")
         .unwrap();
-    assert_eq!(sign["environment"], "dotfiles-signing");
+    assert_eq!(sign["with"]["environment"], "dotfiles-signing");
+    assert_eq!(sign["with"]["team"], "54QY62678F");
     read_only(&sign);
-    let signing = action(&sign, "/sign-macos@");
-    for forbidden in ["checkout", "mise run", "./dotfiles"] {
-        assert!(!sign.to_string().contains(forbidden));
+    let signer = sign["uses"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("uinaf/.github/.github/workflows/sign-app.yml@")
+        .unwrap();
+    hex_pin(signer, 40);
+    for key in ["steps", "secrets", "environment"] {
+        assert!(sign.get(key).is_none());
+    }
+    let bundle = &release["jobs"]["bundle"];
+    read_only(bundle);
+    assert!(bundle.get("environment").is_none());
+    for key in ["artifact-id", "sha256"] {
+        assert_eq!(
+            sign["with"][key],
+            format!("${{{{ needs.bundle.outputs.{key} }}}}")
+        );
     }
     assert!(!release.to_string().contains("secrets."));
-    let verify = workflow("verify");
-    let caller = verify["jobs"]["publish"]["secrets"].as_object().unwrap();
-    let required = release["on"]["workflow_call"]["secrets"]
-        .as_object()
-        .unwrap();
-    let names = signing["with"]
-        .as_object()
-        .unwrap()
-        .values()
-        .filter_map(|v| {
-            v.as_str()?
-                .strip_prefix("${{ secrets.")?
-                .strip_suffix(" }}")
-        })
-        .collect::<BTreeSet<_>>();
-    assert_eq!(names.len(), 5);
-    assert_eq!(caller.len(), 5);
-    assert_eq!(required.len(), 5);
-    assert_eq!(sign.to_string().matches("secrets.").count(), 5);
-    for name in names {
-        assert!(
-            name.starts_with("APPLE_")
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-        );
-        assert_eq!(caller[name], format!("${{{{ secrets.{name} }}}}"));
-        assert_eq!(required[name]["required"], true);
-    }
+    assert!(
+        workflow("verify")["jobs"]["publish"]
+            .get("secrets")
+            .is_none()
+    );
     let writer = &release["jobs"]["publish"];
     assert_eq!(writer["environment"], "release");
     assert_eq!(writer["permissions"]["contents"], "write");

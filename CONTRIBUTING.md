@@ -97,8 +97,11 @@ pin update is needed.
 
 The [publisher](.github/workflows/release.yml) uses the archives tested
 on this push. Only the `dotfiles-signing` job receives Apple credentials.
-It signs and notarizes the macOS binary without checking out or executing
-repository code. Each platform installs its final archive in a clean home.
+The build wraps the tested Apple Silicon executable and repository icon in
+`Dotfiles.app`. The pinned signer verifies the ZIP digest, signs the app and
+staples its notarization ticket without checking out or running caller code.
+The macOS archive includes the app and a byte-identical CLI at the archive
+root. Each platform installs its final archive in a clean home.
 The workflow attests the archives and publishes them with checksums using
 the repository token in the `release` environment.
 
@@ -116,7 +119,7 @@ before promotion. To recover an older checkout, use its original tag.
 
 `v14.48.0` is permanently reserved. Never reuse its tag.
 Update the Wax version and Linux x64 archive digest together. Review
-the signing action and its installer before changing their pinned revision.
+the signing workflow and its installer before changing their pinned revision.
 
 If publication stops, inspect the original run, tag and draft first. Keep
 the original release artifact. Re-run failed jobs for read-only inspection
