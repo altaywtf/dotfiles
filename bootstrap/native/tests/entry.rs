@@ -623,6 +623,13 @@ printf '{"version":"%s"}\n' "${3##*@}" > "$root/lib/node_modules/$name/package.j
         let stderr = String::from_utf8(out.stderr).unwrap();
         Ok((report["changes"].clone(), stderr))
     };
+    // The public profile commands inspect the account before dispatching
+    // to the agent installer. A rejected profile has no changes report.
+    let reject = |action, code| {
+        let out = run(&home, &[action, "agent"], code);
+        assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    };
+    reject("check", 3);
     let current = (json!([]), String::new());
     let (planned, stderr) = call("diff", 0)?;
     assert_ne!(planned, json!([]));
@@ -638,6 +645,21 @@ printf '{"version":"%s"}\n' "${3##*@}" > "$root/lib/node_modules/$name/package.j
     assert!(!stderr.is_empty());
     assert_eq!(call("apply", 0)?.0, drift);
     assert_eq!(call("check", 0)?, current);
+
+    let lock = home.join(".dotfiles-profile.lock");
+    fs::create_dir(&lock)?;
+    reject("diff", 3);
+    reject("apply", 1);
+    reject("check", 3);
+    fs::remove_dir(lock)?;
+    let profile = home.join(".config/dotfiles/profile");
+    for (saved, codes) in [("devbox personal\n", [2, 2, 3]), ("invalid\n", [3, 3, 3])] {
+        fs::write(&profile, saved)?;
+        for (action, code) in ["diff", "apply", "check"].into_iter().zip(codes) {
+            reject(action, code);
+            assert_eq!(fs::read_to_string(&profile)?, saved);
+        }
+    }
     Ok(())
 }
 
