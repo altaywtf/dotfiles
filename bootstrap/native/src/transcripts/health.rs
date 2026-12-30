@@ -4,11 +4,13 @@ use time::{
 };
 
 #[derive(Deserialize)]
-struct Snapshot {
+pub(super) struct Snapshot {
     hostname: String,
     time: String,
-    short_id: String,
-    tags: Vec<String>,
+    #[serde(default)]
+    pub(super) id: String,
+    pub(super) short_id: String,
+    pub(super) tags: Vec<String>,
     paths: Vec<PathBuf>,
     summary: Option<Summary>,
 }
@@ -34,7 +36,7 @@ fn iso(date: OffsetDateTime) -> io::Result<String> {
 }
 
 impl Job {
-    fn snapshots(&self) -> io::Result<Vec<(OffsetDateTime, Snapshot)>> {
+    pub(super) fn snapshots(&self) -> io::Result<Vec<(OffsetDateTime, Snapshot)>> {
         let host =
             String::from_utf8(output(&mut Command::new("/bin/hostname"))?).map_err(Error::other)?;
         let host = host.trim();
@@ -129,6 +131,22 @@ impl Job {
                         problems.push("Codex history disabled".into());
                     }
                     continue;
+                }
+                if self.verified {
+                    let confirmed = match self.receipt_id(tag)? {
+                        Some(id) => snapshots
+                            .iter()
+                            .any(|(date, s)| s.id == id && s.tags == [tag] && !stale(*date)),
+                        // Legacy history receipts have a day but no ID.
+                        None if tag == "codex-history" => match last {
+                            Some((date, _)) => is_today((*date).into())?,
+                            None => false,
+                        },
+                        None => true,
+                    };
+                    if !confirmed {
+                        problems.push(format!("{tag} missing or stale for the recorded upload"));
+                    }
                 }
                 match last {
                     Some((date, snapshot)) if !stale(*date) => {
