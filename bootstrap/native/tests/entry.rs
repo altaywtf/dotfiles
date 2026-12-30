@@ -170,7 +170,7 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     fs::write(&curl, download)?;
     if cfg!(target_os = "macos") {
         let failure = run(&home, &args, 1);
-        assert!(String::from_utf8_lossy(&failure.stderr).contains("Missing Dotfiles.app"));
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("Missing dotfiles.app"));
         assert!(!payload.try_exists()?);
         assert_eq!(fs::read(&receipt)?, previous);
         fs::write(

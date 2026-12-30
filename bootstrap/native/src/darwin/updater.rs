@@ -4,11 +4,12 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
     env, fs,
     io::{self, Error},
-    os::unix::process::CommandExt,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
 };
 
+const APP: &str = "dotfiles.app";
 const EXECUTABLE: &str = "Contents/MacOS/dotfiles";
 const IDENTITY: &str = r#"-R=identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = "54QY62678F""#;
 
@@ -76,7 +77,31 @@ fn install(
         fs::TryLockError::WouldBlock => Error::other("Another checkout is launching the updater"),
         fs::TryLockError::Error(error) => error,
     })?;
-    let app = parent.join("Dotfiles.app");
+    let app = parent.join(APP);
+    // On case-insensitive volumes both spellings resolve to the same inode.
+    // Check the stored spelling before changing it under the launch lock.
+    for entry in fs::read_dir(&parent)? {
+        let entry = entry?;
+        if entry.file_name() != "Dotfiles.app" {
+            continue;
+        }
+        let old = entry.path();
+        if !checked(&old, true)? {
+            return Err(Error::other("Missing legacy updater directory"));
+        }
+        validate(&old)?;
+        if checked(&app, true)? {
+            let a = fs::symlink_metadata(&old)?;
+            let b = fs::symlink_metadata(&app)?;
+            if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+                return Err(Error::other("Both Dotfiles.app and dotfiles.app exist"));
+            }
+            fs::rename(old, &app)?;
+        } else {
+            renameat_with(CWD, old, CWD, &app, RenameFlags::NOREPLACE)?;
+        }
+        break;
+    }
     let installed = Installed {
         executable: app.join(EXECUTABLE),
         lock,
@@ -92,12 +117,12 @@ fn install(
     };
     if !checked(source, true)? {
         return Err(Error::other(
-            "Missing Dotfiles.app in the installed release",
+            "Missing dotfiles.app in the installed release",
         ));
     }
     validate(source)?;
     let stage = tempfile::tempdir_in(parent)?;
-    let next = stage.path().join("Dotfiles.app");
+    let next = stage.path().join(APP);
     require(Command::new("/usr/bin/ditto").arg(source).arg(&next))?;
     validate(&next)?;
     verify(&next.join(EXECUTABLE), binary)?;
@@ -111,13 +136,13 @@ pub(crate) fn launch(home: &Path, binary: &str, args: &[String]) -> Error {
         let source = cli
             .ancestors()
             .nth(3)
-            .filter(|app| app.ends_with("Dotfiles.app") && cli == app.join(EXECUTABLE))
-            .ok_or_else(|| Error::other("Missing Dotfiles.app in the installed release"))?;
+            .filter(|app| app.ends_with(APP) && cli == app.join(EXECUTABLE))
+            .ok_or_else(|| Error::other("Missing dotfiles.app in the installed release"))?;
         install(home, source, binary, validate)
     });
     match installed {
         Ok(app) => app.command().args(args).exec(),
-        Err(error) => Error::other(format!("Cannot install Dotfiles.app: {error}")),
+        Err(error) => Error::other(format!("Cannot install dotfiles.app: {error}")),
     }
 }
 
@@ -130,7 +155,7 @@ mod tests {
     #[test]
     fn upgrades_exchange_complete_bundles_only() -> io::Result<()> {
         let home = tempfile::tempdir()?;
-        let source = home.path().join("Dotfiles.app");
+        let source = home.path().join("dotfiles.app");
         fs::create_dir_all(source.join("Contents/MacOS"))?;
         let cli = source.join(EXECUTABLE);
         let deploy = |bytes: &[u8]| {
