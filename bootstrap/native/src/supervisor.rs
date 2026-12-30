@@ -169,7 +169,6 @@ impl Family {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn stacks(
     rows: &[Process],
     capture: impl Fn(&mut Command) -> io::Result<crate::clients::Reply>,
@@ -189,13 +188,12 @@ fn stacks(
     rows.iter().rev().take(3).filter_map(sample).collect()
 }
 
-fn diagnostic(timeout: Duration, rows: &[Process]) -> io::Result<Vec<u8>> {
-    #[cfg(target_os = "macos")]
-    let stacks = stacks(rows, |cmd| {
-        capture_for(cmd, "sample", Duration::from_secs(2))
-    });
-    #[cfg(not(target_os = "macos"))]
-    let stacks: Vec<serde_json::Value> = vec![];
+fn diagnostic(timeout: Duration, rows: &[Process], sample_limit: Duration) -> io::Result<Vec<u8>> {
+    let stacks = if cfg!(target_os = "macos") {
+        stacks(rows, |cmd| capture_for(cmd, "sample", sample_limit))
+    } else {
+        vec![]
+    };
     report(timeout, rows, stacks)
 }
 
@@ -338,9 +336,9 @@ fn supervise(
             }
         };
         let report = if matches!(result, Ok((_, Completion::TimedOut))) {
-            snapshot(&inventory)
-                .ok()
-                .and_then(|rows| diagnostic(timeout, &family.members(rows)).ok())
+            snapshot(&inventory).ok().and_then(|rows| {
+                diagnostic(timeout, &family.members(rows), Duration::from_secs(2)).ok()
+            })
         } else {
             None
         };
@@ -476,21 +474,25 @@ mod tests {
         let rows = parse(&format!(
             "{pid} 1 {pid} 501 Mon Feb  1 01:02:03 2025 S 0.1\n"
         ))?;
-        let timed = stacks(&rows, |cmd| {
-            capture_for(cmd, "sample", Duration::from_millis(100))
-        });
-        assert!(timed.is_empty());
-        let partial: serde_json::Value =
-            serde_json::from_slice(&report(Duration::from_millis(100), &rows, timed)?)?;
+        let capture = |limit| -> io::Result<serde_json::Value> {
+            let bytes = diagnostic(Duration::from_millis(100), &rows, limit)?;
+            Ok(serde_json::from_slice(&bytes)?)
+        };
+        let partial = capture(Duration::from_millis(100))?;
         assert_eq!(partial["processes"][0]["pid"], pid);
         assert_eq!(partial["stacks"], serde_json::json!([]));
-        let report: serde_json::Value =
-            serde_json::from_slice(&diagnostic(Duration::from_millis(100), &rows)?)?;
+        // Symbolicating the test runner can exceed the updater's two-second
+        // budget. Give the format check its own deadline.
+        let report = capture(Duration::from_secs(15))?;
         assert_eq!(report["processes"][0]["pid"], pid);
+        assert_eq!(
+            report["stacks"][0]["pid"], pid,
+            "missing sample for this process"
+        );
         assert!(
             report["stacks"][0]["callGraph"]
                 .as_str()
-                .unwrap()
+                .expect("sample did not contain a call graph")
                 .starts_with("Call graph:")
         );
         Ok(())
