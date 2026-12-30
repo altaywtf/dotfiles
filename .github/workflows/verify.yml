@@ -91,6 +91,9 @@ jobs:
           DOTFILES_TEST_MISE_PIN: "1"
         run: |
           set -euo pipefail
+          if [ "$PLATFORM" = macos-control ]; then
+            git show ef57edf47045d1f06809d3979e441bb6bcf7566e:mise.toml > mise.toml
+          fi
           tasks=(package:native ::: check:scheduled)
           if [ "$PLATFORM" = ubuntu-24.04 ]; then tasks+=(::: check:codex-native); fi
           mise run --continue-on-error "${tasks[@]}"
@@ -124,6 +127,55 @@ jobs:
     timeout-minutes: 25
     permissions: *package-permissions
     steps: *package
+
+  control:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    env:
+      PLATFORM: macos-control
+      MISE_HTTP_RETRIES: *download-retries
+    timeout-minutes: 25
+    permissions: *package-permissions
+    steps: *package
+
+  edits:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *mise
+      - name: Measure cold and incremental checks
+        run: |
+          set -euo pipefail
+          TIMEFORMAT='elapsed %3R'
+          time mise run check:edit
+          for file in bootstrap/native/src/lib.rs bootstrap/native/tests/repository_release.rs; do
+            echo "Checking $file"
+            for i in {1..20}; do
+              echo "const _: usize = $i;" >> "$file"
+              time mise run check:edit
+            done
+            echo 'const _: usize = false;' >> "$file"
+            if mise run check:edit > "$RUNNER_TEMP/error" 2>&1; then exit 1; fi
+            grep 'error\[E0308\]' "$RUNNER_TEMP/error"
+            git restore "$file"
+            mise run check:edit
+          done
+          pin=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.shellcheck)
+          echo 'if then' >> dotfiles
+          if mise --no-config x "shellcheck@${pin:?}" -- mise run check:shell > "$RUNNER_TEMP/error" 2>&1; then exit 1; fi
+          grep 'SC[0-9]' "$RUNNER_TEMP/error"
+          git restore dotfiles
+          mise --no-config x "shellcheck@$pin" -- mise run check:shell
 
   candidate:
     name: Apply candidate base
