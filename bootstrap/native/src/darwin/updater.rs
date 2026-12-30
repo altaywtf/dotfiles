@@ -161,14 +161,20 @@ mod tests {
         assert_eq!(&ready, b"ready");
         assert!(blocked.is_err());
         assert_eq!(fs::read(&target)?, b"one");
+        let app = target.ancestors().nth(3).unwrap();
+        let parent = app.parent().unwrap();
+        fs::rename(app, parent.join("Dotfiles.app"))?;
         assert!(deploy(b"wrong").is_err());
         assert_eq!(fs::read(&target)?, b"one");
         assert_eq!(deploy(b"two")?.executable, target);
+        let names = fs::read_dir(parent)?
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(names, ["dotfiles.app"]);
         assert_eq!(fs::read(&target)?, b"two");
         fs::write(&cli, "one")?;
         assert_eq!(deploy(b"one")?.executable, target);
         assert_eq!(fs::read(&target)?, b"one");
-        let app = target.ancestors().nth(3).unwrap();
         fs::remove_dir_all(app)?;
         symlink(&source, app)?;
         assert!(deploy(b"one").is_err());
