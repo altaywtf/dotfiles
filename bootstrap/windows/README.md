@@ -96,6 +96,9 @@ cargo test --locked
 ```
 
 The tests use temporary files, `tar` and simulated downloads and registrations.
+On Unix, run as an ordinary user. The unreadable-source test skips its
+permission checks if the account can read mode `000` files. Windows always
+tests unreadable sources with exclusive file locks.
 On Windows the junction tests also need PowerShell 7.
 
 ### Native Windows CI

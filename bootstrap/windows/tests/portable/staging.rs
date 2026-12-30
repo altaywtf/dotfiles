@@ -125,7 +125,7 @@ fn while_unreadable(path: &Path, check: impl FnOnce()) {
         fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
         original
     };
-    assert!(fs::File::open(path).is_err(), "Run as a non-root user");
+    assert!(fs::File::open(path).is_err(), "source still readable");
     check();
     #[cfg(windows)]
     drop(lock);
@@ -136,6 +136,25 @@ fn while_unreadable(path: &Path, check: impl FnOnce()) {
 #[test]
 fn unreadable_sources_fail_and_need_a_fresh_destination() {
     let mut f = Fixture::new();
+    #[cfg(unix)]
+    {
+        // Some containers can read mode 000 files even without UID 0.
+        use std::os::unix::fs::OpenOptionsExt;
+        let probe = f.dir.path().join("permission-probe");
+        fs::File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o000)
+            .open(&probe)
+            .unwrap();
+        match fs::File::open(probe) {
+            Ok(_) => {
+                eprintln!("Skipping permission checks: this account can read mode 000 files");
+                return;
+            }
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied),
+        }
+    }
     close_opencode(&mut f);
     Connection::open(f.home.join(HISTORY))
         .unwrap()
