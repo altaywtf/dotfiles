@@ -170,12 +170,15 @@ jobs:
             git restore "$file"
             mise run check:edit
           done
-          pin=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.shellcheck)
+          if [ "$RUNNER_OS" = macOS ]; then brew install shellcheck; fi
+          shellcheck --version
+          mise run check:shell
           echo 'if then' >> dotfiles
-          if mise --no-config x "shellcheck@${pin:?}" -- mise run check:shell > "$RUNNER_TEMP/error" 2>&1; then exit 1; fi
-          grep 'SC[0-9]' "$RUNNER_TEMP/error"
+          if mise run check:shell > "$RUNNER_TEMP/error" 2>&1; then exit 1; fi
+          cat "$RUNNER_TEMP/error"
+          grep 'SC1073' "$RUNNER_TEMP/error"
           git restore dotfiles
-          mise --no-config x "shellcheck@$pin" -- mise run check:shell
+          mise run check:shell
 
   candidate:
     name: Apply candidate base
