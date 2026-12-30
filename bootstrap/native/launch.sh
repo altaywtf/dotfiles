@@ -84,4 +84,7 @@ if ! valid; then
   valid || { echo "Invalid bootstrap executable for $platform" >&2; exit 1; }
 fi
 if [ "$#" -eq 1 ] && [ "$1" = prepare ]; then exit 0; fi
+if [ "$platform" = Darwin-arm64 ] && [ "${1:-}" = software-update ]; then
+  exec "$cli" launch-updater "$binary" "$@"
+fi
 exec "$cli" "$@"

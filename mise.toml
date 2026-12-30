@@ -183,6 +183,44 @@ isolated profile > actual
 cmp .config/dotfiles/profile actual
 '''
 
+[tasks."package:app"]
+description = "Wrap the tested Apple Silicon candidate without rebuilding it"
+dir = "bootstrap/native/target"
+run = '''
+set -eu
+version=${RELEASE_VERSION:?}
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+archive=dotfiles-Darwin-arm64.tar.gz
+test "$(tar -tzf "$archive")" = dotfiles
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+contents="$work/Dotfiles.app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources" "$work/AppIcon.iconset"
+cli="$contents/MacOS/dotfiles"
+tar -xOzf "$archive" > "$cli"
+test "$(od -An -tx1 -N16 "$cli" | tr -d '[:space:]')" = cffaedfe0c0000010000000002000000
+chmod 755 "$cli"
+plist="$contents/Info.plist"
+plutil -create xml1 "$plist"
+field() { plutil -insert "$1" -string "$2" "$plist"; }
+field CFBundleIdentifier dev.uinaf.dotfiles
+field CFBundleName Dotfiles
+field CFBundleExecutable dotfiles
+field CFBundleIconFile AppIcon.icns
+field CFBundlePackageType APPL
+field CFBundleShortVersionString "$version"
+field CFBundleVersion "$version"
+plutil -insert LSBackgroundOnly -bool YES "$plist"
+for size in 16 32 128 256 512; do
+  icon="$work/AppIcon.iconset/icon_${size}x${size}"
+  sips -Z "$size" ../../../assets/icon.png --out "$icon.png"
+  sips -Z "$((size * 2))" ../../../assets/icon.png --out "$icon@2x.png"
+done
+iconutil -c icns "$work/AppIcon.iconset" -o "$contents/Resources/AppIcon.icns"
+ditto -c -k --keepParent "$work/Dotfiles.app" unsigned.zip
+unzip -p unsigned.zip Dotfiles.app/Contents/MacOS/dotfiles | cmp - "$cli"
+'''
+
 [tasks."smoke:pinned"]
 description = "Install the matching immutable release through mise"
 dir = "bootstrap/native"
@@ -203,7 +241,9 @@ if [ "$platform" = Darwin-arm64 ]; then
   version=$(awk '{print $1}' "$home/.cache/dotfiles/releases/$(git rev-parse HEAD)/$platform.pin")
   installed=$(isolated mise --no-config where "http:dotfiles-native@$version")
   codesign --verify --strict --check-notarization \
-    -R='notarized and identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate leaf[subject.OU] = "54QY62678F"' "$installed/dotfiles"
+    -R='notarized and identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate leaf[subject.OU] = "54QY62678F"' "$installed/Dotfiles.app"
+  cmp "$installed/dotfiles" "$installed/Dotfiles.app/Contents/MacOS/dotfiles"
+  xcrun stapler validate "$installed/Dotfiles.app"
 fi
 cd "$home"
 mkdir -p .config/dotfiles
@@ -222,10 +262,17 @@ platform="$(uname -s)-$(uname -m)"
 version=${RELEASE_VERSION:?Wax release version required}
 printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 archive="dotfiles-$platform.tar.gz"
-test "$(tar -tzf "target/$archive")" = dotfiles
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 mkdir -p "$home/v$version" "$home/bin" "$home/.config/dotfiles"
+if [ "$platform" = Darwin-arm64 ]; then
+  (cd target && shasum -a 256 -c SHA256SUMS)
+  ditto -x -k "target/dotfiles-$version-macos-arm64.zip" "$home/source"
+  cp "$home/source/Dotfiles.app/Contents/MacOS/dotfiles" "$home/source/dotfiles"
+  COPYFILE_DISABLE=1 tar -czf "target/$archive" -C "$home/source" dotfiles Dotfiles.app
+else
+  test "$(tar -tzf "target/$archive")" = dotfiles
+fi
 cp "target/$archive" "$home/v$version/"
 tar -xzf "target/$archive" -C "$home"
 test -f "$home/dotfiles"
@@ -233,7 +280,9 @@ test ! -L "$home/dotfiles"
 test -x "$home/dotfiles"
 if [ "$platform" = Darwin-arm64 ]; then
   codesign --verify --strict --check-notarization \
-    -R='notarized and identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate leaf[subject.OU] = "54QY62678F"' "$home/dotfiles"
+    -R='notarized and identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate leaf[subject.OU] = "54QY62678F"' "$home/Dotfiles.app"
+  cmp "$home/dotfiles" "$home/Dotfiles.app/Contents/MacOS/dotfiles"
+  xcrun stapler validate "$home/Dotfiles.app"
 fi
 printf '%s %s %s\n' "$version" "$(shasum -a 256 "target/$archive" | cut -d ' ' -f 1)" \
   "$(shasum -a 256 "$home/dotfiles" | cut -d ' ' -f 1)" > "$home/$platform.pin"
@@ -242,6 +291,22 @@ ln -s "$(command -v mise)" "$home/bin/mise"
 printf 'devbox personal\n' > "$home/.config/dotfiles/profile"
 env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" MISE_OFFLINE=1 sh "$home/launch.sh" profile > "$home/actual"
 cmp "$home/.config/dotfiles/profile" "$home/actual"
+if [ "$platform" = Darwin-arm64 ]; then
+  app="$home/Library/Application Support/dotfiles/Dotfiles.app"
+  update() {
+    env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" MISE_OFFLINE=1 sh "$home/launch.sh" \
+      software-update -- /bin/sh -c 'ps -p "$PPID" -o comm= > "$HOME/parent"'
+  }
+  update
+  grep -Fq '/Library/Application Support/dotfiles/Dotfiles.app/Contents/MacOS/dotfiles' "$home/parent"
+  cmp "$home/dotfiles" "$app/Contents/MacOS/dotfiles"
+  xcrun stapler validate "$app"
+  inode=$(stat -f %i "$app")
+  update
+  test "$inode" = "$(stat -f %i "$app")"
+  printf 'damage' >> "$app/Contents/Resources/AppIcon.icns"
+  if update; then exit 1; fi
+fi
 mkdir -p target/tested
 cp "$home/$platform.pin" "target/$archive" target/tested/
 '''

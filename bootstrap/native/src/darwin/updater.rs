@@ -1,0 +1,173 @@
+use super::{require, verify};
+use crate::checked;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use std::{
+    env, fs,
+    io::{self, Error},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const EXECUTABLE: &str = "Contents/MacOS/dotfiles";
+const IDENTITY: &str = r#"-R=identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = "54QY62678F""#;
+
+fn validate(app: &Path) -> io::Result<()> {
+    for dir in [
+        "",
+        "Contents",
+        "Contents/MacOS",
+        "Contents/Resources",
+        "Contents/_CodeSignature",
+    ] {
+        if !checked(&app.join(dir), true)? {
+            return Err(Error::other("Missing updater directory"));
+        }
+    }
+    for file in [
+        EXECUTABLE,
+        "Contents/Info.plist",
+        "Contents/Resources/AppIcon.icns",
+        "Contents/CodeResources",
+        "Contents/_CodeSignature/CodeResources",
+    ] {
+        if !checked(&app.join(file), false)? {
+            return Err(Error::other("Missing updater file"));
+        }
+    }
+    require(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict", IDENTITY])
+            .arg(app),
+    )
+}
+
+struct Installed {
+    executable: PathBuf,
+    lock: fs::File,
+}
+
+impl Installed {
+    fn command(self) -> Command {
+        let mut command = Command::new(self.executable);
+        // This supervisor is noninteractive and gives the payload null stdin.
+        // Carry the lock through exec on fd 0 without leaking it to Topgrade.
+        command.stdin(self.lock);
+        command
+    }
+}
+
+fn install(
+    home: &Path,
+    source: &Path,
+    binary: &str,
+    validate: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<Installed> {
+    if !home.is_absolute() {
+        return Err(Error::other("Absolute HOME required"));
+    }
+    let parent = home.join("Library/Application Support/dotfiles");
+    fs::create_dir_all(&parent)?;
+    if !checked(&parent, true)? {
+        return Err(Error::other("Missing updater directory"));
+    }
+    let lock = fs::File::open(&parent)?;
+    lock.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => Error::other("Another checkout is launching the updater"),
+        fs::TryLockError::Error(error) => error,
+    })?;
+    let app = parent.join("Dotfiles.app");
+    let installed = Installed {
+        executable: app.join(EXECUTABLE),
+        lock,
+    };
+    let flags = if checked(&app, true)? {
+        validate(&app)?;
+        if verify(&installed.executable, binary).is_ok() {
+            return Ok(installed);
+        }
+        RenameFlags::EXCHANGE
+    } else {
+        RenameFlags::NOREPLACE
+    };
+    if !checked(source, true)? {
+        return Err(Error::other(
+            "Missing Dotfiles.app in the installed release",
+        ));
+    }
+    validate(source)?;
+    let stage = tempfile::tempdir_in(parent)?;
+    let next = stage.path().join("Dotfiles.app");
+    require(Command::new("/usr/bin/ditto").arg(source).arg(&next))?;
+    validate(&next)?;
+    verify(&next.join(EXECUTABLE), binary)?;
+    renameat_with(CWD, &next, CWD, &app, flags)?;
+    Ok(installed)
+}
+
+pub(crate) fn launch(home: &Path, binary: &str, args: &[String]) -> Error {
+    let installed = env::current_exe().and_then(|cli| {
+        verify(&cli, binary)?;
+        install(home, &cli.with_file_name("Dotfiles.app"), binary, validate)
+    });
+    match installed {
+        Ok(app) => app.command().args(args).exec(),
+        Err(error) => Error::other(format!("Cannot install Dotfiles.app: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn upgrades_exchange_complete_bundles_only() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let source = home.path().join("Dotfiles.app");
+        fs::create_dir_all(source.join("Contents/MacOS"))?;
+        let cli = source.join(EXECUTABLE);
+        let deploy = |bytes: &[u8]| {
+            let digest = hex::encode(Sha256::digest(bytes));
+            install(home.path(), &source, &digest, |path| {
+                fs::read(path.join("Contents/Info.plist")).map(drop)
+            })
+        };
+        fs::write(source.join("Contents/Info.plist"), "metadata")?;
+        fs::write(&cli, "one")?;
+        let mut first = deploy(b"one")?;
+        let target = first.executable.clone();
+        assert_eq!(fs::read(&target)?, b"one");
+        fs::write(&cli, "two")?;
+        // Stand in for the app with a process that signals after exec.
+        use std::io::Read;
+        first.executable = "/bin/sh".into();
+        let mut child = first
+            .command()
+            .args(["-c", "printf ready; exec /bin/sleep 15"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()?;
+        let mut ready = [0; 5];
+        child.stdout.take().unwrap().read_exact(&mut ready)?;
+        let blocked = deploy(b"two");
+        child.kill()?;
+        child.wait()?;
+        assert_eq!(&ready, b"ready");
+        assert!(blocked.is_err());
+        assert_eq!(fs::read(&target)?, b"one");
+        assert!(deploy(b"wrong").is_err());
+        assert_eq!(fs::read(&target)?, b"one");
+        assert_eq!(deploy(b"two")?.executable, target);
+        assert_eq!(fs::read(&target)?, b"two");
+        fs::write(&cli, "one")?;
+        assert_eq!(deploy(b"one")?.executable, target);
+        assert_eq!(fs::read(&target)?, b"one");
+        let app = target.ancestors().nth(3).unwrap();
+        fs::remove_dir_all(app)?;
+        symlink(&source, app)?;
+        assert!(deploy(b"one").is_err());
+        assert!(app.is_symlink());
+        Ok(())
+    }
+}

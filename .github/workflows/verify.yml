@@ -92,6 +92,8 @@ jobs:
           tasks=(package:native ::: check:scheduled)
           if [ "$PLATFORM" = ubuntu-24.04 ]; then tasks+=(::: check:codex-native); fi
           mise run --continue-on-error "${tasks[@]}"
+      - if: runner.os == 'macOS'
+        run: RELEASE_VERSION=0.1.0 mise run package:app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ env.PLATFORM }}

@@ -8,6 +8,8 @@ use wait_timeout::ChildExt;
 
 #[path = "support/script.rs"]
 mod script;
+#[path = "support/unsigned.rs"]
+mod unsigned;
 use script::executable;
 
 fn run(home: &Path, command: &mut Command, code: i32) -> io::Result<Output> {
@@ -248,7 +250,7 @@ fn installed_jobs_retry_failed_downloads_before_running_the_payload() -> io::Res
     let launcher = repo.join("dotfiles");
     executable(&launcher, include_str!("../../../dotfiles"))?;
     // Local pin and a closed mise fixture keep release installation offline.
-    let launch = include_str!("../launch.sh");
+    let launch = unsigned::launcher();
     let line = launch
         .lines()
         .find(|l| l.starts_with("base=https://"))

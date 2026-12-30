@@ -7,6 +7,9 @@ use std::{fs, io};
 
 const CLI: &str = env!("CARGO_BIN_EXE_dotfiles");
 
+#[path = "support/unsigned.rs"]
+mod unsigned;
+
 fn platform() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Some("Darwin-arm64"),
@@ -165,7 +168,21 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
         assert!(fs::read_dir(revision?.path())?.next().is_none());
     }
     fs::write(&curl, download)?;
+    if cfg!(target_os = "macos") {
+        let failure = run(&home, &args, 1);
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("Missing Dotfiles.app"));
+        assert!(!payload.try_exists()?);
+        assert_eq!(fs::read(&receipt)?, previous);
+        fs::write(
+            repo.join("bootstrap/native/launch.sh"),
+            unsigned::launcher(),
+        )?;
+    }
     run(&home, &args, 0);
+    fs::write(
+        repo.join("bootstrap/native/launch.sh"),
+        include_str!("../launch.sh"),
+    )?;
     assert_eq!(fs::read(&payload)?, b"ran\n");
     let retried: Value = serde_json::from_slice(&fs::read(&receipt)?)?;
     assert_eq!(retried["state"], "finished");

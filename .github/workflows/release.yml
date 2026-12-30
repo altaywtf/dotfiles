@@ -57,41 +57,65 @@ jobs:
             binding.json
             notes.md
 
-  sign:
+  bundle:
     needs: plan
     if: needs.plan.outputs.version != ''
-    runs-on: ubuntu-26.04
-    timeout-minutes: 120
-    environment: dotfiles-signing
+    runs-on: macos-26
+    timeout-minutes: 10
     permissions:
       actions: read
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          version: v2026.12.21
+          install: false
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: candidate-macos-26
-      - name: Extract only the tested Apple Silicon executable
+          path: bootstrap/native/target
+      - id: package
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          archive=dotfiles-Darwin-arm64.tar.gz
-          test "$(tar -tzf "$archive")" = dotfiles
-          tar -xOzf "$archive" > dotfiles
-          test "$(od -An -tx1 -N16 dotfiles | tr -d '[:space:]')" = cffaedfe0c0000010000000002000000
-          chmod 755 dotfiles
-      - uses: uinaf/.github/.github/actions/sign-macos@dbfa30ef2008cfd7a2673e706d409c55463f8b33 # v6.6.0
+          mise run package:app
+          echo "sha256=$(shasum -a 256 bootstrap/native/target/unsigned.zip | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: dotfiles
-          identifier: dev.uinaf.dotfiles
-          certificate-p12-base64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
-          certificate-password: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
-          notary-key-p8-base64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
-          notary-key-id: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
-          notary-issuer-id: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
-      - run: tar -czf dotfiles-Darwin-arm64.tar.gz dotfiles
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signed-macos-26
-          path: dotfiles-Darwin-arm64.tar.gz
+          name: unsigned-app-${{ github.run_attempt }}
+          path: bootstrap/native/target/unsigned.zip
           if-no-files-found: error
+
+  sign:
+    needs: [plan, bundle]
+    permissions:
+      actions: read
+      contents: read
+    uses: uinaf/.github/.github/workflows/sign-app.yml@4f72fc2e9e12df1be95683f44e9762b5924bc857
+    secrets:
+      APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+      APPLE_NOTARY_API_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
+      APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+      APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+    with:
+      environment: dotfiles-signing
+      team: 54QY62678F
+      version: ${{ needs.plan.outputs.version }}
+      artifact-id: ${{ needs.bundle.outputs.artifact-id }}
+      sha256: ${{ needs.bundle.outputs.sha256 }}
+      profile: >-
+        {"app":"Dotfiles","executable":"dotfiles","identifier":"dev.uinaf.dotfiles",
+        "architectures":["arm64"],"resources":["Resources/AppIcon.icns"],"archive":"dotfiles-{version}-macos-arm64.zip"}
 
   smoke:
     needs: [plan, sign]
@@ -112,9 +136,16 @@ jobs:
           version: v2026.12.21
           install: false
           cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: runner.os == 'Linux'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ runner.os == 'macOS' && 'signed-macos-26' || format('candidate-{0}', matrix.os) }}
+          name: ${{ format('candidate-{0}', matrix.os) }}
+          path: bootstrap/native/target
+      - if: runner.os == 'macOS'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact-id }}
+          merge-multiple: true
           path: bootstrap/native/target
       - run: mise run smoke:native
         env:

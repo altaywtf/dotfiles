@@ -18,12 +18,19 @@ fn allowed(file: &str, line: &str) -> bool {
         | "docs/software-updates.md" => &["{owner}/recall"],
         "renovate.json" => &["{owner}/recall"],
         "LICENSE" => &["Copyright (c) 2026 {owner}"],
-        "mise.toml" => &["identifier \"dev.{owner}.dotfiles\""],
+        "mise.toml" => &[
+            "identifier \"dev.{owner}.dotfiles\"",
+            "CFBundleIdentifier dev.{owner}.dotfiles",
+        ],
+        "bootstrap/native/tests/repository_release.rs" => {
+            &["{owner}/.github/.github/workflows/sign-app.yml@"]
+        }
+        "bootstrap/native/src/darwin/updater.rs" => &["identifier \"dev.{owner}.dotfiles\""],
         ".github/workflows/verify.yml" => &["uses: {owner}/.github/.github/actions/scan@"],
         ".github/workflows/release.yml" => &[
             "uses: {owner}/wax/setup@",
-            "uses: {owner}/.github/.github/actions/sign-macos@",
-            "identifier: dev.{owner}.dotfiles",
+            "uses: {owner}/.github/.github/workflows/sign-app.yml@",
+            "\"identifier\":\"dev.{owner}.dotfiles\"",
         ],
         _ => return false,
     };

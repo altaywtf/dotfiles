@@ -134,6 +134,17 @@ if you want to resume updates, run `./dotfiles schedule enable` and then
 For a system LaunchDaemon, ask the administrator to refresh and reload
 the job through host provisioning instead of enrolling a user agent.
 
+On Apple silicon, `./dotfiles software-update` runs Topgrade from
+`~/Library/Application Support/dotfiles/Dotfiles.app`. The launcher verifies
+the pinned executable and the app signature before switching versions at
+that path. The first run may prompt for **Privacy & Security → App Management**.
+Approve Dotfiles if you want it to update apps. If the prompt returns, record
+the time and release version so you can match it to the updater log.
+
+If the installed app fails verification, stop the schedule and move that app
+aside for inspection. Run `./dotfiles schedule enable` to resume. The next
+update installs a verified copy. Leave an intentionally disabled schedule off.
+
 If macOS reports `Reload required`, compare the arguments in
 `launchctl print "gui/$(id -u)/local.dotfiles.software-update"` with the
 plist. On Linux, use `systemctl --user show dotfiles-software-update.service
