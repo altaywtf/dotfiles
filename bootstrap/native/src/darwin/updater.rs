@@ -42,12 +42,27 @@ fn validate(app: &Path) -> io::Result<()> {
     )
 }
 
+struct Installed {
+    executable: PathBuf,
+    lock: fs::File,
+}
+
+impl Installed {
+    fn command(self) -> Command {
+        let mut command = Command::new(self.executable);
+        // This supervisor is noninteractive and gives the payload null stdin.
+        // Carry the lock through exec on fd 0 without leaking it to Topgrade.
+        command.stdin(self.lock);
+        command
+    }
+}
+
 fn install(
     home: &Path,
     source: &Path,
     binary: &str,
     validate: impl Fn(&Path) -> io::Result<()>,
-) -> io::Result<PathBuf> {
+) -> io::Result<Installed> {
     if !home.is_absolute() {
         return Err(Error::other("Absolute HOME required"));
     }
@@ -56,12 +71,20 @@ fn install(
     if !checked(&parent, true)? {
         return Err(Error::other("Missing updater directory"));
     }
+    let lock = fs::File::open(&parent)?;
+    lock.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => Error::other("Another checkout is launching the updater"),
+        fs::TryLockError::Error(error) => error,
+    })?;
     let app = parent.join("Dotfiles.app");
-    let executable = app.join(EXECUTABLE);
+    let installed = Installed {
+        executable: app.join(EXECUTABLE),
+        lock,
+    };
     let flags = if checked(&app, true)? {
         validate(&app)?;
-        if verify(&executable, binary).is_ok() {
-            return Ok(executable);
+        if verify(&installed.executable, binary).is_ok() {
+            return Ok(installed);
         }
         RenameFlags::EXCHANGE
     } else {
@@ -79,7 +102,7 @@ fn install(
     validate(&next)?;
     verify(&next.join(EXECUTABLE), binary)?;
     renameat_with(CWD, &next, CWD, &app, flags)?;
-    Ok(executable)
+    Ok(installed)
 }
 
 pub(crate) fn launch(home: &Path, binary: &str, args: &[String]) -> Error {
@@ -88,7 +111,7 @@ pub(crate) fn launch(home: &Path, binary: &str, args: &[String]) -> Error {
         install(home, &cli.with_file_name("Dotfiles.app"), binary, validate)
     });
     match installed {
-        Ok(executable) => Command::new(executable).args(args).exec(),
+        Ok(app) => app.command().args(args).exec(),
         Err(error) => Error::other(format!("Cannot install Dotfiles.app: {error}")),
     }
 }
@@ -113,15 +136,32 @@ mod tests {
         };
         fs::write(source.join("Contents/Info.plist"), "metadata")?;
         fs::write(&cli, "one")?;
-        let target = deploy(b"one")?;
+        let mut first = deploy(b"one")?;
+        let target = first.executable.clone();
         assert_eq!(fs::read(&target)?, b"one");
         fs::write(&cli, "two")?;
+        // Stand in for the app with a process that signals after exec.
+        use std::io::Read;
+        first.executable = "/bin/sh".into();
+        let mut child = first
+            .command()
+            .args(["-c", "printf ready; exec /bin/sleep 15"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()?;
+        let mut ready = [0; 5];
+        child.stdout.take().unwrap().read_exact(&mut ready)?;
+        let blocked = deploy(b"two");
+        child.kill()?;
+        child.wait()?;
+        assert_eq!(&ready, b"ready");
+        assert!(blocked.is_err());
+        assert_eq!(fs::read(&target)?, b"one");
         assert!(deploy(b"wrong").is_err());
         assert_eq!(fs::read(&target)?, b"one");
-        assert_eq!(deploy(b"two")?, target);
+        assert_eq!(deploy(b"two")?.executable, target);
         assert_eq!(fs::read(&target)?, b"two");
         fs::write(&cli, "one")?;
-        assert_eq!(deploy(b"one")?, target);
+        assert_eq!(deploy(b"one")?.executable, target);
         assert_eq!(fs::read(&target)?, b"one");
         let app = target.ancestors().nth(3).unwrap();
         fs::remove_dir_all(app)?;

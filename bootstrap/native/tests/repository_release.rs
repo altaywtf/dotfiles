@@ -79,7 +79,7 @@ fn pinned_publisher_isolates_signing_from_checkout_write_and_inspection() {
         .strip_prefix("uinaf/.github/.github/workflows/sign-app.yml@")
         .unwrap();
     hex_pin(signer, 40);
-    for key in ["steps", "secrets", "environment"] {
+    for key in ["steps", "environment"] {
         assert!(sign.get(key).is_none());
     }
     let bundle = &release["jobs"]["bundle"];
@@ -92,11 +92,23 @@ fn pinned_publisher_isolates_signing_from_checkout_write_and_inspection() {
         );
     }
     assert!(!release.to_string().contains("secrets."));
-    assert!(
-        workflow("verify")["jobs"]["publish"]
-            .get("secrets")
-            .is_none()
-    );
+    let verify = workflow("verify");
+    let caller = &verify["jobs"]["publish"]["secrets"];
+    let required = &release["on"]["workflow_call"]["secrets"];
+    assert_eq!(caller, &sign["secrets"]);
+    assert_eq!(caller.as_object().unwrap().len(), 5);
+    assert_eq!(required.as_object().unwrap().len(), 5);
+    assert_eq!(sign.to_string().matches("secrets.").count(), 5);
+    for name in [
+        "APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64",
+        "APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD",
+        "APPLE_NOTARY_API_KEY_P8_BASE64",
+        "APPLE_NOTARY_API_KEY_ID",
+        "APPLE_NOTARY_API_ISSUER_ID",
+    ] {
+        assert_eq!(caller[name], format!("${{{{ secrets.{name} }}}}"));
+        assert_eq!(required[name]["required"], true);
+    }
     let writer = &release["jobs"]["publish"];
     assert_eq!(writer["environment"], "release");
     assert_eq!(writer["permissions"]["contents"], "write");

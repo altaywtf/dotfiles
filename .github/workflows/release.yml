@@ -2,6 +2,17 @@ name: Release dotfiles
 
 on:
   workflow_call:
+    secrets:
+      APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64:
+        required: true
+      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_NOTARY_API_KEY_P8_BASE64:
+        required: true
+      APPLE_NOTARY_API_KEY_ID:
+        required: true
+      APPLE_NOTARY_API_ISSUER_ID:
+        required: true
     outputs:
       ready:
         value: ${{ jobs.check.outputs.ready }}
@@ -89,7 +100,13 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: uinaf/.github/.github/workflows/sign-app.yml@dd6a2c6ff7344c09e2cb0dda11a01f5a2009fb1c
+    uses: uinaf/.github/.github/workflows/sign-app.yml@4f72fc2e9e12df1be95683f44e9762b5924bc857
+    secrets:
+      APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+      APPLE_NOTARY_API_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
+      APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+      APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
     with:
       environment: dotfiles-signing
       team: 54QY62678F
