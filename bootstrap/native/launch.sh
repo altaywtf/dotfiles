@@ -58,6 +58,11 @@ tool="http:dotfiles-native[url=$url,checksum=sha256:$archive]@$version"
 valid() {
   root=$(mise --no-config where "$tool" 2>/dev/null) || return 1
   cli="$root/dotfiles"
+  # The signed Mach-O requires its bundle's Info.plist. Unsigned build
+  # candidates and older releases still have a standalone executable.
+  if [ "$platform" = Darwin-arm64 ] && [ -d "$root/Dotfiles.app" ]; then
+    cli="$root/Dotfiles.app/Contents/MacOS/dotfiles"
+  fi
   [ -f "$cli" ] && [ ! -L "$cli" ] && [ -x "$cli" ] || return 1
   case "$platform" in
     Darwin-*)

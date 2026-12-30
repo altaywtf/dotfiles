@@ -108,7 +108,12 @@ fn install(
 pub(crate) fn launch(home: &Path, binary: &str, args: &[String]) -> Error {
     let installed = env::current_exe().and_then(|cli| {
         verify(&cli, binary)?;
-        install(home, &cli.with_file_name("Dotfiles.app"), binary, validate)
+        let source = cli
+            .ancestors()
+            .nth(3)
+            .filter(|app| app.ends_with("Dotfiles.app") && cli == app.join(EXECUTABLE))
+            .ok_or_else(|| Error::other("Missing Dotfiles.app in the installed release"))?;
+        install(home, source, binary, validate)
     });
     match installed {
         Ok(app) => app.command().args(args).exec(),
