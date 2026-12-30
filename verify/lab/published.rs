@@ -78,6 +78,14 @@ fn subject(args: &[String]) -> io::Result<Subject<'_>> {
     }
 }
 
+fn installed_cli(root: &Path, platform: &str) -> io::Result<PathBuf> {
+    let app = root.join("Dotfiles.app");
+    if platform == "Darwin-arm64" && app.try_exists()? {
+        return Ok(app.join("Contents/MacOS/dotfiles"));
+    }
+    Ok(root.join("dotfiles"))
+}
+
 struct Lab<'a> {
     subject: Subject<'a>,
     home: PathBuf,
@@ -287,7 +295,7 @@ impl Lab<'_> {
             "where",
             &format!("http:dotfiles-native@{version}"),
         ]))?;
-        let cli = Path::new(installed.trim()).join("dotfiles");
+        let cli = installed_cli(Path::new(installed.trim()), platform)?;
         let check_binary = || -> io::Result<()> {
             assert!(
                 cli.symlink_metadata()?.is_file() && cli.canonicalize()?.starts_with(&self.home)
@@ -371,6 +379,22 @@ fn main() -> io::Result<()> {
     };
     lab.setup(&seed, &mise)?;
     lab.rehearse()
+}
+
+#[test]
+fn published_cli_uses_the_bundle_only_on_macos() -> io::Result<()> {
+    let root = env::temp_dir().join(format!("published-cli-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let standalone = root.join("dotfiles");
+    assert_eq!(installed_cli(&root, "Darwin-arm64")?, standalone);
+    fs::create_dir(root.join("Dotfiles.app"))?;
+    assert_eq!(
+        installed_cli(&root, "Darwin-arm64")?,
+        root.join("Dotfiles.app/Contents/MacOS/dotfiles")
+    );
+    assert_eq!(installed_cli(&root, "Linux-aarch64")?, standalone);
+    fs::remove_dir(root.join("Dotfiles.app"))?;
+    fs::remove_dir(root)
 }
 
 #[test]
