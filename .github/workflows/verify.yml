@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLATFORM: ubuntu-24.04
+      # Give transient tool downloads time to recover. A rerun cannot advance verified.
+      MISE_HTTP_RETRIES: &download-retries "5"
     timeout-minutes: 25
     permissions: &package-permissions
       contents: read
@@ -107,6 +109,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     env:
       PLATFORM: ubuntu-24.04-arm
+      MISE_HTTP_RETRIES: *download-retries
     timeout-minutes: 25
     permissions: *package-permissions
     steps: *package
@@ -117,6 +120,7 @@ jobs:
     runs-on: macos-26
     env:
       PLATFORM: macos-26
+      MISE_HTTP_RETRIES: *download-retries
     timeout-minutes: 25
     permissions: *package-permissions
     steps: *package
@@ -227,6 +231,7 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      MISE_HTTP_RETRIES: *download-retries
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -253,6 +258,8 @@ jobs:
     needs: native
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    env:
+      MISE_HTTP_RETRIES: *download-retries
     permissions:
       contents: read
     steps:
