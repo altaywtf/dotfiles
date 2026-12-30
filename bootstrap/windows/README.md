@@ -147,6 +147,8 @@ By default it uses `tar`. To exercise an encrypted local repository, set
 `DOTFILES_TEST_RESTIC` to the absolute path of the pinned restic executable
 and run `cargo test --locked --test portable restore_committed`. This backs
 up only synthetic files and restores the returned snapshot ID with `--verify`.
+Windows CI runs the same test with restic to check Codex history and project
+mappings. The separate Linux handoff tests Recall with the rollouts.
 
 ### Unattended Callers
 
@@ -169,6 +171,11 @@ Exit `0` **can still report gaps**. A nonzero `unavailable` counts Codex state
 databases that could not be read. `unmapped` counts threads without a unique
 project. Decide which values your job accepts. Errors can include source
 paths, so keep stderr in a private log.
+
+The rollout count covers `.jsonl` files only. Compressed `.jsonl.zst` files
+are skipped. Check for them before switching a backup job. Treat the staged
+files as private even after filtering: history contains entire databases and
+transcript text can contain credentials.
 
 A failed run can leave a partial copy. Delete only the exact directory passed
 to that run, after a failure or once its backup has finished. Never delete by
