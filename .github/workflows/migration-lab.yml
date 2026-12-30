@@ -12,7 +12,7 @@ concurrency:
 
 env:
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: "v2026.12.20"
+  MISE_VERSION: "v2026.12.21"
 
 jobs:
   measure:
