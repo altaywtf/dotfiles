@@ -1,4 +1,5 @@
 use super::*;
+mod scheduled;
 #[path = "../../tests/support/sqlite.rs"]
 mod sqlite;
 use sqlite::{Writer, restored};
@@ -54,7 +55,10 @@ impl Fixture {
         stub(
             "recall",
             r#"
-if test "$1" = snapshot; then exec "$REAL_RECALL" "$@"; fi
+if test "$1" = snapshot; then
+  if test -e stop-history; then /bin/rm .local/state/dotfiles/transcripts/codex-history; fi
+  exec "$REAL_RECALL" "$@"
+fi
 echo "$1" >> calls
 case "$1" in
  index) test ! -e fail-index ;;
@@ -67,6 +71,7 @@ case "$1" in
    if test -e replace-export; then
      /bin/mv replace-export "$2"
    fi
+   if test -e stop-archive; then /bin/rm .local/state/dotfiles/transcripts/enabled; fi
    test ! -e fail-verify
    n=2
    if test -e empty; then n=0; fi
@@ -79,6 +84,12 @@ esac"#,
             r#"
 test "$1 $2 $3 $4 $5" = "-c $HOME/.config/fnox/transcripts.toml exec -- restic"
 shift 5
+if test "$1" != backup; then echo "$1" >> queries; fi
+if test "$1" = ls; then
+  test "$1 $2 $3 $4" = "ls --no-lock --no-cache --json"
+  test "$5" = abc || test "$5" = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  exec /bin/cat listing
+fi
 if test "$1" = snapshots; then
   test "$*" = "snapshots --no-lock --no-cache --json --host $(/bin/hostname)"
   if test -e rotate; then
@@ -90,6 +101,14 @@ if test "$1" = snapshots; then
   exec /bin/cat snapshots
 fi
 test "$1 $2" = "backup --tag"
+if test "${4-}" = --json; then
+  tag=$3
+  shift 4
+  set -- backup --tag "$tag" "$@"
+  if test ! -e missing-summary; then
+    echo '{"message_type":"summary","snapshot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+  fi
+fi
 if test "$3" = transcripts; then
   (shift 3; printf '%s\n' "$@") > archive-paths
   /bin/mkdir -p recall
@@ -100,6 +119,8 @@ fi
 echo "$3" >> calls
 if test "$3" = codex-history; then
   (shift 3; printf '%s\n' "$@") > paths
+  if test -e stop-after-history; then /bin/rm .local/state/dotfiles/transcripts/enabled; fi
+  if test -e reconfigure; then /bin/mv reconfigure .config/fnox/transcripts.toml; fi
   if test -e interrupt; then
     test "$PPID" = "$(/bin/cat worker)"
     kill -KILL "$PPID"
@@ -119,18 +140,29 @@ for item in "$@"; do /bin/cp -R "$item" "$destination/"; done"#,
     }
 
     fn invoke(&self, args: &str) -> std::process::Output {
+        self.invoke_test("transcripts::tests::isolated_job", args)
+    }
+
+    fn invoke_test(&self, test: &str, args: &str) -> std::process::Output {
         let recall = env::split_paths(&env::var_os("PATH").unwrap())
             .map(|dir| dir.join("recall"))
             .find(|path| path.is_absolute() && path.is_file())
             .unwrap_or_default();
         Command::new(env::current_exe().unwrap())
-            .args(["--exact", "transcripts::tests::isolated_job"])
+            .args(["--exact", test])
             .current_dir(&self.home)
             .env_clear()
             .env("HOME", &self.home)
             .env("PATH", self.home.join("bin"))
             .env("TMPDIR", &self.home)
-            .env("CODEX_HOME", &self.root)
+            .env(
+                "CODEX_HOME",
+                if self.home.join("default-root").exists() {
+                    Path::new("")
+                } else {
+                    &self.root
+                },
+            )
             .env("REAL_RECALL", recall)
             .env("TRANSCRIPT_TEST_ARGS", args)
             .output()

@@ -269,6 +269,86 @@ controls both scheduled jobs. Health verifies local exports and checks live
 per-host snapshots for gaps over 48 hours. It reports count drops and bytes
 added by the latest snapshot. A snapshot listing does not test recovery.
 
+### Scheduled Runs With Verification
+
+A scheduler can request history, archive and remote verification in one
+command. First configure and initialize the encrypted repository above.
+As the owner, enroll once from the checkout:
+
+```sh
+./dotfiles transcripts --enroll                      # searchable archive only
+./dotfiles transcripts --enroll --discover-history   # also the whole Codex store
+```
+
+Use `--discover-history` only where the whole Codex store belongs in this
+repository. A custom `CODEX_HOME` must be absolute. After enrollment, use
+the same directory for scheduled runs and separate history uploads.
+Check the installed commands with `./dotfiles transcripts --help`. Then schedule:
+
+```sh
+./dotfiles transcripts --scheduled --verify
+```
+
+It exits 0 only after a verified backup, so a job can record its last success
+from the exit status. A disabled schedule makes it fail without a backup.
+Stop the job itself when you turn the schedule off.
+
+- Enrollment also turns on the scheduled Topgrade steps. Both use the same
+  markers, receipts and locks, so a source normally uploads once a day.
+- Repeating an enrollment leaves the markers and records alone. Removing a
+  marker after enrollment disables that source. `--enroll` also refuses
+  to recreate missing markers when it finds older backup data or receipts.
+  A previous opt-out can leave no trace. Check with the owner before first
+  enrollment. If a backup is running, let it finish and retry enrollment.
+  An interrupted enrollment can look like an opt-out. To resume, the owner
+  can create the marker named in the error and repeat the enrollment command.
+- Both commands need a nonempty config. The config, its two parent
+  directories, the state directory and the markers must belong to the user,
+  without group or world write access. Links are refused. Markers can be empty.
+- Discovery looks in `CODEX_HOME` for regular files named
+  `thread_history_N.sqlite`, where `N` is a number. It reports how many similar
+  names it ignored. Until the first match, a run says that no database exists
+  and can succeed with the archive alone. That match makes history required. If the last
+  database disappears, every later run fails, even on a day with a backup.
+- Each upload rechecks consent. Removing a marker cannot cancel an upload
+  already in progress. If one source fails, the other can still upload.
+  The run then fails without checking the remote.
+- Verification includes the `--health` checks. For new verified uploads it
+  also matches the snapshot IDs on the receipts against the repository.
+  Earlier history receipts have no ID and require a snapshot from today.
+- After a config change, the next run uploads both sources again. It cannot
+  see a repository change behind an unchanged secret reference. After one,
+  run `touch ~/.config/fnox/transcripts.toml`.
+
+To turn history off, remove `codex-history` and `codex-history-discovery` from
+the state directory. Verification then fails while the repository still lists
+history snapshots from this host.
+
+A lost connection can hide a finished upload. The next verified run looks for
+a snapshot that lists every file with the recorded path, size, inode and
+timestamps, and accepts it instead of uploading again. It checks interrupted
+uploads from today only. If the repository cannot answer, the run fails
+without another upload and the next one asks again. If no snapshot matches, it
+uploads again. An orphaned upload that finishes later leaves a duplicate
+snapshot, which is safe to keep. The separate commands never ask. They upload
+again after any interruption.
+
+To return an existing scheduler to separate commands, wait for the current run
+to finish and restore them in this order:
+
+```sh
+./dotfiles transcripts --history --scheduled
+./dotfiles transcripts --scheduled
+./dotfiles transcripts --health
+```
+
+The scheduled commands exit 0 when disabled, so take the success signal from
+`--health`. Keep the markers, receipts and snapshots. Older releases use the
+same ones and ignore the enrollment and upload records. They do not discover
+history: if `codex-history` is missing, create it once a database exists.
+
+### Inspect and Recover Snapshots
+
 After an interrupted upload, the native history command moves conflicting
 staged files into a private `history-recovery-*` directory and prints its
 path. Treat those copies as private. Review them before removing them, and

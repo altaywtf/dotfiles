@@ -13,14 +13,56 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod health;
 mod history;
+mod scheduled;
 #[cfg(test)]
 mod tests;
+mod uploads;
+
+use uploads::StoredFile;
+
+const USAGE: &str = "usage: dotfiles transcripts [--scheduled] [--history | --health]
+       dotfiles transcripts --scheduled --verify
+       dotfiles transcripts --enroll [--discover-history]";
+
+enum Operation {
+    Archive,
+    History,
+    Health,
+    VerifiedRun,
+    Enroll { discover_history: bool },
+}
+
+impl Operation {
+    fn parse(args: &[String]) -> Option<Self> {
+        let mut flags: Vec<_> = args.iter().map(String::as_str).collect();
+        flags.sort_unstable();
+        flags.dedup();
+        match flags.as_slice() {
+            [] | ["--scheduled"] => Some(Self::Archive),
+            ["--history"] | ["--history", "--scheduled"] => Some(Self::History),
+            ["--health"]
+            | ["--health", "--scheduled"]
+            | ["--health", "--history"]
+            | ["--health", "--history", "--scheduled"] => Some(Self::Health),
+            ["--scheduled", "--verify"] => Some(Self::VerifiedRun),
+            ["--enroll"] => Some(Self::Enroll {
+                discover_history: false,
+            }),
+            ["--discover-history", "--enroll"] => Some(Self::Enroll {
+                discover_history: true,
+            }),
+            _ => None,
+        }
+    }
+}
 
 struct Job {
     dir: PathBuf,
     config: PathBuf,
     archives: PathBuf,
     scheduled: bool,
+    verified: bool,
+    destination: Option<StoredFile>,
     report: String,
 }
 
@@ -55,7 +97,11 @@ fn modified(path: &Path) -> io::Result<SystemTime> {
 }
 
 fn today(path: &Path) -> io::Result<bool> {
-    let seconds = modified(path)?
+    is_today(modified(path)?)
+}
+
+fn is_today(date: SystemTime) -> io::Result<bool> {
+    let seconds = date
         .duration_since(UNIX_EPOCH)
         .map_err(Error::other)?
         .as_secs();
@@ -91,33 +137,31 @@ fn verify(path: &Path) -> io::Result<Counts> {
     Ok(counts)
 }
 
-#[derive(PartialEq)]
-struct Export {
-    device: u64,
-    inode: u64,
-    changed: (i64, i64),
-}
-
-impl Export {
-    fn inspect(path: &Path) -> io::Result<Self> {
-        if !checked(path, false)? {
-            return Err(Error::other("Missing Recall export"));
-        }
-        let meta = fs::symlink_metadata(path)?;
-        Ok(Self {
-            device: meta.dev(),
-            inode: meta.ino(),
-            changed: (meta.ctime(), meta.ctime_nsec()),
-        })
-    }
-
-    fn verified(path: &Path) -> io::Result<(Self, Counts)> {
-        let export = Self::inspect(path)?;
-        Ok((export, verify(path)?))
-    }
-}
-
 impl Job {
+    fn new(home: &Path, scheduled: bool, verified: bool) -> Self {
+        let dir = home.join(".local/state/dotfiles/transcripts");
+        Self {
+            config: home.join(".config/fnox/transcripts.toml"),
+            archives: dir.join("recall"),
+            dir,
+            scheduled,
+            verified,
+            destination: None,
+            report: String::new(),
+        }
+    }
+
+    /// A verified run must not trust a receipt for another repository. The
+    /// change time also catches a replacement with an older modification time.
+    fn covers_config(&self, receipt: &Path) -> io::Result<bool> {
+        if !self.verified {
+            return Ok(true);
+        }
+        let receipt = fs::symlink_metadata(receipt)?;
+        let config = fs::symlink_metadata(&self.config)?;
+        Ok((receipt.mtime(), receipt.mtime_nsec()) > (config.ctime(), config.ctime_nsec()))
+    }
+
     fn restic(&self) -> Command {
         let mut cmd = Command::new("fnox");
         cmd.arg("-c")
@@ -142,14 +186,17 @@ impl Job {
         Ok(files)
     }
 
-    fn upload(&mut self, latest: &Path, verified_latest: Option<Export>) -> io::Result<()> {
+    fn upload(&mut self, latest: &Path, verified_latest: Option<StoredFile>) -> io::Result<()> {
         if !self.config.try_exists()? {
             return Ok(());
         }
-        let receipt = self.dir.join("uploaded");
+        let receipt = self.dir.join(uploads::ARCHIVE.receipt);
         if checked(&receipt, false)? {
             let uploaded = modified(&receipt)?;
-            if uploaded >= modified(latest)? && uploaded >= modified(&self.config)? {
+            if uploaded >= modified(latest)?
+                && uploaded >= modified(&self.config)?
+                && self.covers_config(&receipt)?
+            {
                 return Ok(());
             }
         }
@@ -162,27 +209,25 @@ impl Job {
         }
         let mut verified = Vec::new();
         for file in &files[..files.len() - 1] {
-            verified.push(Export::verified(file)?.0);
+            verified.push(StoredFile::verified(file)?.0);
         }
         verified.push(match verified_latest {
             Some(export) => export,
-            None => Export::verified(latest)?.0,
+            None => StoredFile::verified(latest)?.0,
         });
         let current = files
             .iter()
-            .map(|f| Export::inspect(f))
+            .map(|file| StoredFile::inspect(file))
             .collect::<io::Result<Vec<_>>>()?;
         if self.exported()? != files || current != verified {
             return Err(Error::other(
                 "Recall exports changed during verification; retry",
             ));
         }
-        output(
-            self.restic()
-                .args(["backup", "--tag", "transcripts"])
-                .args(files),
-        )?;
-        store(&self.dir, "uploaded", b"")?;
+        if self.verified && self.confirm_attempt(&uploads::ARCHIVE, Some(&verified))? {
+            return Ok(());
+        }
+        self.backup(&uploads::ARCHIVE, &verified)?;
         self.report
             .push_str("Uploaded the verified transcript archive.\n");
         Ok(())
@@ -191,13 +236,14 @@ impl Job {
     fn archive(&mut self) -> io::Result<()> {
         private_dir(&self.dir)?;
         let _lock = archive_lock(&self.dir, std::thread::sleep)?;
+        self.check_schedule(false)?;
         let pending = self.dir.join("verification-pending");
         if let Some(latest) = self.exported()?.last()
             && self.scheduled
             && today(latest)?
         {
             let verified = if checked(&pending, false)? {
-                let (export, _) = Export::verified(latest)?;
+                let (export, _) = StoredFile::verified(latest)?;
                 fs::remove_file(pending)?;
                 Some(export)
             } else {
@@ -212,7 +258,7 @@ impl Job {
             .exported()?
             .pop()
             .ok_or_else(|| Error::other("recall export wrote no archive."))?;
-        let (export, Counts { session, message }) = Export::verified(&latest)?;
+        let (export, Counts { session, message }) = StoredFile::verified(&latest)?;
         fs::remove_file(pending)?;
         self.report.push_str(&format!(
             "Verified {session} conversations and {message} messages.\n"
@@ -220,18 +266,20 @@ impl Job {
         self.upload(&latest, Some(export))
     }
 
-    fn execute(&mut self, home: &Path, args: &[String]) -> io::Result<()> {
-        if args.iter().any(|arg| arg == "--health") {
-            return self.health();
-        }
-        if self.scheduled && !self.dir.join("enabled").try_exists()? {
+    fn execute(&mut self, home: &Path, operation: Operation) -> io::Result<()> {
+        if self.scheduled
+            && matches!(operation, Operation::Archive | Operation::History)
+            && !self.dir.join("enabled").try_exists()?
+        {
             return Ok(());
         }
         let old = umask(Mode::from_raw_mode(0o077));
-        let result = if args.iter().any(|arg| arg == "--history") {
-            self.history(home)
-        } else {
-            self.archive()
+        let result = match operation {
+            Operation::Archive => self.archive(),
+            Operation::History => self.history(home),
+            Operation::Health => self.health(),
+            Operation::VerifiedRun => self.verified_run(home),
+            Operation::Enroll { discover_history } => self.enroll(home, discover_history),
         };
         umask(old);
         result
@@ -239,25 +287,18 @@ impl Job {
 }
 
 pub fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> {
-    if !home.is_absolute()
-        || args
-            .iter()
-            .any(|s| !matches!(s.as_str(), "--scheduled" | "--history" | "--health"))
-    {
-        return Err((
-            2,
-            "usage: dotfiles transcripts [--scheduled] [--history | --health]".into(),
-        ));
+    if matches!(args, [flag] if flag == "--help") {
+        return Ok(USAGE.to_owned());
     }
-    let dir = home.join(".local/state/dotfiles/transcripts");
-    let mut job = Job {
-        config: home.join(".config/fnox/transcripts.toml"),
-        archives: dir.join("recall"),
-        dir,
-        scheduled: args.iter().any(|arg| arg == "--scheduled"),
-        report: String::new(),
-    };
-    job.execute(home, args)
+    let operation = Operation::parse(args)
+        .filter(|_| home.is_absolute())
+        .ok_or_else(|| (2, USAGE.to_owned()))?;
+    let mut job = Job::new(
+        home,
+        args.iter().any(|arg| arg == "--scheduled"),
+        matches!(operation, Operation::VerifiedRun),
+    );
+    job.execute(home, operation)
         .map_err(|e| (1, format!("{}{e}", job.report)))?;
     Ok(job.report)
 }

@@ -751,6 +751,37 @@ fn profile_flags_and_identity_json_survive_dispatch() -> io::Result<()> {
 }
 
 #[test]
+fn cached_transcripts_advertise_verified_runs_without_enrolling() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    if !installed(&home)? {
+        return Ok(());
+    }
+    let help = run(&home, &["transcripts", "--help"], 0);
+    assert!(help.stderr.is_empty());
+    let usage = String::from_utf8_lossy(&help.stdout);
+    for line in [
+        "dotfiles transcripts --scheduled --verify",
+        "dotfiles transcripts --enroll [--discover-history]",
+    ] {
+        assert!(usage.lines().any(|s| s.trim() == line), "{usage}");
+    }
+    for args in [
+        &["transcripts", "--scheduled"][..],
+        &["transcripts", "--scheduled", "--history"],
+    ] {
+        assert!(run(&home, args, 0).stderr.is_empty());
+    }
+    let disabled = run(&home, &["transcripts", "--scheduled", "--verify"], 1);
+    assert!(String::from_utf8_lossy(&disabled.stderr).contains("disabled"));
+    assert!(disabled.stdout.is_empty());
+    run(&home, &["transcripts", "--verify"], 2);
+    run(&home, &["transcripts", "--enroll"], 1);
+    assert!(!home.join(".local/state/dotfiles/transcripts").exists());
+    Ok(())
+}
+
+#[test]
 fn maintenance_dispatch_needs_no_checkout_packages() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().canonicalize()?;

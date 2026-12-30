@@ -115,15 +115,48 @@ impl Job {
             ));
         }
         checked(&self.dir, true)?;
-        let receipt = self.dir.join("history-uploaded");
-        if self.scheduled && checked(&receipt, false)? && today(&receipt)? {
+        // A finished run needs no lock, even while a manual one holds it.
+        if self.history_is_current()? {
             return Ok(());
         }
-        let _lock = Lock::at(
-            self.dir.join("history.lock"),
-            Duration::ZERO,
-            std::thread::sleep,
-        )?;
+        self.collect_history(home, Duration::ZERO, std::thread::sleep)
+    }
+
+    fn history_is_current(&self) -> io::Result<bool> {
+        let receipt = self.dir.join(uploads::HISTORY.receipt);
+        Ok(self.scheduled
+            && checked(&receipt, false)?
+            && today(&receipt)?
+            && self.covers_config(&receipt)?)
+    }
+
+    pub(super) fn collect_history(
+        &mut self,
+        home: &Path,
+        wait: Duration,
+        sleep: impl FnMut(Duration),
+    ) -> io::Result<()> {
+        let _lock = Lock::at(self.dir.join("history.lock"), wait, sleep)?;
+        self.check_schedule(false)?;
+        // The source comes before the receipt: a database that disappeared
+        // today must fail even if an earlier run saved it.
+        if self.verified && !self.discover_history(home)? {
+            return Ok(());
+        }
+        // Topgrade can still run the separate step after discovery. Honor
+        // the owner's chosen directory in that step as well.
+        if !self.verified && checked(&self.dir.join("history-enrolled"), false)? {
+            self.history_root(home)?;
+        }
+        // Another run can finish between the first check and the lock.
+        if self.history_is_current()? {
+            return Ok(());
+        }
+        if self.verified && self.confirm_attempt(&uploads::HISTORY, None)? {
+            self.report
+                .push_str("Review any interrupted copies left in history-staging.\n");
+            return Ok(());
+        }
         let staging = self.dir.join("history-staging");
         private_dir(&staging)?;
         let work = tempfile::tempdir_in(&staging)?;
@@ -151,12 +184,11 @@ impl Job {
             staged.push(TempPath::try_from_path(target)?);
         }
         work.close()?;
-        output(
-            self.restic()
-                .args(["backup", "--tag", "codex-history"])
-                .args(&staged),
-        )?;
-        store(&self.dir, "history-uploaded", b"")?;
+        let files = staged
+            .iter()
+            .map(|file| StoredFile::inspect(file))
+            .collect::<io::Result<Vec<_>>>()?;
+        self.backup(&uploads::HISTORY, &files)?;
         for file in staged {
             file.close()?;
         }

@@ -96,6 +96,7 @@ impl Lab {
             r#"
 test "$1 $2 $3 $4 $5" = "-c $HOME/.config/fnox/transcripts.toml exec -- restic"
 shift 5
+if test "$1" = snapshots && test -f "$HOME/unlisted"; then exit 23; fi
 if test "$1" = backup; then
     test "$2" = --tag
     if test "$3" = codex-history && test -f "$HOME/interrupt"; then
@@ -104,6 +105,24 @@ if test "$1" = backup; then
         exit 1
     fi
     if test "$3" = transcripts && test -f "$HOME/offline"; then exit 23; fi
+    fault="$HOME/fault-$3"
+    if test -f "$fault"; then
+        kind=$(cat "$fault")
+        rm "$fault"
+        for last do :; done
+        if test "$kind" = partial; then chmod 000 "$last"; fi
+        code=0
+        restic -r "$HOME/repository" --password-file "$HOME/disposable" "$@" || code=$?
+        case "$kind:$code" in
+            partial:3) chmod 600 "$last"; exit 3 ;;
+            lost:0) exit 1 ;;
+            killed:0)
+                test "$PPID" = "$(cat "$HOME/worker")"
+                kill -KILL "$PPID"
+                exit 1 ;;
+            *) exit 99 ;;
+        esac
+    fi
 fi
 exec restic -r "$HOME/repository" --password-file "$HOME/disposable" "$@""#,
         )?;
@@ -487,5 +506,110 @@ fn scheduled_archive_restores_only_recall_exports() -> Result<()> {
         lab.command("candidate").args(["transcripts", "--health"]),
         0,
     )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires disposable non-root runner with pinned Restic and Recall"]
+fn verified_run_reuses_finished_uploads_and_repeats_partial_ones() -> Result<()> {
+    assert!(!rustix::process::getuid().is_root());
+    let tmp = tempfile::tempdir()?;
+    let lab = Lab::prepare(tmp.path().canonicalize()?)?;
+    fs::remove_file(lab.state.join("codex-history"))?;
+    let (db, _rollout) = seed(&lab)?;
+    script(
+        &lab.home.join("bin/transcripts"),
+        "echo \"$$\" > \"$HOME/worker\"\nexec candidate transcripts \"$@\"",
+    )?;
+    let transcripts = |args: &[&str], code: i32| run(lab.command("transcripts").args(args), code);
+    let scheduled = |code: i32| transcripts(&["--scheduled", "--verify"], code);
+    let fault = |tag: &str, kind: &str| fs::write(lab.home.join(format!("fault-{tag}")), kind);
+    let receipts = ["history-uploaded", "uploaded"].map(|name| lab.state.join(name));
+    let config = lab.home.join(".config/fnox/transcripts.toml");
+
+    // The older commands accept an empty config. Enrollment does not.
+    transcripts(&["--enroll"], 1)?;
+    fs::write(&config, "# synthetic\n")?;
+    assert!(scheduled(1)?.contains("disabled"));
+    assert!(lab.snapshots()?.is_empty());
+    transcripts(&["--enroll", "--discover-history"], 0)?;
+
+    // The history snapshot is durable, but the run dies before it can record that.
+    fault("codex-history", "killed")?;
+    scheduled(137)?;
+    assert_eq!(lab.snapshots()?.len(), 1);
+
+    // Without an answer from the repository, no retry repeats an upload.
+    let outage = lab.home.join("unlisted");
+    fs::write(&outage, "")?;
+    fault("transcripts", "lost")?;
+    let report = scheduled(1)?;
+    assert!(report.contains("Cannot confirm the interrupted codex-history upload"));
+    assert!(report.contains("remote verification skipped"), "{report}");
+    let finished = lab.snapshots()?;
+    assert_eq!(finished.len(), 2);
+    assert!(scheduled(1)?.contains("Cannot confirm the interrupted transcripts upload"));
+    assert!(receipts.iter().all(|receipt| !receipt.exists()));
+    assert_eq!(lab.snapshots()?, finished);
+
+    fs::remove_file(outage)?;
+    let report = scheduled(0)?;
+    for tag in ["codex-history", "transcripts"] {
+        assert!(
+            report.contains(&format!("{tag} upload had finished")),
+            "{report}"
+        );
+    }
+    assert!(receipts.iter().all(|receipt| receipt.exists()));
+    scheduled(0)?;
+    // An existing scheduler can return to the separate commands.
+    for args in [
+        &["--history", "--scheduled"][..],
+        &["--scheduled"],
+        &["--health"],
+    ] {
+        transcripts(args, 0)?;
+    }
+    assert_eq!(lab.snapshots()?, finished);
+
+    // Restic also saves a snapshot when it cannot read a file.
+    fs::remove_file(&receipts[0])?;
+    fault("codex-history", "partial")?;
+    scheduled(1)?;
+    assert!(!receipts[0].exists());
+    let with_partial = lab.snapshots()?;
+    assert_eq!(with_partial.len(), 3);
+    let report = scheduled(0)?;
+    assert!(report.contains("left no complete snapshot"), "{report}");
+    assert_eq!(lab.snapshots()?.len(), 4);
+
+    // Receipts from before a config change prove nothing about its repository.
+    fs::write(&config, "# changed\n")?;
+    scheduled(0)?;
+    scheduled(0)?;
+    let current = lab.snapshots()?;
+    assert_eq!(current.len(), 6);
+    assert!(with_partial.iter().all(|old| current.contains(old)));
+
+    // Today's receipt cannot hide a missing source.
+    drop(db);
+    fs::rename(lab.home.join(".codex"), lab.home.join("away-codex"))?;
+    assert!(scheduled(1)?.contains("required history database is missing"));
+    assert_eq!(lab.snapshots()?, current);
+
+    let staging = lab.state.join("history-staging");
+    for snapshot in current {
+        if with_partial.contains(&snapshot) && !finished.contains(&snapshot) {
+            continue;
+        }
+        if snapshot.tags == ["codex-history"] {
+            let dir = lab.restore(&snapshot, &[staging.join(HISTORY), staging.join(PROJECTS)])?;
+            verify_history(&dir.join("history-staging"), &["before"])?;
+        } else {
+            let dir = lab.restore(&snapshot, &[lab.state.join("recall")])?;
+            let export = dir.join("recall/recall-000001.jsonl");
+            run(lab.command("recall").arg("verify").arg(export), 0)?;
+        }
+    }
     Ok(())
 }
