@@ -105,7 +105,8 @@ impl Job {
     }
 
     pub(super) fn history(&mut self, home: &Path) -> io::Result<()> {
-        let enabled = self.dir.join("codex-history").try_exists()?;
+        let discovering = self.scheduled && self.discovering_history()?;
+        let enabled = discovering || self.dir.join("codex-history").try_exists()?;
         if self.scheduled && !enabled {
             return Ok(());
         }
@@ -115,8 +116,14 @@ impl Job {
             ));
         }
         checked(&self.dir, true)?;
+        if self.enrolled_history()? {
+            self.history_root(home)?;
+            if self.scheduled {
+                self.begin_scheduled_upload()?;
+            }
+        }
         // A finished run needs no lock, even while a manual one holds it.
-        if self.history_is_current()? {
+        if !discovering && self.history_is_current()? {
             return Ok(());
         }
         self.collect_history(home, Duration::ZERO, std::thread::sleep)
@@ -140,12 +147,11 @@ impl Job {
         self.check_schedule(false)?;
         // The source comes before the receipt: a database that disappeared
         // today must fail even if an earlier run saved it.
-        if self.verified && !self.discover_history(home)? {
+        if self.destination.is_some() && !self.discover_history(home)? {
             return Ok(());
         }
-        // Topgrade can still run the separate step after discovery. Honor
-        // the owner's chosen directory in that step as well.
-        if !self.verified && checked(&self.dir.join("history-enrolled"), false)? {
+        // The owner may have enrolled history while this caller waited.
+        if self.destination.is_none() && self.enrolled_history()? {
             self.history_root(home)?;
         }
         // Another run can finish between the first check and the lock.

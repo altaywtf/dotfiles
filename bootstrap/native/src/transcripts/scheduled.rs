@@ -1,4 +1,6 @@
 use super::*;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 
 const ENABLED: &str = "enabled";
 const DISCOVERY: &str = "codex-history-discovery";
@@ -49,7 +51,7 @@ impl Job {
     // Locks serialize writers. An owner can still withdraw consent or replace
     // the repository configuration while a writer waits or prepares a copy.
     pub(super) fn check_schedule(&self, history: bool) -> io::Result<()> {
-        if !self.verified {
+        if !self.verified && self.destination.is_none() {
             return Ok(());
         }
         if !checked(&self.dir, true)? || !checked(&self.dir.join(ENABLED), false)? {
@@ -79,6 +81,12 @@ impl Job {
             )));
         }
         Ok(())
+    }
+
+    pub(super) fn begin_scheduled_upload(&mut self) -> io::Result<()> {
+        self.require_config()?;
+        self.destination = Some(StoredFile::inspect(&self.config)?);
+        self.check_schedule(false)
     }
 
     fn enrollment(&self, opt_in: &OptIn) -> io::Result<(bool, bool)> {
@@ -159,6 +167,18 @@ impl Job {
         Ok(())
     }
 
+    pub(super) fn enrolled_history(&self) -> io::Result<bool> {
+        checked(&self.dir.join(HISTORY.record), false)
+    }
+
+    pub(super) fn discovering_history(&self) -> io::Result<bool> {
+        let discovering = checked(&self.dir.join(DISCOVERY), false)?;
+        if discovering && !self.enrolled_history()? {
+            return Err(Error::other("Missing Codex history enrollment record."));
+        }
+        Ok(discovering)
+    }
+
     pub(super) fn history_root(&self, home: &Path) -> io::Result<PathBuf> {
         let root = std::env::var_os("CODEX_HOME")
             .filter(|root| !root.is_empty())
@@ -167,7 +187,9 @@ impl Job {
             return Err(Error::other("Absolute CODEX_HOME required"));
         }
         let record = self.dir.join(HISTORY.record);
-        if checked(&record, false)? && fs::read(record)? != root.as_os_str().as_encoded_bytes() {
+        // Path equality ignores trailing separators without resolving links
+        // or assuming the directory exists when discovery is enabled.
+        if self.enrolled_history()? && Path::new(OsStr::from_bytes(&fs::read(record)?)) != root {
             return Err(Error::other(
                 "CODEX_HOME differs from the enrolled directory.",
             ));
@@ -204,7 +226,7 @@ impl Job {
     /// Whether this run must collect history. Needs the history lock.
     pub(super) fn discover_history(&mut self, home: &Path) -> io::Result<bool> {
         let [discovery, required] = [DISCOVERY, REQUIRED].map(|marker| self.dir.join(marker));
-        let discovering = checked(&discovery, false)?;
+        let discovering = self.discovering_history()?;
         let is_required = checked(&required, false)?;
         if !discovering && !is_required {
             self.report
@@ -230,8 +252,7 @@ impl Job {
     /// Callers record a successful backup from the exit status alone.
     pub(super) fn verified_run(&mut self, home: &Path) -> io::Result<()> {
         self.check_schedule(false)?;
-        self.require_config()?;
-        self.destination = Some(StoredFile::inspect(&self.config)?);
+        self.begin_scheduled_upload()?;
         let history = self.collect_history(home, Duration::from_secs(60), std::thread::sleep);
         // The sources are independent. Save the archive even without history.
         let archive = self.archive();

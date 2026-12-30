@@ -83,6 +83,65 @@ fn the_scheduler_must_use_the_enrolled_history_directory() {
 }
 
 #[test]
+fn trailing_separators_do_not_change_the_enrolled_directory() {
+    let mut f = Fixture::configured();
+    let root = f.root.clone();
+    f.root.push("");
+    f.run(ENROLL).unwrap();
+    assert_ne!(f.root.as_os_str(), root.as_os_str());
+    f.root = root;
+    f.history("thread_history_1.sqlite");
+    f.remote(BOTH);
+    f.run(ENROLL).unwrap();
+    f.run(RUN).unwrap();
+    assert_eq!(f.uploads("codex-history"), 1);
+}
+
+#[test]
+fn the_separate_scheduled_step_discovers_history_without_a_verified_run() {
+    let f = Fixture::configured();
+    f.run(ENROLL).unwrap();
+    let history = "--history --scheduled";
+    f.history("thread_history_x.sqlite");
+    f.run(history).unwrap();
+    assert!(!f.home.join("calls").exists());
+    assert!(f.has("codex-history-discovery") && !f.has("codex-history"));
+
+    f.history("thread_history_1.sqlite");
+    f.run(history).unwrap();
+    assert!(!f.has("codex-history-discovery") && f.has("codex-history"));
+    f.run(history).unwrap();
+    assert_eq!(f.uploads("codex-history"), 1);
+    fs::remove_file(f.dir.join("codex-history")).unwrap();
+    fs::remove_file(f.dir.join("history-uploaded")).unwrap();
+    f.run(history).unwrap();
+    assert_eq!(f.uploads("codex-history"), 1);
+    assert!(!f.has("codex-history") && !f.has("codex-history-discovery"));
+}
+
+#[test]
+fn a_current_receipt_cannot_hide_a_different_scheduled_history_root() {
+    let f = Fixture::configured();
+    f.run(ENROLL).unwrap();
+    f.history("thread_history_1.sqlite");
+    f.remote(BOTH);
+    f.run(RUN).unwrap();
+    fs::write(f.home.join("default-root"), "").unwrap();
+    assert!(f.error("--history --scheduled").contains("CODEX_HOME"));
+    assert_eq!(f.uploads("codex-history"), 1);
+}
+
+#[test]
+fn a_separate_discovery_step_rechecks_consent_before_upload() {
+    let f = Fixture::configured();
+    f.run(ENROLL).unwrap();
+    f.history("thread_history_1.sqlite");
+    fs::write(f.home.join("stop-history"), "").unwrap();
+    assert!(f.error("--history --scheduled").contains("disabled"));
+    assert!(!f.has("history-uploaded") && !f.home.join("calls").exists());
+}
+
+#[test]
 fn withdrawing_consent_stops_the_next_upload() {
     for (when, history, archive) in [
         ("stop-history", 0, 1),

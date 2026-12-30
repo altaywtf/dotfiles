@@ -293,7 +293,8 @@ It exits 0 only after a verified backup, so a job can record its last success
 from the exit status. A disabled schedule makes it fail without a backup.
 Stop the job itself when you turn the schedule off.
 
-- Enrollment also turns on the scheduled Topgrade steps. Both use the same
+- Enrollment also turns on the scheduled Topgrade steps. Its history step
+  and `--scheduled --verify` both discover the first database. They share
   markers, receipts and locks, so a source normally uploads once a day.
 - Repeating an enrollment leaves the markers and records alone. Removing a
   marker after enrollment disables that source. `--enroll` also refuses
