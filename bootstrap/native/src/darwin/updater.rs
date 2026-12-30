@@ -74,7 +74,10 @@ fn install(
     }
     let lock = fs::File::open(&parent)?;
     lock.try_lock().map_err(|error| match error {
-        fs::TryLockError::WouldBlock => Error::other("Another checkout is launching the updater"),
+        fs::TryLockError::WouldBlock => Error::new(
+            io::ErrorKind::WouldBlock,
+            "Another checkout is launching the updater",
+        ),
         fs::TryLockError::Error(error) => error,
     })?;
     let app = parent.join(APP);
@@ -150,7 +153,10 @@ pub(crate) fn launch(home: &Path, binary: &str, args: &[String]) -> Error {
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
-    use std::os::unix::fs::symlink;
+    use std::{
+        os::unix::fs::symlink,
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn upgrades_exchange_complete_bundles_only() -> io::Result<()> {
@@ -184,12 +190,29 @@ mod tests {
         child.kill()?;
         child.wait()?;
         assert_eq!(&ready, b"ready");
-        assert!(blocked.is_err());
+        assert!(matches!(blocked, Err(e) if e.kind() == io::ErrorKind::WouldBlock));
         assert_eq!(fs::read(&target)?, b"one");
+        // Parallel test processes can briefly inherit the descriptor before exec.
+        // Only allow contention after the child holding the lock has exited.
+        let deploy = |bytes: &[u8]| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match deploy(bytes) {
+                    Err(e)
+                        if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    result => return result,
+                }
+            }
+        };
         let app = target.ancestors().nth(3).unwrap();
         let parent = app.parent().unwrap();
         fs::rename(app, parent.join("Dotfiles.app"))?;
-        assert!(deploy(b"wrong").is_err());
+        assert!(
+            matches!(deploy(b"wrong"), Err(e) if e.to_string().contains("failed SHA-256 verification"))
+        );
         assert_eq!(fs::read(&target)?, b"one");
         assert_eq!(deploy(b"two")?.executable, target);
         let names = fs::read_dir(parent)?
@@ -202,7 +225,7 @@ mod tests {
         assert_eq!(fs::read(&target)?, b"one");
         fs::remove_dir_all(app)?;
         symlink(&source, app)?;
-        assert!(deploy(b"one").is_err());
+        assert!(matches!(deploy(b"one"), Err(e) if e.to_string().contains("unsafe path")));
         assert!(app.is_symlink());
         Ok(())
     }
