@@ -98,7 +98,7 @@ pin update is needed.
 The [publisher](.github/workflows/release.yml) uses the archives tested
 on this push. Only the `dotfiles-signing` job receives Apple credentials.
 The build wraps the tested Apple Silicon executable and repository icon in
-`Dotfiles.app`. The pinned signer verifies the ZIP digest, signs the app and
+`dotfiles.app`. The pinned signer verifies the ZIP digest, signs the app and
 staples its notarization ticket without checking out or running caller code.
 The macOS archive includes the app and license. The launcher verifies and
 runs the CLI inside the bundle because its signature covers `Info.plist`.

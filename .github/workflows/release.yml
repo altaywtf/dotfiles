@@ -114,7 +114,7 @@ jobs:
       artifact-id: ${{ needs.bundle.outputs.artifact-id }}
       sha256: ${{ needs.bundle.outputs.sha256 }}
       profile: >-
-        {"app":"Dotfiles","executable":"dotfiles","identifier":"dev.uinaf.dotfiles",
+        {"app":"dotfiles","executable":"dotfiles","identifier":"dev.uinaf.dotfiles",
         "architectures":["arm64"],"resources":["Resources/AppIcon.icns"],"archive":"dotfiles-{version}-macos-arm64.zip"}
 
   smoke:

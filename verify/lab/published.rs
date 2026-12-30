@@ -79,9 +79,12 @@ fn subject(args: &[String]) -> io::Result<Subject<'_>> {
 }
 
 fn installed_cli(root: &Path, platform: &str) -> io::Result<PathBuf> {
-    let app = root.join("Dotfiles.app");
-    if platform == "Darwin-arm64" && app.try_exists()? {
-        return Ok(app.join("Contents/MacOS/dotfiles"));
+    if platform == "Darwin-arm64" {
+        for app in [root.join("dotfiles.app"), root.join("Dotfiles.app")] {
+            if app.try_exists()? {
+                return Ok(app.join("Contents/MacOS/dotfiles"));
+            }
+        }
     }
     Ok(root.join("dotfiles"))
 }
@@ -387,12 +390,15 @@ fn published_cli_uses_the_bundle_only_on_macos() -> io::Result<()> {
     fs::create_dir(&root)?;
     let standalone = root.join("dotfiles");
     assert_eq!(installed_cli(&root, "Darwin-arm64")?, standalone);
-    fs::create_dir(root.join("Dotfiles.app"))?;
+    fs::create_dir(root.join("dotfiles.app"))?;
     assert_eq!(
         installed_cli(&root, "Darwin-arm64")?,
-        root.join("Dotfiles.app/Contents/MacOS/dotfiles")
+        root.join("dotfiles.app/Contents/MacOS/dotfiles")
     );
     assert_eq!(installed_cli(&root, "Linux-aarch64")?, standalone);
+    fs::remove_dir(root.join("dotfiles.app"))?;
+    fs::create_dir(root.join("Dotfiles.app"))?;
+    assert!(installed_cli(&root, "Darwin-arm64")?.ends_with("Contents/MacOS/dotfiles"));
     fs::remove_dir(root.join("Dotfiles.app"))?;
     fs::remove_dir(root)
 }

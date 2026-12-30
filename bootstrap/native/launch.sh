@@ -60,8 +60,13 @@ valid() {
   cli="$root/dotfiles"
   # The signed Mach-O requires its bundle's Info.plist. Unsigned build
   # candidates and older releases still have a standalone executable.
-  if [ "$platform" = Darwin-arm64 ] && [ -d "$root/Dotfiles.app" ]; then
-    cli="$root/Dotfiles.app/Contents/MacOS/dotfiles"
+  if [ "$platform" = Darwin-arm64 ]; then
+    for app in dotfiles.app Dotfiles.app; do
+      if [ -d "$root/$app" ]; then
+        cli="$root/$app/Contents/MacOS/dotfiles"
+        break
+      fi
+    done
   fi
   [ -f "$cli" ] && [ ! -L "$cli" ] && [ -x "$cli" ] || return 1
   case "$platform" in
