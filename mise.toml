@@ -55,7 +55,16 @@ mise --no-config x "rust[profile=default]@${rust:?}" "aqua:openai/codex@$codex" 
 
 [tasks."compile:native-tests"]
 description = "Compile the release CLI and all native test targets once"
-run = "mise run native:suite --no-run"
+dir = "bootstrap/native"
+run = '''
+set -eu
+pins=../../chezmoi/.chezmoitemplates/mise.toml
+rust=$(mise --no-config config get -f "$pins" tools.rust)
+mkdir -p target
+mise --no-config x "rust[profile=default]@${rust:?}" -- cargo test --locked --release --features test-chezmoi --no-run --message-format=json-render-diagnostics > target/native-tests.json
+sed -nE 's/.*"kind":\["test"\].*"name":"([^"]+)".*"executable":"([^"]+)".*/\1 \2/p' target/native-tests.json > target/native-tests
+test -s target/native-tests
+'''
 
 [tasks."lint:native"]
 description = "Check Rust formatting and lint all native targets"
@@ -83,16 +92,50 @@ recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
 mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "${recall:?}" -- cargo test --locked --release --features test-chezmoi --no-fail-fast
 '''
 
+# On macOS every `cargo test --test` deletes and recopies target/release/dotfiles,
+# even when nothing changed. Run the compiled tests directly so parallel groups
+# never launch a missing or half-replaced CLI.
+[tasks."native:tests"]
+hide = true
+dir = "bootstrap/native"
+usage = '''
+flag "--ignored" help="Run only ignored tests"
+flag "--include-ignored" help="Also run ignored tests"
+arg "<targets>..." help="Regular expressions for whole integration target names"
+'''
+run = '''
+set -euf
+pins=../../chezmoi/.chezmoitemplates/mise.toml
+rust=$(mise --no-config config get -f "$pins" tools.rust)
+chezmoi=$(mise --no-config config get -f "$pins" tools.chezmoi)
+recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
+filter=
+if [ "${usage_ignored:-false}" = true ]; then filter=--ignored; fi
+if [ "${usage_include_ignored:-false}" = true ]; then filter=--include-ignored; fi
+failed=
+eval "set -- $usage_targets"
+for target do
+  tests=$(grep -E "^($target) " target/native-tests) || { echo "No integration target matches $target" >&2; exit 1; }
+  while read -r name executable <&3; do
+    echo "Running $name"
+    mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "${recall:?}" -- "$executable" $filter 3<&- || failed="$failed $name"
+  done 3<<TESTS
+$tests
+TESTS
+done
+if [ -n "$failed" ]; then echo "Failed integration targets:$failed" >&2; exit 1; fi
+'''
+
 [tasks."test:native"]
 description = "Run the compiled native test suites"
 depends = ["compile:native-tests"]
 run = '''
 set -eu
-# Complementary Cargo globs include new integration targets automatically.
+# Complementary patterns include new integration targets automatically.
 mise run --continue-on-error native:suite --lib --bins ::: native:suite --doc \
-  ::: native:suite --test '[a-c]*' ::: native:suite --test '[d-l]*' ::: native:suite --test '[!a-l]*'
+  ::: native:tests '[a-c].*' ::: native:tests '[d-l].*' ::: native:tests '[^a-l].*'
 if [ "${DOTFILES_TEST_MISE_PIN:-0}" = 1 ]; then
-  mise run native:suite -- --test mise_delegation -- --ignored
+  mise run native:tests --ignored mise_delegation
 fi
 '''
 
@@ -107,11 +150,8 @@ dir = "bootstrap/native"
 run = '''
 set -eu
 pins=../../chezmoi/.chezmoitemplates/mise.toml
-rust=$(mise --no-config config get -f "$pins" tools.rust)
-chezmoi=$(mise --no-config config get -f "$pins" tools.chezmoi)
 restic=$(mise --no-config config get -f "$pins" tools.restic)
-recall=$(sed -nE 's/^"(github:[^"]+\/recall)" = "([^"]+)"$/\1@\2/p' "$pins")
-mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "restic@${restic:?}" "${recall:?}" -- cargo test --locked --release --features test-chezmoi --test caller_bridges --test caller_install --test caller_converge --test updates --test backup_recovery --test rendered_tasks -- --include-ignored
+mise --no-config x "restic@${restic:?}" -- mise run native:tests --include-ignored caller_bridges caller_install caller_converge updates backup_recovery rendered_tasks
 '''
 
 [tasks."package:native"]
