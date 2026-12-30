@@ -135,10 +135,10 @@ For a system LaunchDaemon, ask the administrator to refresh and reload
 the job through host provisioning instead of enrolling a user agent.
 
 On Apple silicon, `./dotfiles software-update` runs Topgrade from
-`~/Library/Application Support/dotfiles/Dotfiles.app`. The launcher verifies
+`~/Library/Application Support/dotfiles/dotfiles.app`. The launcher verifies
 the pinned executable and the app signature before switching versions at
 that path. The first run may prompt for **Privacy & Security → App Management**.
-Approve Dotfiles if you want it to update apps. If the prompt returns, record
+Approve `dotfiles` if you want it to update apps. If the prompt returns, record
 the time and release version so you can match it to the updater log.
 
 If the installed app fails verification, stop the schedule and move that app

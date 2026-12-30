@@ -104,8 +104,15 @@ mirror() {
   mkdir "$directory"
   cp "$2" "$file"
   archive_hash="$(digest < "$file")"
-  if [ "$platform" = Darwin-arm64 ] && tar -tzf "$file" | grep -Fx 'Dotfiles.app/Contents/MacOS/dotfiles' >/dev/null; then
-    cli=Dotfiles.app/Contents/MacOS/dotfiles
+  if [ "$platform" = Darwin-arm64 ]; then
+    local listing app
+    listing="$(tar -tzf "$file")"
+    for app in dotfiles.app Dotfiles.app; do
+      if grep -Fxq "$app/Contents/MacOS/dotfiles" <<< "$listing"; then
+        cli="$app/Contents/MacOS/dotfiles"
+        break
+      fi
+    done
   fi
   binary_hash="$(tar -xOf "$file" "$cli" | digest)"
   printf '%s %s %s\n' "$version" "$archive_hash" "$binary_hash" > "$directory/$platform.pin"
