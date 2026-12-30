@@ -12,6 +12,8 @@ permissions: {}
 env:
   # renovate: datasource=github-releases depName=jdx/mise
   MISE_VERSION: "v2026.12.21"
+  # Give transient tool downloads time to recover. A rerun cannot advance verified.
+  MISE_HTTP_RETRIES: "5"
 
 jobs:
   # Separate producers let each platform start its checks as soon as its archive is ready.
