@@ -137,6 +137,7 @@ the same backup and recovery behavior.
 
 ```zsh
 mise run verify:fast          # repository checks without compiling Rust
+mise run check:edit           # type-check the native CLI and tests between edits
 mise run check:native         # format check, Clippy and native tests
 mise run verify               # also scans Git history for secrets (needs trufflehog)
 ```

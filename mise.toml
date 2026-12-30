@@ -20,6 +20,15 @@ run = "mise --no-config x dprint@0.50.2 -- dprint check"
 description = "Check direct Cargo dependencies without building either executable"
 run = "mise --no-config x github:bnjbvr/cargo-machete@0.9.1 -- cargo-machete bootstrap/native bootstrap/windows"
 
+[tasks."check:edit"]
+description = "Type-check the native CLI and its tests without linking or running them"
+dir = "bootstrap/native"
+run = '''
+set -eu
+rust=$(mise --no-config config get -f ../../chezmoi/.chezmoitemplates/mise.toml tools.rust)
+mise --no-config x "rust[profile=default]@${rust:?}" -- cargo check --locked --all-targets --features test-chezmoi
+'''
+
 [tasks."check:code"]
 description = "Check Rust formatting, source coverage and standalone verification tools"
 run = '''
