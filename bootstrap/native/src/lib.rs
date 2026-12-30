@@ -149,6 +149,16 @@ pub fn run() -> Result<String, (u8, String)> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    #[cfg(target_os = "macos")]
+    if let [cmd, binary, job, ..] = args.as_slice()
+        && cmd == "launch-updater"
+        && job == "software-update"
+    {
+        return Err((
+            1,
+            darwin::updater::launch(&home, binary, &args[2..]).to_string(),
+        ));
+    }
     if let [cmd, rest @ ..] = args.as_slice()
         && cmd == "audit"
     {

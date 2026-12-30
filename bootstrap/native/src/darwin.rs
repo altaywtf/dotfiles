@@ -16,6 +16,7 @@ mod brew;
 mod helium;
 mod host;
 mod policy;
+pub(crate) mod updater;
 mod xcode;
 pub(crate) use brew::{check_packages, maintain_packages};
 pub(crate) use host::check_host;
