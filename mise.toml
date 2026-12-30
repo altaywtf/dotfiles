@@ -101,6 +101,7 @@ dir = "bootstrap/native"
 usage = '''
 flag "--ignored" help="Run only ignored tests"
 flag "--include-ignored" help="Also run ignored tests"
+flag "--with <tool>" help="Put one more pinned tool on PATH"
 arg "<targets>..." help="Regular expressions for whole integration target names"
 '''
 run = '''
@@ -118,7 +119,7 @@ for target do
   tests=$(grep -E "^($target) " target/native-tests) || { echo "No integration target matches $target" >&2; exit 1; }
   while read -r name executable <&3; do
     echo "Running $name"
-    mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "${recall:?}" -- "$executable" $filter 3<&- || failed="$failed $name"
+    mise --no-config x "rust[profile=default]@${rust:?}" "chezmoi@${chezmoi:?}" "${recall:?}" ${usage_with:+"$usage_with"} -- "$executable" $filter 3<&- || failed="$failed $name"
   done 3<<TESTS
 $tests
 TESTS
@@ -151,7 +152,7 @@ run = '''
 set -eu
 pins=../../chezmoi/.chezmoitemplates/mise.toml
 restic=$(mise --no-config config get -f "$pins" tools.restic)
-mise --no-config x "restic@${restic:?}" -- mise run native:tests --include-ignored caller_bridges caller_install caller_converge updates backup_recovery rendered_tasks
+mise run native:tests --include-ignored --with "restic@${restic:?}" caller_bridges caller_install caller_converge updates backup_recovery rendered_tasks
 '''
 
 [tasks."package:native"]
