@@ -113,6 +113,40 @@ For a disposable clone, pass `DOTFILES_TEMPORARY_SOURCE=1` to both `apply`
 and `check` as described in [Bootstrap](bootstrap.md#apply-a-profile).
 Keep persistent checkouts in place while installed jobs reference them.
 
+### Automation Contract
+
+Call the checkout's `dotfiles` by absolute path with `HOME` set and mise on
+`PATH`. For the JSON commands, read the exit status, then parse stdout alone.
+Keep stderr for diagnostics. Treat missing or invalid JSON as a failure and
+ignore fields you do not use.
+
+| Command                                         | Exit status                                                                                                             | Minimum JSON on stdout                                                                     |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `diff agent`                                    | 0 done, 1 failed, 2 invalid arguments or account, 3 profile busy or unreadable                                          | `changes` on exit 0                                                                        |
+| `apply agent`                                   | 0 done, 1 busy or failed, 2 invalid arguments or account, 3 unreadable profile or pending switch                        | `changes` on exit 0                                                                        |
+| `check agent`                                   | 0 current, 1 drift or failure, 2 invalid arguments, 3 no matching profile, busy or unreadable                           | `changes` on exit 0 or drift                                                               |
+| `identity plan --json`, `identity apply --json` | 0 done, 1 failed                                                                                                        | `status` and `completed`; also `planned` and `pending` on exit 0, `error` on exit 1        |
+| `identity doctor --json`                        | 0 no local drift, 1 drift or failure                                                                                    | `status` and `completed`; also `planned` and `pending`, or `error` if `status` is `failed` |
+| `agents doctor --json`                          | See [Provisioning](#provisioning)                                                                                       | `profile`, `findings`, `failed` and `unverified`; `error` and `failed` if it cannot load   |
+| `software-update -- COMMAND [ARGS...]`          | The command's status; 1 if processes survive a successful command, 2 usage, 124 timeout, 127 could not run, 130 stopped | Not a JSON interface; read the [receipt](software-updates.md#logs-and-alerts)              |
+
+- The `agent` commands need Linux and a dedicated account.
+- `identity plan --json` exits 0 when changes are needed. Check for
+  `changes_required` in `status`. `needs_authorization` means only external
+  steps remain.
+- Launcher failures can use other nonzero statuses.
+- A finished update receipt has `version`, `job`, `state`, `startedAt`,
+  `finishedAt` and `exitCode`. Accept it only if `state` is `finished` and
+  `startedAt` is no earlier than your launch. A [failed launch](software-updates.md#inspect-a-failed-launch)
+  keeps the previous receipt. So does a slot skipped on a sleeping Mac, which exits 0.
+- Transcript options are in [Software Updates](software-updates.md#local-transcript-archives).
+
+The first call at a new checkout revision downloads the release. Later calls
+use the cached copy without a network. If a download fails, restore access and
+repeat the command. [entry.rs](../bootstrap/native/tests/entry.rs) tests the
+cached CLI through this launcher after removing its release source.
+Add a compatible replacement before removing an argument or field.
+
 ### Scheduled Command Handoff
 
 Topgrade reads its command list before convergence can advance the checkout.
