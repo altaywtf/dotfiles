@@ -100,8 +100,9 @@ on this push. Only the `dotfiles-signing` job receives Apple credentials.
 The build wraps the tested Apple Silicon executable and repository icon in
 `Dotfiles.app`. The pinned signer verifies the ZIP digest, signs the app and
 staples its notarization ticket without checking out or running caller code.
-The macOS archive includes the app and a byte-identical CLI at the archive
-root. Each platform installs its final archive in a clean home.
+The macOS archive includes the app and license. The launcher verifies and
+runs the CLI inside the bundle because its signature covers `Info.plist`.
+Each platform installs its final archive in a clean home.
 The workflow attests the archives and publishes them with checksums using
 the repository token in the `release` environment.
 

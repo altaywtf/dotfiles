@@ -100,11 +100,14 @@ platform="$(uname -s)-$(uname -m)"
 digest() { openssl dgst -sha256 | awk '{print $NF}'; }
 mirror() {
   local version="$1" directory="$HOME/v$1" archive_hash binary_hash
-  local file="$directory/dotfiles-$platform.tar.gz"
+  local file="$directory/dotfiles-$platform.tar.gz" cli=dotfiles
   mkdir "$directory"
   cp "$2" "$file"
   archive_hash="$(digest < "$file")"
-  binary_hash="$(tar -xOf "$file" dotfiles | digest)"
+  if [ "$platform" = Darwin-arm64 ] && tar -tzf "$file" | grep -Fx 'Dotfiles.app/Contents/MacOS/dotfiles' >/dev/null; then
+    cli=Dotfiles.app/Contents/MacOS/dotfiles
+  fi
+  binary_hash="$(tar -xOf "$file" "$cli" | digest)"
   printf '%s %s %s\n' "$version" "$archive_hash" "$binary_hash" > "$directory/$platform.pin"
 }
 
