@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLATFORM: ubuntu-24.04
+      # Give transient tool downloads time to recover. A rerun cannot advance verified.
+      MISE_HTTP_RETRIES: &download-retries "5"
     timeout-minutes: 25
     permissions: &package-permissions
       contents: read
@@ -87,8 +89,6 @@ jobs:
       - name: Package the CLI, verify scheduled callers and restore synthetic backups
         env:
           DOTFILES_TEST_MISE_PIN: "1"
-          # Give transient tool downloads time to recover. A rerun cannot advance verified.
-          MISE_HTTP_RETRIES: &download-retries "5"
         run: |
           set -euo pipefail
           tasks=(package:native ::: check:scheduled)
@@ -109,6 +109,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     env:
       PLATFORM: ubuntu-24.04-arm
+      MISE_HTTP_RETRIES: *download-retries
     timeout-minutes: 25
     permissions: *package-permissions
     steps: *package
@@ -119,6 +120,7 @@ jobs:
     runs-on: macos-26
     env:
       PLATFORM: macos-26
+      MISE_HTTP_RETRIES: *download-retries
     timeout-minutes: 25
     permissions: *package-permissions
     steps: *package
@@ -256,6 +258,8 @@ jobs:
     needs: native
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    env:
+      MISE_HTTP_RETRIES: *download-retries
     permissions:
       contents: read
     steps:
