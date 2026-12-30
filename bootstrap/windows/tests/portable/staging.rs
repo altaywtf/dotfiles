@@ -81,9 +81,10 @@ fn staging_preserves_portable_schema_and_error_order() {
         .execute_batch("CREATE TABLE thread_items(thread_id); INSERT INTO thread_items VALUES('a')")
         .unwrap();
     write(&f.home.join(".codex/state_5.sqlite"), b"invalid");
+    let absolute = f.dir.path().join("history stage #2 %20");
     check_stage(
         &f,
-        "history",
+        absolute.to_str().unwrap(),
         json!({"messages":1,"claude":1,"codex":1,"histories":1,"unavailable":1,"unmapped":1}),
     );
 
@@ -100,4 +101,95 @@ fn staging_preserves_portable_schema_and_error_order() {
         }
         rejected(f.cmd(name).output().unwrap(), message);
     }
+}
+
+fn close_opencode(f: &mut Fixture) {
+    // Windows refuses to lock or move the database while the fixture has it open.
+    f.writer = Connection::open_in_memory().unwrap();
+}
+
+fn while_unreadable(path: &Path, check: impl FnOnce()) {
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    };
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt;
+        let original = fs::metadata(path).unwrap().permissions();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        original
+    };
+    assert!(fs::File::open(path).is_err(), "Run as a non-root user");
+    check();
+    #[cfg(windows)]
+    drop(lock);
+    #[cfg(unix)]
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+#[test]
+fn unreadable_sources_fail_and_need_a_fresh_destination() {
+    let mut f = Fixture::new();
+    close_opencode(&mut f);
+    Connection::open(f.home.join(HISTORY))
+        .unwrap()
+        .execute_batch("CREATE TABLE thread_items(thread_id); INSERT INTO thread_items VALUES('a')")
+        .unwrap();
+    let state = f.home.join(".codex/state_5.sqlite");
+    Connection::open(&state)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE threads(id,cwd,source); INSERT INTO threads VALUES('a','/project','cli')",
+        )
+        .unwrap();
+    for (name, path, message) in [
+        ("opencode", DB, "unable to open database"),
+        ("claude", CLAUDE, "os error"),
+        ("codex", ARCHIVED, "os error"),
+        ("history", HISTORY, "unable to open database"),
+    ] {
+        let source = f.home.join(path);
+        let original = fs::read(&source).unwrap();
+        while_unreadable(&source, || {
+            rejected(f.cmd(name).output().unwrap(), message);
+        });
+        assert!(fs::read(&source).unwrap() == original, "{name} changed");
+        // The failed directory may hold a partial stage, so it is never reused.
+        rejected(f.cmd(name).output().unwrap(), "already exists");
+    }
+    let report = |unavailable: i64, unmapped: i64| {
+        json!({"messages":1,"claude":1,"codex":1,"histories":1,
+               "unavailable":unavailable,"unmapped":unmapped})
+    };
+    // Unreadable project state succeeds, so callers must inspect the counts.
+    while_unreadable(&state, || assert_eq!(f.stage("state"), report(1, 1)));
+    assert_eq!(f.stage("retry"), report(0, 0));
+}
+
+#[test]
+fn every_client_must_be_present() {
+    let mut f = Fixture::new();
+    close_opencode(&mut f);
+    let away = f.dir.path().join("away");
+    for (name, path, message) in [
+        (
+            "no-opencode",
+            ".local/share/opencode",
+            "regular transcript database",
+        ),
+        ("no-claude", ".claude", "Missing transcript"),
+        ("no-codex", ".codex", "os error"),
+    ] {
+        let source = f.home.join(path);
+        fs::rename(&source, &away).unwrap();
+        rejected(f.cmd(name).output().unwrap(), message);
+        fs::rename(&away, &source).unwrap();
+    }
+    f.stage("complete");
 }

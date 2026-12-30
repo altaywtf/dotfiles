@@ -21,6 +21,12 @@ The build produces `bootstrap\windows\target\release\dotfiles-windows.exe`.
 Building it makes no changes to Terminal or backup jobs. Rebuild after
 updating the checkout.
 
+The executable has no version command. Identify a build by its full source
+commit, target and SHA-256. The supported target is `x86_64-pc-windows-msvc`;
+[ARM64](#arm64-qualification) is not yet qualified. The Rust pin and
+`Cargo.lock` fix the inputs, but **builds are not byte-identical**. A local
+rebuild cannot confirm the checksum of a CI artifact.
+
 Terminal setup embeds the [font pins](../openmono.json) and
 [fragment](src/terminal.json.tmpl). It needs PowerShell 7, `curl.exe` and
 `tar.exe`. It reads `LOCALAPPDATA` and the current user's font registrations.
@@ -28,6 +34,47 @@ Redirecting `LOCALAPPDATA` alone **does not isolate the registry**.
 The installer refuses linked directories and reparse points along the
 fragment and font paths starting at `LOCALAPPDATA`. Review these paths
 before applying on a machine with redirected storage.
+
+### Tested CI Artifact
+
+A manual run of [Windows verification](../../.github/workflows/windows.yml)
+uploads the x64 executable it tested as `dotfiles-windows-x64`. Runs from
+pushes to `main` upload only the synthetic restore. Starting a run needs write
+access to the repository. Push the commit first, then:
+
+```sh
+gh workflow run windows.yml --ref BRANCH_OR_TAG
+```
+
+After both jobs pass, download the artifact within one day. Use PowerShell
+7.4 or later and an authenticated `gh` from a checkout of this repository.
+Set the run ID, the full commit you reviewed and a new directory:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$id = 'RUN_ID'
+$commit = 'FULL_COMMIT'
+$download = 'NEW_DOWNLOAD_DIRECTORY'
+$run = gh run view $id --json workflowName,event,headSha,conclusion | ConvertFrom-Json
+if ($run.workflowName -ne 'Windows verification' -or $run.event -ne 'workflow_dispatch' -or
+    $run.headSha -ne $commit -or $run.conclusion -ne 'success') { throw 'Wrong or unsuccessful run' }
+$found = (gh api "repos/{owner}/{repo}/actions/runs/$id/artifacts" | ConvertFrom-Json).artifacts
+$artifact = @($found | Where-Object name -eq 'dotfiles-windows-x64')
+if ($artifact.Count -ne 1 -or $artifact[0].expired) { throw 'Expected one current artifact' }
+$zip = Join-Path (New-Item -ItemType Directory $download) 'artifact.zip'
+gh api "repos/{owner}/{repo}/actions/artifacts/$($artifact[0].id)/zip" > $zip
+$digest = 'sha256:' + (Get-FileHash $zip -Algorithm SHA256).Hash
+if ($digest -ne $artifact[0].digest) { throw 'Artifact digest mismatch' }
+Expand-Archive $zip -DestinationPath "$download/files"
+(Get-FileHash "$download/files/dotfiles-windows.exe" -Algorithm SHA256).Hash
+```
+
+GitHub's digest covers the ZIP. The last line prints the executable's own
+hash. Record it with the commit and run ID, and compare it before each
+unattended run. This check trusts GitHub's run record. The artifact has no
+signature or attestation and is not a release. Durable
+[signed distribution](#signed-distribution) needs a separate release decision.
 
 ## Worktree Report
 
@@ -97,6 +144,40 @@ By default it uses `tar`. To exercise an encrypted local repository, set
 `DOTFILES_TEST_RESTIC` to the absolute path of the pinned restic executable
 and run `cargo test --locked --test portable restore_committed`. This backs
 up only synthetic files and restores the returned snapshot ID with `--verify`.
+
+### Unattended Callers
+
+The caller supplies:
+
+- The enrolled user's `USERPROFILE`, with OpenCode, Claude and Codex at their
+  default locations. A missing client fails the run.
+- An absolute path to a new directory. Its private parent must exist. Do not
+  create the directory itself, even empty.
+- The encrypted repository, its credentials, retention and schedule. The
+  executable manages none of them.
+
+| Exit | Meaning                                            | Caller action                             |
+| ---- | -------------------------------------------------- | ----------------------------------------- |
+| `0`  | Staged. Prints one JSON line of counts.            | Check the counts, then back up.           |
+| `1`  | Failed. Prints the reason to stderr and no counts. | Do not back up. Retry in a new directory. |
+| `2`  | Wrong arguments.                                   | Fix the command.                          |
+
+Exit `0` **can still report gaps**. A nonzero `unavailable` counts Codex state
+databases that could not be read. `unmapped` counts threads without a unique
+project. Decide which values your job accepts. Errors can include source
+paths, so keep stderr in a private log.
+
+A failed run can leave a partial copy. Delete only the exact directory passed
+to that run, after a failure or once its backup has finished. Never delete by
+pattern or remove a source tree. The command opens sources read-only, though
+SQLite can create `-wal` and `-shm` files beside a source database. A lock that
+blocks reading fails the run, except on a Codex state database, where it adds
+to `unavailable`.
+
+To roll back, point the job at the previous staging command, which must still
+be installed. Leave the repository, tag and snapshots alone. Do not run
+`forget` or `prune` as part of a switch or rollback. Retire the old command
+only after restoring a snapshot made with the new one.
 
 ### Recall Restore on Linux
 
