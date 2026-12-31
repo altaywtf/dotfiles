@@ -76,6 +76,73 @@ fn output(cmd: &mut Command) -> io::Result<Vec<u8>> {
     command_output(cmd, None)
 }
 
+// Both streams can contain private paths and credential details. Return only
+// a fixed category, never the matching text.
+fn reported_failure(stderr: &[u8]) -> Option<&'static str> {
+    let stderr = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    [
+        (
+            "repository is already locked",
+            "repository is already locked",
+        ),
+        (
+            "wrong password or no key found",
+            "wrong password or no key found",
+        ),
+        ("no space left on device", "no space left on device"),
+        ("disk quota exceeded", "disk quota exceeded"),
+        ("permission denied", "permission denied"),
+        ("access denied", "access denied"),
+        ("accessdenied", "access denied"),
+        ("signaturedoesnotmatch", "request signature mismatch"),
+        ("signature does not match", "request signature mismatch"),
+        (
+            "request signature we calculated does not match",
+            "request signature mismatch",
+        ),
+        ("invalidaccesskeyid", "invalid access key id"),
+        ("invalid access key id", "invalid access key id"),
+        ("expiredtoken", "credentials expired"),
+        ("token has expired", "credentials expired"),
+        (
+            "security token included in the request is invalid",
+            "credentials expired",
+        ),
+        ("requesttimetooskewed", "clock skew"),
+        ("request time too skewed", "clock skew"),
+        ("nosuchbucket", "bucket not found"),
+        ("no such bucket", "bucket not found"),
+        ("nosuchkey", "object not found"),
+        ("no such key", "object not found"),
+        ("connection refused", "connection refused"),
+        ("connection reset by peer", "connection reset by peer"),
+        ("i/o timeout", "timeout"),
+        ("tls handshake timeout", "timeout"),
+        ("context deadline exceeded", "timeout"),
+        ("client.timeout exceeded", "timeout"),
+        ("s3 request timed out", "timeout"),
+        ("timed out", "timeout"),
+        ("no such host", "name resolution failed"),
+        (
+            "temporary failure in name resolution",
+            "name resolution failed",
+        ),
+        ("network is unreachable", "network is unreachable"),
+        ("x509: certificate", "certificate verification failed"),
+        (
+            "at least one source file could not be read",
+            "at least one source file could not be read",
+        ),
+        ("no credentials found in chain", "credentials unavailable"),
+        ("failed to load credentials", "credentials unavailable"),
+        ("no such file or directory", "file or executable not found"),
+        ("executable file not found", "file or executable not found"),
+        ("read-only file system", "read-only file system"),
+    ]
+    .into_iter()
+    .find_map(|(needle, label)| stderr.contains(needle).then_some(label))
+}
+
 fn command_output(cmd: &mut Command, stage: Option<&str>) -> io::Result<Vec<u8>> {
     let program = cmd.get_program().to_string_lossy().into_owned();
     let label = match stage {
@@ -87,25 +154,10 @@ fn command_output(cmd: &mut Command, stage: Option<&str>) -> io::Result<Vec<u8>>
         .map_err(|e| Error::other(format!("{label}: {e}")))?;
     if !result.status.success() {
         let mut error = format!("{label} failed ({})", result.status);
-        // Both streams can contain private paths and credential details.
-        if stage.is_some() {
-            let stderr = String::from_utf8_lossy(&result.stderr);
-            if let Some(hint) = [
-                "repository is already locked",
-                "wrong password or no key found",
-                "no space left on device",
-                "permission denied",
-                "Access Denied",
-                "connection refused",
-                "i/o timeout",
-                "no such host",
-                "at least one source file could not be read",
-            ]
-            .into_iter()
-            .find(|hint| stderr.contains(hint))
-            {
-                error.push_str(&format!(" (reported: {hint})"));
-            }
+        if stage.is_some()
+            && let Some(hint) = reported_failure(&result.stderr)
+        {
+            error.push_str(&format!(" (reported: {hint})"));
         }
         return Err(Error::other(error));
     }
