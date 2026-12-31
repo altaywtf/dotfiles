@@ -626,6 +626,21 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     assert!(fs::read_to_string(&config)?.starts_with(&manual));
     assert!(!home.join(".grok/plugins").exists());
     assert!(!home.join(".local/state/dotfiles/agents/grok.json").exists());
+    let mcp = r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"demo":{"type":"streamable-http","url":"https://example.org/mcp"}}}"#;
+    fs::write(root.join("mcp.json"), mcp)?;
+    let adapted = home.join(".local/share/dotfiles/grok/kit");
+    t.run(home, false, 0)?;
+    assert!(!adapted.exists());
+    fs::rename(home.join("held"), home.join("bin/grok"))?;
+    t.run(home, false, 1)?;
+    assert!(adapted.exists());
+    fs::rename(home.join("bin/grok"), home.join("held"))?;
+    write_layers(home, json!([]), json!([]))?;
+    t.run(home, false, 0)?;
+    assert!(!adapted.exists());
+    assert!(fs::read_to_string(&config)?.starts_with(&manual));
+    fs::remove_file(root.join("mcp.json"))?;
+    write_layers(home, json!([entry]), json!([]))?;
     fs::write(&config, user)?;
     fs::rename(home.join("held"), home.join("bin/grok"))?;
     assert!(t.run(home, false, 0)?.0.is_empty());
@@ -639,7 +654,6 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     t.run(home, false, 0)?;
     assert_eq!(fs::read_to_string(&config)?, first);
     fs::write(root.join("skills/demo/SKILL.md"), "Second")?;
-    let mcp = r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"demo":{"type":"streamable-http","url":"https://example.org/mcp"}}}"#;
     fs::write(root.join("mcp.json"), mcp)?;
     assert!(!check()?.status.success());
     assert_eq!(

@@ -15,13 +15,14 @@ use std::{
 pub(super) enum Destination {
     Editor,
     Cli,
+    ExistingCli,
 }
 
 impl Destination {
     fn parts(self) -> &'static [&'static str] {
         match self {
             Self::Editor => &[".cursor", "plugins", "local"],
-            Self::Cli => &[".local", "share", "dotfiles", "grok"],
+            Self::Cli | Self::ExistingCli => &[".local", "share", "dotfiles", "grok"],
         }
     }
 
@@ -274,23 +275,25 @@ pub(super) fn sync(
     let state = state_dir(home);
     let filename = match dest {
         Destination::Editor => "grok-editor.json",
-        Destination::Cli => "grok-cli.json",
+        Destination::Cli | Destination::ExistingCli => "grok-cli.json",
     };
     let receipt = state.join(filename);
     let exists =
         check_chain(home, &[".local", "state", "dotfiles", "agents"])? && checked(&receipt, false)?;
     let mut saved = load_receipt(&receipt, exists)?;
-    if saved.is_empty() && roots.is_empty() {
+    let existing_only = dest == Destination::ExistingCli;
+    if saved.is_empty() && (existing_only || roots.is_empty()) {
         return Ok(());
     }
     let local = dest.parts();
     check_chain(home, local)?;
     let base = dest.base(home);
     let mut changes = Vec::new();
-    for name in saved
-        .keys()
-        .chain(roots.keys().filter(|k| !saved.contains_key(*k)))
-    {
+    for name in saved.keys().chain(
+        roots
+            .keys()
+            .filter(|k| !existing_only && !saved.contains_key(*k)),
+    ) {
         let target = base.join(name);
         let before = current(&target)?;
         if before.is_some() && before.as_ref() != saved.get(name) {

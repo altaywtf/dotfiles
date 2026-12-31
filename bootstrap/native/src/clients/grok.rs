@@ -298,6 +298,8 @@ impl Clients {
         }
         let desktop = copies::sync(home, &roots, check, Destination::Editor);
         if profile.facts().workstation && !self.grok && old.0.is_empty() {
+            // Copy receipts can precede link ownership if installation was interrupted.
+            copies::sync(home, &adapted, check, Destination::ExistingCli)?;
             // An existing config alone does not give us ownership of CLI plugins.
             let dir = home.join(".grok");
             let file = dir.join("config.toml");
