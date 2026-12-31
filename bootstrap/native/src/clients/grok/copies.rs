@@ -327,6 +327,9 @@ pub(super) fn sync(
     for (name, target, before, tree, next) in changes {
         if before == next {
             // Only the receipt is stale, so leave the installed copy in place.
+            if current(&target)? != before {
+                return Err(Error::other("Grok editor plugin changed during sync"));
+            }
             match next {
                 Some(hash) => saved.insert(name, hash),
                 None => saved.remove(&name),
