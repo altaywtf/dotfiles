@@ -1,4 +1,4 @@
-use super::rules::private;
+use super::{capture, rules::private};
 use crate::{catalog::Plugin, checked};
 use std::{
     io::{self, Error},
@@ -6,31 +6,29 @@ use std::{
     process::Command,
 };
 
-fn git(home: &Path, dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    let mut cmd = Command::new("git");
+fn git(home: &Path, dir: &Path, args: &[&str]) -> io::Result<String> {
+    // Set the mask in the child only, including files created by fast-forwards.
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "umask 077; exec git \"$@\"", "plugin-git"]);
     #[cfg(test)]
     cmd.env("GIT_ALLOW_PROTOCOL", "file")
         .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1");
-    let out = cmd
-        .current_dir(dir)
+    cmd.current_dir(dir)
         .env("HOME", home)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "/usr/bin/false")
-        .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+        .env("SSH_ASKPASS_REQUIRE", "never")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
-        .args(args)
-        .output()?;
-    if !out.status.success() {
+        .args(args);
+    let out = capture(&mut cmd, "Plugin Git")?;
+    if out.code != Some(0) {
         // Git diagnostics can contain credentials from rewritten URLs.
-        return Err(Error::other(format!(
-            "Plugin checkout: git {} failed ({})",
-            args[0], out.status
-        )));
+        return Err(out.failure(&format!("Plugin checkout: git {}", args[0])));
     }
     Ok(out.stdout)
 }
@@ -60,14 +58,20 @@ pub(super) fn root(home: &Path, p: &Plugin, check: bool, update: bool) -> io::Re
             return Err(problem("missing"));
         }
         private(&parent)?;
-        git(home, &parent, &["clone", "--", &url, &p.marketplace_id])?;
+        let stage = tempfile::tempdir_in(&parent)?;
+        git(
+            home,
+            stage.path(),
+            &["clone", "--origin", "origin", "--", &url, "checkout"],
+        )?;
+        std::fs::rename(stage.path().join("checkout"), &dir)?;
     }
     if !checked(&dir.join(".git"), true)? {
         return Err(problem("expected a Git checkout"));
     }
     let run = |args: &[&str]| git(home, &dir, args);
     // Compare the stored URL before Git applies the user's insteadOf rules.
-    if run(&["config", "--get-all", "remote.origin.url"])? != format!("{url}\n").as_bytes() {
+    if run(&["config", "--get-all", "remote.origin.url"])? != format!("{url}\n") {
         return Err(problem("unexpected origin"));
     }
     if !run(&["status", "--porcelain", "--untracked-files=all"])?.is_empty() {
@@ -75,17 +79,17 @@ pub(super) fn root(home: &Path, p: &Plugin, check: bool, update: bool) -> io::Re
     }
     let branch = run(&["symbolic-ref", "HEAD"])?;
     let remote = run(&["symbolic-ref", "refs/remotes/origin/HEAD"])?;
-    if branch.strip_prefix(b"refs/heads/") != remote.strip_prefix(b"refs/remotes/origin/") {
+    if branch.strip_prefix("refs/heads/") != remote.strip_prefix("refs/remotes/origin/") {
         return Err(problem("unexpected branch"));
     }
     let upstream = "refs/remotes/origin/HEAD";
     if update && !check && !missing {
         run(&["fetch", "--no-tags", "origin"])?;
-        run(&["merge-base", "--is-ancestor", "HEAD", upstream])?;
-        run(&["merge", "--ff-only", "--no-overwrite-ignore", upstream])?;
     }
-    if run(&["rev-parse", "--verify", "HEAD"])? != run(&["rev-parse", "--verify", upstream])? {
-        return Err(problem("HEAD differs from origin/HEAD"));
+    // A concurrent fetch can advance origin/HEAD before the worktree moves.
+    run(&["merge-base", "--is-ancestor", "HEAD", upstream])?;
+    if update && !check && !missing {
+        run(&["merge", "--ff-only", "--no-overwrite-ignore", upstream])?;
     }
     Ok(dir)
 }
@@ -123,7 +127,7 @@ mod tests {
         fs::write(
             home.join(".gitconfig"),
             format!(
-                "[user]\nname = Test\nemail = test@example.org\n\
+                "[user]\nname = Test\nemail = test@example.org\n[clone]\ndefaultRemoteName = upstream\n\
                  [url \"{}\"]\ninsteadOf = https://github.com/example/plugins.git\n",
                 repo.display()
             ),
@@ -149,6 +153,9 @@ mod tests {
 
         commit("second");
         let rule = dir.join("rule");
+        git(home, &dir, &["fetch", "origin"]).unwrap();
+        root(home, &p, true, false).unwrap();
+        assert_eq!(fs::read_to_string(&rule).unwrap(), "first");
         fs::write(&rule, "mine").unwrap();
         assert!(root(home, &p, false, true).is_err());
         assert_eq!(fs::read_to_string(&rule).unwrap(), "mine");
