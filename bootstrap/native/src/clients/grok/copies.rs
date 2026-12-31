@@ -325,6 +325,15 @@ pub(super) fn sync(
     ensure_chain(home, local)?;
     ensure_chain(home, &[".local", "state", "dotfiles", "agents"])?;
     for (name, target, before, tree, next) in changes {
+        if before == next {
+            // Only the receipt is stale, so leave the installed copy in place.
+            match next {
+                Some(hash) => saved.insert(name, hash),
+                None => saved.remove(&name),
+            };
+            store(&state, filename, &serde_json::to_vec(&saved)?)?;
+            continue;
+        }
         // Stage outside local so the editor never discovers a half-written plugin.
         let stage = tempfile::tempdir_in(base.parent().unwrap())?;
         let prepared = stage.path().join("new");

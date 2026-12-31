@@ -150,8 +150,9 @@ preserves unrelated settings.
 
 An interruption can also leave a `.tmp*` folder in `~/.cursor/plugins/` or
 `~/.local/share/dotfiles/`. It holds only copies that sync made. Delete it
-after a successful sync. If sync still reports a kept editor plugin, its source
-changed after the interruption. Move the reported folder aside and sync again.
+after a successful sync. If sync still reports a kept editor plugin, the copy
+was edited or its source changed after the interruption. Move the reported
+folder aside and sync again.
 
 If sync reports edited entries, back up `~/.grok/config.toml`. Look in
 `~/.local/state/dotfiles/agents/` without changing the receipts:

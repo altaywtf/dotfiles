@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::MetadataExt;
 fn sync(home: &Path, roots: &BTreeMap<String, PathBuf>, check: bool) -> io::Result<()> {
     super::sync(home, roots, check, Destination::Editor)
 }
@@ -202,6 +203,7 @@ fn recovers_when_interrupted_before_the_receipt() -> io::Result<()> {
         restore()?;
         let target = home.join(".cursor/plugins/local/demo");
         let installed = current(&target)?;
+        let inode = fs::metadata(&target)?.ino();
 
         let error = sync(&home, &roots, true).unwrap_err().to_string();
         assert!(error.contains("drift"), "{error}");
@@ -211,6 +213,8 @@ fn recovers_when_interrupted_before_the_receipt() -> io::Result<()> {
         sync(&home, &roots, false)?;
         assert_eq!(fs::read(&receipt)?, recorded);
         assert_eq!(current(&target)?, installed);
+        // Recovery must not move a working plugin out of place.
+        assert_eq!(fs::metadata(&target)?.ino(), inode);
         sync(&home, &roots, true)?;
 
         restore()?;
