@@ -296,7 +296,10 @@ pub(super) fn sync(
     ) {
         let target = base.join(name);
         let before = current(&target)?;
-        if before.is_some() && before.as_ref() != saved.get(name) {
+        let tree = roots.get(name).map(|p| materialize(p, dest)).transpose()?;
+        let next = tree.as_ref().map(tree_digest);
+        // An interrupted sync can install a copy without recording it.
+        if before.is_some() && before != next && before.as_ref() != saved.get(name) {
             let reason = if saved.contains_key(name) {
                 "modified"
             } else {
@@ -307,8 +310,6 @@ pub(super) fn sync(
                 target.display()
             )));
         }
-        let tree = roots.get(name).map(|p| materialize(p, dest)).transpose()?;
-        let next = tree.as_ref().map(tree_digest);
         if before != next || next.as_ref() != saved.get(name) {
             changes.push((name.clone(), target, before, tree, next));
         }
@@ -324,6 +325,18 @@ pub(super) fn sync(
     ensure_chain(home, local)?;
     ensure_chain(home, &[".local", "state", "dotfiles", "agents"])?;
     for (name, target, before, tree, next) in changes {
+        if before == next {
+            // Only the receipt is stale, so leave the installed copy in place.
+            if current(&target)? != before {
+                return Err(Error::other("Grok editor plugin changed during sync"));
+            }
+            match next {
+                Some(hash) => saved.insert(name, hash),
+                None => saved.remove(&name),
+            };
+            store(&state, filename, &serde_json::to_vec(&saved)?)?;
+            continue;
+        }
         // Stage outside local so the editor never discovers a half-written plugin.
         let stage = tempfile::tempdir_in(base.parent().unwrap())?;
         let prepared = stage.path().join("new");

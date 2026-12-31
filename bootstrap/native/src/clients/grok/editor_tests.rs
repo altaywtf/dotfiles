@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::MetadataExt;
 fn sync(home: &Path, roots: &BTreeMap<String, PathBuf>, check: bool) -> io::Result<()> {
     super::sync(home, roots, check, Destination::Editor)
 }
@@ -173,5 +174,58 @@ fn refuses_unmanaged_collisions_and_symlinks() -> io::Result<()> {
     symlink(tmp.path().join("outside"), other.join("skills/link"))?;
     assert!(sync(&home, &map(&[("other", &other)]), false).is_err());
     assert!(!parent.join("other").exists());
+    Ok(())
+}
+
+#[test]
+fn recovers_when_interrupted_before_the_receipt() -> io::Result<()> {
+    for update in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().join("home");
+        fs::create_dir(&home)?;
+        let src = tmp.path().join("src");
+        plugin(&src)?;
+        let roots = map(&[("demo", &src)]);
+        let receipt = home.join(".local/state/dotfiles/agents/grok-editor.json");
+        let mut previous = None;
+        if update {
+            sync(&home, &roots, false)?;
+            previous = Some(fs::read(&receipt)?);
+            fs::write(src.join("rules/style.md"), "New rule.\n")?;
+        }
+        sync(&home, &roots, false)?;
+        let recorded = fs::read(&receipt)?;
+        // A kill after the rename leaves the new copy beside the old receipt.
+        let restore = || match &previous {
+            Some(bytes) => fs::write(&receipt, bytes),
+            None => fs::remove_file(&receipt),
+        };
+        restore()?;
+        let target = home.join(".cursor/plugins/local/demo");
+        let installed = current(&target)?;
+        let inode = fs::metadata(&target)?.ino();
+
+        let error = sync(&home, &roots, true).unwrap_err().to_string();
+        assert!(error.contains("drift"), "{error}");
+        assert_eq!(fs::read(&receipt).ok(), previous);
+        assert_eq!(current(&target)?, installed);
+
+        sync(&home, &roots, false)?;
+        assert_eq!(fs::read(&receipt)?, recorded);
+        assert_eq!(current(&target)?, installed);
+        // Recovery must not move a working plugin out of place.
+        assert_eq!(fs::metadata(&target)?.ino(), inode);
+        sync(&home, &roots, true)?;
+
+        restore()?;
+        fs::write(target.join("rules/style.mdc"), "edited\n")?;
+        let error = sync(&home, &roots, false).unwrap_err().to_string();
+        assert!(error.contains("Kept"), "{error}");
+        assert_eq!(fs::read(&receipt).ok(), previous);
+        assert_eq!(
+            fs::read_to_string(target.join("rules/style.mdc"))?,
+            "edited\n"
+        );
+    }
     Ok(())
 }
