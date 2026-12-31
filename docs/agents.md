@@ -47,6 +47,8 @@ Repeat syncs and checks use the existing OpenCode checkout offline.
 `mise run agents:update` fetches and fast-forwards clean checkouts.
 If the origin, branch or local files have changed, inspect the checkout
 before retrying. Removing a catalog entry leaves its checkout on disk.
+If a source is unavailable, OpenCode and Grok still sync the others and keep
+what they already loaded from it. The sync ends with an error.
 
 After rebooting a personal Mac, sign in to start the
 [shared service](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)

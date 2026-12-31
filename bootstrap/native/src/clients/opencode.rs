@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use std::{
     fs,
     io::{self, Error},
-    path::Path,
+    path::{Path, PathBuf},
 };
 pub(super) mod manifest;
 
@@ -28,6 +28,22 @@ fn read(path: &Path) -> io::Result<Option<String>> {
 
 fn invalid() -> Error {
     Error::other("Invalid OpenCode settings")
+}
+
+fn add(paths: &mut Vec<PathBuf>, path: PathBuf) {
+    if !paths.contains(&path) {
+        paths.push(path);
+    }
+}
+
+// Paths that the last sync wrote for a plugin whose source is unavailable.
+fn keep(current: Option<&Value>, key: &str, base: &Path, paths: &mut Vec<PathBuf>) {
+    let saved = current.and_then(|doc| doc[key].as_array());
+    for path in saved.into_iter().flatten().filter_map(Value::as_str) {
+        if Path::new(path).starts_with(base) {
+            add(paths, path.into());
+        }
+    }
 }
 
 fn update(
@@ -182,6 +198,7 @@ impl Clients {
         let mut instructions = Vec::new();
         let mut skills = Vec::new();
         let mut servers = Map::new();
+        let mut failures = Vec::new();
         let paper = home.join(".paper/bin/paper");
         if facts.personal && paper.try_exists()? {
             servers.insert(
@@ -194,14 +211,36 @@ impl Clients {
             .filter(|e| e.harnesses.contains(&Harness::Opencode))
         {
             let plugin = &entry.item;
-            let root = checkouts.resolve(home, plugin, mode)?;
+            let root = match checkouts.resolve(home, plugin, mode) {
+                Ok(root) => root,
+                Err(e) => {
+                    failures.push(format!("OpenCode plugin {}: {e}", plugin.name));
+                    let base = checkouts::base(home, plugin);
+                    keep(current.as_ref(), "skills", &base, &mut skills);
+                    keep(current.as_ref(), "instructions", &base, &mut instructions);
+                    continue;
+                }
+            };
             manifest::load(&root, &plugin.name, &mut servers)?;
             let path = root.join("skills");
             if path.try_exists()? {
-                skills.push(path);
+                add(&mut skills, path);
             }
             if !fragments(&root, &root.join("rules"))?.is_empty() {
-                instructions.push(root.join("rules/*.md"));
+                add(&mut instructions, root.join("rules/*.md"));
+            }
+        }
+        // Settings don't record which plugin added a server. Keep every remote
+        // one that nothing else supplies until all sources load.
+        if !failures.is_empty()
+            && let Some(saved) = current
+                .as_ref()
+                .and_then(|doc| doc["mcp"]["servers"].as_object())
+        {
+            for (id, server) in saved {
+                if server["type"] == "remote" && !servers.contains_key(id) {
+                    servers.insert(id.clone(), server.clone());
+                }
             }
         }
         let browse = home.join(".local/bin/browse");
@@ -217,15 +256,18 @@ impl Clients {
         {
             settings["providers"] = value;
         }
-        service(home, dir, facts.devbox, check)?;
-        if current.as_ref() == Some(&settings) {
-            return Ok(());
-        }
-        let body = format!("{}\n", serde_json::to_string_pretty(&settings)?);
-        let text = format!(
-            "// dotfiles agents:sync {}\n{body}",
-            digest(body.as_bytes())
-        );
-        update(dir, "opencode.jsonc", before.as_deref(), &text, check)
+        let written = (|| {
+            service(home, dir, facts.devbox, check)?;
+            if current.as_ref() == Some(&settings) {
+                return Ok(());
+            }
+            let body = format!("{}\n", serde_json::to_string_pretty(&settings)?);
+            let text = format!(
+                "// dotfiles agents:sync {}\n{body}",
+                digest(body.as_bytes())
+            );
+            update(dir, "opencode.jsonc", before.as_deref(), &text, check)
+        })();
+        super::report(failures, [written])
     }
 }

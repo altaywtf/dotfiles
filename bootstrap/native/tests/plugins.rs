@@ -780,6 +780,98 @@ fn opencode_restart_notice_appears_only_when_sync_changes_service_settings() -> 
 }
 
 #[test]
+fn opencode_keeps_reachable_plugins_when_one_source_fails() -> io::Result<()> {
+    for installed in [false, true] {
+        let t = Setup::new()?;
+        let home = &t.home;
+        fs::rename(home.join("bin/codex"), home.join("bin/opencode"))?;
+        fs::remove_file(home.join("bin/claude"))?;
+        let portable = |root: &Path, name: &str| -> io::Result<()> {
+            fs::create_dir_all(root.join("skills/demo"))?;
+            fs::create_dir(root.join("rules"))?;
+            fs::write(root.join("rules/guide.md"), "A rule")?;
+            fs::write(
+                root.join("plugin.json"),
+                json!({"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":name}).to_string(),
+            )?;
+            fs::write(
+                root.join("mcp.json"),
+                json!({"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{name:{"type":"streamable-http","url":format!("https://{name}.example.org/mcp")}}}).to_string(),
+            )
+        };
+        let entry = |name: &str, source: Value| json!({"name":name,"marketplaceId":name,"marketplace":source,"harnesses":["opencode"]});
+        let good = home.join("good");
+        portable(&good, "good")?;
+        // The checkout sync would clone for this Git source.
+        let checkout = home.join(".local/share/agent-plugins/lost");
+        let file = home.join(".config/opencode/opencode.jsonc");
+        let settings = || -> io::Result<Value> {
+            let text = fs::read_to_string(&file)?;
+            Ok(serde_json::from_str(text.split_once('\n').unwrap().1)?)
+        };
+        let mut before = json!({});
+        if installed {
+            portable(&checkout, "lost")?;
+            write_layers(
+                home,
+                json!([entry("lost", json!(checkout)), entry("good", json!(good)),]),
+                json!([]),
+            )?;
+            t.run(home, false, 0)?;
+            before = settings()?;
+            assert_eq!(before["skills"].as_array().unwrap().len(), 2);
+        }
+        // Git is not on PATH here, so this source is unreachable.
+        write_layers(
+            home,
+            json!([
+                entry("lost", json!("fixture/lost")),
+                entry("good", json!(good)),
+            ]),
+            json!([]),
+        )?;
+        fs::write(
+            good.join("mcp.json"),
+            fs::read_to_string(good.join("mcp.json"))?.replace("good.example", "new.example"),
+        )?;
+        fs::create_dir_all(home.join(".config/opencode"))?;
+        fs::write(home.join(".config/opencode/service.json"), "{}")?;
+        let (_, out) = t.run(home, true, 1)?;
+        assert!(out.contains("OpenCode plugin lost:"), "{out}");
+        let service = fs::read_to_string(home.join(".config/opencode/service.json"))?;
+        assert!(service.contains("OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"));
+        let after = settings()?;
+        assert_eq!(
+            after["mcp"]["servers"]["good"]["url"],
+            "https://new.example.org/mcp"
+        );
+        if installed {
+            for key in ["skills", "instructions"] {
+                assert_eq!(after[key], before[key]);
+            }
+            assert_eq!(
+                after["mcp"]["servers"]["lost"],
+                before["mcp"]["servers"]["lost"]
+            );
+        } else {
+            assert_eq!(after["skills"], json!([good.join("skills")]));
+            assert_eq!(after["instructions"], json!([good.join("rules/*.md")]));
+        }
+        let text = fs::read_to_string(&file)?;
+        t.run(home, false, 1)?;
+        assert_eq!(fs::read_to_string(&file)?, text);
+        assert!(!t.lock.exists() || installed);
+
+        // Dropping the source also drops what sync kept for it.
+        write_layers(home, json!([entry("good", json!(good))]), json!([]))?;
+        t.run(home, false, 0)?;
+        assert_eq!(settings()?["skills"], json!([good.join("skills")]));
+        assert!(settings()?["mcp"]["servers"]["lost"].is_null());
+    }
+    Ok(())
+}
+
+#[test]
 fn opencode_runs_after_other_clients_fail_and_blocks_publication_on_error() -> io::Result<()> {
     let t = Setup::new()?;
     let home = &t.home;

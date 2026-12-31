@@ -13,7 +13,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Error, ErrorKind},
     os::unix::fs::symlink,
@@ -258,6 +258,8 @@ impl Clients {
         let mut next = Managed::default();
         let mut roots = BTreeMap::new();
         let mut adapted = BTreeMap::new();
+        let mut keep = BTreeSet::new();
+        let mut failures = Vec::new();
         if profile.facts().workstation {
             let mut servers = serde_json::Map::new();
             for entry in entries
@@ -265,7 +267,17 @@ impl Clients {
                 .filter(|e| e.harnesses.contains(&Harness::Grok))
             {
                 let plugin = &entry.item;
-                let root = checkouts.resolve(home, plugin, mode)?;
+                let root = match checkouts.resolve(home, plugin, mode) {
+                    Ok(root) => root,
+                    Err(e) => {
+                        failures.push(format!("Grok plugin {}: {e}", plugin.name));
+                        keep.insert(plugin.name.clone());
+                        if let Some(link) = old.0.get(&plugin.name) {
+                            next.0.insert(plugin.name.clone(), link.clone());
+                        }
+                        continue;
+                    }
+                };
                 if !catalog::name(&plugin.name)
                     || !checked(&root, true)?
                     || !checked(&root.join("plugin.json"), false)?
@@ -296,45 +308,110 @@ impl Clients {
                 }
             }
         }
-        let desktop = copies::sync(home, &roots, check, Destination::Editor);
-        if profile.facts().workstation && !self.grok && old.0.is_empty() {
-            // Copy receipts can precede link ownership if installation was interrupted.
-            copies::sync(home, &adapted, check, Destination::ExistingCli)?;
-            // An existing config alone does not give us ownership of CLI plugins.
-            let dir = home.join(".grok");
-            let file = dir.join("config.toml");
-            if checked(&dir, true)? && checked(&file, false)? {
-                let before = read_config(&file)?;
-                let after = config::native_defaults(&before)?;
-                if before != after {
-                    if check {
-                        return Err(Error::other(
-                            "Missing Grok compatibility defaults; run mise run agents:sync",
-                        ));
+        let desktop = copies::sync(home, &roots, &keep, check, Destination::Editor);
+        let cli = (|| {
+            if profile.facts().workstation && !self.grok && old.0.is_empty() {
+                // Copy receipts can precede link ownership if installation was interrupted.
+                copies::sync(home, &adapted, &keep, check, Destination::ExistingCli)?;
+                // An existing config alone does not give us ownership of CLI plugins.
+                let dir = home.join(".grok");
+                let file = dir.join("config.toml");
+                if checked(&dir, true)? && checked(&file, false)? {
+                    let before = read_config(&file)?;
+                    let after = config::native_defaults(&before)?;
+                    if before != after {
+                        if check {
+                            return Err(Error::other(
+                                "Missing Grok compatibility defaults; run mise run agents:sync",
+                            ));
+                        }
+                        write_config(&dir, &before, &after)?;
                     }
-                    write_config(&dir, &before, &after)?;
+                }
+            } else {
+                copies::sync(home, &adapted, &keep, check, Destination::Cli)?;
+                if !old.0.is_empty() || profile.facts().workstation {
+                    reconcile(
+                        home,
+                        &state,
+                        &old,
+                        &next,
+                        check,
+                        profile.facts().workstation,
+                    )?;
                 }
             }
-        } else {
-            copies::sync(home, &adapted, check, Destination::Cli)?;
-            if !old.0.is_empty() || profile.facts().workstation {
-                reconcile(
-                    home,
-                    &state,
-                    &old,
-                    &next,
-                    check,
-                    profile.facts().workstation,
-                )?;
-            }
-        }
-        desktop
+            Ok(())
+        })();
+        super::report(failures, [desktop, cli])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreachable_source_keeps_its_files_and_updates_the_others() -> io::Result<()> {
+        for installed in [false, true] {
+            let tmp = tempfile::tempdir()?;
+            let home = tmp.path().canonicalize()?;
+            let clients = Clients {
+                claude: None,
+                codex: None,
+                opencode: false,
+                grok: true,
+            };
+            let mut entries = Vec::new();
+            for name in ["lost", "good"] {
+                let root = home.join(name);
+                private(&root.join("rules"))?;
+                store(&root.join("rules"), "guide.md", b"First")?;
+                let manifest = format!(
+                    r#"{{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"{name}"}}"#
+                );
+                store(&root, "plugin.json", manifest.as_bytes())?;
+                entries.push(Entry {
+                    item: Plugin {
+                        name: name.into(),
+                        marketplace: root.display().to_string(),
+                        marketplace_id: name.into(),
+                    },
+                    harnesses: vec![Harness::Grok],
+                });
+            }
+            let sync = |mode| {
+                clients.grok_plugins(
+                    &home,
+                    Selection::Workstation,
+                    &entries,
+                    mode,
+                    &mut Checkouts::default(),
+                )
+            };
+            if installed {
+                sync(PluginMode::Sync)?;
+            }
+            fs::rename(home.join("lost"), home.join("away"))?;
+            store(&home.join("good/rules"), "guide.md", b"Second")?;
+            let error = sync(PluginMode::Sync).unwrap_err().to_string();
+            assert!(error.contains("Grok plugin lost:"), "{error}");
+            let copies = home.join(".cursor/plugins/local");
+            assert!(fs::read_to_string(copies.join("good/rules/guide.mdc"))?.contains("Second"));
+            let links = home.join(".grok/plugins");
+            assert_eq!(fs::read_link(links.join("good"))?, home.join("good"));
+            assert_eq!(copies.join("lost/rules/guide.mdc").exists(), installed);
+            assert_eq!(links.join("lost").is_symlink(), installed);
+            let config = read_config(&home.join(".grok/config.toml"))?;
+            assert!(config.contains("\"good\""));
+            assert_eq!(config.contains("\"lost\""), installed);
+            assert!(sync(PluginMode::Check).is_err());
+            fs::rename(home.join("away"), home.join("lost"))?;
+            sync(PluginMode::Sync)?;
+            sync(PluginMode::Check)?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn recover_removal_preserves_disabled_settings_and_retires_only_owned_links() -> io::Result<()>
