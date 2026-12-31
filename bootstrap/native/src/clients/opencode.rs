@@ -1,21 +1,22 @@
 use super::{
-    Clients, Harness,
+    Clients, Harness, checkouts,
     rules::{Markets, digest, fragments, private},
 };
-use crate::{
-    Selection,
-    catalog::{Plugin, name},
-    checked,
-    ownership::Entry,
-    transaction::store,
-};
+use crate::{Selection, catalog::Plugin, checked, ownership::Entry, transaction::store};
 use serde_json::{Map, Value, json};
 use std::{
     fs,
     io::{self, Error},
     path::Path,
 };
-use url::Url;
+mod manifest;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PluginMode {
+    Check,
+    Sync,
+    Update,
+}
 
 fn read(path: &Path) -> io::Result<Option<String>> {
     if checked(path, false)? {
@@ -119,27 +120,6 @@ fn service(home: &Path, dir: &Path, devbox: bool, check: bool) -> io::Result<()>
     )
 }
 
-fn add_servers(file: &Path, servers: &mut Map<String, Value>) -> io::Result<()> {
-    if !file.try_exists()? {
-        return Ok(());
-    }
-    let doc: Value = serde_json::from_slice(&fs::read(file)?).map_err(|_| invalid())?;
-    for (id, entry) in doc["mcpServers"].as_object().ok_or_else(invalid)? {
-        let url = entry["url"].as_str().ok_or_else(invalid)?;
-        if !name(id)
-            || !matches!(entry["type"].as_str(), Some("http" | "streamable-http"))
-            || !Url::parse(url).is_ok_and(|u| {
-                u.scheme() == "https" && u.username().is_empty() && u.password().is_none()
-            })
-            || servers.contains_key(id)
-        {
-            return Err(Error::other("Unsupported or duplicate OpenCode server"));
-        }
-        servers.insert(id.clone(), json!({"type":"remote","url":url}));
-    }
-    Ok(())
-}
-
 impl Clients {
     pub fn opencode_config(
         &self,
@@ -147,7 +127,7 @@ impl Clients {
         dir: &Path,
         profile: Selection,
         entries: &[Entry<Plugin>],
-        check: bool,
+        mode: PluginMode,
     ) -> io::Result<()> {
         if !self.opencode {
             return Ok(());
@@ -172,7 +152,8 @@ impl Clients {
             None
         };
         let facts = profile.facts();
-        let markets = Markets::read(home)?;
+        let check = mode == PluginMode::Check;
+        let mut updated = std::collections::BTreeSet::new();
         let mut instructions = Vec::new();
         let mut skills = Vec::new();
         let mut servers = Map::new();
@@ -187,9 +168,16 @@ impl Clients {
             .iter()
             .filter(|e| e.harnesses.contains(&Harness::Opencode))
         {
-            let root = markets
-                .root(&entry.item)?
-                .ok_or_else(|| Error::other("Missing OpenCode marketplace checkout"))?;
+            let plugin = &entry.item;
+            let update = mode == PluginMode::Update && updated.insert(&plugin.marketplace_id);
+            let base = checkouts::root(home, plugin, check, update)?;
+            let root = if base.join("plugin.json").try_exists()? {
+                base
+            } else {
+                Markets::local_plugin(&base, plugin)?
+                    .ok_or_else(|| Error::other("Missing OpenCode plugin manifest"))?
+            };
+            manifest::load(&root, &plugin.name, &mut servers)?;
             let path = root.join("skills");
             if path.try_exists()? {
                 skills.push(path);
@@ -197,7 +185,6 @@ impl Clients {
             if !fragments(&root, &root.join("rules"))?.is_empty() {
                 instructions.push(root.join("rules/*.md"));
             }
-            add_servers(&root.join(".mcp.json"), &mut servers)?;
         }
         let browse = home.join(".local/bin/browse");
         if facts.workstation && browse.try_exists()? {

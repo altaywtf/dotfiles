@@ -4,8 +4,10 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use wait_timeout::ChildExt;
+mod checkouts;
 mod mcps;
 mod opencode;
+pub use opencode::PluginMode;
 mod plugins;
 mod rules;
 

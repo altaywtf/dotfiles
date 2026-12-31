@@ -1,5 +1,5 @@
 use super::*;
-use crate::clients::Clients;
+use crate::clients::{Clients, PluginMode};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 
@@ -40,7 +40,13 @@ fn sync(rt: &Runtime, profile: Selection) {
         opencode: true,
     };
     clients
-        .opencode_config(rt.home, &rt.config.join("opencode"), profile, &[], false)
+        .opencode_config(
+            rt.home,
+            &rt.config.join("opencode"),
+            profile,
+            &[],
+            PluginMode::Sync,
+        )
         .unwrap();
 }
 
@@ -284,28 +290,21 @@ fn retained_plugin_settings_keep_managed_probes() {
     let state = home.join(".local/state/dotfiles/agents");
     fs::create_dir_all(&state).unwrap();
     let lock = state.join("plugins.lock.json");
+    let root = home.join("portable");
     let saved = json!({
         "version":1,"overlays":{(home.to_str().unwrap()):["local@kit"]},
-        "plugins":[{"name":"local","marketplace":"example/kit","marketplaceId":"kit","harnesses":["opencode"]}]
+        "plugins":[{"name":"local","marketplace":root,"marketplaceId":"kit","harnesses":["opencode"]}]
     }).to_string();
     fs::write(&lock, &saved).unwrap();
-    let plugins = home.join(".claude/plugins");
-    let root = plugins.join("marketplaces/kit");
-    fs::create_dir_all(root.join(".claude-plugin")).unwrap();
-    fs::create_dir(root.join("skills")).unwrap();
+    fs::create_dir_all(root.join("skills")).unwrap();
     fs::write(
-        plugins.join("known_marketplaces.json"),
-        json!({"kit":{"installLocation":root}}).to_string(),
+        root.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"local"}"#,
     )
     .unwrap();
     fs::write(
-        root.join(".claude-plugin/marketplace.json"),
-        r#"{"plugins":[{"name":"local","source":"./"}]}"#,
-    )
-    .unwrap();
-    fs::write(
-        root.join(".mcp.json"),
-        r#"{"mcpServers":{"retained":{"type":"http","url":"https://example.org"}}}"#,
+        root.join("mcp.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"retained":{"type":"streamable-http","url":"https://example.org"}}}"#,
     )
     .unwrap();
     let clients = Clients {
@@ -325,7 +324,7 @@ fn retained_plugin_settings_keep_managed_probes() {
             &rt.config.join("opencode"),
             Selection::Base,
             &entries,
-            false,
+            PluginMode::Sync,
         )
         .unwrap();
     fake(

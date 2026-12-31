@@ -28,9 +28,25 @@ Rules outside the current selection will not regenerate.
 
 ## OpenCode
 
-Select both `claude` and `opencode` for shared plugins. `mise run agents:sync`
-reads `skills/`, `rules/*.md` and HTTPS servers in `.mcp.json` from the root
-of each plugin in Claude’s marketplace checkouts.
+Select `opencode` in a plugin's `harnesses` to use it without a Claude or
+Codex installation. Add the other clients when they need the same plugin.
+The first `mise run agents:sync` clones each selected Git source into
+`~/.local/share/agent-plugins/<marketplaceId>` using your Git configuration.
+Private sources need noninteractive Git access. An absolute local source
+is read in place. Existing Claude and Codex checkouts stay where they are.
+
+OpenCode sync reads [Agent Plugins](https://agent-plugins.org/specification)
+1.0.0 packages with a root `plugin.json` matching the catalog name. It
+imports `skills/` and HTTPS `streamable-http` servers from `mcp.json`
+with just a type and URL. It also loads `rules/*.md` as instructions.
+It doesn't run hooks. For repositories without a root `plugin.json`,
+sync resolves the named local plugin in `.claude-plugin/marketplace.json`
+and accepts legacy `.mcp.json` servers.
+
+Repeat syncs and checks use the existing OpenCode checkout offline.
+`mise run agents:update` fetches and fast-forwards clean checkouts.
+If the origin, branch or local files have changed, inspect the checkout
+before retrying. Removing a catalog entry leaves its checkout on disk.
 
 After rebooting a personal Mac, sign in to start the
 [shared service](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)

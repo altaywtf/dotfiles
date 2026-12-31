@@ -1,5 +1,5 @@
 use super::{Lock, Selection, Transaction, catalog, checked};
-use crate::clients::{Clients, recall};
+use crate::clients::{Clients, PluginMode, recall};
 use std::{
     env,
     fs::DirBuilder,
@@ -75,7 +75,7 @@ impl Transaction {
         let opencode = config("XDG_CONFIG_HOME", home.join(".config"))?.join("opencode");
         combine([
             clients.check_rules(home, &codex, &entries),
-            clients.opencode_config(home, &opencode, self.target, &entries, true),
+            clients.opencode_config(home, &opencode, self.target, &entries, PluginMode::Check),
             self.check(),
         ])
     }
@@ -134,7 +134,17 @@ impl Transaction {
             combine([
                 clients.claude_rules(home, entries),
                 clients.codex_rules(home, &codex, entries),
-                clients.opencode_config(home, &opencode, self.target, entries, false),
+                clients.opencode_config(
+                    home,
+                    &opencode,
+                    self.target,
+                    entries,
+                    if update {
+                        PluginMode::Update
+                    } else {
+                        PluginMode::Sync
+                    },
+                ),
             ])
         });
         self.check()?;
