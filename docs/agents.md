@@ -128,10 +128,19 @@ to check paths and `./dotfiles agents check` to check managed files.
 Sync leaves unrelated entries alone. If it reports a conflict, move your
 edited plugin aside or reconcile the named config entry before retrying.
 
-The editor can also import Claude plugins. If both copies appear, turn off
-**Settings → Agents → Third-Party Imports**. This also stops imports of
-project Claude settings. The CLI recognizes top-level `CLAUDE.md` even with
-Claude compatibility off. Keep shared instructions in `AGENTS.md`.
+Workstation sync defaults Claude, Cursor and Codex imports to off in the
+CLI. Explicit `[compat.<vendor>]` choices in `~/.grok/config.toml` survive
+sync. Check `grok inspect --json | jq '.externalCompat.cells'` for overrides.
+The CLI still recognizes top-level `CLAUDE.md` and applies permission
+policies separately. Keep shared instructions in `AGENTS.md`.
+
+If you used Paper through Claude, register it directly with
+`grok mcp add --scope user paper "$HOME/.paper/bin/paper" -- mcp`.
+
+In the editor, turn off **Settings → Agents → Third-Party Imports →
+Include Third-Party Plugins, Skills, and Other Configs** and reload.
+Leave **Import Claude Code Conversations** off if shown. These switches
+live in app state and are independent of the CLI settings.
 
 ### Recover an Interrupted Grok Sync
 

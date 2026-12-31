@@ -651,7 +651,14 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     assert!(!check()?.status.success());
     t.run(home, false, 0)?;
     assert!(!link.is_symlink() && !copy.exists() && !dest.exists());
-    assert_eq!(fs::read_to_string(config)?, user);
+    let retired = fs::read_to_string(config)?;
+    assert!(retired.starts_with(user) && !retired.contains("kit"));
+    for vendor in ["claude", "cursor", "codex"] {
+        let settings: toml::Value = toml::from_str(&retired).unwrap();
+        for key in ["skills", "rules", "agents", "mcps", "hooks", "sessions"] {
+            assert_eq!(settings["compat"][vendor][key].as_bool(), Some(false));
+        }
+    }
     assert!(root.join("plugin.json").exists());
     Ok(())
 }

@@ -146,6 +146,7 @@ fn reconcile(
     old: &Managed,
     next: &Managed,
     check: bool,
+    workstation: bool,
 ) -> io::Result<()> {
     let dir = home.join(".grok");
     let plugins = dir.join("plugins");
@@ -160,6 +161,11 @@ fn reconcile(
         &next.names(),
         &next.dirs(),
     )?;
+    let after = if workstation {
+        config::native_defaults(&after)?
+    } else {
+        after
+    };
     let mut changes = Vec::new();
     for name in old
         .0
@@ -289,8 +295,15 @@ impl Clients {
         let desktop = copies::sync(home, &roots, check, Destination::Editor);
         if !profile.facts().workstation || self.grok || !old.0.is_empty() {
             copies::sync(home, &adapted, check, Destination::Cli)?;
-            if !old.0.is_empty() || !next.0.is_empty() {
-                reconcile(home, &state, &old, &next, check)?;
+            if !old.0.is_empty() || profile.facts().workstation {
+                reconcile(
+                    home,
+                    &state,
+                    &old,
+                    &next,
+                    check,
+                    profile.facts().workstation,
+                )?;
             }
         }
         desktop
@@ -367,7 +380,7 @@ mod tests {
             assert!(recover(home, &state, &mut old, true).is_err());
             assert_eq!(fs::read_link(&link)?, root);
             recover(home, &state, &mut old, false)?;
-            reconcile(home, &state, &old, &pending.next, false)?;
+            reconcile(home, &state, &old, &pending.next, false, false)?;
             assert_eq!(fs::read_link(&link)?, root);
             let result = read_config(&dir.join("config.toml"))?;
             assert!(result.starts_with(unrelated) && result.ends_with(&after));

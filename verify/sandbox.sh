@@ -170,6 +170,7 @@ check_workstation_apps() {
   grep -Fxq 'alwaysApply: true' "$HOME/.cursor/plugins/local/ffss/rules/"*.mdc
   "$HOME/.local/share/mise/shims/grok" inspect --json | "$HOME/.local/share/mise/shims/jq" -e '
     any(.plugins[]; .name == "ffss" and .enabled and .trusted and (.path | contains("/.claude/") | not))
+    and (.externalCompat.cells | length > 0 and all(.[]; .enabled == false))
     and any(.projectInstructions[]; .path | contains("/agent-plugins/altaywtf-ffss/rules/"))
   ' >/dev/null
   ./dotfiles darwin check apps --profile workstation
