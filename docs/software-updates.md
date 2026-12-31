@@ -315,9 +315,10 @@ Stop the job itself when you turn the schedule off.
   already in progress. If one source fails, the other can still upload.
   The run then fails without checking the remote.
 - If fnox fails, the error names the upload or listing step and includes
-  the exit status. A `reported:` hint means the command printed a known
-  phrase. It may come from fnox or restic. The job hides the full output
-  because it can include private paths and credentials.
+  the exit status. Recall errors name the index, export or verify step. A
+  `reported:` hint means the command printed a known phrase. It may come from
+  fnox, restic or Recall. The job hides the full output because it can
+  include private paths and credentials.
 - Verification includes the `--health` checks. For new verified uploads it
   also matches the snapshot IDs on the receipts against the repository.
   Earlier history receipts have no ID and require a snapshot from today.

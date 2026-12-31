@@ -106,7 +106,7 @@ fn reported_failure(stderr: &[u8]) -> Option<&'static str> {
         ("token has expired", "credentials expired"),
         (
             "security token included in the request is invalid",
-            "credentials expired",
+            "credentials invalid or expired",
         ),
         ("requesttimetooskewed", "clock skew"),
         ("request time too skewed", "clock skew"),
@@ -164,6 +164,13 @@ fn command_output(cmd: &mut Command, stage: Option<&str>) -> io::Result<Vec<u8>>
     Ok(result.stdout)
 }
 
+fn recall(step: &str, paths: &[&Path]) -> io::Result<Vec<u8>> {
+    command_output(
+        Command::new("recall").arg(step).args(paths),
+        Some(&format!("transcript {step}")),
+    )
+}
+
 fn numbered(name: &str, prefix: &str, suffix: &str) -> bool {
     name.strip_prefix(prefix)
         .and_then(|s| s.strip_suffix(suffix))
@@ -207,8 +214,7 @@ fn verify(path: &Path) -> io::Result<Counts> {
     struct Receipt {
         counts: Counts,
     }
-    let Receipt { counts } =
-        serde_json::from_slice(&output(Command::new("recall").arg("verify").arg(path))?)?;
+    let Receipt { counts } = serde_json::from_slice(&recall("verify", &[path])?)?;
     if counts.message == 0 || counts.session == 0 {
         return Err(Error::other("The transcript archive is empty."));
     }
@@ -329,9 +335,9 @@ impl Job {
             };
             return self.upload(latest, verified);
         }
-        output(Command::new("recall").arg("index"))?;
+        recall("index", &[])?;
         store(&self.dir, "verification-pending", b"")?;
-        output(Command::new("recall").arg("export").arg(&self.archives))?;
+        recall("export", &[&self.archives])?;
         let latest = self
             .exported()?
             .pop()

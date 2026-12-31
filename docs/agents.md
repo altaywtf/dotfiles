@@ -233,7 +233,9 @@ mise run agents:update   # also updates plugins
 
 Both run [agent sync](../bootstrap/native/src/transaction/sync.rs).
 The [client adapters](../bootstrap/native/src/clients/) run each harness's commands.
-A failed harness does not stop the others.
+If one harness fails, sync still tries the others. Claude Code and Codex keep
+plugins you dropped from the selection until a later sync succeeds. A failed
+sync also stops `./dotfiles apply` before it renders the final Claude settings.
 After a failed sync, fix the error and rerun `mise run agents:sync` with the
 desired selection. [Recovery](../bootstrap/native/src/ownership/ledger.rs) can remove new installs
 that you dropped from the selection. Check each `Unconfirmed install` warning
