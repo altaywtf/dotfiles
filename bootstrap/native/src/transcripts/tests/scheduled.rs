@@ -625,19 +625,31 @@ fn only_the_verified_run_waits_for_an_answer_about_a_lost_upload() {
     let f = Fixture::configured();
     f.run("--enroll").unwrap();
     let fail = f.home.join("fail-upload");
-    fs::write(&fail, "").unwrap();
-    f.error(RUN);
+    fs::write(&fail, "private-stderr: permission denied at private-path").unwrap();
+    let error = f.error(RUN);
+    assert!(error.contains("transcripts upload: fnox failed"), "{error}");
+    assert!(error.contains("(reported: permission denied)"), "{error}");
+    assert!(!error.contains("private-") && !error.contains(f.home.to_str().unwrap()));
     assert!(f.has("upload-attempt") && !f.has("uploaded"));
     fs::remove_file(&fail).unwrap();
 
     // The listing fails until the stub has a snapshot file.
     for _ in 0..2 {
-        assert!(f.error(RUN).contains("Cannot confirm"));
+        let error = f.error(RUN);
+        assert!(error.contains("Cannot confirm"));
+        assert!(error.contains("list snapshots: fnox failed"), "{error}");
         assert!(f.has("upload-attempt") && !f.has("uploaded"));
     }
     assert_eq!(f.uploads("transcripts"), 1);
-    // A snapshot without the files is an answer.
     f.remote(&["transcripts"]);
+    let error = f.error(RUN);
+    assert!(
+        error.contains("list snapshot files: fnox failed"),
+        "{error}"
+    );
+    assert!(f.has("upload-attempt") && !f.has("uploaded"));
+    assert_eq!(f.uploads("transcripts"), 1);
+    // A snapshot without the files is an answer.
     fs::write(f.home.join("listing"), "").unwrap();
     let report = f.run(RUN).unwrap();
     assert!(report.contains("left no complete snapshot"), "{report}");
@@ -647,8 +659,10 @@ fn only_the_verified_run_waits_for_an_answer_about_a_lost_upload() {
     // The older command retries at once and never asks the repository.
     fs::remove_file(f.dir.join("uploaded")).unwrap();
     fs::remove_file(f.home.join("queries")).unwrap();
-    fs::write(&fail, "").unwrap();
-    f.error("--scheduled");
+    fs::write(&fail, "private-unknown").unwrap();
+    let error = f.error("--scheduled");
+    assert!(error.contains("transcripts upload: fnox failed"), "{error}");
+    assert!(!error.contains("reported:") && !error.contains("private-"));
     fs::remove_file(fail).unwrap();
     f.run("--scheduled").unwrap();
     assert!(!f.has("upload-attempt") && !f.home.join("queries").exists());

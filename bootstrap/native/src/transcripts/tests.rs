@@ -127,7 +127,11 @@ if test "$3" = codex-history; then
     exit 1
   fi
 fi
-test ! -e fail-upload
+if test -e fail-upload; then
+  echo private-stdout
+  /bin/cat fail-upload >&2
+  exit 1
+fi
 shift 3
 for item in "$@"; do /bin/cp -R "$item" "$destination/"; done"#,
         );
@@ -304,7 +308,11 @@ fn history_includes_only_committed_wal_rows() {
         )
         .unwrap();
     fs::write(f.home.join("fail-upload"), "").unwrap();
-    assert!(f.run("--history").is_err());
+    let (_, error) = f.run("--history").unwrap_err();
+    assert!(
+        error.contains("codex-history upload: fnox failed"),
+        "{error}"
+    );
     assert!(!f.dir.join("history-uploaded").exists());
     fs::remove_file(f.home.join("fail-upload")).unwrap();
     f.run("--history").unwrap();

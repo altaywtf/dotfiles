@@ -159,11 +159,11 @@ impl Job {
                 continue;
             }
             let id = snapshot_id(&snapshot.id)?;
-            let listing =
-                output(
-                    self.restic()
-                        .args(["ls", "--no-lock", "--no-cache", "--json", id]),
-                )?;
+            let listing = command_output(
+                self.restic()
+                    .args(["ls", "--no-lock", "--no-cache", "--json", id]),
+                Some("list snapshot files"),
+            )?;
             if holds(&listing, files)? {
                 return Ok(Some(snapshot.id));
             }
@@ -216,7 +216,10 @@ impl Job {
         if self.verified {
             cmd.arg("--json");
         }
-        let result = output(cmd.args(files.iter().map(|file| &file.path)))?;
+        let result = command_output(
+            cmd.args(files.iter().map(|file| &file.path)),
+            Some(&format!("{} upload", source.tag)),
+        )?;
         let id = if self.verified {
             backup_id(&result)?
         } else {

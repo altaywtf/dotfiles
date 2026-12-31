@@ -40,14 +40,17 @@ impl Job {
         let host =
             String::from_utf8(output(&mut Command::new("/bin/hostname"))?).map_err(Error::other)?;
         let host = host.trim();
-        let all: Vec<Snapshot> = serde_json::from_slice(&output(self.restic().args([
-            "snapshots",
-            "--no-lock",
-            "--no-cache",
-            "--json",
-            "--host",
-            host,
-        ]))?)?;
+        let all: Vec<Snapshot> = serde_json::from_slice(&command_output(
+            self.restic().args([
+                "snapshots",
+                "--no-lock",
+                "--no-cache",
+                "--json",
+                "--host",
+                host,
+            ]),
+            Some("list snapshots"),
+        )?)?;
         let mut snapshots = vec![];
         for snapshot in all {
             if snapshot.short_id.is_empty() {
