@@ -40,7 +40,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - &wax
-        uses: uinaf/wax/setup@e8bbcd5396e12c7c9900762a68417e0cce5586ce # v1.0.1
+        uses: uinaf/wax/setup@730dfc1cb23c916154b5613a83bb43392d18276e # v1.2.1
         with:
           version: "1.0.1"
           sha256: eada548251df5f4fd6a02147038e416fd83c83403049abab481919402a058723
