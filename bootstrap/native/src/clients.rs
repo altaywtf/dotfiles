@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 use wait_timeout::ChildExt;
 mod checkouts;
+mod grok;
 mod mcps;
 mod opencode;
 pub use opencode::PluginMode;
@@ -15,6 +16,7 @@ pub struct Clients {
     pub claude: Option<PathBuf>,
     pub codex: Option<PathBuf>,
     pub opencode: bool,
+    pub grok: bool,
 }
 
 pub(crate) struct Reply {
@@ -35,6 +37,9 @@ impl Clients {
         if self.opencode {
             result.push(Harness::Opencode);
         }
+        if self.grok {
+            result.push(Harness::Grok);
+        }
         result
     }
 
@@ -42,7 +47,7 @@ impl Clients {
         let binary = match h {
             Harness::Claude => self.claude.as_ref(),
             Harness::Codex => self.codex.as_ref(),
-            Harness::Opencode => None,
+            Harness::Opencode | Harness::Grok => None,
         }
         .ok_or_else(|| Error::other("Missing agent client"))?;
         execute(binary, args, &format!("{h:?}"))

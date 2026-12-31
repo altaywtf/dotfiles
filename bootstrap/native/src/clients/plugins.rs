@@ -25,7 +25,7 @@ fn inventory(h: Harness, text: &str) -> Option<BTreeSet<String>> {
                 ))
             })
             .collect(),
-        Harness::Opencode => None,
+        Harness::Opencode | Harness::Grok => None,
     }
 }
 
@@ -58,6 +58,7 @@ fn retained_rules_match_sync_without_rewriting_the_lock() -> io::Result<()> {
         claude: None,
         codex: Some("codex".into()),
         opencode: false,
+        grok: false,
     };
     let mut category = Category {
         entries: vec![],
@@ -135,7 +136,7 @@ impl Clients {
             |ledger| {
                 let mut failures = Vec::new();
                 for &h in &available {
-                    if h == Harness::Opencode {
+                    if matches!(h, Harness::Opencode | Harness::Grok) {
                         continue;
                     }
                     let selected: Vec<_> = category

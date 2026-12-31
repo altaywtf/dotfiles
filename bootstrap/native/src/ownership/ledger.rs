@@ -33,13 +33,18 @@ impl Item for Mcp {
     const KIND: &'static str = "mcps";
     const CLIENTS: &'static [Harness] = &[Harness::Claude, Harness::Codex];
     fn valid(entry: &Entry<Self>) -> bool {
-        catalog::name(&entry.item.name) && !entry.harnesses.contains(&Harness::Opencode)
+        catalog::name(&entry.item.name) && entry.harnesses.iter().all(|h| Self::CLIENTS.contains(h))
     }
 }
 
 impl Item for Plugin {
     const KIND: &'static str = "plugins";
-    const CLIENTS: &'static [Harness] = &[Harness::Claude, Harness::Codex, Harness::Opencode];
+    const CLIENTS: &'static [Harness] = &[
+        Harness::Claude,
+        Harness::Codex,
+        Harness::Opencode,
+        Harness::Grok,
+    ];
     fn valid(entry: &Entry<Self>) -> bool {
         serde_json::to_value(entry).is_ok_and(|v| catalog::plugin(v).is_ok())
     }
@@ -227,7 +232,7 @@ impl<T: Item> Ledger<T> {
         let mut failure = None;
         for entry in self.plan.removals() {
             for &h in &entry.harnesses {
-                if h == Harness::Opencode {
+                if matches!(h, Harness::Opencode | Harness::Grok) {
                     continue;
                 }
                 if !self.available.contains(&h) {

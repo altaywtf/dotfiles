@@ -27,7 +27,7 @@ fn check_tree(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn load(
+pub(in crate::clients) fn load(
     root: &Path,
     expected_name: &str,
     servers: &mut Map<String, Value>,

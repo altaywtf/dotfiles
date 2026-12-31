@@ -165,6 +165,13 @@ check_workstation_apps() {
   for cli in opencode claude codex grok; do
     PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" "$cli" --version
   done
+  test -L "$HOME/.grok/plugins/ffss"
+  test -f "$HOME/.cursor/plugins/local/ffss/plugin.json"
+  grep -Fxq 'alwaysApply: true' "$HOME/.cursor/plugins/local/ffss/rules/"*.mdc
+  "$HOME/.local/share/mise/shims/grok" inspect --json | "$HOME/.local/share/mise/shims/jq" -e '
+    any(.plugins[]; .name == "ffss" and .enabled and .trusted and (.path | contains("/.claude/") | not))
+    and any(.projectInstructions[]; .path | contains("/agent-plugins/altaywtf-ffss/rules/"))
+  ' >/dev/null
   ./dotfiles darwin check apps --profile workstation
   https_proxy=http://127.0.0.1:1 ./dotfiles darwin apply apps --profile workstation
   test "$(/usr/bin/plutil -extract CFBundleExecutable raw "$hex/Contents/Info.plist")" = blood-hex

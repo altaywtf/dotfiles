@@ -81,7 +81,10 @@ a replacement server. A stopped unit can still have child processes. Check
 for the server URL. If it still reports stopped after startup, inspect
 `journalctl --user -u dotfiles-opencode.service -b`.
 
-Use `.agents/skills` or a plugin for shared skills. OpenCode skips `.claude/skills`.
+Use `AGENTS.md` for project instructions and `.agents/skills` or a plugin for
+shared skills. The managed OpenCode service skips `CLAUDE.md` and `.claude/skills`.
+The service reads these environment settings at startup. Restart it when idle
+after changing them. The Claude Agent provider keeps its own account settings.
 If sync reports a change to service settings, restart the service when idle.
 
 On a macOS devbox, restart it through launchd. A service started over SSH may
@@ -102,6 +105,33 @@ Move hand edits out of the generated config before
 syncing. Use `~/.config/opencode/AGENTS.md` for additional global instructions.
 Call plugin skills by directory name without the marketplace prefix.
 Sign in to MCP servers through `/mcps`. If the skill catalog is stale, run `/reload`.
+
+## Grok Build
+
+Both workstation profiles use the `grok` harness for the CLI and editor.
+Select it explicitly in a plugin's `harnesses`. Sync reads the same Agent
+Plugins checkouts as OpenCode. Either client can use them on its own.
+
+- The CLI loads links in `~/.grok/plugins/`. Sync adds names to `[plugins].enabled`
+  and directories to `[paths].extra_rule_dirs` in `~/.grok/config.toml`.
+  For plugins that supply only `mcp.json`, sync prepares a CLI copy with
+  `.mcp.json` under `~/.local/share/dotfiles/grok/`.
+- The editor [rejects links outside its local folder](https://docs.grok.com/build/agents-window/plugins#test-plugins-locally).
+  Sync copies the manifest, skills and MCP file into `~/.cursor/plugins/local/`
+  and converts Markdown rules to always-on `.mdc` files. Reload the editor
+  after updating plugins. Enable local plugin imports if your organization
+  restricts them.
+
+Use trusted sources. Enabling a CLI plugin can activate its hooks and servers.
+Start a fresh CLI session after `mise run agents:update`. Run `grok inspect`
+to check paths and `./dotfiles agents check` to check managed files.
+Sync leaves unrelated entries alone. If it reports a conflict, move your
+edited plugin aside or reconcile the named config entry before retrying.
+
+The editor can also import Claude plugins. If both copies appear, turn off
+**Settings → Agents → Third-Party Imports**. This also stops imports of
+project Claude settings. The CLI recognizes top-level `CLAUDE.md` even with
+Claude compatibility off. Keep shared instructions in `AGENTS.md`.
 
 ## Agent Checks
 

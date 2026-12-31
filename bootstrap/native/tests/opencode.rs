@@ -39,6 +39,7 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
         claude: None,
         codex: None,
         opencode: true,
+        grok: false,
     };
     let run = |profile, check| clients.opencode_config(home, &config, profile, &[], mode(check));
     assert!(run(WorkstationPersonal, true).is_err());
@@ -90,6 +91,7 @@ fn client() -> Clients {
         claude: None,
         codex: None,
         opencode: true,
+        grok: false,
     }
 }
 
@@ -256,7 +258,7 @@ fn service_drift_is_read_only_until_sync_and_invalid_env_is_preserved() -> io::R
     let config = home.join("config/opencode");
     let service = config.join("service.json");
     let run = |profile, check| client().opencode_config(home, &config, profile, &[], mode(check));
-    let managed = json!({"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1","OPENCODE_CLAUDE_PATH":home.join(".local/share/mise/shims/claude")});
+    let managed = json!({"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1","OPENCODE_DISABLE_CLAUDE_CODE_PROMPT":"1","OPENCODE_CLAUDE_PATH":home.join(".local/share/mise/shims/claude")});
     let read = || -> io::Result<Value> { Ok(serde_json::from_slice(&fs::read(&service)?)?) };
     run(DevboxPersonal, false)?;
     assert_eq!(read()?, json!({"env":managed}));
@@ -286,7 +288,7 @@ fn service_drift_is_read_only_until_sync_and_invalid_env_is_preserved() -> io::R
         assert_eq!(read()?, expected);
         run(DevboxPersonal, true)?;
     }
-    let workstation = json!({"env":{"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1","OTHER":"keep"}});
+    let workstation = json!({"env":{"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1","OPENCODE_DISABLE_CLAUDE_CODE_PROMPT":"1","OTHER":"keep"}});
     fs::write(&service, workstation.to_string())?;
     run(WorkstationPersonal, true)?;
     run(WorkstationPersonal, false)?;

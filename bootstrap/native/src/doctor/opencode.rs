@@ -54,6 +54,7 @@ fn settings(
         claude: rt.find("claude"),
         codex: rt.find("codex"),
         opencode: true,
+        grok: false,
     };
     let entries =
         clients.selected_rules(&rt.home.join(".local/state/dotfiles/agents"), repo, plugins)?;

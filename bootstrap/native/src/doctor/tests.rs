@@ -38,6 +38,7 @@ fn sync(rt: &Runtime, profile: Selection) {
         claude: None,
         codex: None,
         opencode: true,
+        grok: false,
     };
     clients
         .opencode_config(
@@ -311,6 +312,7 @@ fn retained_plugin_settings_keep_managed_probes() {
         claude: None,
         codex: None,
         opencode: true,
+        grok: false,
     };
     let category = catalog::load(&home, &home, Selection::Base)
         .unwrap()

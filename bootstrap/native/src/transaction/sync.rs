@@ -75,7 +75,7 @@ impl Transaction {
         let opencode = config("XDG_CONFIG_HOME", home.join(".config"))?.join("opencode");
         combine([
             clients.check_rules(home, &codex, &entries),
-            clients.opencode_config(home, &opencode, self.target, &entries, PluginMode::Check),
+            clients.shared_plugins(home, &opencode, self.target, &entries, PluginMode::Check),
             self.check(),
         ])
     }
@@ -134,7 +134,7 @@ impl Transaction {
             combine([
                 clients.claude_rules(home, entries),
                 clients.codex_rules(home, &codex, entries),
-                clients.opencode_config(
+                clients.shared_plugins(
                     home,
                     &opencode,
                     self.target,
@@ -164,6 +164,7 @@ impl Clients {
             claude: client("claude"),
             codex: client("codex"),
             opencode: client("opencode").is_some() || desktop(home),
+            grok: client("grok").is_some(),
         }
     }
 }
@@ -220,7 +221,7 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
     if check {
         tx.check_agents(Path::new("."))
             .map_err(|e| (1, e.to_string()))?;
-        return Ok("Checked agent rules and OpenCode settings".into());
+        return Ok("Checked agent rules and managed plugin settings".into());
     }
     tx.sync_agents(Path::new("."), update)
         .map_err(|e| (1, format!("Sync failed: {e}")))?;

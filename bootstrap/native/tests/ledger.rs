@@ -1,5 +1,5 @@
 use dotfiles::{
-    catalog::Overlay,
+    catalog::{Overlay, Plugin},
     ownership::{
         Entry,
         Harness::*,
@@ -125,10 +125,69 @@ fn unavailable_clients_do_not_initialize_and_invalid_locks_stop_cleanup() -> io:
     for bad in [
         json!({"version":2,"mcps":[]}),
         json!({"version":1,"mcps":[{"name":"--bad","harnesses":["claude"]}]}),
+        json!({"version":1,"mcps":[{"name":"work","harnesses":["grok"]}]}),
         json!({"version":1,"mcps":[],"overlays":{"relative":[]}}),
     ] {
         fs::write(&path, bad.to_string())?;
         assert!(open().is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn grok_plugin_locks_and_journals_are_valid_but_mcp_journals_reject_grok() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let plugin = Plugin {
+        name: "work".into(),
+        marketplace: "example/kit".into(),
+        marketplace_id: "kit".into(),
+    };
+    let selected = [Entry {
+        item: plugin.clone(),
+        harnesses: vec![Grok],
+    }];
+    let lock = dir.path().join("plugins.lock.json");
+    let journal = dir.path().join("plugins.lock.json.installs");
+    let record = json!([{
+        "state":"installed",
+        "entry":{
+            "name":"work",
+            "marketplace":"example/kit",
+            "marketplaceId":"kit",
+            "harnesses":["grok"]
+        }
+    }]);
+    fs::write(&journal, record.to_string())?;
+    let ledger =
+        Ledger::<Plugin>::open(dir.path(), dir.path(), &selected, &Overlay::Absent, &[Grok])?;
+    ledger.reconcile(|_| Ok(()), |_, _| panic!())?;
+    assert!(!journal.exists());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&lock)?)?["plugins"],
+        json!([{
+            "name":"work",
+            "marketplace":"example/kit",
+            "marketplaceId":"kit",
+            "harnesses":["grok"]
+        }])
+    );
+    let mcp_journal = dir.path().join("mcps.lock.json.installs");
+    fs::write(
+        &mcp_journal,
+        json!([{
+            "state":"installed",
+            "entry":{"name":"work","harnesses":["grok"]}
+        }])
+        .to_string(),
+    )?;
+    assert!(Ledger::<Mcp>::open(dir.path(), dir.path(), &[], &Overlay::Absent, &[Grok]).is_err());
+    assert_eq!(
+        fs::read_to_string(&mcp_journal)?,
+        json!([{
+            "state":"installed",
+            "entry":{"name":"work","harnesses":["grok"]}
+        }])
+        .to_string()
+    );
     Ok(())
 }

@@ -19,6 +19,7 @@ signal-hook = { version = "0.3", default-features = false }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 toml = "1"
+toml_edit = { version = "0.25.22", default-features = false, features = ["parse", "display"] }
 url = "2"
 wait-timeout = "0.2"
 

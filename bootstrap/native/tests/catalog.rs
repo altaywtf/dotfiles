@@ -197,7 +197,12 @@ fn tracked_plugins_and_paper_follow_profile_selection() {
         assert_eq!(shared[0].item.marketplace, "altaywtf/ffss");
         assert_eq!(
             shared[0].harnesses,
-            [Harness::Claude, Harness::Codex, Harness::Opencode]
+            [
+                Harness::Claude,
+                Harness::Codex,
+                Harness::Opencode,
+                Harness::Grok
+            ]
         );
     }
     assert!(
@@ -357,6 +362,74 @@ fn identical_servers_collapse_and_local_servers_append_without_shadowing() {
     )
     .unwrap();
     rejected(home, "agents/local.json: local url must use https");
+}
+
+#[test]
+fn grok_is_explicit_for_plugins_and_rejected_for_mcps() {
+    let tmp = fixture();
+    let home = tmp.path();
+    let layers = home.join("agents/layers.json");
+    let local = home.join("agents/local.json");
+    let plugin = |name: &str, harnesses: Option<Vec<&str>>| {
+        let mut row = json!({"marketplace":"fixture/kit","name":name});
+        if let Some(harnesses) = harnesses {
+            row["harnesses"] = json!(harnesses);
+        }
+        row
+    };
+    fs::write(
+        &layers,
+        json!({
+            "base":{"plugins":[
+                plugin("grok", Some(vec!["grok"])),
+                plugin("default", None),
+                plugin("all", Some(vec!["grok","opencode","codex","claude"]))
+            ]},
+            "devbox":{},
+            "workstation":{},
+            "personal":{}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let c = load(home, home, Base).unwrap();
+    assert_eq!(c.plugins.entries[0].harnesses, [Harness::Grok]);
+    assert_eq!(
+        c.plugins.entries[1].harnesses,
+        [Harness::Claude, Harness::Codex, Harness::Opencode]
+    );
+    assert_eq!(
+        c.plugins.entries[2].harnesses,
+        [
+            Harness::Claude,
+            Harness::Codex,
+            Harness::Opencode,
+            Harness::Grok
+        ]
+    );
+    fs::write(
+        &local,
+        json!({"plugins":[plugin("local-grok", Some(vec!["grok"]))]}).to_string(),
+    )
+    .unwrap();
+    let c = load(home, home, Base).unwrap();
+    assert_eq!(c.plugins.entries[3].harnesses, [Harness::Grok]);
+    fs::remove_file(&local).unwrap();
+    let mcp = json!({"name":"work","url":"https://example.org","harnesses":["grok"]});
+    fs::write(
+        &layers,
+        json!({"base":{"mcps":[mcp.clone()]},"devbox":{},"workstation":{},"personal":{}})
+            .to_string(),
+    )
+    .unwrap();
+    rejected(home, "harnesses must be a unique");
+    fs::write(
+        &layers,
+        r#"{"base":{},"devbox":{},"workstation":{},"personal":{}}"#,
+    )
+    .unwrap();
+    fs::write(&local, json!({"mcps":[mcp]}).to_string()).unwrap();
+    rejected(home, "harnesses must be a unique");
 }
 
 #[test]
