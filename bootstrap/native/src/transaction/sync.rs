@@ -75,7 +75,7 @@ impl Transaction {
         let opencode = config("XDG_CONFIG_HOME", home.join(".config"))?.join("opencode");
         combine([
             clients.check_rules(home, &codex, &entries),
-            clients.opencode_config(home, &opencode, self.target, &entries, PluginMode::Check),
+            clients.shared_plugins(home, &opencode, self.target, &entries, PluginMode::Check),
             self.check(),
         ])
     }
@@ -134,7 +134,7 @@ impl Transaction {
             combine([
                 clients.claude_rules(home, entries),
                 clients.codex_rules(home, &codex, entries),
-                clients.opencode_config(
+                clients.shared_plugins(
                     home,
                     &opencode,
                     self.target,
@@ -164,6 +164,7 @@ impl Clients {
             claude: client("claude"),
             codex: client("codex"),
             opencode: client("opencode").is_some() || desktop(home),
+            grok: client("grok").is_some(),
         }
     }
 }

@@ -1,10 +1,40 @@
-use super::{capture, rules::private};
+use super::{
+    PluginMode, capture,
+    rules::{Markets, private},
+};
 use crate::{catalog::Plugin, checked};
 use std::{
+    collections::BTreeSet,
     io::{self, Error},
     path::{Path, PathBuf},
     process::Command,
 };
+
+#[derive(Default)]
+pub(super) struct Checkouts {
+    updated: BTreeSet<String>,
+}
+
+impl Checkouts {
+    pub(super) fn resolve(
+        &mut self,
+        home: &Path,
+        plugin: &Plugin,
+        mode: PluginMode,
+    ) -> io::Result<PathBuf> {
+        let update = mode == PluginMode::Update && !self.updated.contains(&plugin.marketplace_id);
+        let base = root(home, plugin, mode == PluginMode::Check, update)?;
+        if update {
+            self.updated.insert(plugin.marketplace_id.clone());
+        }
+        if base.join("plugin.json").try_exists()? {
+            Ok(base)
+        } else {
+            Markets::local_plugin(&base, plugin)?
+                .ok_or_else(|| Error::other("Missing plugin manifest"))
+        }
+    }
+}
 
 fn git(home: &Path, dir: &Path, args: &[&str]) -> io::Result<String> {
     // Set the mask in the child only, including files created by fast-forwards.

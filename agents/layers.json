@@ -5,7 +5,7 @@
         "marketplace": "altaywtf/ffss",
         "marketplaceId": "altaywtf-ffss",
         "name": "ffss",
-        "harnesses": ["claude", "codex", "opencode"]
+        "harnesses": ["claude", "codex", "opencode", "grok"]
       }
     ]
   },
@@ -17,13 +17,13 @@
         "marketplace": "altaywtf/ops",
         "marketplaceId": "altay-personal",
         "name": "ops",
-        "harnesses": ["claude", "codex", "opencode"]
+        "harnesses": ["claude", "codex", "opencode", "grok"]
       },
       {
         "marketplace": "putdotio/putstack",
         "marketplaceId": "putdotio",
         "name": "putstack",
-        "harnesses": ["claude", "codex", "opencode"]
+        "harnesses": ["claude", "codex", "opencode", "grok"]
       }
     ]
   }

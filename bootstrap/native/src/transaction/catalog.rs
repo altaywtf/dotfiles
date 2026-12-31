@@ -119,6 +119,9 @@ fn harnesses(value: Option<Value>, plugins: bool) -> io::Result<Vec<Harness>> {
     let Some(value) = value else {
         return Ok(allowed);
     };
+    if plugins {
+        allowed.push(Harness::Grok);
+    }
     let bad_list =
         || Error::other("harnesses must be a unique non-empty subset of supported clients");
     let mut list: Vec<Harness> = serde_json::from_value(value).map_err(|_| bad_list())?;

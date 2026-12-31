@@ -48,6 +48,7 @@ esac
         claude: Some(client("claude")?),
         codex: Some(client("codex")?),
         opencode: false,
+        grok: false,
     };
     let category = Category {
         overlay: Overlay::Absent,

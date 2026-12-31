@@ -34,6 +34,7 @@ fn rule_sources_stay_inside_their_marketplace() -> io::Result<()> {
         claude: Some("claude".into()),
         codex: None,
         opencode: false,
+        grok: false,
     };
     let sync = |source: &std::path::Path| {
         fs::write(
@@ -93,6 +94,7 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
         claude: Some("claude".into()),
         codex: Some(cli),
         opencode: false,
+        grok: false,
     };
     let selected = [Entry {
         item: Plugin {
@@ -172,6 +174,7 @@ echo '{"installed":[{"name":"sample","version":"1","marketplaceName":"kit","inst
         claude: None,
         codex: clients.codex.clone(),
         opencode: false,
+        grok: false,
     };
     absent.check_rules(home, &codex, &selected)?;
     fs::write(&link, "foreign")?;
@@ -231,6 +234,7 @@ fn claude_links_retire_only_after_all_selected_paths_are_safe() -> io::Result<()
         claude: Some("claude".into()),
         codex: None,
         opencode: false,
+        grok: false,
     };
     let sync = || clients.claude_rules(home, &selected);
     fs::create_dir(&link)?;

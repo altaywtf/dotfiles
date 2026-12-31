@@ -9,6 +9,7 @@ pub enum Harness {
     Claude,
     Codex,
     Opencode,
+    Grok,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]

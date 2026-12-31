@@ -1,6 +1,6 @@
 use super::{
     Clients, Harness, checkouts,
-    rules::{Markets, digest, fragments, private},
+    rules::{digest, fragments, private},
 };
 use crate::{Selection, catalog::Plugin, checked, ownership::Entry, transaction::store};
 use serde_json::{Map, Value, json};
@@ -9,7 +9,7 @@ use std::{
     io::{self, Error},
     path::Path,
 };
-mod manifest;
+pub(super) mod manifest;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PluginMode {
@@ -98,7 +98,10 @@ fn service(home: &Path, dir: &Path, devbox: bool, check: bool) -> io::Result<()>
     if !env.values().all(Value::is_string) {
         return Err(invalid());
     }
-    let mut managed = json!({"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1"});
+    let mut managed = json!({
+        "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1",
+        "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT":"1"
+    });
     let shim = serde_json::to_value(home.join(".local/share/mise/shims/claude"))?;
     let stale = !devbox && env.get("OPENCODE_CLAUDE_PATH") == Some(&shim);
     if devbox {
@@ -129,6 +132,25 @@ impl Clients {
         entries: &[Entry<Plugin>],
         mode: PluginMode,
     ) -> io::Result<()> {
+        self.opencode_with(
+            home,
+            dir,
+            profile,
+            entries,
+            mode,
+            &mut checkouts::Checkouts::default(),
+        )
+    }
+
+    pub(super) fn opencode_with(
+        &self,
+        home: &Path,
+        dir: &Path,
+        profile: Selection,
+        entries: &[Entry<Plugin>],
+        mode: PluginMode,
+        checkouts: &mut checkouts::Checkouts,
+    ) -> io::Result<()> {
         if !self.opencode {
             return Ok(());
         }
@@ -153,7 +175,6 @@ impl Clients {
         };
         let facts = profile.facts();
         let check = mode == PluginMode::Check;
-        let mut updated = std::collections::BTreeSet::new();
         let mut instructions = Vec::new();
         let mut skills = Vec::new();
         let mut servers = Map::new();
@@ -169,14 +190,7 @@ impl Clients {
             .filter(|e| e.harnesses.contains(&Harness::Opencode))
         {
             let plugin = &entry.item;
-            let update = mode == PluginMode::Update && updated.insert(&plugin.marketplace_id);
-            let base = checkouts::root(home, plugin, check, update)?;
-            let root = if base.join("plugin.json").try_exists()? {
-                base
-            } else {
-                Markets::local_plugin(&base, plugin)?
-                    .ok_or_else(|| Error::other("Missing OpenCode plugin manifest"))?
-            };
+            let root = checkouts.resolve(home, plugin, mode)?;
             manifest::load(&root, &plugin.name, &mut servers)?;
             let path = root.join("skills");
             if path.try_exists()? {

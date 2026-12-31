@@ -71,6 +71,7 @@ fn label(h: Harness) -> &'static str {
         Harness::Claude => "Claude Code",
         Harness::Codex => "Codex",
         Harness::Opencode => "OpenCode",
+        Harness::Grok => "Grok",
     }
 }
 
