@@ -1,6 +1,17 @@
-use dotfiles::{Selection::*, clients::Clients};
+use dotfiles::{
+    Selection::*,
+    clients::{Clients, PluginMode},
+};
 use serde_json::Value;
 use std::{fs, io};
+
+fn mode(check: bool) -> PluginMode {
+    if check {
+        PluginMode::Check
+    } else {
+        PluginMode::Sync
+    }
+}
 
 #[test]
 fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
@@ -29,7 +40,7 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
         codex: None,
         opencode: true,
     };
-    let run = |profile, check| clients.opencode_config(home, &config, profile, &[], check);
+    let run = |profile, check| clients.opencode_config(home, &config, profile, &[], mode(check));
     assert!(run(WorkstationPersonal, true).is_err());
     assert!(!target.exists());
     run(WorkstationPersonal, false)?;
@@ -64,7 +75,7 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
     let invalid = home.join(std::ffi::OsStr::from_bytes(&[0xff]));
     assert!(
         clients
-            .opencode_config(&invalid, &config, Devbox, &[], false)
+            .opencode_config(&invalid, &config, Devbox, &[], PluginMode::Sync)
             .is_err()
     );
     let edited = format!("{text} // local");
@@ -91,16 +102,12 @@ fn plugin_and_server_selection_survives_failed_refresh_and_profile_changes() -> 
     use serde_json::json;
     let tmp = tempfile::tempdir()?;
     let home = tmp.path();
-    let root = home.join(".claude/plugins/marketplaces/fixture");
+    let root = home.join("fixture");
     let config = home.join(".config/opencode");
     let file = config.join("opencode.jsonc");
     for path in [".claude-plugin", "skills/demo", "rules"] {
         fs::create_dir_all(root.join(path))?;
     }
-    fs::write(
-        home.join(".claude/plugins/known_marketplaces.json"),
-        json!({"fixture":{"installLocation":root}}).to_string(),
-    )?;
     fs::write(
         root.join(".claude-plugin/marketplace.json"),
         r#"{"plugins":[{"name":"kit","source":"./"}]}"#,
@@ -120,7 +127,7 @@ fn plugin_and_server_selection_survives_failed_refresh_and_profile_changes() -> 
         let plugin = Entry {
             item: Plugin {
                 name: "kit".into(),
-                marketplace: "fixture/kit".into(),
+                marketplace: root.to_str().unwrap().into(),
                 marketplace_id: "fixture".into(),
             },
             harnesses: if active {
@@ -129,7 +136,7 @@ fn plugin_and_server_selection_survives_failed_refresh_and_profile_changes() -> 
                 vec![Claude]
             },
         };
-        client().opencode_config(home, &config, profile, &[plugin], check)
+        client().opencode_config(home, &config, profile, &[plugin], mode(check))
     };
     for (profile, has_paper, has_browse) in [
         (WorkstationPersonal, true, true),
@@ -204,8 +211,8 @@ fn account_order_uses_only_safe_personal_fragments() -> io::Result<()> {
     let local = home.join(".config/dotfiles");
     fs::create_dir_all(&local)?;
     let run = |profile| -> io::Result<Value> {
-        client().opencode_config(home, &config, profile, &[], false)?;
-        client().opencode_config(home, &config, profile, &[], true)?;
+        client().opencode_config(home, &config, profile, &[], PluginMode::Sync)?;
+        client().opencode_config(home, &config, profile, &[], PluginMode::Check)?;
         let text = fs::read_to_string(&file)?;
         Ok(serde_json::from_str(text.split_once('\n').unwrap().1)?)
     };
@@ -248,7 +255,7 @@ fn service_drift_is_read_only_until_sync_and_invalid_env_is_preserved() -> io::R
     let home = tmp.path();
     let config = home.join("config/opencode");
     let service = config.join("service.json");
-    let run = |profile, check| client().opencode_config(home, &config, profile, &[], check);
+    let run = |profile, check| client().opencode_config(home, &config, profile, &[], mode(check));
     let managed = json!({"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1","OPENCODE_CLAUDE_PATH":home.join(".local/share/mise/shims/claude")});
     let read = || -> io::Result<Value> { Ok(serde_json::from_slice(&fs::read(&service)?)?) };
     run(DevboxPersonal, false)?;

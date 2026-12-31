@@ -446,6 +446,10 @@ cmp chezmoi/dot_zprofile ~/.zprofile
 test -n "$(find ~/.ssh/config -type f -perm 0600)"
 managed diff
 expect_clean
+if [ -f ~/.config/opencode/opencode.jsonc ]; then
+  test -f ~/.local/share/agent-plugins/altaywtf-ffss/plugin.json
+  grep -Fq '/.local/share/agent-plugins/altaywtf-ffss/skills' ~/.config/opencode/opencode.jsonc
+fi
 if [ "$1" = workstation ]; then
   grep -q '"browse"' ~/.config/opencode/opencode.jsonc
   check_workstation_apps

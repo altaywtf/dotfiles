@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     catalog::{Category, Plugin},
-    clients::Clients,
+    clients::{Clients, PluginMode},
 };
 use serde::Deserialize;
 use std::{
@@ -57,7 +57,7 @@ fn settings(
     };
     let entries =
         clients.selected_rules(&rt.home.join(".local/state/dotfiles/agents"), repo, plugins)?;
-    clients.opencode_config(rt.home, &dir, profile, &entries, true)?;
+    clients.opencode_config(rt.home, &dir, profile, &entries, PluginMode::Check)?;
     let file = dir.join("opencode.jsonc");
     crate::checked(&file, false)?;
     let text = fs::read_to_string(file)?;

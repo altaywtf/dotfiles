@@ -564,6 +564,61 @@ fn rule_composition_filters_clients_and_keeps_the_last_complete_file() -> io::Re
 }
 
 #[test]
+fn opencode_sync_and_check_need_no_vendor_clients_or_marketplaces() -> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    fs::rename(home.join("bin/codex"), home.join("bin/opencode"))?;
+    fs::remove_file(home.join("bin/claude"))?;
+    let source = home.join("portable");
+    fs::create_dir_all(source.join("skills/demo"))?;
+    fs::create_dir(source.join("rules"))?;
+    fs::write(source.join("rules/guide.md"), "A rule")?;
+    fs::write(
+        source.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"kit"}"#,
+    )?;
+    fs::write(
+        source.join("mcp.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"demo":{"type":"streamable-http","url":"https://example.org/mcp"}}}"#,
+    )?;
+    let entry =
+        json!({"name":"kit","marketplaceId":"demo","marketplace":source,"harnesses":["opencode"]});
+    write_layers(home, json!([entry]), json!([]))?;
+    let file = home.join(".config/opencode/opencode.jsonc");
+    let check = || {
+        Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", home.join("bin"))
+            .current_dir(home)
+            .args(["agents", "check"])
+            .output()
+    };
+    assert!(t.run(home, false, 0)?.0.is_empty());
+    assert!(!home.join(".claude").exists());
+    let original = fs::read_to_string(&file)?;
+    let settings: Value = serde_json::from_str(original.split_once('\n').unwrap().1)?;
+    assert_eq!(settings["skills"], json!([source.join("skills")]));
+    assert_eq!(settings["instructions"], json!([source.join("rules/*.md")]));
+    assert_eq!(
+        settings["mcp"]["servers"]["demo"]["url"],
+        "https://example.org/mcp"
+    );
+    assert!(t.run(home, true, 0)?.0.is_empty());
+    assert_eq!(fs::read_to_string(&file)?, original);
+    let result = check()?;
+    assert!(result.status.success(), "{result:?}");
+    fs::write(
+        source.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"other"}"#,
+    )?;
+    assert!(!check()?.status.success());
+    t.run(home, false, 1)?;
+    assert_eq!(fs::read_to_string(&file)?, original);
+    Ok(())
+}
+
+#[test]
 fn opencode_runs_after_other_clients_fail_and_blocks_publication_on_error() -> io::Result<()> {
     let t = Setup::new()?;
     let home = &t.home;
@@ -579,11 +634,15 @@ fn opencode_runs_after_other_clients_fail_and_blocks_publication_on_error() -> i
     let before = fs::read(&file)?;
     assert!(!t.lock.exists());
     t.fail(&[], "")?;
-    write_layers(home, shared(), json!([]))?;
+    write_layers(
+        home,
+        json!([{"name":"one","marketplaceId":"kit","marketplace":home.join("missing"), "harnesses":["opencode"]}]),
+        json!([]),
+    )?;
     assert!(
         t.run(home, false, 1)?
             .1
-            .contains("Missing OpenCode marketplace checkout")
+            .contains("Missing OpenCode plugin manifest")
     );
     assert!(!t.lock.exists());
     assert_eq!(fs::read(file)?, before);

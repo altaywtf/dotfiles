@@ -243,9 +243,16 @@ impl Markets {
         let Some(location) = self.0.get(&p.marketplace_id) else {
             return Ok(None);
         };
-        let path = location.root.join(".claude-plugin/marketplace.json");
+        Self::local_plugin(&location.root, p)
+    }
+
+    pub(super) fn local_plugin(base: &Path, p: &Plugin) -> io::Result<Option<PathBuf>> {
+        let path = base.join(".claude-plugin/marketplace.json");
         if !path.try_exists()? {
             return Ok(None);
+        }
+        if !path.canonicalize()?.starts_with(base.canonicalize()?) {
+            return Err(Error::other("Linked manifest escapes marketplace"));
         }
         let market: Market = serde_json::from_slice(&fs::read(path)?)?;
         let source = market
@@ -254,18 +261,14 @@ impl Markets {
             .find(|s| s.name == p.name)
             .and_then(|s| s.source.as_str())
             .ok_or_else(|| Error::other("Missing local plugin source"))?;
-        let root = location.root.join(source);
-        if !root.starts_with(&location.root) || root.components().any(|c| c == Component::ParentDir)
-        {
+        let root = base.join(source);
+        if !root.starts_with(base) || root.components().any(|c| c == Component::ParentDir) {
             return Err(Error::other("Plugin source escapes marketplace"));
         }
         if !root.try_exists()? {
             return Ok(None);
         }
-        if !root
-            .canonicalize()?
-            .starts_with(location.root.canonicalize()?)
-        {
+        if !root.canonicalize()?.starts_with(base.canonicalize()?) {
             return Err(Error::other("Linked plugin escapes marketplace"));
         }
         Ok(Some(root.components().collect()))
