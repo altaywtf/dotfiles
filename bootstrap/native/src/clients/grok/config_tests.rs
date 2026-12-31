@@ -3,6 +3,22 @@ use std::io;
 use toml_edit::{DocumentMut, Item, Value};
 
 #[test]
+fn inline_compat_settings_keep_explicit_overrides() -> io::Result<()> {
+    for src in [
+        "[compat]\nclaude = { skills = true }\n",
+        "compat = { claude = { skills = true } }\n",
+        "compat.claude.skills = true\n",
+    ] {
+        let out = super::native_defaults(src)?;
+        let parsed: toml::Value = toml::from_str(&out).unwrap();
+        assert_eq!(parsed["compat"]["claude"]["skills"].as_bool(), Some(true));
+        assert_eq!(parsed["compat"]["cursor"]["hooks"].as_bool(), Some(false));
+        assert_eq!(super::native_defaults(&out)?, out);
+    }
+    Ok(())
+}
+
+#[test]
 fn compat_defaults_preserve_explicit_choices_and_native_servers() -> io::Result<()> {
     let source =
         "[compat.claude]\nskills = true # local\n[mcp_servers.demo]\ncommand = 'example'\n";

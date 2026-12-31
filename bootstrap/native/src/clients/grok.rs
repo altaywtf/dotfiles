@@ -293,7 +293,12 @@ impl Clients {
             }
         }
         let desktop = copies::sync(home, &roots, check, Destination::Editor);
-        if !profile.facts().workstation || self.grok || !old.0.is_empty() {
+        if !profile.facts().workstation
+            || self.grok
+            || !old.0.is_empty()
+            || (checked(&home.join(".grok"), true)?
+                && checked(&home.join(".grok/config.toml"), false)?)
+        {
             copies::sync(home, &adapted, check, Destination::Cli)?;
             if !old.0.is_empty() || profile.facts().workstation {
                 reconcile(

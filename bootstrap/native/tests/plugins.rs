@@ -611,6 +611,15 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     fs::create_dir(home.join(".grok"))?;
     let user = "# local\n[plugins]\nenabled = [\"user\"]\n";
     fs::write(&config, user)?;
+    fs::rename(home.join("bin/grok"), home.join("held"))?;
+    write_layers(home, json!([]), json!([]))?;
+    assert!(!check()?.status.success());
+    assert_eq!(fs::read_to_string(&config)?, user);
+    t.run(home, false, 0)?;
+    assert!(fs::read_to_string(&config)?.contains("[compat.claude]"));
+    assert!(check()?.status.success());
+    fs::rename(home.join("held"), home.join("bin/grok"))?;
+    write_layers(home, json!([entry]), json!([]))?;
     assert!(t.run(home, false, 0)?.0.is_empty());
     assert_eq!(fs::read_link(&link)?, root);
     let first = fs::read_to_string(&config)?;
