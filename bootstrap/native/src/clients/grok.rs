@@ -2,7 +2,7 @@ use super::{
     Clients, Harness, PluginMode,
     checkouts::Checkouts,
     opencode::manifest,
-    rules::{fragments, private},
+    rules::{digest, fragments, private},
 };
 use crate::{
     Selection,
@@ -24,12 +24,13 @@ mod copies;
 use copies::Destination;
 
 const RECEIPT: &str = "grok.json";
+const PENDING: &str = "grok.pending.json";
 
 #[derive(Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(transparent)]
 struct Managed(BTreeMap<String, Link>);
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Link {
     root: PathBuf,
@@ -54,13 +55,64 @@ impl Managed {
             return Ok(Self::default());
         }
         let saved: Self = serde_json::from_slice(&fs::read(file)?)?;
-        for (name, link) in &saved.0 {
+        saved.validate()?;
+        Ok(saved)
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        for (name, link) in &self.0 {
             if !catalog::name(name) || !link.root.is_absolute() {
                 return Err(Error::other("Invalid Grok plugin receipt"));
             }
         }
-        Ok(saved)
+        Ok(())
     }
+}
+
+// The config write follows every link change. Its digest distinguishes a
+// committed config from an interrupted link update without storing user TOML.
+#[derive(Deserialize, Serialize)]
+struct Pending {
+    next: Managed,
+    config_change: Option<String>,
+}
+
+fn recover(home: &Path, state: &Path, old: &mut Managed, check: bool) -> io::Result<()> {
+    let path = state.join(PENDING);
+    if !checked(&path, false)? {
+        return Ok(());
+    }
+    if check {
+        return Err(Error::other(
+            "Interrupted Grok sync; run mise run agents:sync",
+        ));
+    }
+    let pending: Pending = serde_json::from_slice(&fs::read(&path)?)?;
+    pending.next.validate()?;
+    let dir = home.join(".grok");
+    checked(&dir, true)?;
+    let plugins = dir.join("plugins");
+    checked(&plugins, true)?;
+    if old != &pending.next {
+        if let Some(hash) = pending.config_change
+            && digest(read_config(&dir.join("config.toml"))?.as_bytes()) == hash
+        {
+            store(state, RECEIPT, &serde_json::to_vec(&pending.next)?)?;
+            *old = pending.next;
+        } else {
+            // Discard only links attributable to the interrupted change.
+            // Normal reconciliation recreates any missing links still wanted.
+            for (name, link) in &pending.next.0 {
+                let file = plugins.join(name);
+                if old.0.get(name).map(|l| &l.root) != Some(&link.root)
+                    && target(&file)?.as_ref() == Some(&link.root)
+                {
+                    fs::remove_file(file)?;
+                }
+            }
+        }
+    }
+    fs::remove_file(path)
 }
 
 fn read_config(path: &Path) -> io::Result<String> {
@@ -132,6 +184,11 @@ fn reconcile(
     private(&dir)?;
     private(&plugins)?;
     private(state)?;
+    let pending = Pending {
+        next: Managed(next.0.clone()),
+        config_change: (before != after).then(|| digest(after.as_bytes())),
+    };
+    store(state, PENDING, &serde_json::to_vec(&pending)?)?;
     for (path, current, wanted) in changes {
         if target(&path)? != current {
             return Err(Error::other("Grok link changed during sync"));
@@ -149,7 +206,8 @@ fn reconcile(
         }
         store(&dir, "config.toml", after.as_bytes())?;
     }
-    store(state, RECEIPT, &serde_json::to_vec(next)?)
+    store(state, RECEIPT, &serde_json::to_vec(next)?)?;
+    fs::remove_file(state.join(PENDING))
 }
 
 impl Clients {
@@ -179,7 +237,9 @@ impl Clients {
         checkouts: &mut Checkouts,
     ) -> io::Result<()> {
         let state = home.join(".local/state/dotfiles/agents");
-        let old = Managed::load(&state)?;
+        let check = mode == PluginMode::Check;
+        let mut old = Managed::load(&state)?;
+        recover(home, &state, &mut old, check)?;
         let mut next = Managed::default();
         let mut roots = BTreeMap::new();
         let mut adapted = BTreeMap::new();
@@ -221,14 +281,59 @@ impl Clients {
                 }
             }
         }
-        let check = mode == PluginMode::Check;
         let desktop = copies::sync(home, &roots, check, Destination::Editor);
-        if !profile.facts().workstation || self.grok {
+        if !profile.facts().workstation || self.grok || !old.0.is_empty() {
             copies::sync(home, &adapted, check, Destination::Cli)?;
             if !old.0.is_empty() || !next.0.is_empty() {
                 reconcile(home, &state, &old, &next, check)?;
             }
         }
         desktop
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recover_interrupted_grok_sync_before_and_after_config_write() -> io::Result<()> {
+        for committed in [false, true] {
+            let tmp = tempfile::tempdir()?;
+            let home = tmp.path();
+            let state = home.join("state");
+            let dir = home.join(".grok");
+            private(&state)?;
+            private(&dir.join("plugins"))?;
+            let link = dir.join("plugins/sample");
+            let root = home.join("checkout");
+            let next = Managed(BTreeMap::from([(
+                "sample".into(),
+                Link {
+                    root: root.clone(),
+                    rules: None,
+                },
+            )]));
+            let after = config::render("", &[], &[], &next.names(), &[])?;
+            let pending = Pending {
+                next,
+                config_change: Some(digest(after.as_bytes())),
+            };
+            store(&state, PENDING, &serde_json::to_vec(&pending)?)?;
+            symlink(&root, &link)?;
+            if committed {
+                store(&dir, "config.toml", after.as_bytes())?;
+            }
+            let mut old = Managed::load(&state)?;
+            assert!(recover(home, &state, &mut old, true).is_err());
+            assert_eq!(fs::read_link(&link)?, root);
+            recover(home, &state, &mut old, false)?;
+            reconcile(home, &state, &old, &pending.next, false)?;
+            assert_eq!(fs::read_link(&link)?, root);
+            assert_eq!(read_config(&dir.join("config.toml"))?, after);
+            assert!(!state.join(PENDING).exists());
+            assert!(Managed::load(&state)? == pending.next);
+        }
+        Ok(())
     }
 }

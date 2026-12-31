@@ -221,7 +221,7 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<String, (u8, String)> 
     if check {
         tx.check_agents(Path::new("."))
             .map_err(|e| (1, e.to_string()))?;
-        return Ok("Checked agent rules and OpenCode settings".into());
+        return Ok("Checked agent rules and managed plugin settings".into());
     }
     tx.sync_agents(Path::new("."), update)
         .map_err(|e| (1, format!("Sync failed: {e}")))?;

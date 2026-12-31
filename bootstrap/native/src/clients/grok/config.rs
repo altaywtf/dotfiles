@@ -57,6 +57,14 @@ fn merge(
     if old == next {
         return Ok(());
     }
+    let annotated = table.get_key_value(key).is_some_and(|(k, v)| {
+        let decor = k.leaf_decor();
+        [decor.prefix(), decor.suffix()]
+            .into_iter()
+            .flatten()
+            .any(|s| s.as_str().is_some_and(|s| s.contains('#')))
+            || v.to_string().contains('#')
+    });
     let array = table
         .entry(key)
         .or_insert(Item::Value(Value::Array(Array::new())))
@@ -69,7 +77,7 @@ fn merge(
     for value in next.iter().filter(|v| !old.contains(v)) {
         array.push(value.as_str());
     }
-    if array.is_empty() {
+    if array.is_empty() && !annotated {
         table.remove(key);
         let decor = table.decor();
         if table.is_empty()

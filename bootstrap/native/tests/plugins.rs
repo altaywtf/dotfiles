@@ -573,6 +573,15 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     fs::rename(home.join("bin/codex"), home.join("bin/grok"))?;
     fs::remove_file(home.join("bin/claude"))?;
     fs::write(home.join(".config/dotfiles/profile"), "workstation\n")?;
+    if !cfg!(target_os = "macos") {
+        assert!(
+            t.run(home, false, 3)?
+                .1
+                .contains("workstation requires macOS")
+        );
+        assert!(!home.join(".grok").exists() && !home.join(".cursor").exists());
+        return Ok(());
+    }
     let root = home.join("portable");
     fs::create_dir_all(root.join("skills/demo"))?;
     fs::create_dir(root.join("rules"))?;
@@ -638,6 +647,8 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     t.run(home, false, 0)?;
     assert_eq!(fs::read_link(&link)?, dest);
     write_layers(home, json!([]), json!([]))?;
+    fs::remove_file(home.join("bin/grok"))?;
+    assert!(!check()?.status.success());
     t.run(home, false, 0)?;
     assert!(!link.is_symlink() && !copy.exists() && !dest.exists());
     assert_eq!(fs::read_to_string(config)?, user);

@@ -132,6 +132,15 @@ fn keeps_table_with_user_settings_after_removal() -> io::Result<()> {
 }
 
 #[test]
+fn retiring_the_last_rule_directory_keeps_the_users_note() -> io::Result<()> {
+    let source = "[paths]\n# personal rules\nextra_rule_dirs = [\"/old\"] # keep\n";
+    let out = render(source, &[], &owned(&["/old"]), &[], &[])?;
+    assert!(out.contains("# personal rules") && out.contains("# keep"));
+    assert!(strings(&out, "paths", "extra_rule_dirs").is_empty());
+    Ok(())
+}
+
+#[test]
 fn keeps_table_comment_on_clean_removal() -> io::Result<()> {
     let source = "# my plugins\n[plugins]\nenabled = [\"alpha\"]\n";
     let out = render(source, &owned(&["alpha"]), &[], &[], &[])?;
