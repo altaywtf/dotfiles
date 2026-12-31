@@ -19,14 +19,14 @@ sudo apt-get install -y git curl libatomic1 zsh lynis age clang
 arch=$(dpkg --print-architecture)
 case "$arch" in
   amd64)
-    mise_version=v2026.12.21
+    mise_version=v2026.12.22
     mise_arch=x64
-    mise_sha256=43f7f3f2176f0cbf5ff69345604c86d55d6dacf062a73c5a4805b952afe406c0
+    mise_sha256=6fccfeffe5fc872215209080c227cd2fd7705eb6d586fec0b4508f8fe06ce0ed
     ;;
   arm64)
-    mise_version=v2026.12.21
+    mise_version=v2026.12.22
     mise_arch=arm64
-    mise_sha256=fefd730df3d53ff0049cc8d376c7e06fe982cce05db4dbbfd617494c2d805f18
+    mise_sha256=bd96a50b5d339bd5e95792fb179036ac97fcd42ae2dbe751ca84bfd8a614aa41
     ;;
 esac
 curl -fsSLo /tmp/mise "https://github.com/jdx/mise/releases/download/${mise_version}/mise-${mise_version}-linux-${mise_arch}"
