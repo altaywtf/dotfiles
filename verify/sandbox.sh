@@ -155,6 +155,16 @@ check_upgrade() {
 
 check_workstation_apps() {
   local hex="$HOME/Applications/Blood Hex.app"
+  local app cli cask
+  for cask in opencode-desktop claude chatgpt grok-build-app; do
+    grep -Fxq "cask \"$cask\"" homebrew/Brewfile.workstation
+  done
+  for app in OpenCode Claude ChatGPT "Grok Build"; do
+    test -d "/Applications/$app.app"
+  done
+  for cli in opencode claude codex grok; do
+    PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" "$cli" --version
+  done
   ./dotfiles darwin check apps --profile workstation
   https_proxy=http://127.0.0.1:1 ./dotfiles darwin apply apps --profile workstation
   test "$(/usr/bin/plutil -extract CFBundleExecutable raw "$hex/Contents/Info.plist")" = blood-hex

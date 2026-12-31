@@ -142,7 +142,8 @@ fn observe_selection(selection: &str) -> io::Result<()> {
         ("crabbox --version", shared),
         ("putemu --version", shared),
         ("putio version", shared),
-        ("opencode --version", devbox),
+        ("opencode --version", devbox || workstation),
+        ("grok --version", workstation),
         ("op --version", workstation),
         (
             "/Applications/OpenCode.app/Contents/Resources/opencode-cli --version",
