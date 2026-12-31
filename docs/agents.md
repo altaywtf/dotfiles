@@ -139,14 +139,18 @@ Run `mise run agents:sync` again. If the CLI settings match either the
 previous or the pending plugin selection, sync repairs the links and
 preserves unrelated settings.
 
-If sync reports edited entries, back up `~/.grok/config.toml`. Compare
-`[plugins].enabled` and `[paths].extra_rule_dirs` with `grok.json` and
-the `next` field in `grok.pending.json` under `~/.local/state/dotfiles/agents/`.
-On first install, a missing `grok.json` means the previous selection was
-empty. Each plugin name is a key. Include its `rules` path only when present.
-Restore the managed entries for one selection in both arrays, leaving
-other entries alone. Keep both receipts and rerun `mise run agents:sync`,
-then `./dotfiles agents check`.
+If sync reports edited entries, back up `~/.grok/config.toml`. Look in
+`~/.local/state/dotfiles/agents/` without changing the receipts:
+
+- For an ordinary edit, restore the selection in `grok.json`.
+- If `grok.pending.json` exists, you can also restore its `next` selection.
+  On first install, a missing `grok.json` means the previous selection was empty.
+
+Use one selection for both arrays. Include each plugin name once in
+`[plugins].enabled` and each non-null `rules` path once in
+`[paths].extra_rule_dirs`. Remove managed entries outside that selection
+and leave unrelated entries alone. Run `mise run agents:sync`, then
+`./dotfiles agents check`.
 
 ## Agent Checks
 
