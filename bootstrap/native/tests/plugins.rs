@@ -611,6 +611,38 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     fs::create_dir(home.join(".grok"))?;
     let user = "# local\n[plugins]\nenabled = [\"user\"]\n";
     fs::write(&config, user)?;
+    fs::rename(home.join("bin/grok"), home.join("held"))?;
+    write_layers(home, json!([]), json!([]))?;
+    assert!(!check()?.status.success());
+    assert_eq!(fs::read_to_string(&config)?, user);
+    t.run(home, false, 0)?;
+    assert!(fs::read_to_string(&config)?.contains("[compat.claude]"));
+    assert!(check()?.status.success());
+    write_layers(home, json!([entry]), json!([]))?;
+    let manual = user.replace("user", "kit");
+    fs::write(&config, &manual)?;
+    t.run(home, false, 0)?;
+    assert!(check()?.status.success());
+    assert!(fs::read_to_string(&config)?.starts_with(&manual));
+    assert!(!home.join(".grok/plugins").exists());
+    assert!(!home.join(".local/state/dotfiles/agents/grok.json").exists());
+    let mcp = r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"demo":{"type":"streamable-http","url":"https://example.org/mcp"}}}"#;
+    fs::write(root.join("mcp.json"), mcp)?;
+    let adapted = home.join(".local/share/dotfiles/grok/kit");
+    t.run(home, false, 0)?;
+    assert!(!adapted.exists());
+    fs::rename(home.join("held"), home.join("bin/grok"))?;
+    t.run(home, false, 1)?;
+    assert!(adapted.exists());
+    fs::rename(home.join("bin/grok"), home.join("held"))?;
+    write_layers(home, json!([]), json!([]))?;
+    t.run(home, false, 0)?;
+    assert!(!adapted.exists());
+    assert!(fs::read_to_string(&config)?.starts_with(&manual));
+    fs::remove_file(root.join("mcp.json"))?;
+    write_layers(home, json!([entry]), json!([]))?;
+    fs::write(&config, user)?;
+    fs::rename(home.join("held"), home.join("bin/grok"))?;
     assert!(t.run(home, false, 0)?.0.is_empty());
     assert_eq!(fs::read_link(&link)?, root);
     let first = fs::read_to_string(&config)?;
@@ -622,7 +654,6 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     t.run(home, false, 0)?;
     assert_eq!(fs::read_to_string(&config)?, first);
     fs::write(root.join("skills/demo/SKILL.md"), "Second")?;
-    let mcp = r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"demo":{"type":"streamable-http","url":"https://example.org/mcp"}}}"#;
     fs::write(root.join("mcp.json"), mcp)?;
     assert!(!check()?.status.success());
     assert_eq!(
@@ -651,7 +682,14 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     assert!(!check()?.status.success());
     t.run(home, false, 0)?;
     assert!(!link.is_symlink() && !copy.exists() && !dest.exists());
-    assert_eq!(fs::read_to_string(config)?, user);
+    let retired = fs::read_to_string(config)?;
+    assert!(retired.starts_with(user) && !retired.contains("kit"));
+    for vendor in ["claude", "cursor", "codex"] {
+        let settings: toml::Value = toml::from_str(&retired).unwrap();
+        for key in ["skills", "rules", "agents", "mcps", "hooks", "sessions"] {
+            assert_eq!(settings["compat"][vendor][key].as_bool(), Some(false));
+        }
+    }
     assert!(root.join("plugin.json").exists());
     Ok(())
 }

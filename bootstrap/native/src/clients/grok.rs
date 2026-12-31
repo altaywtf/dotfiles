@@ -129,6 +129,13 @@ fn read_config(path: &Path) -> io::Result<String> {
     }
 }
 
+fn write_config(dir: &Path, before: &str, after: &str) -> io::Result<()> {
+    if read_config(&dir.join("config.toml"))? != before {
+        return Err(Error::other("Grok configuration changed during sync"));
+    }
+    store(dir, "config.toml", after.as_bytes())
+}
+
 fn target(path: &Path) -> io::Result<Option<PathBuf>> {
     match fs::read_link(path) {
         Ok(dest) => Ok(Some(dest)),
@@ -146,6 +153,7 @@ fn reconcile(
     old: &Managed,
     next: &Managed,
     check: bool,
+    workstation: bool,
 ) -> io::Result<()> {
     let dir = home.join(".grok");
     let plugins = dir.join("plugins");
@@ -160,6 +168,11 @@ fn reconcile(
         &next.names(),
         &next.dirs(),
     )?;
+    let after = if workstation {
+        config::native_defaults(&after)?
+    } else {
+        after
+    };
     let mut changes = Vec::new();
     for name in old
         .0
@@ -206,10 +219,7 @@ fn reconcile(
         }
     }
     if before != after {
-        if read_config(&file)? != before {
-            return Err(Error::other("Grok configuration changed during sync"));
-        }
-        store(&dir, "config.toml", after.as_bytes())?;
+        write_config(&dir, &before, &after)?;
     }
     store(state, RECEIPT, &serde_json::to_vec(next)?)?;
     fs::remove_file(state.join(PENDING))
@@ -287,10 +297,35 @@ impl Clients {
             }
         }
         let desktop = copies::sync(home, &roots, check, Destination::Editor);
-        if !profile.facts().workstation || self.grok || !old.0.is_empty() {
+        if profile.facts().workstation && !self.grok && old.0.is_empty() {
+            // Copy receipts can precede link ownership if installation was interrupted.
+            copies::sync(home, &adapted, check, Destination::ExistingCli)?;
+            // An existing config alone does not give us ownership of CLI plugins.
+            let dir = home.join(".grok");
+            let file = dir.join("config.toml");
+            if checked(&dir, true)? && checked(&file, false)? {
+                let before = read_config(&file)?;
+                let after = config::native_defaults(&before)?;
+                if before != after {
+                    if check {
+                        return Err(Error::other(
+                            "Missing Grok compatibility defaults; run mise run agents:sync",
+                        ));
+                    }
+                    write_config(&dir, &before, &after)?;
+                }
+            }
+        } else {
             copies::sync(home, &adapted, check, Destination::Cli)?;
-            if !old.0.is_empty() || !next.0.is_empty() {
-                reconcile(home, &state, &old, &next, check)?;
+            if !old.0.is_empty() || profile.facts().workstation {
+                reconcile(
+                    home,
+                    &state,
+                    &old,
+                    &next,
+                    check,
+                    profile.facts().workstation,
+                )?;
             }
         }
         desktop
@@ -367,7 +402,7 @@ mod tests {
             assert!(recover(home, &state, &mut old, true).is_err());
             assert_eq!(fs::read_link(&link)?, root);
             recover(home, &state, &mut old, false)?;
-            reconcile(home, &state, &old, &pending.next, false)?;
+            reconcile(home, &state, &old, &pending.next, false, false)?;
             assert_eq!(fs::read_link(&link)?, root);
             let result = read_config(&dir.join("config.toml"))?;
             assert!(result.starts_with(unrelated) && result.ends_with(&after));

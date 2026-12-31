@@ -5,6 +5,42 @@ fn invalid() -> Error {
     Error::other("Invalid Grok configuration: expected TOML tables and string arrays")
 }
 
+pub(super) fn native_defaults(source: &str) -> io::Result<String> {
+    let mut doc = source.parse::<DocumentMut>().map_err(|_| invalid())?;
+    let mut parent = Table::new();
+    parent.set_implicit(true);
+    let compat = doc.entry("compat").or_insert(Item::Table(parent));
+    let inline = compat.is_inline_table();
+    let compat = compat
+        .as_table_like_mut()
+        .ok_or_else(|| Error::other("Expected a table for compat"))?;
+    for vendor in ["claude", "cursor", "codex"] {
+        let table = compat
+            .entry(vendor)
+            .or_insert_with(|| {
+                if inline {
+                    toml_edit::value(toml_edit::InlineTable::new())
+                } else {
+                    Item::Table(Table::new())
+                }
+            })
+            .as_table_like_mut()
+            .ok_or_else(|| Error::other(format!("Expected a table for compat.{vendor}")))?;
+        for key in ["skills", "rules", "agents", "mcps", "hooks", "sessions"] {
+            if !table
+                .entry(key)
+                .or_insert(toml_edit::value(false))
+                .is_bool()
+            {
+                return Err(Error::other(format!(
+                    "Expected a boolean for compat.{vendor}.{key}"
+                )));
+            }
+        }
+    }
+    Ok(doc.to_string())
+}
+
 fn strings<'a>(table: &'a Table, key: &str) -> io::Result<Vec<&'a str>> {
     let Some(field) = table.get(key) else {
         return Ok(Vec::new());
