@@ -750,6 +750,36 @@ fn opencode_sync_and_check_need_no_vendor_clients_or_marketplaces() -> io::Resul
 }
 
 #[test]
+fn opencode_restart_notice_appears_only_when_sync_changes_service_settings() -> io::Result<()> {
+    let t = Setup::new()?;
+    let home = &t.home;
+    fs::rename(home.join("bin/codex"), home.join("bin/opencode"))?;
+    fs::remove_file(home.join("bin/claude"))?;
+    write_layers(home, json!([]), json!([]))?;
+    let notice = "Restart the OpenCode service when idle";
+    let service = home.join(".config/opencode/service.json");
+    for changed in [true, false] {
+        assert_eq!(t.run(home, false, 0)?.1.contains(notice), changed);
+    }
+    fs::write(&service, "{}")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", home.join("bin"))
+        .current_dir(home)
+        .args(["agents", "check"])
+        .output()?;
+    let text = [out.stdout, out.stderr].concat();
+    let text = String::from_utf8_lossy(&text);
+    assert!(!out.status.success() && text.contains("service.json"));
+    assert!(!text.contains(notice), "{text}");
+    assert_eq!(fs::read_to_string(&service)?, "{}");
+    let (calls, out) = t.run(home, false, 0)?;
+    assert!(calls.is_empty() && out.contains(notice), "{calls}{out}");
+    Ok(())
+}
+
+#[test]
 fn opencode_runs_after_other_clients_fail_and_blocks_publication_on_error() -> io::Result<()> {
     let t = Setup::new()?;
     let home = &t.home;

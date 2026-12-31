@@ -60,6 +60,7 @@ if test "$1" = snapshot; then
   exec "$REAL_RECALL" "$@"
 fi
 echo "$1" >> calls
+if test -e "leak-$1"; then echo private-stdout; echo private-stderr >&2; exit 1; fi
 case "$1" in
  index) test ! -e fail-index ;;
  export) /bin/mkdir -p "$2"; echo fixture > "$2/recall-1.jsonl" ;;
@@ -216,6 +217,10 @@ fn child_failures_report_only_known_safe_categories() {
             "ExpiredToken: security token included in the request is invalid",
             "credentials expired",
         ),
+        (
+            "InvalidClientTokenId: The security token included in the request is invalid",
+            "credentials invalid or expired",
+        ),
         ("Fatal: RequestTimeTooSkewed at /private/path", "clock skew"),
         ("Fatal: NoSuchBucket at /private/path", "bucket not found"),
         (
@@ -257,6 +262,23 @@ fn child_failures_report_only_known_safe_categories() {
         !error.contains("reported:") && !error.contains("private"),
         "{error}"
     );
+}
+
+#[test]
+fn recall_failures_name_the_step_without_output() {
+    for step in ["index", "export", "verify"] {
+        let f = Fixture::new();
+        f.enable("enabled");
+        fs::write(f.home.join(format!("leak-{step}")), "").unwrap();
+        let (_, error) = f.run("--scheduled").unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "transcript {step}: recall failed (exit status: 1)"
+            )),
+            "{error}"
+        );
+        assert!(!error.contains("private"), "{error}");
+    }
 }
 
 #[test]

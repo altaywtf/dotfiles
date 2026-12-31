@@ -120,7 +120,11 @@ fn service(home: &Path, dir: &Path, devbox: bool, check: bool) -> io::Result<()>
         before.as_deref(),
         &format!("{}\n", serde_json::to_string_pretty(&doc)?),
         check,
-    )
+    )?;
+    println!(
+        "OpenCode service settings changed. Restart the OpenCode service when idle (docs/agents.md#opencode)."
+    );
+    Ok(())
 }
 
 impl Clients {
