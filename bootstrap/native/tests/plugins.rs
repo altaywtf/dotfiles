@@ -572,58 +572,73 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     let home = &t.home;
     fs::rename(home.join("bin/codex"), home.join("bin/grok"))?;
     fs::remove_file(home.join("bin/claude"))?;
-    fs::write(home.join(".config/dotfiles/profile"),"workstation\n")?;
+    fs::write(home.join(".config/dotfiles/profile"), "workstation\n")?;
     let root = home.join("portable");
     fs::create_dir_all(root.join("skills/demo"))?;
     fs::create_dir(root.join("rules"))?;
-    fs::write(root.join("skills/demo/SKILL.md"),"First")?;
-    fs::write(root.join("rules/guide.md"),"A rule")?;
-    fs::write(root.join("plugin.json"),
-        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"kit"}"#)?;
-    let entry = json!({"name":"kit","marketplaceId":"demo","marketplace":root,"harnesses":["grok"]});
-    write_layers(home, json!([entry]),json!([]))?;
+    fs::write(root.join("skills/demo/SKILL.md"), "First")?;
+    fs::write(root.join("rules/guide.md"), "A rule")?;
+    fs::write(
+        root.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"kit"}"#,
+    )?;
+    let entry =
+        json!({"name":"kit","marketplaceId":"demo","marketplace":root,"harnesses":["grok"]});
+    write_layers(home, json!([entry]), json!([]))?;
     let config = home.join(".grok/config.toml");
     let link = home.join(".grok/plugins/kit");
     let copy = home.join(".cursor/plugins/local/kit");
-    let check = || Command::new(env!("CARGO_BIN_EXE_dotfiles")).env_clear()
-        .env("HOME", home).env("PATH", home.join("bin")).current_dir(home)
-        .args(["agents","check"]).output();
+    let check = || {
+        Command::new(env!("CARGO_BIN_EXE_dotfiles"))
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", home.join("bin"))
+            .current_dir(home)
+            .args(["agents", "check"])
+            .output()
+    };
     assert!(!check()?.status.success());
     assert!(!config.exists() && !copy.exists());
     fs::create_dir(home.join(".grok"))?;
     let user = "# local\n[plugins]\nenabled = [\"user\"]\n";
-    fs::write(&config,user)?;
-    assert!(t.run(home,false,0)?.0.is_empty());
-    assert_eq!(fs::read_link(&link)?,root);
+    fs::write(&config, user)?;
+    assert!(t.run(home, false, 0)?.0.is_empty());
+    assert_eq!(fs::read_link(&link)?, root);
     let first = fs::read_to_string(&config)?;
     assert!(first.contains(root.join("rules").to_str().unwrap()));
     assert!(first.contains("user") && first.contains("kit"));
     assert!(fs::read_to_string(copy.join("rules/guide.mdc"))?.contains("alwaysApply: true"));
     assert!(!home.join(".claude").exists() && !home.join(".config/opencode").exists());
     assert!(check()?.status.success());
-    t.run(home,false,0)?;
+    t.run(home, false, 0)?;
     assert_eq!(fs::read_to_string(&config)?, first);
-    fs::write(root.join("skills/demo/SKILL.md"),"Second")?;
+    fs::write(root.join("skills/demo/SKILL.md"), "Second")?;
     let mcp = r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"demo":{"type":"streamable-http","url":"https://example.org/mcp"}}}"#;
-    fs::write(root.join("mcp.json"),mcp)?;
+    fs::write(root.join("mcp.json"), mcp)?;
     assert!(!check()?.status.success());
-    assert_eq!(fs::read_to_string(copy.join("skills/demo/SKILL.md"))?,"First");
-    t.run(home,true,0)?;
-    assert_eq!(fs::read_to_string(link.join(".mcp.json"))?,mcp);
-    assert_eq!(fs::read_to_string(copy.join("mcp.json"))?,mcp);
-    assert_eq!(fs::read_to_string(copy.join("skills/demo/SKILL.md"))?,"Second");
+    assert_eq!(
+        fs::read_to_string(copy.join("skills/demo/SKILL.md"))?,
+        "First"
+    );
+    t.run(home, true, 0)?;
+    assert_eq!(fs::read_to_string(link.join(".mcp.json"))?, mcp);
+    assert_eq!(fs::read_to_string(copy.join("mcp.json"))?, mcp);
+    assert_eq!(
+        fs::read_to_string(copy.join("skills/demo/SKILL.md"))?,
+        "Second"
+    );
     assert!(!root.join(".mcp.json").exists());
     assert!(check()?.status.success());
     let dest = fs::read_link(&link)?;
     fs::remove_file(&link)?;
-    std::os::unix::fs::symlink(home.join("mine"),&link)?;
-    t.run(home,false,1)?;
-    assert_eq!(fs::read_link(&link)?,home.join("mine"));
+    std::os::unix::fs::symlink(home.join("mine"), &link)?;
+    t.run(home, false, 1)?;
+    assert_eq!(fs::read_link(&link)?, home.join("mine"));
     fs::remove_file(&link)?;
-    t.run(home,false,0)?;
-    assert_eq!(fs::read_link(&link)?,dest);
-    write_layers(home,json!([]),json!([]))?;
-    t.run(home,false,0)?;
+    t.run(home, false, 0)?;
+    assert_eq!(fs::read_link(&link)?, dest);
+    write_layers(home, json!([]), json!([]))?;
+    t.run(home, false, 0)?;
     assert!(!link.is_symlink() && !copy.exists() && !dest.exists());
     assert_eq!(fs::read_to_string(config)?, user);
     assert!(root.join("plugin.json").exists());
