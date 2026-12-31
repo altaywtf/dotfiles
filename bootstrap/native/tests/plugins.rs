@@ -618,8 +618,16 @@ fn grok_sync_without_other_clients_updates_and_retires_owned_files() -> io::Resu
     t.run(home, false, 0)?;
     assert!(fs::read_to_string(&config)?.contains("[compat.claude]"));
     assert!(check()?.status.success());
-    fs::rename(home.join("held"), home.join("bin/grok"))?;
     write_layers(home, json!([entry]), json!([]))?;
+    let manual = user.replace("user", "kit");
+    fs::write(&config, &manual)?;
+    t.run(home, false, 0)?;
+    assert!(check()?.status.success());
+    assert!(fs::read_to_string(&config)?.starts_with(&manual));
+    assert!(!home.join(".grok/plugins").exists());
+    assert!(!home.join(".local/state/dotfiles/agents/grok.json").exists());
+    fs::write(&config, user)?;
+    fs::rename(home.join("held"), home.join("bin/grok"))?;
     assert!(t.run(home, false, 0)?.0.is_empty());
     assert_eq!(fs::read_link(&link)?, root);
     let first = fs::read_to_string(&config)?;

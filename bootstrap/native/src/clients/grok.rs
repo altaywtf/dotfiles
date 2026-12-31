@@ -129,6 +129,13 @@ fn read_config(path: &Path) -> io::Result<String> {
     }
 }
 
+fn write_config(dir: &Path, before: &str, after: &str) -> io::Result<()> {
+    if read_config(&dir.join("config.toml"))? != before {
+        return Err(Error::other("Grok configuration changed during sync"));
+    }
+    store(dir, "config.toml", after.as_bytes())
+}
+
 fn target(path: &Path) -> io::Result<Option<PathBuf>> {
     match fs::read_link(path) {
         Ok(dest) => Ok(Some(dest)),
@@ -212,10 +219,7 @@ fn reconcile(
         }
     }
     if before != after {
-        if read_config(&file)? != before {
-            return Err(Error::other("Grok configuration changed during sync"));
-        }
-        store(&dir, "config.toml", after.as_bytes())?;
+        write_config(&dir, &before, &after)?;
     }
     store(state, RECEIPT, &serde_json::to_vec(next)?)?;
     fs::remove_file(state.join(PENDING))
@@ -293,12 +297,23 @@ impl Clients {
             }
         }
         let desktop = copies::sync(home, &roots, check, Destination::Editor);
-        if !profile.facts().workstation
-            || self.grok
-            || !old.0.is_empty()
-            || (checked(&home.join(".grok"), true)?
-                && checked(&home.join(".grok/config.toml"), false)?)
-        {
+        if profile.facts().workstation && !self.grok && old.0.is_empty() {
+            // An existing config alone does not give us ownership of CLI plugins.
+            let dir = home.join(".grok");
+            let file = dir.join("config.toml");
+            if checked(&dir, true)? && checked(&file, false)? {
+                let before = read_config(&file)?;
+                let after = config::native_defaults(&before)?;
+                if before != after {
+                    if check {
+                        return Err(Error::other(
+                            "Missing Grok compatibility defaults; run mise run agents:sync",
+                        ));
+                    }
+                    write_config(&dir, &before, &after)?;
+                }
+            }
+        } else {
             copies::sync(home, &adapted, check, Destination::Cli)?;
             if !old.0.is_empty() || profile.facts().workstation {
                 reconcile(
