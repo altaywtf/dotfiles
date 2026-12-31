@@ -2,7 +2,7 @@ use super::{
     Clients, Harness, PluginMode,
     checkouts::Checkouts,
     opencode::manifest,
-    rules::{digest, fragments, private},
+    rules::{fragments, private},
 };
 use crate::{
     Selection,
@@ -69,12 +69,11 @@ impl Managed {
     }
 }
 
-// The config write follows every link change. Its digest distinguishes a
-// committed config from an interrupted link update without storing user TOML.
+// The config write follows every link change. Validate the transition in
+// either direction so unrelated edits never affect recovery.
 #[derive(Deserialize, Serialize)]
 struct Pending {
     next: Managed,
-    config_change: Option<String>,
 }
 
 fn recover(home: &Path, state: &Path, old: &mut Managed, check: bool) -> io::Result<()> {
@@ -94,9 +93,19 @@ fn recover(home: &Path, state: &Path, old: &mut Managed, check: bool) -> io::Res
     let plugins = dir.join("plugins");
     checked(&plugins, true)?;
     if old != &pending.next {
-        if let Some(hash) = pending.config_change
-            && digest(read_config(&dir.join("config.toml"))?.as_bytes()) == hash
-        {
+        let current = read_config(&dir.join("config.toml"))?;
+        let transition = |from: &Managed, to: &Managed| {
+            config::render(
+                &current,
+                &from.names(),
+                &from.dirs(),
+                &to.names(),
+                &to.dirs(),
+            )
+        };
+        if transition(old, &pending.next).is_err() {
+            // A partial edit matching neither state needs manual reconciliation.
+            transition(&pending.next, old)?;
             store(state, RECEIPT, &serde_json::to_vec(&pending.next)?)?;
             *old = pending.next;
         } else {
@@ -186,7 +195,6 @@ fn reconcile(
     private(state)?;
     let pending = Pending {
         next: Managed(next.0.clone()),
-        config_change: (before != after).then(|| digest(after.as_bytes())),
     };
     store(state, PENDING, &serde_json::to_vec(&pending)?)?;
     for (path, current, wanted) in changes {
@@ -315,22 +323,20 @@ mod tests {
                 },
             )]));
             let after = config::render("", &[], &[], &next.names(), &[])?;
-            let pending = Pending {
-                next,
-                config_change: Some(digest(after.as_bytes())),
-            };
+            let pending = Pending { next };
             store(&state, PENDING, &serde_json::to_vec(&pending)?)?;
             symlink(&root, &link)?;
-            if committed {
-                store(&dir, "config.toml", after.as_bytes())?;
-            }
+            let unrelated = "theme = \"dark\"\n";
+            let current = format!("{unrelated}{}", if committed { &after } else { "" });
+            store(&dir, "config.toml", current.as_bytes())?;
             let mut old = Managed::load(&state)?;
             assert!(recover(home, &state, &mut old, true).is_err());
             assert_eq!(fs::read_link(&link)?, root);
             recover(home, &state, &mut old, false)?;
             reconcile(home, &state, &old, &pending.next, false)?;
             assert_eq!(fs::read_link(&link)?, root);
-            assert_eq!(read_config(&dir.join("config.toml"))?, after);
+            let result = read_config(&dir.join("config.toml"))?;
+            assert!(result.starts_with(unrelated) && result.ends_with(&after));
             assert!(!state.join(PENDING).exists());
             assert!(Managed::load(&state)? == pending.next);
         }
