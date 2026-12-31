@@ -18,7 +18,9 @@ fn git(home: &Path, dir: &Path, args: &[&str]) -> io::Result<String> {
         .env("HOME", home)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "/usr/bin/false")
-        .env("SSH_ASKPASS_REQUIRE", "never")
+        // Keep the user's SSH command but route even /dev/tty prompts to failure.
+        .env("SSH_ASKPASS", "/usr/bin/false")
+        .env("SSH_ASKPASS_REQUIRE", "force")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env_remove("GIT_DIR")
