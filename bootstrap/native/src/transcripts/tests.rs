@@ -198,6 +198,68 @@ fn sql(file: &Path, query: &str) {
 }
 
 #[test]
+fn child_failures_report_only_known_safe_categories() {
+    for (stderr, expected) in [
+        (
+            "Fatal: client.PutObject: AccessDenied at /private/path",
+            "access denied",
+        ),
+        (
+            "Fatal: client.PutObject: SignatureDoesNotMatch at /private/path",
+            "request signature mismatch",
+        ),
+        (
+            "Fatal: InvalidAccessKeyId at /private/path",
+            "invalid access key id",
+        ),
+        (
+            "ExpiredToken: security token included in the request is invalid",
+            "credentials expired",
+        ),
+        ("Fatal: RequestTimeTooSkewed at /private/path", "clock skew"),
+        ("Fatal: NoSuchBucket at /private/path", "bucket not found"),
+        (
+            "Fatal: context deadline exceeded at /private/path",
+            "timeout",
+        ),
+        (
+            "Fatal: connection reset by peer at /private/path",
+            "connection reset by peer",
+        ),
+        (
+            "x509: certificate signed by unknown authority at /private/path",
+            "certificate verification failed",
+        ),
+    ] {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "printf '%s' \"$1\" >&2; exit 1", "sh", stderr]);
+        let error = command_output(&mut command, Some("transcripts upload"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("(reported: {expected})")),
+            "{error}"
+        );
+        assert!(!error.contains("private"), "{error}");
+    }
+
+    let mut command = Command::new("/bin/sh");
+    command.args([
+        "-c",
+        "printf '%s' \"$1\" >&2; exit 1",
+        "sh",
+        "private-unknown",
+    ]);
+    let error = command_output(&mut command, Some("transcripts upload"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        !error.contains("reported:") && !error.contains("private"),
+        "{error}"
+    );
+}
+
+#[test]
 fn scheduled_opt_ins_and_clean_restore() {
     let f = Fixture::new();
     let history = "--scheduled --history";
