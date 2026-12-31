@@ -68,10 +68,24 @@ fn update(
     store(dir, file, after.as_bytes())
 }
 
-fn providers(home: &Path) -> io::Result<Option<Value>> {
+fn model(value: &Value) -> Option<&str> {
+    let name = value.as_str()?;
+    let (provider, id) = name.split_once('/')?;
+    let (id, variant) = id.split_once('#').unwrap_or((id, "default"));
+    let valid = |part: &str| {
+        !part.is_empty()
+            && !part.contains(|c: char| c == '#' || c.is_whitespace() || c.is_control())
+    };
+    [provider, id, variant]
+        .into_iter()
+        .all(valid)
+        .then_some(name)
+}
+
+fn personal(home: &Path, settings: &mut Value) -> io::Result<()> {
     let path = home.join(".config/dotfiles/opencode.json");
     if !path.try_exists()? && !path.is_symlink() {
-        return Ok(None);
+        return Ok(());
     }
     let invalid = || Error::other("Invalid OpenCode settings: expected nonempty claudeConfigDirs");
     let text = read(&path.canonicalize()?)?.ok_or_else(invalid)?;
@@ -92,9 +106,14 @@ fn providers(home: &Path) -> io::Result<Option<Value>> {
     {
         return Err(invalid());
     }
-    Ok(Some(
-        json!({"claude-agent":{"settings":{"configDir":dirs}}}),
-    ))
+    settings["providers"] = json!({"claude-agent":{"settings":{"configDir":dirs}}});
+    if let Some(value) = doc.get("subagentModel") {
+        let model = model(value).ok_or_else(|| {
+            Error::other("Invalid OpenCode settings: expected subagentModel as provider/model or provider/model#variant")
+        })?;
+        settings["agents"] = json!({"general":{"model":model},"explore":{"model":model}});
+    }
+    Ok(())
 }
 
 fn service(home: &Path, dir: &Path, devbox: bool, check: bool) -> io::Result<()> {
@@ -251,10 +270,8 @@ impl Clients {
             servers.insert("browse".into(),json!({"type":"local","command":[browse,"mcp"],"cwd":home,"pool":true,"environment":{"OPENCODE_BROWSER_RUNTIME":"auto-update"}}));
         }
         let mut settings = json!({"$schema":"https://opencode.ai/config.json","compaction":{"buffer":600000},"instructions":instructions,"skills":skills,"mcp":{"servers":servers}});
-        if facts.personal
-            && let Some(value) = providers(home)?
-        {
-            settings["providers"] = value;
+        if facts.personal {
+            personal(home, &mut settings)?;
         }
         let written = (|| {
             service(home, dir, facts.devbox, check)?;

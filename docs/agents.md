@@ -192,6 +192,10 @@ Keep private settings outside the generated files:
 
 - [Sign in to each Claude account](https://opencode.ai/docs/claude-agent#rotate-between-accounts)
   on each host. Leave `CLAUDE_CONFIG_DIR` unset for the default login.
+- In `opencode.json`, you can add `subagentModel` beside `claudeConfigDirs` to
+  set a default for OpenCode's `general` and `explore` subagents. Write it as
+  `provider/model` or `provider/model#variant`. A model named at launch still wins. Without it,
+  subagents use the parent session's model.
 - The user must own each fragment and its symlink target, and nobody else may
   write to it.
 - `keyCommand` runs without your shell's `PATH` or working directory.
