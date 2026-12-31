@@ -296,7 +296,10 @@ pub(super) fn sync(
     ) {
         let target = base.join(name);
         let before = current(&target)?;
-        if before.is_some() && before.as_ref() != saved.get(name) {
+        let tree = roots.get(name).map(|p| materialize(p, dest)).transpose()?;
+        let next = tree.as_ref().map(tree_digest);
+        // An interrupted sync can install a copy without recording it.
+        if before.is_some() && before != next && before.as_ref() != saved.get(name) {
             let reason = if saved.contains_key(name) {
                 "modified"
             } else {
@@ -307,8 +310,6 @@ pub(super) fn sync(
                 target.display()
             )));
         }
-        let tree = roots.get(name).map(|p| materialize(p, dest)).transpose()?;
-        let next = tree.as_ref().map(tree_digest);
         if before != next || next.as_ref() != saved.get(name) {
             changes.push((name.clone(), target, before, tree, next));
         }
