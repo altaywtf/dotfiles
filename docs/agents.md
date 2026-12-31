@@ -133,6 +133,25 @@ The editor can also import Claude plugins. If both copies appear, turn off
 project Claude settings. The CLI recognizes top-level `CLAUDE.md` even with
 Claude compatibility off. Keep shared instructions in `AGENTS.md`.
 
+### Recover an Interrupted Grok Sync
+
+Run `mise run agents:sync` again. If the CLI settings match either the
+previous or the pending plugin selection, sync repairs the links and
+preserves unrelated settings.
+
+If sync reports edited entries, back up `~/.grok/config.toml`. Look in
+`~/.local/state/dotfiles/agents/` without changing the receipts:
+
+- For an ordinary edit, restore the selection in `grok.json`.
+- If `grok.pending.json` exists, you can also restore its `next` selection.
+  On first install, a missing `grok.json` means the previous selection was empty.
+
+Use one selection for both arrays. Include each plugin name once in
+`[plugins].enabled` and each non-null `rules` path once in
+`[paths].extra_rule_dirs`. Remove managed entries outside that selection
+and leave unrelated entries alone. Run `mise run agents:sync`, then
+`./dotfiles agents check`.
+
 ## Agent Checks
 
 `mise run agents:doctor` checks the [local setup](../bootstrap/native/src/doctor.rs)
