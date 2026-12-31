@@ -127,6 +127,19 @@ fn profile_files_follow_role_platform_and_architecture() {
         );
         let linux = cfg!(target_os = "linux");
         let mac = cfg!(target_os = "macos");
+        let workstation = mac && profile.starts_with("workstation");
+        assert_eq!(
+            mise.lines().any(|s| s.starts_with("grok = ")),
+            workstation,
+            "{profile}"
+        );
+        assert_eq!(installed(".local/bin/opencode"), workstation, "{profile}");
+        if workstation {
+            assert_eq!(
+                fs::read_link(f.home.join(".local/bin/opencode")).unwrap(),
+                Path::new("/Applications/OpenCode.app/Contents/Resources/opencode-cli")
+            );
+        }
         for tool in [
             "openclaw/crabbox",
             "putdotio/homebrew-tap",

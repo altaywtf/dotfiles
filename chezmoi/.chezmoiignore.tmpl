@@ -2,6 +2,9 @@
 **
 {{ end }}
 .config/dotfiles/zshenv.local
+{{ if or (not .profile.workstation) (ne .chezmoi.os "darwin") }}
+.local/bin
+{{ end }}
 {{ if ne .chezmoi.os "darwin" }}
 Library
 {{ end }}

@@ -212,7 +212,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if ! command -v age-keygen >/dev/null; then brew install age; fi
-          brew install --cask opencode-desktop
+          brew install --cask opencode-desktop claude chatgpt grok-build-app
           mkdir "$RUNNER_TEMP/bootstrap-bin"
           ln -s "$(command -v mise)" "$RUNNER_TEMP/bootstrap-bin/mise"
           env -i HOME="$HOME" USER="$USER" CI=true TERM=xterm \
@@ -481,7 +481,7 @@ jobs:
 
       - *macos-candidate
       - name: Install the prerequisites
-        run: brew install mise && brew install --cask opencode-desktop
+        run: brew install mise && brew install --cask opencode-desktop claude chatgpt grok-build-app
 
       - name: Apply the profile to the runner's account
         env:

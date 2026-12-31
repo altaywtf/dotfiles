@@ -48,6 +48,7 @@ fn mise_templates_are_standalone_toml_with_exact_pins() {
         "darwin/mise.toml",
         "linux/mise.toml",
         "devbox/mise.toml",
+        "workstation/mise.toml",
         "personal/mise.toml",
     ] {
         let source = read(&format!("chezmoi/.chezmoitemplates/{file}"));

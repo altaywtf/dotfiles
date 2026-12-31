@@ -30,8 +30,10 @@ role, also update [profile selection](../bootstrap/native/src/lib.rs),
 [agent layers](../agents/layers.json).
 
 Devbox profiles install the [OpenCode CLI](https://opencode.ai/docs/cli/) through mise.
-Both workstation profiles install [OpenCode](https://opencode.ai/download)
-through Homebrew. OpenCode handles updates after installation.
+Both workstation profiles install OpenCode, Claude, ChatGPT (Codex) and Grok Build
+through [Homebrew](../homebrew/Brewfile.workstation). OpenCode updates itself
+and supplies `opencode` through `~/.local/bin`. Mise installs `claude`, `codex`
+and `grok`. Use `cursor` or `grok-build` to open the Grok Build editor.
 
 Both workstation profiles install Switchblade and Blood Hex from
 [pinned ZIP archives](../bootstrap/darwin/apps.toml) into `~/Applications`.

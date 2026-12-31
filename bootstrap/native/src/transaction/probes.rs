@@ -198,12 +198,13 @@ impl Selection {
         if facts.personal_host && (macos || cfg!(target_arch = "x86_64")) {
             commands.extend(["crabbox --version", "putemu --version", "putio version"]);
         }
-        if facts.devbox {
+        if facts.devbox || facts.workstation {
             commands.push("opencode --version");
         }
         if facts.workstation {
             commands.extend([
                 "op --version",
+                "grok --version",
                 "/Applications/OpenCode.app/Contents/Resources/opencode-cli --version",
             ]);
         }
@@ -507,12 +508,13 @@ esac
             if host && (mac || cfg!(target_arch = "x86_64")) {
                 login.extend(["crabbox --version", "putemu --version", "putio version"]);
             }
-            if devbox {
+            if devbox || desktop {
                 login.push("opencode --version");
             }
             if desktop {
                 login.extend([
                     "op --version",
+                    "grok --version",
                     "/Applications/OpenCode.app/Contents/Resources/opencode-cli --version",
                 ]);
             }
@@ -596,7 +598,16 @@ esac
                     NETWORK,
                 ],
             ),
-            (Workstation, vec![Ghostty, Login("op --version"), DESKTOP]),
+            (
+                Workstation,
+                vec![
+                    Ghostty,
+                    Login("opencode --version"),
+                    Login("op --version"),
+                    Login("grok --version"),
+                    DESKTOP,
+                ],
+            ),
             (
                 WorkstationPersonal,
                 vec![
@@ -605,7 +616,9 @@ esac
                     Login("crabbox --version"),
                     Login("putemu --version"),
                     Login("putio version"),
+                    Login("opencode --version"),
                     Login("op --version"),
+                    Login("grok --version"),
                     DESKTOP,
                     NETWORK,
                 ],
@@ -696,8 +709,8 @@ esac
             (Selection::Devbox, true, true),
             (Selection::DevboxManaged, true, false),
             (Selection::DevboxPersonal, true, true),
-            (Selection::Workstation, false, false),
-            (Selection::WorkstationPersonal, false, true),
+            (Selection::Workstation, true, false),
+            (Selection::WorkstationPersonal, true, true),
         ] {
             let probes = target.shell_probes();
             assert_eq!(probes.contains(&opencode), cli, "{target:?}");
