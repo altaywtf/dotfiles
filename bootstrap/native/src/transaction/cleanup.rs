@@ -37,8 +37,6 @@ impl Selection {
 
 type Settings = Map<String, Value>;
 const MCP: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
-const URL: &str = "ANTHROPIC_BASE_URL";
-const HELPER: &str = "apiKeyHelper";
 
 fn environment(settings: &Settings) -> io::Result<Settings> {
     match settings.get("env") {
@@ -46,24 +44,6 @@ fn environment(settings: &Settings) -> io::Result<Settings> {
         Some(Value::Object(env)) => Ok(env.clone()),
         _ => Err(io::Error::other("invalid Claude environment")),
     }
-}
-
-fn matches_gateway(path: &Path, settings: &Settings, env: &Settings) -> io::Result<bool> {
-    if !checked(path, false)? {
-        return Ok(false);
-    }
-    let gateway: Settings = serde_json::from_slice(&fs::read(path)?)?;
-    let field = |key: &str| {
-        gateway
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| io::Error::other("invalid gateway settings"))
-    };
-    let key = field("keyCommand")?;
-    let base = field("baseUrl")?;
-    Ok(settings.get(HELPER).and_then(Value::as_str) == Some(key)
-        && env.get(URL).and_then(Value::as_str) == Some(base.strip_suffix("/v1").unwrap_or(base)))
 }
 
 impl Transaction {
@@ -75,7 +55,7 @@ impl Transaction {
         let before = change.from.facts();
         let after = change.to.facts();
         let personal = before.personal && !after.personal;
-        let gateway = before.personal_host && !after.personal_host;
+        let personal_host = before.personal_host && !after.personal_host;
         if cfg!(target_os = "macos") {
             if before.devbox && !after.devbox {
                 eprintln!(
@@ -92,16 +72,16 @@ impl Transaction {
                 "An enabled maintenance timer keeps running. To stop it, run mise run maintenance:disable"
             );
         }
-        if personal || gateway {
-            self.clean_settings(personal, gateway)?;
+        if personal {
+            self.clean_settings()?;
         }
-        if gateway && cfg!(target_os = "macos") {
+        if personal_host && cfg!(target_os = "macos") {
             self.clean_plist(source, before)?;
         }
         Ok(())
     }
 
-    fn clean_settings(&self, personal: bool, gateway: bool) -> io::Result<()> {
+    fn clean_settings(&self) -> io::Result<()> {
         let dir = self.home.join(".claude");
         let path = dir.join("settings.json");
         if !checked(&dir, true)? || !checked(&path, false)? {
@@ -119,24 +99,12 @@ impl Transaction {
         let local_env = environment(&overrides)?;
         let mut env = environment(&settings)?;
         let mut changed = false;
-        if personal && env.contains_key(MCP) {
+        if env.contains_key(MCP) {
             if env[MCP] == "false" && !local_env.contains_key(MCP) {
                 env.remove(MCP);
                 changed = true;
             } else {
                 eprintln!("Kept modified or unverified Claude MCP preference; review manually");
-            }
-        }
-        if gateway && (settings.contains_key(HELPER) || env.contains_key(URL)) {
-            if !overrides.contains_key(HELPER)
-                && !local_env.contains_key(URL)
-                && matches_gateway(&config.join("gatewai.json"), &settings, &env)?
-            {
-                settings.remove(HELPER);
-                env.remove(URL);
-                changed = true;
-            } else {
-                eprintln!("Kept modified or unverified Claude gateway settings; review manually");
             }
         }
         if changed {

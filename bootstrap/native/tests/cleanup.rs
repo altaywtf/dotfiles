@@ -15,11 +15,10 @@ fn setup() -> tempfile::TempDir {
     }
     fs::write(config.join("profile"), "devbox personal\n").unwrap();
     fs::write(
-        config.join("gatewai.json"),
-        r#"{"keyCommand":"fixture","baseUrl":"https://example.test/v1"}"#,
+        home.path().join(".claude/settings.json"),
+        r#"{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false","KEEP":"yes"}}"#,
     )
     .unwrap();
-    fs::write(home.path().join(".claude/settings.json"),r#"{"apiKeyHelper":"fixture","env":{"ANTHROPIC_BASE_URL":"https://example.test","ENABLE_CLAUDEAI_MCP_SERVERS":"false","KEEP":"yes"}}"#).unwrap();
     home
 }
 
@@ -42,7 +41,7 @@ fn cleanup_resumes_and_preserves_local_preferences() {
         if keep {
             fs::write(
                 home.join(".config/dotfiles/claude-settings.json"),
-                r#"{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":false,"ANTHROPIC_BASE_URL":"custom"}}"#,
+                r#"{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":false}}"#,
             )
             .unwrap();
         }
@@ -62,26 +61,6 @@ fn cleanup_resumes_and_preserves_local_preferences() {
         tx.publish().unwrap();
         tx.finish().unwrap();
     }
-}
-
-#[test]
-fn changing_gateway_credentials_preserves_the_old_settings_and_the_new_source() {
-    let h = setup();
-    let home = h.path();
-    let config = home.join(".config/dotfiles/gatewai.json");
-    let changed = r#"{"keyCommand":"changed","baseUrl":"https://example.test/v1"}"#;
-    fs::write(&config, changed).unwrap();
-    switch(home)
-        .cleanup_personal(Path::new("../../chezmoi"))
-        .unwrap();
-    assert_eq!(fs::read_to_string(config).unwrap(), changed);
-    let settings = fs::read(home.join(".claude/settings.json")).unwrap();
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&settings).unwrap(),
-        json!({
-            "apiKeyHelper":"fixture","env":{"ANTHROPIC_BASE_URL":"https://example.test","KEEP":"yes"}
-        })
-    );
 }
 
 #[test]

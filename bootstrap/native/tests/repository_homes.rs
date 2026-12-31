@@ -604,31 +604,20 @@ fn only_enabled_marketplace_plugins_disable_inline_duplicates() {
 }
 
 #[test]
-fn gateway_is_scoped_to_personal_hosts_and_preserves_local_environment() {
-    for (profile, gateway, personal, enabled) in [
-        ("workstation personal", false, true, false),
-        ("workstation", true, false, false),
-        ("base personal", true, true, false),
-        ("workstation personal", true, true, true),
+fn personal_profiles_disable_claudeai_mcp_and_preserve_local_environment() {
+    for (profile, personal) in [
+        ("workstation personal", true),
+        ("workstation", false),
+        ("base personal", true),
     ] {
         let f = Fixture::new(profile);
         f.write(SETTINGS, r#"{"env":{"KEEP":"yes"}}"#);
-        if gateway {
-            f.write(
-                ".config/dotfiles/gatewai.json",
-                r#"{"baseUrl":"https://gateway.test/v1","keyCommand":"/bin/echo key"}"#,
-            );
-        }
         let mut expected = defaults();
         expected["env"]["KEEP"] = json!("yes");
         if personal {
             expected["env"]["ENABLE_CLAUDEAI_MCP_SERVERS"] = json!("false");
         }
-        if enabled {
-            expected["apiKeyHelper"] = json!("/bin/echo key");
-            expected["env"]["ANTHROPIC_BASE_URL"] = json!("https://gateway.test");
-        }
-        assert_eq!(settings(&f), expected, "{profile}: gateway={gateway}");
+        assert_eq!(settings(&f), expected, "{profile}");
     }
 }
 

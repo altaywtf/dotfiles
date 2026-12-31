@@ -723,7 +723,7 @@ if [ -e "$HOME/$2.exit" ]; then exit 7; fi"#;
     assert_eq!(fs::read_to_string(first.join(".scheduled"))?, "omitted");
     assert_eq!(fs::read(&settings)?, settled);
     #[cfg(target_os = "linux")]
-    verify_gateway_switches(&first, &bin, &repo)?;
+    verify_profile_switches(&first, &bin, &repo)?;
     #[cfg(target_os = "macos")]
     verify_startup_cleanup(&bin, &repo)?;
     assert!(!home.join("launchctl-calls").exists());
@@ -780,13 +780,12 @@ fn verify_startup_cleanup(bin: &std::path::Path, repo: &std::path::Path) -> io::
 }
 
 #[cfg(target_os = "linux")]
-fn verify_gateway_switches(
+fn verify_profile_switches(
     home: &std::path::Path,
     bin: &std::path::Path,
     repo: &std::path::Path,
 ) -> io::Result<()> {
     let config = home.join(".config/dotfiles");
-    let gateway = config.join("gatewai.json");
     let settings = home.join(".claude/settings.json");
     let read =
         || -> io::Result<serde_json::Value> { Ok(serde_json::from_slice(&fs::read(&settings)?)?) };
@@ -826,12 +825,10 @@ fn verify_gateway_switches(
         Ok(detail)
     };
     fs::write(home.join("keep-plugin"), "")?;
-    let original = r#"{"keyCommand":"fixture-only","baseUrl":"https://example.test/v1"}"#;
-    fs::write(&gateway, original)?;
     switch(true, 0)?;
-    assert_eq!(read()?["apiKeyHelper"], "fixture-only");
     let mut seeded = read()?;
     seeded["env"]["KEEP"] = "value".into();
+    seeded["env"]["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false".into();
     fs::write(&settings, serde_json::to_vec(&seeded)?)?;
     let actions = home.join("actions");
     for (failure, saved, observed) in [
@@ -849,32 +846,23 @@ fn verify_gateway_switches(
         switch(false, 1)?;
         assert_eq!(fs::read_to_string(&actions)?, observed);
         assert_eq!(fs::read_to_string(config.join("profile"))?, saved);
-        assert_eq!(fs::read_to_string(&gateway)?, original);
         assert_eq!(read()?["env"]["KEEP"], "value");
         fs::remove_file(flag)?;
     }
     switch(false, 0)?;
-    assert_eq!(fs::read_to_string(&gateway)?, original);
     let clean = read()?;
-    assert!(clean.get("apiKeyHelper").is_none());
-    assert!(clean["env"].get("ANTHROPIC_BASE_URL").is_none());
     assert!(clean["env"].get("ENABLE_CLAUDEAI_MCP_SERVERS").is_none());
     assert_eq!(clean["localPreference"], "keep");
     assert_eq!(clean["env"]["KEEP"], "value");
     switch(true, 0)?;
-    fs::write(&gateway, original.replace("fixture-only", "changed"))?;
-    assert!(switch(false, 0)?.contains("Kept modified or unverified Claude gateway"));
-    assert_eq!(read()?["apiKeyHelper"], "fixture-only");
-    switch(true, 0)?;
     fs::write(
         config.join("claude-settings.json"),
-        r#"{"apiKeyHelper":"changed","env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"}}"#,
+        r#"{"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"}}"#,
     )?;
     fs::remove_file(config.join("agent-source"))?;
     assert!(switch(false, 0)?.contains("Kept modified or unverified Claude MCP"));
     let local = read()?;
     assert_eq!(local["env"]["ENABLE_CLAUDEAI_MCP_SERVERS"], "false");
-    assert_eq!(local["env"]["ANTHROPIC_BASE_URL"], "https://example.test");
     Ok(())
 }
 

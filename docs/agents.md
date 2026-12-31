@@ -108,12 +108,11 @@ Codex settings writes time out after two minutes. If a write times out, check
 
 Keep private settings outside the generated files:
 
-| File                                      | Effect                                                                                                   |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                                             |
-| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                                               |
-| `~/.config/dotfiles/opencode.json`        | Personal profiles: `claudeConfigDirs` sets the Claude account rotation order                             |
-| `~/.config/dotfiles/gatewai.json`         | Personal devboxes and workstations: Claude Code gateway `baseUrl` and `keyCommand`, provisioned per host |
+| File                                      | Effect                                                                       |
+| ----------------------------------------- | ---------------------------------------------------------------------------- |
+| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                 |
+| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                   |
+| `~/.config/dotfiles/opencode.json`        | Personal profiles: `claudeConfigDirs` sets the Claude account rotation order |
 
 - [Sign in to each Claude account](https://opencode.ai/docs/claude-agent#rotate-between-accounts)
   on each host. Leave `CLAUDE_CONFIG_DIR` unset for the default login.

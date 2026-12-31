@@ -25,11 +25,6 @@
 {{- if .profile.personal -}}
 {{- $managed = $managed | setValueAtPath "env.ENABLE_CLAUDEAI_MCP_SERVERS" "false" -}}
 {{- end -}}
-{{- $gatewayPath := joinPath .chezmoi.homeDir ".config/dotfiles/gatewai.json" -}}
-{{- if and .profile.personalHost (stat $gatewayPath) -}}
-{{- $gateway := includeTemplate "fragment" $gatewayPath | fromJson -}}
-{{- $managed = $managed | setValueAtPath "apiKeyHelper" $gateway.keyCommand | setValueAtPath "env.ANTHROPIC_BASE_URL" (trimSuffix "/v1" $gateway.baseUrl) -}}
-{{- end -}}
 {{- $local := includeTemplate "fragment" (joinPath .chezmoi.homeDir ".config/dotfiles/claude-settings.json") -}}
 {{- if $local -}}
 {{- $managed = mergeOverwrite $managed ($local | fromJson) -}}
