@@ -69,8 +69,7 @@ impl Managed {
     }
 }
 
-// The config write follows every link change. Validate the transition in
-// either direction so unrelated edits never affect recovery.
+// The config write follows every link change. Compare only managed entries.
 #[derive(Deserialize, Serialize)]
 struct Pending {
     next: Managed,
@@ -94,31 +93,29 @@ fn recover(home: &Path, state: &Path, old: &mut Managed, check: bool) -> io::Res
     checked(&plugins, true)?;
     if old != &pending.next {
         let current = read_config(&dir.join("config.toml"))?;
-        let transition = |from: &Managed, to: &Managed| {
-            config::render(
-                &current,
-                &from.names(),
-                &from.dirs(),
-                &to.names(),
-                &to.dirs(),
-            )
+        let committed = !config::matches(&current, old, &pending.next)?;
+        let (keep, discard) = if committed {
+            if !config::matches(&current, &pending.next, old)? {
+                return Err(Error::other(
+                    "Edited Grok entries during interrupted sync; restore the previous or pending selection",
+                ));
+            }
+            (&pending.next, &*old)
+        } else {
+            (&*old, &pending.next)
         };
-        if transition(old, &pending.next).is_err() {
-            // A partial edit matching neither state needs manual reconciliation.
-            transition(&pending.next, old)?;
+        // Normal reconciliation recreates any missing links still wanted.
+        for (name, link) in &discard.0 {
+            let file = plugins.join(name);
+            if keep.0.get(name).map(|l| &l.root) != Some(&link.root)
+                && target(&file)?.as_ref() == Some(&link.root)
+            {
+                fs::remove_file(file)?;
+            }
+        }
+        if committed {
             store(state, RECEIPT, &serde_json::to_vec(&pending.next)?)?;
             *old = pending.next;
-        } else {
-            // Discard only links attributable to the interrupted change.
-            // Normal reconciliation recreates any missing links still wanted.
-            for (name, link) in &pending.next.0 {
-                let file = plugins.join(name);
-                if old.0.get(name).map(|l| &l.root) != Some(&link.root)
-                    && target(&file)?.as_ref() == Some(&link.root)
-                {
-                    fs::remove_file(file)?;
-                }
-            }
         }
     }
     fs::remove_file(path)
@@ -303,6 +300,43 @@ impl Clients {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recover_removal_preserves_disabled_settings_and_retires_only_owned_links() -> io::Result<()>
+    {
+        for leftover in [true, false] {
+            let tmp = tempfile::tempdir()?;
+            let home = tmp.path();
+            let state = home.join("state");
+            let dir = home.join(".grok");
+            private(&state)?;
+            private(&dir.join("plugins"))?;
+            let link = dir.join("plugins/sample");
+            let root = home.join("checkout");
+            let mut old = Managed(BTreeMap::from([(
+                "sample".into(),
+                Link {
+                    root: root.clone(),
+                    rules: None,
+                },
+            )]));
+            store(&state, RECEIPT, &serde_json::to_vec(&old)?)?;
+            let pending = Pending {
+                next: Managed::default(),
+            };
+            store(&state, PENDING, &serde_json::to_vec(&pending)?)?;
+            if leftover {
+                symlink(&root, &link)?;
+            }
+            let current = "[plugins]\nenabled = []\ndisabled = [\"sample\"]\n";
+            store(&dir, "config.toml", current.as_bytes())?;
+            recover(home, &state, &mut old, false)?;
+            assert!(!link.is_symlink());
+            assert!(Managed::load(&state)?.0.is_empty());
+            assert_eq!(read_config(&dir.join("config.toml"))?, current);
+        }
+        Ok(())
+    }
 
     #[test]
     fn recover_interrupted_grok_sync_before_and_after_config_write() -> io::Result<()> {

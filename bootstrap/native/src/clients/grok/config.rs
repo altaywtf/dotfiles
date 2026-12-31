@@ -17,6 +17,31 @@ fn strings<'a>(table: &'a Table, key: &str) -> io::Result<Vec<&'a str>> {
         .collect()
 }
 
+// Recovery checks what was written, independently of what can be enabled now.
+pub(super) fn matches(
+    source: &str,
+    expected: &super::Managed,
+    other: &super::Managed,
+) -> io::Result<bool> {
+    let doc = source.parse::<DocumentMut>().map_err(|_| invalid())?;
+    for (section, key, wanted, previous) in [
+        ("plugins", "enabled", expected.names(), other.names()),
+        ("paths", "extra_rule_dirs", expected.dirs(), other.dirs()),
+    ] {
+        let current = match doc.get(section) {
+            Some(item) => strings(item.as_table().ok_or_else(invalid)?, key)?,
+            None => vec![],
+        };
+        for value in wanted.iter().chain(&previous) {
+            let count = current.iter().filter(|s| **s == value).count();
+            if count != usize::from(wanted.contains(value)) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn merge(
     doc: &mut DocumentMut,
     section: &str,
