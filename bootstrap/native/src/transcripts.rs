@@ -73,15 +73,41 @@ struct Counts {
 }
 
 fn output(cmd: &mut Command) -> io::Result<Vec<u8>> {
+    command_output(cmd, None)
+}
+
+fn command_output(cmd: &mut Command, stage: Option<&str>) -> io::Result<Vec<u8>> {
     let program = cmd.get_program().to_string_lossy().into_owned();
+    let label = match stage {
+        Some(stage) => format!("{stage}: {program}"),
+        None => program,
+    };
     let result = cmd
         .output()
-        .map_err(|e| Error::other(format!("{program}: {e}")))?;
+        .map_err(|e| Error::other(format!("{label}: {e}")))?;
     if !result.status.success() {
-        return Err(Error::other(format!(
-            "{program} failed ({})",
-            result.status
-        )));
+        let mut error = format!("{label} failed ({})", result.status);
+        // Both streams can contain private paths and credential details.
+        if stage.is_some() {
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            if let Some(hint) = [
+                "repository is already locked",
+                "wrong password or no key found",
+                "no space left on device",
+                "permission denied",
+                "Access Denied",
+                "connection refused",
+                "i/o timeout",
+                "no such host",
+                "at least one source file could not be read",
+            ]
+            .into_iter()
+            .find(|hint| stderr.contains(hint))
+            {
+                error.push_str(&format!(" (reported: {hint})"));
+            }
+        }
+        return Err(Error::other(error));
     }
     Ok(result.stdout)
 }
