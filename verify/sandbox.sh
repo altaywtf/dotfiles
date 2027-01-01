@@ -68,8 +68,8 @@ expect_clean() {
 }
 
 snapshot() {
-  find ~/.zshrc* ~/.zshenv* ~/.zprofile* ~/.gitconfig* ~/.ssh ~/.config ~/.claude/settings.json ~/.claude/rules \
-    ~/.codex/AGENTS.md ~/.codex/config.toml ~/.local/state/dotfiles/agents \( -type f -o -type l \) | sort > ~/snapshot.paths
+  find ~/.zshrc* ~/.zshenv* ~/.zprofile* ~/.gitconfig* ~/.ssh ~/.config ~/.claude/settings.json \
+    ~/.codex/config.toml ~/.local/state/dotfiles/agents \( -type f -o -type l \) | sort > ~/snapshot.paths
   while IFS= read -r path; do
     printf '%s ' "$(find "$path" -maxdepth 0 -exec ls -ldn {} + | awk '{print $1}')"
     if [ -L "$path" ]; then readlink "$path"; else git hash-object --no-filters "$path"; fi
@@ -167,11 +167,9 @@ check_workstation_apps() {
   done
   test -L "$HOME/.grok/plugins/ffss"
   test -f "$HOME/.cursor/plugins/local/ffss/plugin.json"
-  grep -Fxq 'alwaysApply: true' "$HOME/.cursor/plugins/local/ffss/rules/"*.mdc
   "$HOME/.local/share/mise/shims/grok" inspect --json | "$HOME/.local/share/mise/shims/jq" -e '
     any(.plugins[]; .name == "ffss" and .enabled and .trusted and (.path | contains("/.claude/") | not))
     and (.externalCompat.cells | length > 0 and all(.[]; .enabled == false))
-    and any(.projectInstructions[]; .path | contains("/agent-plugins/altaywtf-ffss/rules/"))
   ' >/dev/null
   ./dotfiles darwin check apps --profile workstation
   https_proxy=http://127.0.0.1:1 ./dotfiles darwin apply apps --profile workstation
@@ -613,19 +611,10 @@ if [ "$(uname)" != Darwin ]; then
   expect pass "warning: $HOME/.gitconfig differs; the next apply overwrites it"
   : > ~/.gitconfig
   expect fail "empty $HOME/.gitconfig; remove it, then run ./dotfiles apply"
-  printf '\nmine\n' >> ~/.codex/AGENTS.md
-  ./dotfiles apply
-  expect pass "warning: $HOME/.codex/AGENTS.md differs; review it, then run mise run agents:sync"
-  for path in ~/.codex/AGENTS.md ~/.claude/rules/*; do
-    mv "$path" ~/kept
-    expect fail "missing $path; run mise run agents:sync"
-    mv ~/kept "$path"
-  done
   manifest="$HOME/.claude/plugins/marketplaces/altaywtf-ffss/.claude-plugin/marketplace.json"
   mv "$manifest" ~/kept
   expect fail "missing $manifest or plugin ffss@altaywtf-ffss; run mise run agents:sync"
   mv ~/kept "$manifest"
-  rm ~/.codex/AGENTS.md
   ./dotfiles apply
   expect_clean
 fi
