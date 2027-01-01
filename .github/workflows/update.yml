@@ -85,7 +85,7 @@ jobs:
           tasks+=(::: check:profiles --since origin/verified)
           pins=$(git diff -U0 origin/verified HEAD -- chezmoi/.chezmoitemplates)
           changed() { grep -Eq "^[+]\"?($1)\"? = " <<< "$pins"; }
-          if changed 'restic|github:uinaf/recall'; then
+          if changed 'restic|github:[^/]+/recall'; then
             sudo apt-get install -y -qq age sqlite3 zsh >/dev/null
             tasks+=(::: check:scheduled)
           fi

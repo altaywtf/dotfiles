@@ -302,19 +302,16 @@ fn only_the_tested_update_moves_verified() {
         let test = &update["jobs"][job];
         read_only(test);
         assert!(test.get("if").is_none(), "{job}");
+        assert!(test.get("continue-on-error").is_none(), "{job}");
         let source = test.to_string();
         assert!(source.contains(command), "{job}");
         // The machine runs the released CLI, never one built here.
-        for build in [
-            "continue-on-error",
-            "candidate",
-            "SANDBOX_RELEASE",
-            "package:native",
-        ] {
+        for build in ["candidate", "SANDBOX_RELEASE", "package:native"] {
             assert!(!source.contains(build), "{job} {build}");
         }
         for step in test["steps"].as_array().unwrap() {
             assert!(step["with"].get("ref").is_none(), "{job}");
+            assert!(step.get("continue-on-error").is_none(), "{job}");
         }
     }
     for entry in fs::read_dir("../../.github/workflows").unwrap() {

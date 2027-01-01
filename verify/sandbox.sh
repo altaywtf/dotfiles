@@ -348,7 +348,7 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
     mv "$archive" "$archive.offline"
     if ./dotfiles converge > ~/upgrade.log 2>&1; then exit 1; fi
     # An updater that keeps a working launcher returns to the baseline.
-    # Releases up to v17.8.0 stay at the new revision.
+    # Releases up to v17.9.0 stay at the new revision.
     stopped="$(git rev-parse HEAD)"
     case "$stopped" in "$baseline" | "$revision") ;; *) exit 1 ;; esac
     check_upgrade "$stopped"
