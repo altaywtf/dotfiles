@@ -1,12 +1,14 @@
 # Native macOS Setup
 
-Run the native candidate from the checkout root. The [bootstrap guide](../../docs/bootstrap.md) covers the active launcher and manual steps.
+From the checkout root, pass the commands below to the
+[native candidate](../../CONTRIBUTING.md#test-a-native-candidate).
+For normal setup, use the [bootstrap guide](../../docs/bootstrap.md).
 
 - `darwin apply power` changes only AC sleep settings. Verify with `darwin check power`.
-- `darwin apply desktop` applies `mise.desktop.toml`, saves a changed wallpaper index beside the original as `Index.plist.backup.*`, refreshes the desktop and requests Helium as the default browser. Run `darwin check desktop` to verify the settings and wallpaper. To recover the old wallpaper, quit WallpaperAgent and restore the saved file to `Index.plist` in the same folder.
-- Quit Helium before `darwin apply helium`. `--skip-running` defers profile edits while Helium is open. Confirm any default-browser prompt.
-- On a personal workstation, review `darwin apply app-store --dry-run` before removing the listed apps with `darwin apply app-store`.
-- `darwin check xcode` compares the selected release and build to the pin. `darwin apply xcode` leaves Trash intact, including discarded Xcode downloads. Review those files yourself if disk space is low. Setup never asks `xcodes` to empty Trash because that could delete unrelated files.
+- `darwin apply desktop` applies [desktop settings](../../mise.desktop.toml), refreshes the desktop and requests Helium as the default browser. Verify settings and wallpaper with `darwin check desktop`.
+  To undo a wallpaper change, quit WallpaperAgent and restore the adjacent `Index.plist.backup.*` to `Index.plist`.
+- Follow [Workstation Options](../../docs/bootstrap.md#workstation-options) to quit Helium, confirm the default browser and preview App Store removals on personal workstations. `darwin apply helium --skip-running` defers edits while Helium is open.
+- `darwin check xcode` verifies the selected release and build. `darwin apply xcode` leaves Trash intact. If space is low, review discarded downloads yourself. Asking `xcodes` to empty Trash could delete unrelated files.
 
 ## Standalone Workstation Apps
 
@@ -25,6 +27,7 @@ See [profiles](../../docs/profiles.md#choose-a-profile) for migration steps.
 
 ## Homebrew
 
-Pass the selection as a single argument, for example `darwin check packages --profile 'devbox personal'`. Review the composed cleanup plan and add intentional extras to `Brewfile.local` before removing anything. The [profile guide](../../docs/profiles.md#local-homebrew-additions) covers local file ownership and permissions.
-
-`darwin apply packages --profile PROFILE` installs the layers in order. `darwin cleanup packages --profile PROFILE` also removes packages outside those layers and the optional local file. Cleanup requires the saved profile and refuses a pending switch. Maintenance only installs missing declarations and never requests cleanup.
+`darwin apply packages --profile PROFILE` installs the [package layers](../native/src/darwin/brew.rs)
+in order. Maintenance installs missing packages without cleanup.
+Before `darwin cleanup packages --profile PROFILE`, [review the removal plan
+and save intentional extras](../../docs/profiles.md#local-homebrew-additions).

@@ -1,54 +1,42 @@
 # Devbox Setup
 
-Start with [Bootstrap](bootstrap.md) and [Identity provisioning](identities.md).
-Isolate each identity in its own Unix user, home, credentials, and service
-state.
+Give each identity its own Unix user, home, credentials and service state.
+For a standard devbox, follow [Bootstrap](bootstrap.md) and
+[Identity provisioning](identities.md).
 
 ## Managed Linux Devbox
 
-Use `--managed` when a platform owns the machine's networking, lifecycle and
-OS updates. The shell, runtimes and coding agents match a standard devbox.
-Nothing requires Tailscale, systemd lingering or a scheduled updater.
+Use `--managed` when the platform provides the [Linux prerequisites](bootstrap.md#linux-ubuntu)
+and manages networking, machine replacement and OS updates. Keep the checkout
+in a persistent home. You get the standard shell, runtimes and coding agents
+without needing Tailscale or systemd lingering. Leave the updater off.
 
-The image supplies the [Linux prerequisites](bootstrap.md#linux-ubuntu). Your
-home directory must persist, and the checkout must live inside it. For
-personal SSH keys, supply `GIT_USER_NAME`, `GIT_USER_EMAIL`, `GIT_SIGNING_KEY`
-and `GIT_SSH_IDENTITY_FILE` to the Git setup command as described in
-[Bootstrap](bootstrap.md#apply-a-profile). If the account already has a managed
-identity, use `./dotfiles identity apply` instead of `configure-git`.
+**Switching an existing devbox?** Record its enrollment, wait for updates to
+finish and run `./dotfiles schedule disable`. If the command is missing,
+[repair the updater](bootstrap.md#repair-an-obsolete-updater) first. Confirm
+the old job is inactive before running `./dotfiles apply devbox --managed --switch-profile`.
+
+For a new account:
 
 ```sh
 ./dotfiles prepare
 mise trust
 ./dotfiles diff devbox --managed
 ./dotfiles apply devbox --managed
-GIT_USER_NAME="${GIT_USER_NAME:?}" GIT_USER_EMAIL="${GIT_USER_EMAIL:?}" \
-  GIT_SIGNING_KEY="${GIT_SIGNING_KEY:?}" GIT_SSH_IDENTITY_FILE="${GIT_SSH_IDENTITY_FILE:?}" \
-  ./dotfiles identity configure-git
-gh auth login
-./dotfiles check
 ```
 
-To update, or to recover after the platform replaces the machine, run this from
-the checkout. It reuses the saved selection and keeps your data:
+[Configure Git with personal SSH keys](identities.md#developer-git-and-ssh)
+or run `./dotfiles identity apply` for an existing managed identity.
+Run `gh auth login`, then `./dotfiles check`.
 
-```sh
-git fetch origin verified
-git merge --ff-only FETCH_HEAD
-./dotfiles prepare
-./dotfiles apply
-./dotfiles check
-```
+To update or recover after machine replacement,
+[fast-forward the persistent checkout](bootstrap.md#update-an-existing-machine).
+Run `./dotfiles prepare`
+before `./dotfiles apply` and `./dotfiles check` to reuse the saved selection.
 
 If the home directory is lost, start again from [Bootstrap](bootstrap.md) and
 [Identity provisioning](identities.md). Keep provider-specific settings in
 [local overrides](managed-files.md#local-overrides).
-
-Before converting a standard devbox, record its enrollment and wait for any
-update to finish. Run `./dotfiles schedule disable` and confirm the old job is
-inactive before `./dotfiles apply devbox --managed --switch-profile`. If the
-old command is missing, [repair the updater](bootstrap.md#repair-an-obsolete-updater)
-before switching. Leave the managed devbox unenrolled.
 
 ## Photos Analysis on macOS
 
@@ -66,22 +54,20 @@ Optional per-user settings live in `~/.config/dotfiles/devbox.env`, mode `0600`:
 DEVBOX_USER=example
 ```
 
-Human GitHub access uses personal SSH keys. Unattended access uses
-repository-scoped GitHub App tokens over HTTPS and a separate commit identity.
+For unattended access, use a [GitHub App](identities.md#github-apps)
+with repository-scoped HTTPS tokens and a separate commit identity.
 
 ## Sudo Without a Plaintext Password File
 
-Store the age-armored sudo password encrypted to a dedicated sudo age identity
-in a mode `0600` file and point `devbox.env` at it. Keep the identity file
-and `devbox.env` at mode `0600` as well:
+Encrypt the sudo password to a dedicated age identity. Save the armored
+ciphertext and set both paths in `devbox.env`. Use mode `0600` for all three files:
 
 ```sh
 SUDO_AGE_CIPHERTEXT_FILE="$HOME/.config/dotfiles/sudo-password.age"
 SUDO_AGE_IDENTITY_FILE="$HOME/.config/dotfiles/sudo-age-identity.txt"
 ```
 
-Run a fixed command, or leave the child unprivileged while allowing its own sudo
-calls:
+Run a fixed command or use `--nested` to let an unprivileged child call sudo:
 
 ```zsh
 ./dotfiles identity sudo -- /bin/launchctl kickstart -k system/example.service
@@ -113,10 +99,8 @@ mise run verify:devbox-services # macOS only
 mise run audit devbox --format json
 ```
 
-The audit task runs `./dotfiles audit devbox --json`. The summary includes
-user names, counts, rule IDs and severities.
-Review it before sharing. For local diagnosis, run `./dotfiles audit devbox`
-to see text findings. Keep paths and raw scanner output private.
+For text findings, run `./dotfiles audit devbox` locally. Keep paths and raw
+output private. [Review the summary before sharing](security-audits.md).
 
 ## Replace a Mac Devbox
 
@@ -127,10 +111,10 @@ Keep the old devbox working until the new one passes every check below.
    host's profile.
 3. Create a new SSH key and [age identity](identities.md#move-or-retire-a-deployment)
    with a verified recovery copy.
-4. On the old host, push or archive unpushed branches, stashes, worktrees, and
-   ignored work. Clone repositories in full, not blobless: tests that swap
-   `HOME` cannot fetch missing blobs over SSH. Sign in to coding agents and
-   browsers afresh.
+4. On the old host, push or archive unpushed branches, stashes, worktrees and
+   ignored work.
+   Use full clones: tests that swap `HOME` cannot fetch missing blobs over SSH.
+   Sign in to coding agents and browsers afresh.
 5. If requested, have the administrator install the
    [headless updater](software-updates.md#headless-devbox-updates). Keep the
    user job off when the daemon owns updates.

@@ -1,15 +1,16 @@
 # Security Audits
 
-Audits report findings and change nothing. Run host checks as the audited user
-after `./dotfiles prepare`. Scopes live in the [`audit` task](../mise.toml):
+Audits report findings without applying fixes. After `./dotfiles prepare`,
+run [host checks](../mise.toml) as the audited user:
 
 ```zsh
 mise run audit workstation
 mise run audit devbox --format json
 ```
 
-Scanner output and kept reports are sensitive: some scanners print matched
-secrets. Share JSON summaries, not raw output.
+Keep paths, reports and raw output private. Scanners can print secrets.
+Review JSON summaries before sharing: devbox results include user names,
+counts, rule IDs and severities.
 
 ## Findings
 
@@ -55,6 +56,7 @@ PATH="$PWD/.venv/bin:$PATH" ./mscp.py --os_name macos --os_version 26 guidance \
   custom/baselines/800-53r5_moderate_macos_26.0.yaml --script --no-docs
 ```
 
-`./dotfiles audit repo` runs only the script's `--check`; pass
+Back in the checkout, `./dotfiles audit repo` runs the repository scans
+and invokes the compliance script only with `--check`. Pass
 `--mscp-script PATH` for a custom location and `--allow-sudo-prompt` for
 privileged checks. Review exceptions before any remediation.

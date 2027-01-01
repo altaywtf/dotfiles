@@ -1,17 +1,15 @@
 # Mise Delegation
 
-Chezmoi remains the only live file writer. The installer [backs up conflicts](../native/src/transaction/managed.rs),
-preserving a replaced link and leaving its destination alone. Use mise to
-preview the static inventory in a disposable home. Keep live previews with
-chezmoi so they use the same profile and templates as apply.
-
-Routine checks exercise chezmoi alone: `mise run check:static` applies the
-base profile to a temporary home and checks modes, contents and repair.
+Use chezmoi for live previews and writes so both use the same profile
+and templates. The [installer](../native/src/transaction/managed.rs) backs
+up replaced links and leaves their targets alone. Limit mise experiments
+to disposable homes.
 
 ## Reproduce the Comparison
 
-Run this comparison when reconsidering the file owner or updating the
-[static candidates](static.toml). `verify:fast` does not run it.
+When changing [static candidates](static.toml) or evaluating a file manager,
+run both checks below. `verify:fast` runs only the
+[chezmoi check](../../CONTRIBUTING.md#verify) for managed files.
 Use the mise version in [CI](../../.github/workflows/verify.yml) and the
 [native prerequisites](../../CONTRIBUTING.md#test-a-native-candidate).
 Run from the repository root:
@@ -25,37 +23,27 @@ chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
 mise --no-config x "$rust" "$chezmoi" -- cargo test --locked --features test-chezmoi --test mise_delegation -- --ignored
 ```
 
-The first check compares the static candidates with chezmoi in separate
-temporary homes. The [second check](../native/tests/mise_delegation.rs)
-requires the exact CI pin, so it runs explicitly and in the CI package jobs.
-It previews a base home installed by chezmoi, then exercises mise writes
-in a different synthetic home.
-Both run mise offline with an empty inherited environment. A separate
-`bootstrap files apply` control confirms the unrelated file that `dot apply`
-leaves alone can be written.
+The first check compares separate temporary homes. The [second](../native/tests/mise_delegation.rs)
+requires the exact CI mise pin. It previews a chezmoi base home and tests
+writes elsewhere. Both isolate mise offline with an empty inherited environment.
+`bootstrap files apply` confirms that an unrelated file left alone by
+`dot apply` is writable.
 
 ## Results and Limits
 
-On Linux x86-64 with mise 2026.12.20:
+The Linux x86-64 comparison found these limits:
 
-- **Static preview:** `dot status --json` reported all 12 entries as applied.
-  It identified an edited `.zprofile`, a loose `.ssh` mode and links at both
-  paths. `dot status --missing` exited 1 on drift. Repeated status and
-  `dot apply --dry-run` left the edits, permissions, links and linked content
-  intact. Limit this check to copies and modes. Templates can
+- Preview only copies and modes. Templates can
   [execute commands during inspection](https://github.com/jdx/mise/blob/main/docs/dotfiles/managed.md#templates).
-- **Directory permissions:** `dot apply` repaired an existing directory from
-  `0755` to `0700`. It skipped a symlink and left its destination at `0755`.
-  Status flagged a linked `.ssh` but reported its matching child `config`
-  as applied. Keep parent validation and permission repair with the installer.
-- **Copies:** repeat apply preserved the file inode and mode. An edit made
-  `status --missing` fail. Unattended apply refused the edit; `--yes` replaced
-  it. A template edit was replaced even without `--yes`.
-- **Links:** apply repointed a redirected link. Copy with `--yes` replaced
-  a link with a regular file and preserved the referent. Neither the installer’s
-  adjacent backups nor mise’s `dotfiles-backups` appeared in these cases.
+  `dot status --missing` exits 1 on drift, but a matching child can look
+  applied under a linked `.ssh`.
+- Keep parent validation and permission repair in the installer. `dot apply`
+  repairs directory modes but skips linked directories and their targets.
+- Unattended apply refuses edited copies unless given `--yes`. It can
+  overwrite template edits without `--yes` and redirect links. With `--yes`,
+  a copy can replace a link while leaving its target intact.
+- Neither adjacent backups nor `dotfiles-backups` appeared. Keep replacement,
+  backup and recovery together. Test interrupted writes and service enrollment separately.
 
-Keep [tool pins](../../chezmoi/.chezmoitemplates/mise.toml) and the
-[pinned repository with dirty-checkout protection](../../chezmoi/.chezmoitemplates/mise-tasks.toml)
-in mise. Keep file replacement, backup and recovery together. This comparison
-does not establish interrupted-write recovery or service enrollment behavior.
+Keep [tool pins](../../chezmoi/.chezmoitemplates/mise.toml) and
+[dirty-checkout protection](../../chezmoi/.chezmoitemplates/mise-tasks.toml) in mise.

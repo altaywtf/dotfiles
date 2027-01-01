@@ -16,11 +16,13 @@ set -euo pipefail
 umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-tools=('rust[profile=default]@1.101.0' chezmoi@2.75.0)
-run() { mise --no-config x "${tools[@]}" -- "$@"; }
-export CARGO_BUILD_JOBS=3
 mkdir "$work/source"
 git archive HEAD | tar -x -C "$work/source"
+pins="$work/source/chezmoi/.chezmoitemplates/mise.toml"
+rust=$(sed -nE 's/^rust = "([^"]+)"$/rust[profile=default]@\1/p' "$pins")
+chezmoi=$(sed -nE 's/^chezmoi = "([^"]+)"$/chezmoi@\1/p' "$pins")
+run() { mise --no-config x "${rust:?}" "${chezmoi:?}" -- "$@"; }
+export CARGO_BUILD_JOBS=3
 manifest="$work/source/bootstrap/native/Cargo.toml"
 cat >>"$manifest" <<'BIN'
 
@@ -36,19 +38,16 @@ trial() { run "$d/installed-lab" "$1" "$work/source"; }
 trial offline
 ```
 
-Each trial uses fresh private homes. `Transaction::begin(plan maintain)` reads
-`devbox personal` on Linux or `workstation personal` on macOS. `apply_managed`
-renders only the scheduler templates, timer and ignore rules. The disabled home
-has the real `software-update.disabled` preference before both renders. It must
-stay unloaded and produce no invocation or receipt. This models the operator's
-decision to leave updates off; it does not call the production enrollment CLI.
+The lab renders only scheduler files and ignore rules in fresh private homes
+(`devbox personal` on Linux, `workstation personal` on macOS). It skips the
+production enrollment CLI.
 
-The enabled home runs the built CLI at the first checkout's `dotfiles` path.
-After unloading, the lab renders the same templates from a second checkout,
-removes the first executable and deletes the previous evidence. It checks the
-new path before running again. A shell recorder at the absolute Topgrade path
-captures the running receipt and arguments. Both calls need matching running
-and finished receipts, distinct start times, exit zero and one full invocation.
+- **Disabled:** `software-update.disabled` must survive both renders.
+  The job must stay unloaded with no invocation or receipt.
+- **Enabled:** The lab replaces the checkout, removes the old executable
+  and receipts, then verifies the new path. A recorder replaces Topgrade.
+  Each checkout must produce one complete invocation, matching running and
+  finished receipts, a distinct start time and exit zero.
 
 ## Hosted Manager Pass
 
@@ -69,13 +68,12 @@ accidents; the workflow must enforce the runner choice. Linux needs an existing
 user bus. macOS needs an existing GUI domain. Missing prerequisites fail the
 pass. Do not provision a bus, enable lingering, elevate or use a personal host.
 
-The harness loads only allowlisted arguments under a random `org.example.job-lab-*`
-name. It compares `launchctl print` or `systemctl --user show` before each
-manual start. It uses a triggerless LaunchAgent or a runtime-only service and
-one-day timer, never the shipped calendar. Linux reloads the disposable user
-manager. Each pass unloads the label and checks absence. Discard the runner on
-failure or interruption. This does not exercise automatic timing, login
-persistence, a system daemon, or the release launcher.
+The lab checks allowlisted arguments before each manual start under a random
+`org.example.job-lab-*` name. macOS uses a triggerless LaunchAgent. Linux
+reloads the disposable user manager with a runtime-only service and one-day
+timer. Each pass checks removal. Discard the runner on failure or interruption.
+Test the shipped schedule, login persistence, system daemon and release
+launcher separately.
 
 ## Controls
 
