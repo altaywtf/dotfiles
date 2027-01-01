@@ -31,14 +31,13 @@ BLOCK
   for tool in node pnpm cargo rustc; do ln -s blocked "$HOME/bin/$tool"; done
   if [ "$source" = checkout ]; then
     git clone --branch verified --single-branch --no-tags "$repo.git" .
-    tag=$(sh bootstrap/native/release.sh)
-    printf 'verified: %s (%s)\n' "$(git rev-parse HEAD)" "$tag"
+    revision=$(git rev-parse HEAD)
+    printf 'verified: %s (%s)\n' "$revision" "$(cat bootstrap/native/release)"
   else
     ln -s blocked "$HOME/bin/git"
-    curl -qfsSL --proto '=https' "$repo/archive/refs/tags/$tag.tar.gz" -o "$HOME/source.tar.gz"
+    curl -qfsSL --proto '=https' "$repo/archive/$revision.tar.gz" -o "$HOME/source.tar.gz"
     tar -xzf "$HOME/source.tar.gz" --strip-components=1
-    printf '%s\n' "$tag" > .release-tag
-    printf 'archive: %s\n' "$tag"
+    printf 'archive: %s\n' "$revision"
   fi
   test ! -e node_modules
   sh bootstrap/native/launch.sh prepare

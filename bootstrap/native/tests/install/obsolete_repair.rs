@@ -134,6 +134,7 @@ esac
     ] {
         fs::copy(Path::new("../..").join(file), origin.join(file))?;
     }
+    fs::write(origin.join("bootstrap/native/release"), "v1.2.3\n")?;
     fs::write(origin.join("mise.toml"), "")?;
     fs::write(origin.join("chezmoi/dot_scheduled"), "rendered")?;
     fs::write(origin.join("maintenance/run.ts"), "")?;
@@ -149,7 +150,6 @@ ExecStart="node" "{{ .chezmoi.sourceDir | dir }}/maintenance/run.ts" software-up
     git(&origin, &["commit", "-m", "old job"]);
     git(&origin, &["branch", "verified"]);
     git(&home, &["clone", "repo", "persistent checkout"]);
-    let old = git(&repo, &["rev-parse", "HEAD"]);
     git(&origin, &["rm", "maintenance/run.ts"]);
     fs::copy(
         Path::new("../../chezmoi/private_dot_config/systemd/user").join(format!("{SERVICE}.tmpl")),
@@ -162,16 +162,13 @@ ExecStart="node" "{{ .chezmoi.sourceDir | dir }}/maintenance/run.ts" software-up
         &origin,
         &["commit", "--allow-empty", "-m", "not yet verified"],
     );
-    // Supply only these two verified revisions to the real offline launcher.
-    let arch = std::env::consts::ARCH;
-    for revision in [&old, &next] {
-        let cache = home.join(".cache/dotfiles/releases").join(revision);
-        fs::create_dir_all(&cache)?;
-        fs::write(
-            cache.join(format!("Linux-{arch}.pin")),
-            format!("1.2.3 {} {digest}\n", "0".repeat(64)),
-        )?;
-    }
+    // Supply only the pinned release to the real offline launcher.
+    let cache = home.join(".cache/dotfiles/releases/v1.2.3");
+    fs::create_dir_all(&cache)?;
+    fs::write(
+        cache.join(format!("Linux-{}.pin", std::env::consts::ARCH)),
+        format!("1.2.3 {} {digest}\n", "0".repeat(64)),
+    )?;
     let unit = home.join(".config/systemd/user").join(SERVICE);
     let loaded = home.join("loaded");
     let enrollment = home.join("enrollment");

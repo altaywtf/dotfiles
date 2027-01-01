@@ -22,8 +22,7 @@ The mise tasks call `./dotfiles schedule` with `enable`, `disable`, `status`
 or `run` (`maintenance:update`). Replace direct calls to the removed
 `maintenance/schedule.ts` and platform scripts with these commands. Enroll a
 full checkout on local `main` tracking `origin/main` at the approved revision.
-The first invocation at each new checkout revision needs mise and network
-access to verify the release. Unpublished native changes can prevent startup.
+The first invocation of each CLI release needs mise and network access to verify it.
 User jobs call `./dotfiles software-update`. Before upgrading an older
 checkout, let the current Topgrade run finish and
 [check the loaded command](#recover-an-older-schedule). Leave disabled jobs off.
@@ -46,18 +45,21 @@ have acted. Retry the same command to finish recording the result, or run
 ## Dotfiles Convergence
 
 [`./dotfiles converge`](../bootstrap/native/src/transaction/converge.rs) requires an existing `verified`
-branch on `origin`. A [release run](../CONTRIBUTING.md#ship) advances `verified`
-to its commit after every check and any release pass. Merges alone never move it.
-The updater fast-forwards local `main` only to `origin/verified`. Checking out
-`verified` directly skips convergence because it is not the default branch. A
-[marked archive](bootstrap.md#source-archive-without-git) cannot follow Git updates.
+branch on `origin`. The [update test](../.github/workflows/update.yml) advances
+`verified` to each tested commit. The updater fast-forwards
+local `main` only to `origin/verified`. Checking out `verified` directly
+skips convergence because it is not the default branch. A
+[source archive](bootstrap.md#source-archive-without-git) cannot follow Git updates.
 
 It skips a checkout that is dirty, detached, diverged or ahead of `verified`, with
-only a warning. A checkout that pulled `main` stays ahead until the next release
-run, so let the updater move it. Preserve local work; a pushed commit applies
-once it reaches `verified`.
+only a warning. A checkout that pulled `main` can stay ahead for a while, so let
+the updater move it. Preserve local work; a pushed commit applies once it reaches `verified`.
 [Agent source](agents.md#local-settings) checkouts get the same checks but follow
 their default branch.
+
+If applying a new revision fails, the checkout stays there and the next run
+retries or takes the repair. If its launcher can't even start, the updater returns to
+the previous revision, so the next scheduled run can still start.
 
 An interrupted switch pauses managed profile changes.
 Follow [Switch or Recover](profiles.md#switch-or-recover). Checkout updates,
@@ -65,39 +67,39 @@ mise trust, dependency preparation and independent Topgrade tasks can still run.
 
 ### Follow a Commit to Verified
 
-A merged commit waits for the next [release run](../CONTRIBUTING.md#ship).
-Whoever starts the run follows it until `verified` moves. CI sends no alert
-for a failed run.
+A merge that changes a file machines read starts the `Update` workflow. It
+updates a Linux machine and a Mac from the current `verified` to that commit with
+the released CLI, then moves `verified`. Waiting merges collapse into the newest.
+Merges of only guides, tests, CI or CLI source start nothing and ride along. The
+[path list](../.github/workflows/update.yml) decides.
+
+Whoever merges such a change follows it until `verified` contains it. The
+repository maintainer owns automerged updates. CI sends no alert for a
+missing run or a `verified` branch that stops moving.
 
 From a full checkout, set `sha` to the full commit ID on `main`:
 
 ```sh
-gh run list --workflow release.yml --branch main --limit 5
+gh run list --workflow update.yml --branch main --limit 5
 git fetch origin main verified
-git log --oneline origin/verified..origin/main   # merged, not shipped
 git merge-base --is-ancestor "$sha" origin/verified && echo "$sha is verified"
 ```
 
-Trust the ancestry check over the run's color. If a run passed every check and
-found no new version, it says so in a notice and still moves `verified`.
+Trust the ancestry check over the run's color. If `verified` does not contain the commit:
 
-If a finished run did not move `verified`:
-
-- **Failed check:** use `gh run view RUN_ID` to find the first failure. Nothing
-  was published. Fix the cause, merge it and start a new run.
-- **Failed release:** follow [Publish With Wax](../CONTRIBUTING.md#publish-with-wax).
-  Inspect the run, tag and draft before retrying anything.
+- **No run:** nothing that machines read changed, or the message has `[skip ci]`.
+  To move `verified` anyway, run `gh workflow run update.yml --ref main`.
+- **Failed test:** use `gh run view RUN_ID` to find the first failure. Fix it on
+  `main`, or rerun the failed jobs after an outage.
 - **Failed or interrupted promotion:** fetch both branches again. A write
-  may have succeeded even if the log ends before `After promotion:`.
-  If not, start a new run. Never push `verified` by hand or retry the write.
+  may have succeeded even if the log ends before `After promotion:`. If not,
+  rerun the job. It starts from the current `verified`. Never push `verified` by hand.
 
-Reruns cannot move `verified`, and manual runs of `verify.yml` cannot publish
-or move it. For a bad commit that already reached `verified`,
+For a bad commit that already reached `verified`,
 [revert and fix forward](#disable-reload-and-recover).
 
 To time delivery, measure from the pull request's `createdAt` to `completedAt`
-of the first successful `Advance verified` job that covers its commit. That
-includes the wait for somebody to start a release run:
+of the first successful `Advance verified` job that covers its commit:
 
 ```sh
 gh pr view PR --json createdAt,mergedAt,mergeCommit
@@ -548,8 +550,8 @@ again to record the preference. Leave backups and receipts in place.
 - Linux: `./dotfiles apply` reloads changed units.
 - A finished or timed-out run stops the processes it left. If some survive, the
   run fails and the alert says how many. Later runs still start.
-- A bad commit that passed CI: disable updates on affected machines, merge a
-  revert, [ship it](../CONTRIBUTING.md#ship), wait for `verified` to move, then
+- A bad commit that passed CI: disable updates on affected machines, push a
+  revert, wait for `verified` to move, then
   [update by hand](bootstrap.md#update-an-existing-machine). Never move
   `verified` back; updated machines would stop following it.
 - If the updater cannot start after a failed update, run `./dotfiles prepare`

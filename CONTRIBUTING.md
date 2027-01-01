@@ -84,9 +84,25 @@ mise run check:migration-lab --control lost-backup  # BEHAVIOR: missing .zprofil
 mise run check:migration-lab --control delay        # BENCHMARK: repeat-apply regression
 ```
 
-### Ship
+### Change the CLI and Its Configuration
 
-A merge to `main` starts nothing. One run ships everything merged so far:
+Machines run the files of `verified` with the CLI release named in
+[bootstrap/native/release](bootstrap/native/release). The two move separately:
+
+- A merge that changes a file machines read runs the [update test](.github/workflows/update.yml),
+  then moves `verified`. Nothing is built or published.
+- A [CLI release](#release-the-cli) reaches machines when a pull request changes that
+  version. Renovate opens and merges it. To be faster, open it yourself with a `ci:` title.
+- If a change needs both, land them in this order: CLI support that still accepts
+  the old configuration, its release, then the new version and configuration together.
+- `mise run check:pinned` finds configuration, tasks and launcher calls that the
+  named release rejects. It can't see what the CLI probes only after an install.
+- Data compiled into the CLI, such as [apps.toml](bootstrap/darwin/apps.toml),
+  waits for the next release. The pull request check says so.
+
+### Release the CLI
+
+A merge never publishes. One run releases the CLI with everything merged so far:
 
 ```sh
 gh workflow run release.yml --ref main
@@ -94,17 +110,11 @@ gh workflow run release.yml --ref main
 
 Agents start it only when the user asks for a release.
 
-- The run tests, releases and verifies its own commit. Later merges wait for the next run.
-- It runs every slow check once. If one fails, it publishes nothing and `verified` stays where it is.
-- Then it publishes the new version, if there is one, and moves `verified` forward to its commit. Machines follow `verified`.
-- Without a new version, `verified` still moves, so docs, test and CI commits reach machines.
+- It runs every check, slow ones included, on its own commit. If one fails, it publishes nothing.
+- It never moves `verified`. After it publishes, [adopt the version](#change-the-cli-and-its-configuration).
 - Runs never overlap. A second run waits for the first.
-- A run on any other ref fails and checks nothing.
-- A rerun cannot move `verified`. Start a new run instead.
-
-[Follow the run](docs/software-updates.md#follow-a-commit-to-verified) until `verified` moves.
-
-To only check a branch, run [`verify.yml`](#deliver). It has no write access, so it can't ship.
+- A run on any other ref fails and checks nothing. To only check a branch, run
+  [`verify.yml`](#deliver), which has no write access.
 
 ### Publish With Wax
 
@@ -114,8 +124,7 @@ the minor version and fixes, performance changes, reverts, chores, builds,
 dependency updates (`deps`) and refactors bump the patch version.
 Docs, tests and CI alone need no new version.
 The [stable track](wax.json) owns the version of all three binaries. The
-Cargo package version is internal. No manual signer dispatch or checkout
-pin update is needed.
+Cargo package version is internal. No manual signer dispatch is needed.
 
 The [publisher](.github/workflows/release.yml) uses the archives tested
 in the same run. Only the `dotfiles-signing` job receives Apple credentials.
@@ -128,18 +137,10 @@ Each platform installs its final archive in a clean home.
 The workflow attests the archives and publishes them with checksums using
 the repository token in the `release` environment.
 
-After Wax inspects the immutable release, CI checks the platform files
-and advances `verified`, only on the run's first attempt and while `main`
-still contains the tested commit.
-Without a new version, the [resolver](bootstrap/native/release.sh)
-requires unchanged bootstrap inputs since the last stable tag on this
-checkout's first-parent history. Use a full Git checkout or a
-[marked release archive](docs/bootstrap.md#source-archive-without-git).
-The first native launch needs GitHub access to cache that platform's
-checksums by commit or archive tag. Later runs verify the cached executable offline.
-If such a change altered build inputs, the run fails. Land a release-worthy
-change and ship again. Until a release covers changed build inputs, `./dotfiles`
-stops in a checkout of `main`. Use `verified` there. To recover an older checkout, use its original tag.
+After Wax inspects the immutable release, CI checks the platform files.
+A release never moves `verified`; [adopt it](#change-the-cli-and-its-configuration)
+to roll it out. The first launch of a version needs GitHub access to cache that
+platform's checksums. Later runs verify the cached executable offline.
 
 `v14.48.0` is permanently reserved. Never reuse its tag.
 Update the Wax version and Linux x64 archive digest together. Review
@@ -181,14 +182,15 @@ live line `trufflehog:ignore`.
 ## Deliver
 
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
-- PRs run only the required Ubuntu `verify` job of [verify.yml](.github/workflows/verify.yml): `verify:fast`, the Rust checks and native tests in an unoptimized build, and the workflow scan.
+- PRs run only the required Ubuntu `verify` job of [verify.yml](.github/workflows/verify.yml): `verify:fast`, the checkout with its pinned CLI (`check:pinned`), the Rust checks and native tests in an unoptimized build, and the secret scan. Changes to guides alone skip the Rust build.
 - Deep checks are optional before merging. Run them on the branch for macOS, profile or release changes, and run the Windows checks for every change under [bootstrap/windows](bootstrap/windows); they never publish:
 
   ```sh
+  gh workflow run update.yml --ref <branch>   # update a Linux machine and a Mac with the released CLI
   gh workflow run verify.yml --ref <branch>   # packages, native tests and profile sandboxes
   gh workflow run windows.yml --ref <branch>  # Windows tests and restore
   ```
 
-- Run `mise run verify` before a direct push. Nothing checks that push until the next release run. There, each platform starts its sandbox checks when its archive is ready, and publication waits for all of them. Windows checks run only by hand, in the run that [builds the Windows executable](bootstrap/windows/README.md#tested-ci-artifact).
-- A merge is the end of a change. [Ship](#ship) only when asked.
+- Run `mise run verify` before a direct push. In a release run, each platform starts its sandbox checks when its archive is ready, and publication waits for all of them. Windows checks run only by hand, in the run that [builds the Windows executable](bootstrap/windows/README.md#tested-ci-artifact).
+- After a merge that changes a file machines read, [follow the update](docs/software-updates.md#follow-a-commit-to-verified) until `verified` contains it. Other commits ride along with the next one.
 - A new workflow blocks merges only after you add it to the ruleset.

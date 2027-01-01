@@ -6,7 +6,9 @@ use std::{
     process::{Command, Output},
 };
 
-const REPOSITORY: &str = "https://github.com/altaywtf/dotfiles.git";
+// A release is adopted after it is published, so its own commit still names an
+// earlier one. The rehearsal changes only this file to select the candidate.
+const SELECTION: &str = "bootstrap/native/release";
 
 const DIGEST: &[&str] = if cfg!(target_os = "macos") {
     &["shasum", "-a", "256"]
@@ -149,7 +151,15 @@ impl Lab<'_> {
             )?,
             self.subject.revision
         );
-        assert_eq!(self.git(&self.checkout, &["status", "--porcelain"])?, "");
+        assert_eq!(
+            fs::read_to_string(self.checkout.join(SELECTION))?,
+            format!("{}\n", self.subject.tag)
+        );
+        let changes = self.git(&self.checkout, &["status", "--porcelain"])?;
+        assert!(
+            changes.is_empty() || changes == format!("M {SELECTION}"),
+            "{changes}"
+        );
         assert!(!self.checkout.join("node_modules").try_exists()?);
         Ok(())
     }
@@ -205,22 +215,11 @@ impl Lab<'_> {
         self.git(&self.origin, &["branch", "verified", held])?;
         let url = format!("file://{}", self.origin.display());
         self.git(&self.checkout, &["clone", "--no-tags", &url, "."])?;
-        self.git(
-            &self.checkout,
-            &["config", &format!("url.{url}.insteadOf"), REPOSITORY],
-        )?;
         assert_eq!(
             self.git(&self.checkout, &["remote", "get-url", "origin"])?,
             url
         );
-        assert_eq!(
-            success(
-                self.command(&self.checkout, "sh")
-                    .arg("bootstrap/native/release.sh")
-            )?
-            .trim(),
-            tag
-        );
+        fs::write(self.checkout.join(SELECTION), format!("{tag}\n"))?;
         self.unchanged()
     }
 
@@ -258,9 +257,9 @@ impl Lab<'_> {
             pin: reviewed,
         } = self.subject;
         let version = &tag[1..];
-        let pin = self.home.join(format!(
-            ".cache/dotfiles/releases/{revision}/{platform}.pin"
-        ));
+        let pin = self
+            .home
+            .join(format!(".cache/dotfiles/releases/{tag}/{platform}.pin"));
         let failed = self.launch(&["prepare"], true)?;
         assert_eq!(failed.status.code(), Some(7), "{failed:?}");
         assert!(!pin.try_exists()?);

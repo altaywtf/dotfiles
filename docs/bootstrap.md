@@ -2,9 +2,12 @@
 
 Run commands from the repository root as the target Unix user. Choose a
 [profile](profiles.md) first. `./dotfiles prepare` uses mise to install and
-verify the native CLI for this checkout. It does not apply a profile, enroll
-an updater or install repository packages. Keep a full clone so the launcher
-can identify a compatible release.
+verify the [released CLI](../bootstrap/native/release) that this checkout names.
+It does not apply a profile, enroll an updater or install repository packages.
+
+The guides clone `main` and step back to `verified`, the last commit that
+passed the [update test](software-updates.md#follow-a-commit-to-verified).
+Stay on local `main`: the updater moves it forward along `verified`.
 
 ## First-Time Prerequisites
 
@@ -37,6 +40,7 @@ sudo chsh -s /usr/bin/zsh "$USER"
 mkdir -p ~/projects
 git clone https://github.com/altaywtf/dotfiles.git ~/projects/dotfiles
 cd ~/projects/dotfiles
+git reset --keep origin/verified
 ./dotfiles prepare
 ```
 
@@ -57,6 +61,7 @@ brew install git mise
 mkdir -p ~/projects
 git clone https://github.com/altaywtf/dotfiles.git ~/projects/dotfiles
 cd ~/projects/dotfiles
+git reset --keep origin/verified
 ./dotfiles prepare
 ```
 
@@ -69,25 +74,19 @@ cd ~/projects/dotfiles
 
 ### Source Archive Without Git
 
-Download the source for one stable release. Keep the tag with the extracted
-files so the native launcher can fetch that release's platform checksums.
-An unmarked branch ZIP cannot identify a compatible binary. Start with a
-new destination and keep the archive and `.release-tag` together.
+Download the source of `verified` into a new destination. It names its CLI
+release, so the launcher needs no Git history.
 
 ```sh
 (
   set -eu
   repo=https://github.com/altaywtf/dotfiles
-  url=$(curl -qfsSIL --proto '=https' -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
-  tag=${url#"$repo/releases/tag/"}
-  printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
   mkdir -p ~/projects
   mkdir ~/projects/dotfiles
   cd ~/projects/dotfiles
-  curl -qfsSL --proto '=https' "$repo/archive/refs/tags/$tag.tar.gz" -o source.tar.gz
+  curl -qfsSL --proto '=https' "$repo/archive/refs/heads/verified.tar.gz" -o source.tar.gz
   tar -xzf source.tar.gz --strip-components=1
   rm source.tar.gz
-  printf '%s\n' "$tag" > .release-tag
 )
 ```
 
@@ -99,10 +98,8 @@ archive aside and clone fresh before any Git update or contribution.
 
 With Git and mise installed, run [`./verify/release.sh`](../verify/release.sh).
 It prepares the native CLI in separate temporary homes from `verified` and
-its matching Git-free source archive, then compares cached plans without
-applying a profile. The public archive test requires a release containing
-archive support to land and reach `verified` first. Local edits do not
-change either downloaded source.
+the Git-free source archive of the same commit, then compares cached plans
+without applying a profile. Local edits do not change either download.
 
 ## Apply a Profile
 

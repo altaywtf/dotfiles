@@ -82,6 +82,7 @@ echo trust >> "$HOME/actions"
             origin.join("bootstrap/native/launch.sh"),
             r#"set -eu
 if test "$1" = converge; then exec "$CLI" "$@"; fi
+if test "$1" = prepare; then exit 0; fi
 test "$#" = 1 && test "$1" = maintain || exit 91
 test "$GIT_TERMINAL_PROMPT" = 0
 test "$HOMEBREW_NO_INSTALL_CLEANUP" = 1
@@ -247,6 +248,57 @@ fn promotion_and_recovery() -> io::Result<()> {
 fn native_convergence_keeps_local_work_and_refuses_rollbacks() -> io::Result<()> {
     local_work()?;
     promotion_and_recovery()
+}
+
+#[test]
+fn a_launcher_that_cannot_start_leaves_the_previous_one_in_place() -> io::Result<()> {
+    let f = Checkout::new()?;
+    let original = head(&f.repo);
+    let launcher = f.origin.join("bootstrap/native/launch.sh");
+    let working = fs::read(&launcher)?;
+    let publish = |message: &str| {
+        git(&f.origin, &["add", "."]);
+        git(&f.origin, &["commit", "-m", message]);
+        f.promote("main");
+    };
+    fs::write(&launcher, "if\n")?;
+    publish("broken launcher");
+    // Every scheduled run must still start, or nothing could fetch the repair.
+    for _ in 0..2 {
+        assert!(f.run(2)?.contains("cannot start; returned to"));
+        assert_eq!(head(&f.repo), original);
+    }
+    let entry = f.origin.join("dotfiles");
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o644))?;
+    publish("entry point without its executable bit");
+    assert!(f.run(1)?.contains("cannot start; returned to"));
+    assert_eq!(head(&f.repo), original);
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o755))?;
+    fs::write(&launcher, working)?;
+    publish("repair");
+    f.run(0)?;
+    assert_eq!(head(&f.repo), head(&f.origin));
+    Ok(())
+}
+
+#[test]
+fn a_checkout_cloned_from_main_and_reset_to_verified_follows_it() -> io::Result<()> {
+    let f = Checkout::new()?;
+    let verified = advance(&f.origin)?;
+    f.promote(&verified);
+    git(&f.origin, &["commit", "--allow-empty", "-m", "untested"]);
+    let untested = head(&f.origin);
+    fs::remove_dir_all(&f.repo)?;
+    git(&f.home, &["clone", "origin", "checkout"]);
+    assert_eq!(head(&f.repo), untested);
+    assert!(f.run(0)?.contains("convergence skipped"));
+    git(&f.repo, &["reset", "--keep", "origin/verified"]);
+    for revision in [&verified, &untested] {
+        f.promote(revision);
+        f.run(0)?;
+        assert_eq!(&head(&f.repo), revision);
+    }
+    Ok(())
 }
 
 #[test]

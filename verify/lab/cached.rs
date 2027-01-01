@@ -91,6 +91,7 @@ fn cached_jobs_back_up_history_and_archive_after_failed_maintenance() -> Result<
     script(
         &native.join("launch.sh"),
         r#"
+if test "$1" = prepare; then exit 0; fi
 if test "$1" = maintain; then
     if test -f "$HOME/maintenance-offline"; then exit 23; fi
     exit 0

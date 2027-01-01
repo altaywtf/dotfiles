@@ -21,6 +21,7 @@ mise run verify:sandbox devbox --managed --from FETCH_HEAD --previous "${PREVIOU
 ```
 
 - Use a Linux checkout matching the container architecture. Set `PREVIOUS_ARCHIVE` to the verified archive for the fetched revision. [CI](../../../.github/workflows/verify.yml) checks the release attestation before passing the archive to the sandbox.
+- To update a machine from `verified` with the released CLI, as CI does after a merge, run `gh workflow run update.yml --ref BRANCH`.
 - Pass: exit 0 and a last line that starts with `SANDBOX PASSED`.
 - Pick the profile that your change reaches. Run both for shared code. Run the upgrade when you change migrations, the updater or anything that an earlier version wrote.
 - Each run downloads every tool of the profile. On a slow network, or without Docker, push a PR and read its `Apply <profile>` jobs. They run the same command. `Apply workstation` runs the same script on a macOS runner.

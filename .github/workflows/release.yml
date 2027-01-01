@@ -1,6 +1,8 @@
 name: Release
 
-# The only way to ship: gh workflow run release.yml --ref main
+# The only way to release the CLI: gh workflow run release.yml --ref main
+# It never moves verified. Machines get the release when a merge names it in
+# bootstrap/native/release.
 on:
   workflow_dispatch:
 
@@ -27,7 +29,7 @@ jobs:
     permissions: {}
     steps:
       - run: |
-          echo "::error::Only main can ship. To check a branch: gh workflow run verify.yml --ref BRANCH"
+          echo "::error::Only main can release. To check a branch: gh workflow run verify.yml --ref BRANCH"
           exit 1
 
   checks:
@@ -36,8 +38,6 @@ jobs:
       contents: read
       attestations: read
     uses: $/.github/workflows/verify.yml
-    with:
-      release: true
 
   plan:
     needs: checks
@@ -282,11 +282,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Require an immutable release matching the checkout before promotion
+      - name: Require the complete immutable release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
@@ -306,67 +302,6 @@ jobs:
           jq -e '.immutable and (.draft or .prerelease | not)' release.json
           tag=$(jq -er .tag_name release.json)
           if [ -n "$VERSION" ]; then test "$tag" = "v$VERSION"; fi
-          test "$(sh bootstrap/native/release.sh)" = "$tag"
           for platform in Darwin-arm64 Linux-aarch64 Linux-x86_64; do
             jq -e --arg p "$platform" '[.assets[].name] | contains(["dotfiles-"+$p+".tar.gz", $p+".pin", "SHA256SUMS"])' release.json
           done
-
-  promote:
-    name: Advance verified after release checks
-    needs: check
-    # Without a new version the release jobs are skipped, and that would skip this job too.
-    if: ${{ !cancelled() && needs.check.result == 'success' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Fast-forward the existing verified branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_EVENT_NAME" = workflow_dispatch
-          test "$GITHUB_REF" = refs/heads/main
-          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
-            echo "::error::A rerun cannot move verified. Start a new release run."
-            exit 1
-          fi
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != 0000000000000000000000000000000000000000 ]]
-          repo="repos/$GITHUB_REPOSITORY"
-          repository_id=$(gh api "$repo" --jq .node_id)
-          test -n "$repository_id"
-          ref() { gh api "$repo/git/ref/heads/$1" --jq .object.sha; }
-          compare() { gh api "$repo/compare/$1...$2?per_page=1" --jq '.status + " " + .merge_base_commit.sha'; }
-          old=$(ref verified)
-          main=$(ref main)
-          for sha in "$old" "$main"; do
-            [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != 0000000000000000000000000000000000000000 ]]
-          done
-          # Newer commits on main wait for the next release.
-          case "$(compare "$GITHUB_SHA" "$main")" in
-            "identical $GITHUB_SHA" | "ahead $GITHUB_SHA") ;;
-            *) echo "::error::main no longer contains $GITHUB_SHA"; exit 1 ;;
-          esac
-          case "$(compare "$old" "$GITHUB_SHA")" in
-            "ahead $old") ;;
-            "identical $old" | "behind $GITHUB_SHA")
-              echo "::notice::verified already contains $GITHUB_SHA and stays at $old"
-              exit 0 ;;
-            *) echo "::error::verified at $old cannot fast-forward to $GITHUB_SHA"; exit 1 ;;
-          esac
-          # A lost response is ambiguous. Read the ref even on failure; never retry the write.
-          status=0
-          # GraphQL variables are bound by gh.
-          # shellcheck disable=SC2016
-          gh api graphql -f query='mutation($repo:ID!,$old:GitObjectID!,$new:GitObjectID!){
-            updateRefs(input:{repositoryId:$repo,clientMutationId:"promote",refUpdates:[
-              {name:"refs/heads/verified",beforeOid:$old,afterOid:$new,force:false}
-            ]}){clientMutationId}
-          }' -f repo="$repository_id" -f old="$old" -f new="$GITHUB_SHA" |
-            jq -se 'length == 1 and .[0].errors == null and .[0].data.updateRefs.clientMutationId == "promote"' || status=1
-          verified=$(ref verified) || status=1
-          echo "After promotion: verified=$verified"
-          test "$status" = 0
-          test "$verified" = "$GITHUB_SHA"
-          echo "::notice::verified moved from $old to $GITHUB_SHA"
