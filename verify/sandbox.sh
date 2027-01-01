@@ -611,6 +611,7 @@ if [ "$(uname)" != Darwin ]; then
   expect pass "warning: $HOME/.gitconfig differs; the next apply overwrites it"
   : > ~/.gitconfig
   expect fail "empty $HOME/.gitconfig; remove it, then run ./dotfiles apply"
+  ./dotfiles apply
   manifest="$HOME/.claude/plugins/marketplaces/altaywtf-ffss/.claude-plugin/marketplace.json"
   mv "$manifest" ~/kept
   expect fail "missing $manifest or plugin ffss@altaywtf-ffss; run mise run agents:sync"
