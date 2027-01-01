@@ -1,7 +1,7 @@
 use super::*;
 use std::os::unix::fs::MetadataExt;
 fn sync(home: &Path, roots: &BTreeMap<String, PathBuf>, check: bool) -> io::Result<()> {
-    super::sync(home, roots, check, Destination::Editor)
+    super::sync(home, roots, &BTreeSet::new(), check, Destination::Editor)
 }
 use std::os::unix::fs::symlink;
 

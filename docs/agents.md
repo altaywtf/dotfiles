@@ -47,6 +47,8 @@ Repeat syncs and checks use the existing OpenCode checkout offline.
 `mise run agents:update` fetches and fast-forwards clean checkouts.
 If the origin, branch or local files have changed, inspect the checkout
 before retrying. Removing a catalog entry leaves its checkout on disk.
+If a source is unavailable, OpenCode and Grok still sync the others and keep
+what they already loaded from it. The sync ends with an error.
 
 After rebooting a personal Mac, sign in to start the
 [shared service](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)
@@ -196,6 +198,10 @@ Keep private settings outside the generated files:
 
 - [Sign in to each Claude account](https://opencode.ai/docs/claude-agent#rotate-between-accounts)
   on each host. Leave `CLAUDE_CONFIG_DIR` unset for the default login.
+- In `opencode.json`, you can add `subagentModel` beside `claudeConfigDirs` to
+  set a default for OpenCode's `general` and `explore` subagents. Write it as
+  `provider/model` or `provider/model#variant`. A model named at launch still wins. Without it,
+  subagents use the parent session's model.
 - The user must own each fragment and its symlink target, and nobody else may
   write to it.
 - `keyCommand` runs without your shell's `PATH` or working directory.

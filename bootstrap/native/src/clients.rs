@@ -89,6 +89,22 @@ impl Reply {
     }
 }
 
+fn report(
+    mut failures: Vec<String>,
+    results: impl IntoIterator<Item = io::Result<()>>,
+) -> io::Result<()> {
+    failures.extend(
+        results
+            .into_iter()
+            .filter_map(|r| r.err().map(|e| e.to_string())),
+    );
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::other(failures.join("\n")))
+    }
+}
+
 pub(crate) fn recall(binary: &std::path::Path, target: &str) -> io::Result<()> {
     let reply = execute(binary, &["skill", target, "--install"], "recall")?;
     if reply.code != Some(0) {

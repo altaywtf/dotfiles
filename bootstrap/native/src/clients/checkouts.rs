@@ -65,6 +65,16 @@ fn git(home: &Path, dir: &Path, args: &[&str]) -> io::Result<String> {
     Ok(out.stdout)
 }
 
+pub(super) fn base(home: &Path, p: &Plugin) -> PathBuf {
+    let source = Path::new(&p.marketplace);
+    if source.is_absolute() {
+        source.into()
+    } else {
+        home.join(".local/share/agent-plugins")
+            .join(&p.marketplace_id)
+    }
+}
+
 pub(super) fn root(home: &Path, p: &Plugin, check: bool, update: bool) -> io::Result<PathBuf> {
     let source = p.marketplace.as_str();
     if Path::new(source).is_absolute() {
@@ -80,8 +90,8 @@ pub(super) fn root(home: &Path, p: &Plugin, check: bool, update: bool) -> io::Re
         let repo = source.strip_suffix(".git").unwrap_or(source);
         format!("https://github.com/{repo}.git")
     };
+    let dir = base(home, p);
     let parent = home.join(".local/share/agent-plugins");
-    let dir = parent.join(&p.marketplace_id);
     let problem =
         |reason: &str| Error::other(format!("Plugin checkout {}: {reason}", p.marketplace_id));
     let missing = !checked(&parent, true)? || !checked(&dir, true)?;

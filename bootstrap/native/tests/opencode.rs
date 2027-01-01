@@ -251,6 +251,57 @@ fn account_order_uses_only_safe_personal_fragments() -> io::Result<()> {
 }
 
 #[test]
+fn personal_subagent_model_is_optional_and_validated() -> io::Result<()> {
+    use serde_json::json;
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let config = home.join(".config/opencode");
+    let file = config.join("opencode.jsonc");
+    let local = home.join(".config/dotfiles/opencode.json");
+    fs::create_dir_all(local.parent().unwrap())?;
+    let run = |profile, model: Value| -> io::Result<Value> {
+        let mut doc = json!({"claudeConfigDirs":["~/.claude"]});
+        if !model.is_null() {
+            doc["subagentModel"] = model;
+        }
+        fs::write(&local, doc.to_string())?;
+        client().opencode_config(home, &config, profile, &[], PluginMode::Sync)?;
+        client().opencode_config(home, &config, profile, &[], PluginMode::Check)?;
+        let text = fs::read_to_string(&file)?;
+        Ok(serde_json::from_str(text.split_once('\n').unwrap().1)?)
+    };
+    assert!(
+        run(WorkstationPersonal, Value::Null)?
+            .get("agents")
+            .is_none()
+    );
+    for model in ["example/small", "example/small#high", "router/lab/small"] {
+        assert_eq!(
+            run(DevboxPersonal, json!(model))?["agents"],
+            json!({"general":{"model":model},"explore":{"model":model}})
+        );
+    }
+    assert!(run(Devbox, json!("example/small"))?.get("agents").is_none());
+    let original = fs::read(&file)?;
+    for model in [
+        json!(""),
+        json!("small"),
+        json!("/small"),
+        json!("example/"),
+        json!("example/#high"),
+        json!("example/small#"),
+        json!("example/small#a#b"),
+        json!("example/sm all"),
+        json!(1),
+    ] {
+        let error = run(DevboxPersonal, model.clone()).unwrap_err().to_string();
+        assert!(error.contains("subagentModel"), "{model}: {error}");
+        assert_eq!(fs::read(&file)?, original);
+    }
+    Ok(())
+}
+
+#[test]
 fn service_drift_is_read_only_until_sync_and_invalid_env_is_preserved() -> io::Result<()> {
     use serde_json::json;
     let tmp = tempfile::tempdir()?;

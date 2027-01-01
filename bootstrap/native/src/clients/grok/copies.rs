@@ -4,7 +4,7 @@ use crate::{
     transaction::store,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Error, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -266,6 +266,7 @@ fn current(target: &Path) -> io::Result<Option<String>> {
 pub(super) fn sync(
     home: &Path,
     roots: &BTreeMap<String, PathBuf>,
+    keep: &BTreeSet<String>,
     check: bool,
     dest: Destination,
 ) -> io::Result<()> {
@@ -294,6 +295,9 @@ pub(super) fn sync(
             .keys()
             .filter(|k| !existing_only && !saved.contains_key(*k)),
     ) {
+        if keep.contains(name) {
+            continue;
+        }
         let target = base.join(name);
         let before = current(&target)?;
         let tree = roots.get(name).map(|p| materialize(p, dest)).transpose()?;
