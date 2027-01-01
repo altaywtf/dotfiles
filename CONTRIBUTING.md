@@ -166,7 +166,7 @@ live line `trufflehog:ignore`.
 ## Deliver
 
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
-- PRs run only the required Ubuntu `verify` job of [verify.yml](.github/workflows/verify.yml): `verify:fast`, the checkout with its pinned CLI (`check:pinned`), the Rust checks and native tests in an unoptimized build, and the secret scan. Changes to guides alone skip the Rust build.
+- PRs run only the required Ubuntu `verify` job of [verify.yml](.github/workflows/verify.yml): `verify:fast`, the checkout with its pinned CLI (`check:pinned`), the Rust checks and native tests in an unoptimized build, and the workflow scan. Changes to guides alone skip the Rust build.
 - Deep checks are optional before merging. Run them on the branch for macOS, profile or release changes, and run the Windows checks for every change under [bootstrap/windows](bootstrap/windows); they never publish:
 
   ```sh

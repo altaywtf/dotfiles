@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       - name: Scan the push before anything can skip it
         if: github.event_name == 'push' && env.PLATFORM == 'ubuntu-24.04'
-        uses: uinaf/.github/.github/actions/scan@49590683566dc399dd4f20eaa31a4985600c98be # v6.8.1
+        uses: uinaf/.github/.github/actions/scan@a1e5c9e1ef50195b0cb77eebb17bd3a01bcb5e21 # v7.2.0
       - &mise
         uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
@@ -286,7 +286,7 @@ jobs:
           sudo apt-get install -y -qq age sqlite3 zsh >/dev/null &
           packages=$!
           tools=()
-          for tool in chezmoi shellcheck github:jdx/arbitre; do
+          for tool in chezmoi shellcheck; do
             version=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml "tools.\"$tool\"")
             tools+=("$tool@${version:?}")
           done
@@ -302,7 +302,10 @@ jobs:
 
       - name: Scan
         if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@49590683566dc399dd4f20eaa31a4985600c98be # v6.8.1
+        uses: uinaf/.github/.github/actions/scan@a1e5c9e1ef50195b0cb77eebb17bd3a01bcb5e21 # v7.2.0
+        with:
+          # An online lookup can change without a commit, so it must not stop a release.
+          zizmor-args: ${{ github.event_name != 'pull_request' && '--no-online-audits' || '' }}
 
   verify-linux:
     needs: native
@@ -328,18 +331,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL https://mise.run | MISE_INSTALL_PATH="$RUNNER_TEMP/bin/mise" sh
-          tools=()
-          for tool in chezmoi shellcheck github:jdx/arbitre gitleaks; do
-            version=$("$RUNNER_TEMP/bin/mise" --no-config config get -f chezmoi/.chezmoitemplates/mise.toml "tools.\"$tool\"")
-            tools+=("$tool@${version:?}")
-          done
-          "$RUNNER_TEMP/bin/mise" --no-config use --global "${tools[@]}"
+          version=$("$RUNNER_TEMP/bin/mise" --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.chezmoi)
+          "$RUNNER_TEMP/bin/mise" --no-config use --global "chezmoi@${version:?}"
+          "$RUNNER_TEMP/bin/mise" trust
           printf '%s\n' "$RUNNER_TEMP/bin" "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
           printf 'MISE_DATA_DIR=%s\nMISE_GLOBAL_CONFIG_FILE=%s\n' "$HOME/.local/share/mise" "$HOME/.config/mise/config.toml" >> "$GITHUB_ENV"
           sudo apt-get install -y -qq age zsh >/dev/null
-
-      - name: Verify repository
-        run: mise trust && mise run --continue-on-error verify:fast
 
       - *linux-candidate
       - name: Use the packaged CLI for account checks

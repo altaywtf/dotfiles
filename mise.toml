@@ -5,12 +5,12 @@ task.run_auto_install = false
 
 [tasks.verify]
 description = "Run every repository check, then scan Git history for secrets"
-depends = ["verify:fast", "check:code", "check:names", "check:native", "check:codex-native"]
+depends = ["verify:fast", "check:workflows", "check:code", "check:names", "check:native", "check:codex-native"]
 run = "./bootstrap/native/target/release/dotfiles audit repo --skip-mscp"
 
 [tasks."verify:fast"]
 description = "Run repository checks without compiling Rust"
-depends = ["check:files", "check:format", "check:shell", "check:unused", "check:static", "check:workflows"]
+depends = ["check:files", "check:format", "check:shell", "check:unused", "check:static"]
 
 [tasks."check:format"]
 description = "Check Markdown, JSON and YAML formatting"

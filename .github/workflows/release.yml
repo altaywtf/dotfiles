@@ -113,7 +113,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: uinaf/.github/.github/workflows/sign-app.yml@4f72fc2e9e12df1be95683f44e9762b5924bc857
+    uses: uinaf/.github/.github/workflows/sign-app.yml@a1e5c9e1ef50195b0cb77eebb17bd3a01bcb5e21 # v7.2.0
     secrets:
       APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
       APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
