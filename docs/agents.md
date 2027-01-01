@@ -95,6 +95,10 @@ opencode service stop
 launchctl kickstart "gui/$(id -u)/local.dotfiles.opencode.devbox"
 ```
 
+Personal devboxes load the [Broski](https://github.com/altaywtf/broski/blob/main/docs/opencode.md#messages-from-your-conversations)
+plugin, so their conversations can message the assistant. OpenCode installs new
+releases itself. On a workstation, `broski setup` installs the full plugin.
+
 Workstation setup installs [Browse](https://opencode.ai/browse) at
 `~/.local/bin/browse` and registers it in OpenCode; Browse updates itself.
 [Configure Helium](bootstrap.md#workstation-options) to add its extension, then

@@ -217,6 +217,10 @@ impl Clients {
         {
             settings["providers"] = value;
         }
+        // Workstations get the full plugin from `broski setup` instead.
+        if facts.personal && facts.devbox {
+            settings["plugins"] = json!(["github:altaywtf/broski#semver:*"]);
+        }
         service(home, dir, facts.devbox, check)?;
         if current.as_ref() == Some(&settings) {
             return Ok(());

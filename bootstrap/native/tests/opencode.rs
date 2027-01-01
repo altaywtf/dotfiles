@@ -53,6 +53,7 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
     );
     assert_eq!(doc["mcp"]["servers"]["browse"]["pool"], true);
     assert_eq!(doc["mcp"]["servers"]["paper"]["type"], "local");
+    assert!(doc.get("plugins").is_none());
     run(WorkstationPersonal, true)?;
     assert!(run(Devbox, true).is_err());
     assert_eq!(fs::read_to_string(&target)?, original);
@@ -63,6 +64,14 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
     assert!(doc["env"]["OPENCODE_CLAUDE_PATH"].is_string());
     let text = fs::read_to_string(&target)?;
     assert!(!text.contains("paper") && !text.contains("browse") && !text.contains("providers"));
+    assert!(!text.contains("plugins\""));
+    run(DevboxPersonal, false)?;
+    let personal = fs::read_to_string(&target)?;
+    let doc_personal: Value = serde_json::from_str(personal.split_once('\n').unwrap().1)?;
+    assert_eq!(
+        doc_personal["plugins"],
+        serde_json::json!(["github:altaywtf/broski#semver:*"])
+    );
     run(WorkstationPersonal, false)?;
     let settings: Value = serde_json::from_slice(&fs::read(&service)?)?;
     assert!(settings["env"].get("OPENCODE_CLAUDE_PATH").is_none());
