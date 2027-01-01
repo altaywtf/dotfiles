@@ -196,7 +196,7 @@ impl Selection {
             }
         }
         if facts.personal_host && (macos || cfg!(target_arch = "x86_64")) {
-            commands.extend(["crabbox --version", "putemu --version", "putio version"]);
+            commands.extend(["crabbox --version", "putilator --version", "putio version"]);
         }
         if facts.devbox || facts.workstation {
             commands.push("opencode --version");
@@ -506,7 +506,7 @@ esac
                 login.push("xcodes version");
             }
             if host && (mac || cfg!(target_arch = "x86_64")) {
-                login.extend(["crabbox --version", "putemu --version", "putio version"]);
+                login.extend(["crabbox --version", "putilator --version", "putio version"]);
             }
             if devbox || desktop {
                 login.push("opencode --version");
@@ -592,7 +592,7 @@ esac
                     Login("asc --version"),
                     Login("xcodes version"),
                     Login("crabbox --version"),
-                    Login("putemu --version"),
+                    Login("putilator --version"),
                     Login("putio version"),
                     Login("opencode --version"),
                     NETWORK,
@@ -614,7 +614,7 @@ esac
                     Ghostty,
                     Login("asc --version"),
                     Login("crabbox --version"),
-                    Login("putemu --version"),
+                    Login("putilator --version"),
                     Login("putio version"),
                     Login("opencode --version"),
                     Login("op --version"),

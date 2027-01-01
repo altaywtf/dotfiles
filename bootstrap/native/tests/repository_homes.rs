@@ -142,7 +142,7 @@ fn profile_files_follow_role_platform_and_architecture() {
         }
         for tool in [
             "openclaw/crabbox",
-            "putdotio/homebrew-tap",
+            "putdotio/putio-emulator",
             "putdotio/putio-cli",
         ] {
             assert_eq!(
