@@ -1,7 +1,8 @@
 # Identity Provisioning
 
-Provision access separately for each Unix user and host. Keep age, SSH,
-GitHub and provider credentials independently replaceable.
+Provision access separately for each Unix user and host. Profiles select
+software, not access. Keep age, SSH, GitHub and provider credentials
+independently replaceable.
 
 ## Agent Setup
 

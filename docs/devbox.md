@@ -111,7 +111,8 @@ Keep the old devbox working until the new one passes every check below.
    host's profile.
 3. Create a new SSH key and [age identity](identities.md#move-or-retire-a-deployment)
    with a verified recovery copy.
-4. Push or archive unpushed branches, stashes, worktrees and ignored work.
+4. On the old host, push or archive unpushed branches, stashes, worktrees and
+   ignored work.
    Use full clones: tests that swap `HOME` cannot fetch missing blobs over SSH.
    Sign in to coding agents and browsers afresh.
 5. If requested, have the administrator install the

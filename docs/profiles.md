@@ -27,20 +27,23 @@ options. To [switch](#switch-or-recover), specify the full target.
 Devboxes get `opencode` through mise. Workstations get it in `~/.local/bin`
 from the self-updating [desktop app](../homebrew/Brewfile.workstation).
 Mise supplies the workstation commands `claude`, `codex` and `grok`.
+Use `cursor` or `grok-build` to open the Grok Build editor.
 
 Use [Playwright's Chromium headless shell](managed-files.md#mise) on devboxes.
 Desktop Chrome stays on workstations. Personal Mac devboxes and workstations
 include [Paper Desktop for local MCP](agents.md).
 
-Personal devboxes get `crabbox`, `putilator` and `putio` through
-[mise on x86-64 Linux](../chezmoi/.chezmoitemplates/personal/mise.toml)
-or [Homebrew on macOS](../homebrew/Brewfile.personal). Set up Crabbox provider access separately.
+Personal devboxes on x86-64 Linux get `crabbox`, `putilator` and `putio` through
+[mise](../chezmoi/.chezmoitemplates/personal/mise.toml). Personal Mac devboxes
+and workstations get them through [Homebrew](../homebrew/Brewfile.personal).
+Set up Crabbox provider access separately.
 
 ### Workstation Apps
 
 Workstations install [standalone apps](../bootstrap/darwin/apps.toml) in
-`~/Applications` or accept a matching signed copy in `/Applications`.
-Personal workstations get slopwake through Homebrew instead. Open it once to configure it.
+`~/Applications`. A matching signed copy in `/Applications` also works, except
+for slopwake. Personal workstations get slopwake through Homebrew instead.
+Open it once to configure it.
 
 Run `./dotfiles darwin check apps --profile "$(./dotfiles profile)"` to verify
 the standalone apps. Apply checks the signer, bundle ID and any required
