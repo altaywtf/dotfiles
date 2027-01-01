@@ -46,15 +46,16 @@ have acted. Retry the same command to finish recording the result, or run
 ## Dotfiles Convergence
 
 [`./dotfiles converge`](../bootstrap/native/src/transaction/converge.rs) requires an existing `verified`
-branch on `origin`. After the checks and any release pass,
-[CI](../.github/workflows/verify.yml) advances `verified` to the tested commit
-if it is still the tip of `main`. The updater fast-forwards
-local `main` only to `origin/verified`. Checking out `verified` directly
-skips convergence because it is not the default branch. A
+branch on `origin`. A [release run](../CONTRIBUTING.md#ship) advances `verified`
+to its commit after every check and any release pass. Merges alone never move it.
+The updater fast-forwards local `main` only to `origin/verified`. Checking out
+`verified` directly skips convergence because it is not the default branch. A
 [marked archive](bootstrap.md#source-archive-without-git) cannot follow Git updates.
 
 It skips a checkout that is dirty, detached, diverged or ahead of `verified`, with
-only a warning. Preserve local work; a pushed commit applies once it reaches `verified`.
+only a warning. A checkout that pulled `main` stays ahead until the next release
+run, so let the updater move it. Preserve local work; a pushed commit applies
+once it reaches `verified`.
 [Agent source](agents.md#local-settings) checkouts get the same checks but follow
 their default branch.
 
@@ -62,43 +63,41 @@ An interrupted switch pauses managed profile changes.
 Follow [Switch or Recover](profiles.md#switch-or-recover). Checkout updates,
 mise trust, dependency preparation and independent Topgrade tasks can still run.
 
-### Follow a Push to Verified
+### Follow a Commit to Verified
 
-Whoever merges or pushes to `main` follows the commit until `verified`
-contains it. The repository maintainer owns automerged updates. CI sends no
-alert for a missing run or a `verified` branch that stops moving.
+A merged commit waits for the next [release run](../CONTRIBUTING.md#ship).
+Whoever starts the run follows it until `verified` moves. CI sends no alert
+for a failed run.
 
 From a full checkout, set `sha` to the full commit ID on `main`:
 
 ```sh
-git ship watch "https://github.com/altaywtf/dotfiles/commit/$sha" --branch main
-gh run list --workflow verify.yml --branch main --event push --commit "$sha"
+gh run list --workflow release.yml --branch main --limit 5
 git fetch origin main verified
-git rev-parse origin/main origin/verified
+git log --oneline origin/verified..origin/main   # merged, not shipped
 git merge-base --is-ancestor "$sha" origin/verified && echo "$sha is verified"
 ```
 
-`git ship watch` only waits. It exits 0 when it
-finds no runs, and can pass on checks from the pull request. It also reports
-Windows failures, which do not hold `verified`. Require a Verify run in the
-`gh` list, then trust the ancestry check over the run's color.
+Trust the ancestry check over the run's color. If a run passed every check and
+found no new version, it says so in a notice and still moves `verified`.
 
-If `verified` does not contain the commit:
+If a finished run did not move `verified`:
 
-- **No run:** check the commit message for `[skip ci]` and [GitHub status](https://www.githubstatus.com).
-- **Failed check:** use `gh run view RUN_ID` to find the first failure. For a
-  [release failure](../CONTRIBUTING.md#publish-with-wax), inspect the run, tag and draft before retrying anything.
+- **Failed check:** use `gh run view RUN_ID` to find the first failure. Nothing
+  was published. Fix the cause, merge it and start a new run.
+- **Failed release:** follow [Publish With Wax](../CONTRIBUTING.md#publish-with-wax).
+  Inspect the run, tag and draft before retrying anything.
 - **Failed or interrupted promotion:** fetch both branches again. A write
   may have succeeded even if the log ends before `After promotion:`.
-  If `main` advanced, follow the newer run. Never push `verified` by hand or retry the write.
+  If not, start a new run. Never push `verified` by hand or retry the write.
 
-If still behind, fix the cause and land a fresh reviewed push. Reruns cannot
-promote, and manual dispatches cannot publish or promote. For a bad commit
-that already reached `verified`, [revert and fix forward](#disable-reload-and-recover).
+Reruns cannot move `verified`, and manual runs of `verify.yml` cannot publish
+or move it. For a bad commit that already reached `verified`,
+[revert and fix forward](#disable-reload-and-recover).
 
 To time delivery, measure from the pull request's `createdAt` to `completedAt`
 of the first successful `Advance verified` job that covers its commit. That
-includes queues, failed runs and waiting for a later commit:
+includes the wait for somebody to start a release run:
 
 ```sh
 gh pr view PR --json createdAt,mergedAt,mergeCommit
@@ -549,8 +548,8 @@ again to record the preference. Leave backups and receipts in place.
 - Linux: `./dotfiles apply` reloads changed units.
 - A finished or timed-out run stops the processes it left. If some survive, the
   run fails and the alert says how many. Later runs still start.
-- A bad commit that passed CI: disable updates on affected machines, push a
-  revert, wait for `verified` to move, then
+- A bad commit that passed CI: disable updates on affected machines, merge a
+  revert, [ship it](../CONTRIBUTING.md#ship), wait for `verified` to move, then
   [update by hand](bootstrap.md#update-an-existing-machine). Never move
   `verified` back; updated machines would stop following it.
 - If the updater cannot start after a failed update, run `./dotfiles prepare`
