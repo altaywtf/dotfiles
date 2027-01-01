@@ -84,7 +84,7 @@ Use [Playwright's Chromium headless shell](managed-files.md#mise) for devbox
 browser automation. Desktop Chrome stays on workstations. Personal Mac
 devboxes and workstations keep [Paper Desktop for local MCP](agents.md).
 
-Personal devboxes on x86-64 Linux install `crabbox`, `putemu` and `putio`
+Personal devboxes on x86-64 Linux install `crabbox`, `putilator` and `putio`
 through mise. On macOS the personal Brewfile installs them. Crabbox provider
 access requires separate setup.
 

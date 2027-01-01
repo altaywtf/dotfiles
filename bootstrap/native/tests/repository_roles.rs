@@ -140,7 +140,7 @@ fn observe_selection(selection: &str) -> io::Result<()> {
     for (command, expected) in [
         ("asc --version", mac && personal),
         ("crabbox --version", shared),
-        ("putemu --version", shared),
+        ("putilator --version", shared),
         ("putio version", shared),
         ("opencode --version", devbox || workstation),
         ("grok --version", workstation),
