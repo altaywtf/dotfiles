@@ -83,8 +83,7 @@ mise run verify:devbox-services       # macOS only
 
 The [native launcher](../bootstrap/native/launch.sh) needs mise. It installs the
 CLI release named in [bootstrap/native/release](../bootstrap/native/release), in a
-Git clone or a [source archive](bootstrap.md#source-archive-without-git). It caches
-the release's checksums under `~/.cache/dotfiles/releases/VERSION`.
+Git clone or a [source archive](bootstrap.md#source-archive-without-git).
 `./dotfiles prepare` verifies the executable
 without installing checkout packages. Profiles can still install Node for applications.
 
@@ -124,6 +123,8 @@ ignore fields you do not use.
 
 | Command                                         | Exit status                                                                                                             | Minimum JSON on stdout                                                                     |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `prepare`                                       | 0 the verified CLI is installed                                                                                         | Nothing                                                                                    |
+| `cli-path`                                      | 0 installed and verified, 1 not, 2 usage                                                                                | Not JSON: the absolute path of the CLI on exit 0, otherwise nothing                        |
 | `diff agent`                                    | 0 done, 1 failed, 2 invalid arguments or account, 3 profile busy or unreadable                                          | `changes` on exit 0                                                                        |
 | `apply agent`                                   | 0 done, 1 busy or failed, 2 invalid arguments or account, 3 unreadable profile or pending switch                        | `changes` on exit 0                                                                        |
 | `check agent`                                   | 0 current, 1 drift or failure, 2 invalid arguments, 3 no matching profile, busy or unreadable                           | `changes` on exit 0 or drift                                                               |
@@ -132,6 +133,9 @@ ignore fields you do not use.
 | `agents doctor --json`                          | See [Provisioning](#provisioning)                                                                                       | `profile`, `findings`, `failed` and `unverified`; `error` and `failed` if it cannot load   |
 | `software-update -- COMMAND [ARGS...]`          | The command's status; 1 if processes survive a successful command, 2 usage, 124 timeout, 127 could not run, 130 stopped | Not a JSON interface; read the [receipt](software-updates.md#logs-and-alerts)              |
 
+- `cli-path` never installs or downloads. It checks the CLI's bytes against the
+  release each time. Run the printed path directly when `HOME` must differ from
+  the one that holds the CLI. Start `diff agent` in the checkout.
 - The `agent` commands need Linux and a dedicated account.
 - `identity plan --json` exits 0 when changes are needed. Check for
   `changes_required` in `status`. `needs_authorization` means only external
@@ -143,11 +147,22 @@ ignore fields you do not use.
   keeps the previous receipt. So does a slot skipped on a sleeping Mac, which exits 0.
 - Transcript options are in [Software Updates](software-updates.md#local-transcript-archives).
 
-The first call at a new checkout revision downloads the release. Later calls
+The first call for a CLI release downloads it. Later calls
 use the cached copy without a network. If a download fails, restore access and
 repeat the command. [entry.rs](../bootstrap/native/tests/entry.rs) tests the
 cached CLI through this launcher after removing its release source.
 Add a compatible replacement before removing an argument or field.
+
+Other repositories can also rely on:
+
+- The `verified` branch. It only moves forward, to commits that passed the
+  [update test](software-updates.md#follow-a-commit-to-verified).
+- [`xcode.json`](../chezmoi/.chezmoidata/xcode.json) on that branch, at this path:
+  the required Xcode as `release` and `build`, with `version` 1. A change that
+  breaks a reader raises `version`.
+
+Everything else is private and can change without notice: the cache under
+`~/.cache/dotfiles`, the version file, source files and state files.
 
 ### Scheduled Command Handoff
 

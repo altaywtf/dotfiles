@@ -299,6 +299,82 @@ fn installed(home: &Path) -> io::Result<bool> {
 }
 
 #[test]
+fn cli_path_prints_only_a_verified_cli_and_never_installs_one() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let Some(Mirror {
+        platform,
+        published,
+        pin,
+    }) = Mirror::new(&home)?
+    else {
+        return Ok(());
+    };
+    // The release can be downloaded throughout, so only the command itself
+    // keeps it from being installed.
+    fs::write(&published, &pin)?;
+    let cache = home.join(".cache/dotfiles/releases/v1.2.3");
+    let installs = home.join(".local/share/mise/installs");
+    let refused = || {
+        let out = run(&home, &["cli-path"], 1);
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("./dotfiles prepare"));
+    };
+    refused();
+    assert!(!cache.try_exists()? && !installs.try_exists()?);
+
+    run(&home, &["prepare"], 0);
+    let out = run(&home, &["cli-path"], 0);
+    assert!(out.stderr.is_empty());
+    let path = String::from_utf8(out.stdout).unwrap();
+    let cli = Path::new(path.strip_suffix('\n').unwrap());
+    assert!(cli.is_absolute() && !path.trim_end().contains('\n'));
+    assert_eq!(fs::read(cli)?, fs::read(CLI)?);
+    let usage = run(&home, &["cli-path", "extra"], 2);
+    assert!(usage.stdout.is_empty());
+
+    // The path works with another HOME, where the launcher finds no CLI.
+    let other = home.join("other");
+    fs::create_dir(&other)?;
+    let out = Command::new(cli)
+        .arg("profile")
+        .env("HOME", &other)
+        .output()?;
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+
+    let original = fs::read(cli)?;
+    let moved = cli.with_extension("moved");
+    fs::rename(cli, &moved)?;
+    let changed = [&original[..], b"changed"].concat();
+    for content in [None, Some(&changed), Some(&original)] {
+        if let Some(content) = content {
+            fs::write(cli, content)?;
+            // The last copy has the right bytes but is not executable.
+            let mode = if content == &changed { 0o755 } else { 0o644 };
+            fs::set_permissions(cli, fs::Permissions::from_mode(mode))?;
+        }
+        refused();
+        assert_eq!(fs::read(cli).ok().as_ref(), content);
+    }
+    fs::remove_file(cli)?;
+    symlink(&moved, cli)?;
+    refused();
+    fs::remove_file(cli)?;
+    fs::rename(&moved, cli)?;
+    run(&home, &["cli-path"], 0);
+
+    let cached = cache.join(format!("{platform}.pin"));
+    for content in ["", "1.2.3 short short\n", &pin.replace("1.2.3", "1.2.4")] {
+        fs::write(&cached, content)?;
+        assert!(run(&home, &["cli-path"], 1).stdout.is_empty());
+    }
+    fs::remove_file(&cached)?;
+    refused();
+    assert!(!cached.try_exists()?);
+    Ok(())
+}
+
+#[test]
 fn schedule_retries_a_missing_release_pin_through_the_launcher() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().canonicalize()?;

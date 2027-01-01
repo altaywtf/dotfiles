@@ -4,7 +4,7 @@ set -eu
 if [ "$#" -eq 1 ]; then
   case "$1" in
     -h|--help)
-      printf '%s\n' 'Usage: ./dotfiles prepare | maintain | converge | profile' \
+      printf '%s\n' 'Usage: ./dotfiles prepare | cli-path | maintain | converge | profile' \
         './dotfiles diff [ROLE [--personal|--managed]]' \
         './dotfiles check [ROLE [--personal|--managed] | --profile PROFILE] [--desktop]' \
         './dotfiles apply [ROLE [--personal|--managed] [--switch-profile]] [--agent-source DIR]' \
@@ -28,7 +28,8 @@ if [ "$#" -eq 1 ]; then
         './dotfiles darwin apply helium [--skip-running]' \
         './dotfiles darwin apply app-store [--dry-run]' \
         './dotfiles devbox-services' \
-        'prepare installs and verifies the pinned CLI; maintain converges the stored profile.'
+        'prepare installs and verifies the pinned CLI; cli-path prints its path and installs nothing;' \
+        'maintain converges the stored profile.'
       exit 0
       ;;
   esac
