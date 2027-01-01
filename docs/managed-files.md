@@ -160,9 +160,19 @@ Other repositories can also rely on:
 - [`xcode.json`](../chezmoi/.chezmoidata/xcode.json) on that branch, at this path:
   the required Xcode as `release` and `build`, with `version` 1. A change that
   breaks a reader raises `version`.
+- Whether these paths exist. Use them when there is no checkout to ask, or when
+  its launcher must not run because of local work. Their contents are private.
+  A missing path does not prove that nothing is running.
+
+| Path                                                                  | It exists while                                                |
+| --------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `~/.config/dotfiles/profile`                                          | The account has a saved profile                                |
+| `~/.config/dotfiles/profile.pending`                                  | A profile switch is running or unfinished                      |
+| `~/.local/state/dotfiles/updates/software-update.pending`             | The updater is being turned on or off, or that stopped halfway |
+| `dotfiles-converge.lock`, a directory in the checkout's Git directory | `converge` is running or was interrupted                       |
 
 Everything else is private and can change without notice: the cache under
-`~/.cache/dotfiles`, the version file, source files and state files.
+`~/.cache/dotfiles`, the version file, source files and other state files.
 
 ### Scheduled Command Handoff
 
