@@ -97,12 +97,7 @@ fn pinned_publisher_isolates_signing_from_checkout_write_and_inspection() {
         );
     }
     assert!(!release.to_string().contains("secrets."));
-    let verify = workflow("verify");
-    let caller = &verify["jobs"]["publish"]["secrets"];
-    let required = &release["on"]["workflow_call"]["secrets"];
-    assert_eq!(caller, &sign["secrets"]);
-    assert_eq!(caller.as_object().unwrap().len(), 5);
-    assert_eq!(required.as_object().unwrap().len(), 5);
+    assert_eq!(sign["secrets"].as_object().unwrap().len(), 5);
     assert_eq!(sign.to_string().matches("secrets.").count(), 5);
     for name in [
         "APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64",
@@ -111,8 +106,7 @@ fn pinned_publisher_isolates_signing_from_checkout_write_and_inspection() {
         "APPLE_NOTARY_API_KEY_ID",
         "APPLE_NOTARY_API_ISSUER_ID",
     ] {
-        assert_eq!(caller[name], format!("${{{{ secrets.{name} }}}}"));
-        assert_eq!(required[name]["required"], true);
+        assert_eq!(sign["secrets"][name], format!("${{{{ secrets.{name} }}}}"));
     }
     let writer = &release["jobs"]["publish"];
     assert_eq!(writer["environment"], "release");
@@ -152,7 +146,7 @@ fn regular_releases_plan_without_retirement_overrides() {
     let plan = &release["jobs"]["plan"];
     read_only(plan);
     assert_eq!(plan["permissions"]["contents"], "read");
-    assert!(runs(plan, "wax plan-track stable project"));
+    assert!(runs(plan, r#"wax plan-track stable project "$POLICY""#));
     let source = fs::read_to_string("../../.github/workflows/release.yml")
         .unwrap()
         .to_lowercase();
@@ -170,21 +164,58 @@ fn regular_releases_plan_without_retirement_overrides() {
 }
 
 #[test]
-fn platform_checks_run_on_main_and_dispatch_without_delaying_prs() {
+fn a_merge_only_starts_the_update_and_a_manual_check_cannot_publish() {
+    for entry in fs::read_dir("../../.github/workflows").unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let triggers = workflow(name)["on"].clone();
+        let triggers: Vec<_> = triggers.as_object().unwrap().keys().cloned().collect();
+        let expected: &[&str] = match name {
+            "update" => &["push", "workflow_dispatch"],
+            "verify" => &["pull_request", "workflow_call", "workflow_dispatch"],
+            _ => &["workflow_dispatch"],
+        };
+        assert_eq!(triggers, expected, "{name}");
+    }
     let verify = workflow("verify");
-    assert_eq!(
-        verify["on"]["push"],
-        serde_json::json!({"branches":["main"]})
-    );
-    assert!(verify["on"].get("workflow_dispatch").is_some());
-    assert!(verify["on"].get("pull_request").is_some());
-    assert_eq!(
-        workflow("windows")["on"],
-        serde_json::json!({"workflow_dispatch":null})
-    );
+    assert_ne!(verify["name"], workflow("release")["name"]);
+    for (name, job) in verify["jobs"].as_object().unwrap() {
+        assert!(job.get("uses").is_none(), "{name}");
+        assert!(job.get("environment").is_none(), "{name}");
+        read_only(job);
+    }
+}
+
+#[test]
+fn slow_checks_skip_prs_and_run_for_manual_checks_and_releases() {
+    let verify = workflow("verify");
     let jobs = &verify["jobs"];
+    // A release waits for this whole workflow, so a failure here must count.
+    let mut names: Vec<_> = jobs.as_object().unwrap().keys().collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "candidate",
+            "candidate-arm64",
+            "candidate-macos",
+            "native",
+            "native-arm64",
+            "native-macos",
+            "sandbox",
+            "sandbox-macos",
+            "verify",
+            "verify-linux"
+        ]
+    );
+    for (name, job) in jobs.as_object().unwrap() {
+        for part in std::iter::once(job).chain(job["steps"].as_array().unwrap()) {
+            assert!(part.get("continue-on-error").is_none(), "{name}");
+        }
+    }
     assert!(jobs["verify"].get("needs").is_none());
-    assert_eq!(jobs["verify"]["if"], "github.event_name != 'push'");
+    // A release runs the quick checks too.
+    assert!(jobs["verify"].get("if").is_none());
     for (producer, consumers) in [
         ("native", &["candidate", "verify-linux", "sandbox"][..]),
         ("native-arm64", &["candidate-arm64"][..]),
@@ -333,7 +364,7 @@ fn only_the_tested_update_moves_verified() {
             .collect::<Vec<_>>();
         let expected: &[&str] = match name {
             "update.yml" => &["promote"],
-            "verify.yml" | "release.yml" => &["publish"],
+            "release.yml" => &["publish"],
             _ => &[],
         };
         assert_eq!(writers, expected, "{name}");
@@ -634,59 +665,113 @@ fn verified_moves_only_forward_to_the_tested_commit() {
     }
 }
 
+// Every job that a job waits for, directly or through another job.
+fn ancestors(jobs: &Value, name: &str) -> BTreeSet<String> {
+    let needs = match &jobs[name]["needs"] {
+        Value::String(job) => vec![job.clone()],
+        Value::Array(list) => list
+            .iter()
+            .map(|job| job.as_str().unwrap().to_owned())
+            .collect(),
+        _ => vec![],
+    };
+    needs
+        .into_iter()
+        .flat_map(|job| {
+            let mut found = ancestors(jobs, &job);
+            found.insert(job);
+            found
+        })
+        .collect()
+}
+
 #[test]
-fn main_releases_queue_after_every_platform_check() {
-    let verify = workflow("verify");
-    let jobs = verify["jobs"].as_object().unwrap();
-    let publish = &jobs["publish"];
-    let mut needs: Vec<_> = publish["needs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|job| job.as_str().unwrap())
-        .collect();
-    needs.sort_unstable();
-    assert_eq!(
-        needs,
-        [
-            "candidate",
-            "candidate-arm64",
-            "candidate-macos",
-            "native",
-            "native-arm64",
-            "native-macos",
-            "sandbox",
-            "sandbox-macos",
-            "verify-linux"
-        ]
-    );
-    assert_eq!(publish["permissions"]["contents"], "write");
-    assert_eq!(
-        verify["env"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .collect::<Vec<_>>(),
-        ["MISE_VERSION"]
-    );
-    assert!(verify.get("defaults").is_none());
-    assert_eq!(publish["uses"], "$/.github/workflows/release.yml");
-    assert_eq!(
-        publish["if"],
-        "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}"
-    );
-    let queue = &publish["concurrency"];
-    assert_eq!(queue["group"], "release-${{ github.repository }}-main");
-    assert_eq!(queue["cancel-in-progress"], false);
-    assert_eq!(queue["queue"], "max");
+fn one_serialized_run_checks_main_before_anything_ships() {
     let release = workflow("release");
     assert_eq!(
-        release["jobs"]["check"]["if"]
-            .as_str()
-            .unwrap()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-        "!cancelled() && needs.plan.result == 'success' && ((needs.plan.outputs.version == '' && needs.publish.result == 'skipped') || (needs.publish.outputs.state == 'complete' && needs.inspect.result == 'success'))"
+        release["concurrency"],
+        serde_json::json!({
+            "group": "release-${{ github.repository }}-main",
+            "cancel-in-progress": false,
+            "queue": "max"
+        })
     );
+    assert!(release.get("defaults").is_none());
+    assert_eq!(release["permissions"], serde_json::json!({}));
+    let jobs = &release["jobs"];
+
+    let refuse = &jobs["refuse"];
+    assert_eq!(refuse["if"], "github.ref != 'refs/heads/main'");
+    let script = refuse["steps"][0]["run"].as_str().unwrap();
+    let result = Command::new("bash").args(["-c", script]).output().unwrap();
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+
+    let checks = &jobs["checks"];
+    assert_eq!(checks["if"], "github.ref == 'refs/heads/main'");
+    assert_eq!(checks["uses"], "$/.github/workflows/verify.yml");
+    read_only(checks);
+    for (name, job) in jobs.as_object().unwrap() {
+        if ["refuse", "checks"].contains(&name.as_str()) {
+            continue;
+        }
+        assert!(ancestors(jobs, name).contains("checks"), "{name}");
+        // A job that ignores failed or skipped jobs must name the result it needs.
+        let condition = job["if"].as_str().unwrap_or_default();
+        for status in ["always()", "failure()"] {
+            assert!(!condition.contains(status), "{name}");
+        }
+        assert_eq!(condition.contains("cancelled()"), name == "check", "{name}");
+        assert!(job.get("continue-on-error").is_none(), "{name}");
+        assert_eq!(
+            job["permissions"]["contents"] == "write",
+            name == "publish",
+            "{name}"
+        );
+    }
+    assert_eq!(
+        jobs["check"]["if"],
+        "${{ !cancelled() && needs.plan.result == 'success' }}"
+    );
+    // Every checkout takes the commit of the run, even after main moves.
+    for name in ["release", "verify"] {
+        let source = workflow(name);
+        for (job, body) in source["jobs"].as_object().unwrap() {
+            for step in body["steps"].as_array().into_iter().flatten() {
+                if step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("actions/checkout@"))
+                {
+                    assert!(step["with"].get("ref").is_none(), "{name} {job}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_planned_version_that_was_not_released_fails_the_run() {
+    let release = workflow("release");
+    let steps = release["jobs"]["check"]["steps"].as_array().unwrap();
+    let script = steps.last().unwrap()["run"].as_str().unwrap();
+    let (gate, _) = script.split_once("gh api").unwrap();
+    let gate = |version: &str, publish: &str, state: &str, inspect: &str| {
+        Command::new("bash")
+            .args(["-c", gate])
+            .env("VERSION", version)
+            .env("PUBLISH", publish)
+            .env("STATE", state)
+            .env("INSPECT", inspect)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(gate("1.2.3", "success", "complete", "success"));
+    assert!(gate("", "skipped", "", "skipped"));
+    // The signer, and every job after it, skips when it refuses the event.
+    assert!(!gate("1.2.3", "skipped", "", "skipped"));
+    assert!(!gate("1.2.3", "success", "superseded", "skipped"));
+    assert!(!gate("1.2.3", "success", "complete", "failure"));
+    assert!(!gate("1.2.3", "failure", "", "skipped"));
+    assert!(!gate("", "success", "complete", "success"));
 }

@@ -1,18 +1,10 @@
-name: Release dotfiles
+name: Release
 
+# The only way to release the CLI: gh workflow run release.yml --ref main
+# It never moves verified. Machines get the release when a merge names it in
+# bootstrap/native/release.
 on:
-  workflow_call:
-    secrets:
-      APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64:
-        required: true
-      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD:
-        required: true
-      APPLE_NOTARY_API_KEY_P8_BASE64:
-        required: true
-      APPLE_NOTARY_API_KEY_ID:
-        required: true
-      APPLE_NOTARY_API_ISSUER_ID:
-        required: true
+  workflow_dispatch:
 
 permissions: {}
 
@@ -21,8 +13,34 @@ env:
   MISE_VERSION: "v2026.12.22"
   POLICY: sha256:120e017269f79d096072c106081f9514b4911e8a8b53cf511c01be4b47f49631
 
+# Hold the whole run, so the next one plans after this release.
+concurrency:
+  group: release-${{ github.repository }}-main
+  cancel-in-progress: false
+  queue: max
+
 jobs:
+  # A skipped run looks fine in a list, so another ref must fail.
+  refuse:
+    name: Refuse any ref except main
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::Only main can release. To check a branch: gh workflow run verify.yml --ref BRANCH"
+          exit 1
+
+  checks:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      attestations: read
+    uses: $/.github/workflows/verify.yml
+
   plan:
+    needs: checks
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -43,8 +61,14 @@ jobs:
         with:
           version: "1.0.1"
           sha256: eada548251df5f4fd6a02147038e416fd83c83403049abab481919402a058723
+      - &authority
+        name: Supply the owner policy independently of the build
+        run: |
+          cat > authority.json <<'JSON'
+          {"version":1,"grants":[{"repo":"altaywtf/dotfiles","repositoryId":1235808393,"track":"stable","event":"push","workflow":"verify.yml","signer":"altaywtf/dotfiles/.github/workflows/release.yml","operation":"publish","package":"","destination":"","target":"","targetId":0,"path":""}]}
+          JSON
       - id: plan
-        run: wax plan-track stable project
+        run: wax plan-track stable project "$POLICY"
         env:
           GH_TOKEN: ${{ github.token }}
       - if: steps.plan.outputs.version != ''
@@ -174,12 +198,7 @@ jobs:
           pattern: tested-*
           merge-multiple: true
           path: input
-      - &authority
-        name: Supply the owner policy independently of the build
-        run: |
-          cat > authority.json <<'JSON'
-          {"version":1,"grants":[{"repo":"altaywtf/dotfiles","repositoryId":1235808393,"track":"stable","event":"push","workflow":"verify.yml","signer":"altaywtf/dotfiles/.github/workflows/release.yml","operation":"publish","package":"","destination":"","target":"","targetId":0,"path":""}]}
-          JSON
+      - *authority
       - run: sha256sum dotfiles-*.tar.gz > SHA256SUMS
         working-directory: input
       - id: prepare
@@ -254,11 +273,10 @@ jobs:
         env: *inputs
 
   check:
+    name: Require the planned release
     needs: [plan, publish, inspect]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      ((needs.plan.outputs.version == '' && needs.publish.result == 'skipped') ||
-      (needs.publish.outputs.state == 'complete' && needs.inspect.result == 'success'))
+    # Run after a skipped release job too, and fail if a planned version is missing.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -268,8 +286,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
+          PUBLISH: ${{ needs.publish.result }}
+          STATE: ${{ needs.publish.outputs.state }}
+          INSPECT: ${{ needs.inspect.result }}
         run: |
           set -euo pipefail
+          if [ -z "$VERSION" ]; then
+            test "$PUBLISH" = skipped
+            echo "::notice::Every check passed. There is no new version to release."
+          elif [ "$PUBLISH $STATE $INSPECT" != "success complete success" ]; then
+            echo "::error::v$VERSION was planned but not released: publish=$PUBLISH state=$STATE inspect=$INSPECT"
+            exit 1
+          fi
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
           jq -e '.immutable and (.draft or .prerelease | not)' release.json
           tag=$(jq -er .tag_name release.json)

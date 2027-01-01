@@ -1,11 +1,10 @@
 name: Verify
 
+# A manual run only checks. release.yml runs every check here before it publishes.
 on:
-  push:
-    branches:
-      - main
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions: {}
 
@@ -21,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLATFORM: ubuntu-24.04
-      # Give transient tool downloads time to recover. A rerun cannot advance verified.
+      # Give transient tool downloads time to recover.
       MISE_HTTP_RETRIES: &download-retries "5"
     timeout-minutes: 25
     permissions: &package-permissions
@@ -30,12 +29,9 @@ jobs:
     steps: &package
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The last release may precede verified by several docs-only pushes.
+          # The smoke test checks out verified.
           fetch-depth: 0
           persist-credentials: false
-      - name: Scan the push before anything can skip it
-        if: github.event_name == 'push' && env.PLATFORM == 'ubuntu-24.04'
-        uses: uinaf/.github/.github/actions/scan@49590683566dc399dd4f20eaa31a4985600c98be # v6.8.1
       - &mise
         uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
@@ -230,8 +226,6 @@ jobs:
             bash verify/sandbox.sh workstation
 
   verify:
-    # A skipped required check passes, so a manual run on a PR branch must run it too.
-    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -506,33 +500,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" SANDBOX_RELEASE="$RUNNER_TEMP/dotfiles-Darwin-arm64.tar.gz" bash verify/sandbox.sh workstation
-
-  publish:
-    needs:
-      - native
-      - native-arm64
-      - native-macos
-      - candidate
-      - candidate-arm64
-      - candidate-macos
-      - verify-linux
-      - sandbox
-      - sandbox-macos
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
-    concurrency:
-      group: release-${{ github.repository }}-main
-      cancel-in-progress: false
-      queue: max
-    permissions:
-      contents: write
-      actions: read
-      id-token: write
-      attestations: write
-    uses: $/.github/workflows/release.yml
-    # Environment-only secrets still need a named mapping at the call site.
-    secrets:
-      APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
-      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
-      APPLE_NOTARY_API_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
-      APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
-      APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}

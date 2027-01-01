@@ -91,8 +91,8 @@ Machines run the files of `verified` with the CLI release named in
 
 - A merge that changes a file machines read runs the [update test](.github/workflows/update.yml),
   then moves `verified`. Nothing is built or published.
-- A CLI release reaches machines when a pull request changes that version. Renovate
-  opens and merges it. To be faster, open it yourself with a `ci:` title.
+- A [CLI release](#release-the-cli) reaches machines when a pull request changes that
+  version. Renovate opens and merges it. To be faster, open it yourself with a `ci:` title.
 - If a change needs both, land them in this order: CLI support that still accepts
   the old configuration, its release, then the new version and configuration together.
 - `mise run check:pinned` finds configuration, tasks and launcher calls that the
@@ -100,18 +100,34 @@ Machines run the files of `verified` with the CLI release named in
 - Data compiled into the CLI, such as [apps.toml](bootstrap/darwin/apps.toml),
   waits for the next release. The pull request check says so.
 
+### Release the CLI
+
+A merge never publishes. One run releases the CLI with everything merged so far:
+
+```sh
+gh workflow run release.yml --ref main
+```
+
+Agents start it only when the user asks for a release.
+
+- It runs every check, slow ones included, on its own commit. If one fails, it publishes nothing.
+- It never moves `verified`. After it publishes, [adopt the version](#change-the-cli-and-its-configuration).
+- Runs never overlap. A second run waits for the first.
+- A run on any other ref fails and checks nothing. To only check a branch, run
+  [`verify.yml`](#deliver), which has no write access.
+
 ### Publish With Wax
 
-On a verified push to `main`, Wax plans the next `v*` from the latest
+In a release run, Wax plans the next `v*` from the latest
 immutable release. Breaking changes bump the major version, features bump
 the minor version and fixes, performance changes, reverts, chores, builds,
 dependency updates (`deps`) and refactors bump the patch version.
-Docs, tests and CI alone skip release.
+Docs, tests and CI alone need no new version.
 The [stable track](wax.json) owns the version of all three binaries. The
 Cargo package version is internal. No manual signer dispatch is needed.
 
 The [publisher](.github/workflows/release.yml) uses the archives tested
-on this push. Only the `dotfiles-signing` job receives Apple credentials.
+in the same run. Only the `dotfiles-signing` job receives Apple credentials.
 The build wraps the tested Apple Silicon executable and repository icon in
 `dotfiles.app`. The pinned signer verifies the ZIP digest, signs the app and
 staples its notarization ticket without checking out or running caller code.
@@ -175,6 +191,6 @@ live line `trufflehog:ignore`.
   gh workflow run windows.yml --ref <branch>  # Windows tests and restore
   ```
 
-- Run `mise run verify` before a direct push. On `main`, each platform starts its sandbox checks when its archive is ready. Linux ARM64 runs clean installation and upgrade in parallel. Publication waits for every `main` check in `verify.yml` and uses the tested archives. `verified` does not wait for it. Windows checks run only by hand, in the run that [builds the Windows executable](bootstrap/windows/README.md#tested-ci-artifact).
+- Run `mise run verify` before a direct push. In a release run, each platform starts its sandbox checks when its archive is ready, and publication waits for all of them. Windows checks run only by hand, in the run that [builds the Windows executable](bootstrap/windows/README.md#tested-ci-artifact).
 - After a merge that changes a file machines read, [follow the update](docs/software-updates.md#follow-a-commit-to-verified) until `verified` contains it. Other commits ride along with the next one.
 - A new workflow blocks merges only after you add it to the ruleset.
