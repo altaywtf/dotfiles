@@ -158,14 +158,14 @@ live line `trufflehog:ignore`.
 ## Deliver
 
 - Use Conventional Commits; update the [owning guide](README.md#guides) when behavior changes.
-- PRs run only the required macOS `verify` job of [verify.yml](.github/workflows/verify.yml): `verify:fast` and the secret scan, without compiling Rust.
-- Deep checks are optional before merging. Run them on the branch for native, profile, release or Windows changes; they never publish:
+- PRs run only the required Ubuntu `verify` job of [verify.yml](.github/workflows/verify.yml): `verify:fast`, the Rust checks and native tests in an unoptimized build, and the secret scan.
+- Deep checks are optional before merging. Run them on the branch for macOS, profile or release changes, and run the Windows checks for every change under [bootstrap/windows](bootstrap/windows); they never publish:
 
   ```sh
   gh workflow run verify.yml --ref <branch>   # packages, native tests and profile sandboxes
   gh workflow run windows.yml --ref <branch>  # Windows tests and restore
   ```
 
-- Run `mise run verify` before a direct push. On `main`, each platform starts its sandbox checks when its archive is ready. Linux ARM64 runs clean installation and upgrade in parallel. Publication waits for every check in `verify.yml` and uses the tested archives. Windows runs separately and does not block publication.
+- Run `mise run verify` before a direct push. On `main`, each platform starts its sandbox checks when its archive is ready. Linux ARM64 runs clean installation and upgrade in parallel. Publication waits for every `main` check in `verify.yml` and uses the tested archives. Windows checks run only by hand, in the run that [builds the Windows executable](bootstrap/windows/README.md#tested-ci-artifact).
 - After a merge, follow the `main` run. If it fails or never starts, `verified` stays put until a later push passes; a re-run can publish but not advance it.
 - A new workflow blocks merges only after you add it to the ruleset.

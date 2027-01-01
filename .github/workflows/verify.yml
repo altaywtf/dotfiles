@@ -95,7 +95,7 @@ jobs:
           if [ "$PLATFORM" = ubuntu-24.04 ]; then tasks+=(::: check:codex-native); fi
           mise run --continue-on-error "${tasks[@]}"
       - if: runner.os == 'macOS'
-        run: RELEASE_VERSION=0.1.0 mise run package:app
+        run: mise run check:files && RELEASE_VERSION=0.1.0 mise run package:app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ env.PLATFORM }}
@@ -222,7 +222,9 @@ jobs:
             bash verify/sandbox.sh workstation
 
   verify:
-    runs-on: macos-26
+    # A skipped required check passes, so a manual run on a PR branch must run it too.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -230,27 +232,29 @@ jobs:
       group: verify-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      # Skip optimization for speed. Package jobs test the profile that ships.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+      DOTFILES_TEST_MISE_PIN: "1"
       MISE_HTTP_RETRIES: *download-retries
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install verification tools
+      - *checkout
+      - *mise
+      - name: Verify repository
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          brew install age chezmoi mise shellcheck
-          arbitre=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml 'tools."github:jdx/arbitre"')
-          mise --no-config use --global "github:jdx/arbitre@${arbitre:?}"
-          printf '%s\n' "$HOME/.local/share/mise/shims" >> "$GITHUB_PATH"
+          set -euo pipefail
+          sudo apt-get install -y -qq age sqlite3 zsh >/dev/null
+          tools=()
+          for tool in chezmoi shellcheck github:jdx/arbitre; do
+            version=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml "tools.\"$tool\"")
+            tools+=("$tool@${version:?}")
+          done
+          mise --no-config x "${tools[@]}" -- \
+            mise run --continue-on-error verify:fast ::: check:code ::: check:names ::: check:native
 
-      - name: Verify repository
-        run: mise trust && mise run --continue-on-error verify:fast
-
-      - name: Scan
+      - &scan
+        name: Scan
         if: ${{ !cancelled() }}
         uses: uinaf/.github/.github/actions/scan@49590683566dc399dd4f20eaa31a4985600c98be # v6.8.1
 
@@ -290,6 +294,8 @@ jobs:
 
       - name: Verify repository
         run: mise trust && mise run --continue-on-error verify:fast
+
+      - *scan
 
       - *linux-candidate
       - name: Use the packaged CLI for account checks
@@ -542,7 +548,6 @@ jobs:
       - candidate
       - candidate-arm64
       - candidate-macos
-      - verify
       - verify-linux
       - sandbox
       - sandbox-macos
