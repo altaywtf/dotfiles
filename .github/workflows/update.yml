@@ -36,7 +36,7 @@ permissions: {}
 
 env:
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: "v2026.12.22"
+  MISE_VERSION: "v2026.12.23"
   # Give transient tool downloads time to recover.
   MISE_HTTP_RETRIES: "5"
 

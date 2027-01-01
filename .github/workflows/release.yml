@@ -28,7 +28,7 @@ permissions: {}
 
 env:
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: "v2026.12.22"
+  MISE_VERSION: "v2026.12.23"
   POLICY: sha256:120e017269f79d096072c106081f9514b4911e8a8b53cf511c01be4b47f49631
 
 jobs:
