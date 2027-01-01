@@ -53,6 +53,10 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
     );
     assert_eq!(doc["mcp"]["servers"]["browse"]["pool"], true);
     assert_eq!(doc["mcp"]["servers"]["paper"]["type"], "local");
+    assert_eq!(
+        doc["plugins"],
+        serde_json::json!(["github:altaywtf/broski#semver:*"])
+    );
     run(WorkstationPersonal, true)?;
     assert!(run(Devbox, true).is_err());
     assert_eq!(fs::read_to_string(&target)?, original);
@@ -63,6 +67,14 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
     assert!(doc["env"]["OPENCODE_CLAUDE_PATH"].is_string());
     let text = fs::read_to_string(&target)?;
     assert!(!text.contains("paper") && !text.contains("browse") && !text.contains("providers"));
+    assert!(!text.contains("plugins\""));
+    run(DevboxPersonal, false)?;
+    let personal = fs::read_to_string(&target)?;
+    let doc_personal: Value = serde_json::from_str(personal.split_once('\n').unwrap().1)?;
+    assert_eq!(
+        doc_personal["plugins"],
+        serde_json::json!(["github:altaywtf/broski#semver:*"])
+    );
     run(WorkstationPersonal, false)?;
     let settings: Value = serde_json::from_slice(&fs::read(&service)?)?;
     assert!(settings["env"].get("OPENCODE_CLAUDE_PATH").is_none());
@@ -230,7 +242,39 @@ fn account_order_uses_only_safe_personal_fragments() -> io::Result<()> {
         );
     }
     assert!(run(Devbox)?.get("providers").is_none());
+
+    let devices = json!({"https://devbox.example:8443":"devbox"});
+    fs::write(
+        &path,
+        json!({"claudeConfigDirs":dirs,"broskiDevices":devices}).to_string(),
+    )?;
+    // The assistant can live on either kind of machine: `broski setup` decides.
+    for profile in [WorkstationPersonal, DevboxPersonal] {
+        assert_eq!(
+            run(profile)?["plugins"],
+            json!(["github:altaywtf/broski#semver:*"])
+        );
+    }
+    fs::create_dir_all(config.join("plugins/broski"))?;
+    for profile in [WorkstationPersonal, DevboxPersonal] {
+        assert_eq!(
+            run(profile)?["plugins"],
+            json!([{"package":"./plugins/broski","options":{"devices":devices}}])
+        );
+    }
+    assert!(run(Devbox)?.get("plugins").is_none());
     let original = fs::read(&file)?;
+    fs::write(
+        &path,
+        json!({"claudeConfigDirs":dirs,"broskiDevices":["https://devbox.example:8443"]})
+            .to_string(),
+    )?;
+    assert!(
+        run(WorkstationPersonal)
+            .unwrap_err()
+            .to_string()
+            .contains("broskiDevices")
+    );
     fs::set_permissions(&path, fs::Permissions::from_mode(0o620))?;
     assert!(
         run(DevboxPersonal)

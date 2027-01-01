@@ -95,6 +95,11 @@ opencode service stop
 launchctl kickstart "gui/$(id -u)/local.dotfiles.opencode.devbox"
 ```
 
+Personal profiles load the [Broski](https://github.com/altaywtf/broski/blob/main/docs/opencode.md#messages-from-your-conversations)
+plugin, so their conversations can message the assistant. OpenCode installs new
+releases itself. On the assistant's own machine, `broski setup` installs the full plugin, and
+`broskiDevices` in the [local settings](#local-settings) names the other devices it connects to.
+
 Workstation setup installs [Browse](https://opencode.ai/browse) at
 `~/.local/bin/browse` and registers it in OpenCode; Browse updates itself.
 [Configure Helium](bootstrap.md#workstation-options) to add its extension, then
@@ -188,11 +193,11 @@ Codex settings writes time out after two minutes. If a write times out, check
 
 Keep private settings outside the generated files:
 
-| File                                      | Effect                                                                       |
-| ----------------------------------------- | ---------------------------------------------------------------------------- |
-| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                 |
-| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                   |
-| `~/.config/dotfiles/opencode.json`        | Personal profiles: `claudeConfigDirs` sets the Claude account rotation order |
+| File                                      | Effect                                                                                                                                                                        |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.config/dotfiles/claude-settings.json` | Deep-merged over the managed Claude settings                                                                                                                                  |
+| `~/.config/dotfiles/codex.json`           | Codex key paths to values; each replaces the managed value                                                                                                                    |
+| `~/.config/dotfiles/opencode.json`        | Personal profiles: `claudeConfigDirs` sets the Claude account rotation order. On the assistant's machine, `broskiDevices` maps each device's HTTPS origin to its fnox profile |
 
 - [Sign in to each Claude account](https://opencode.ai/docs/claude-agent#rotate-between-accounts)
   on each host. Leave `CLAUDE_CONFIG_DIR` unset for the default login.

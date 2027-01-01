@@ -52,7 +52,8 @@ fn update(
     store(dir, file, after.as_bytes())
 }
 
-fn providers(home: &Path) -> io::Result<Option<Value>> {
+/// Settings from the private fragment: provider accounts and the devices Broski connects to.
+fn local(home: &Path) -> io::Result<Option<(Value, Option<Value>)>> {
     let path = home.join(".config/dotfiles/opencode.json");
     if !path.try_exists()? && !path.is_symlink() {
         return Ok(None);
@@ -76,9 +77,22 @@ fn providers(home: &Path) -> io::Result<Option<Value>> {
     {
         return Err(invalid());
     }
-    Ok(Some(
+    let devices = doc.get("broskiDevices");
+    if devices.is_some_and(|value| {
+        !value.as_object().is_some_and(|devices| {
+            devices
+                .iter()
+                .all(|(origin, profile)| origin.starts_with("https://") && profile.is_string())
+        })
+    }) {
+        return Err(Error::other(
+            "Invalid OpenCode settings: expected broskiDevices to map HTTPS origins to fnox profiles",
+        ));
+    }
+    Ok(Some((
         json!({"claude-agent":{"settings":{"configDir":dirs}}}),
-    ))
+        devices.cloned(),
+    )))
 }
 
 fn service(home: &Path, dir: &Path, devbox: bool, check: bool) -> io::Result<()> {
@@ -212,10 +226,20 @@ impl Clients {
             servers.insert("browse".into(),json!({"type":"local","command":[browse,"mcp"],"cwd":home,"pool":true,"environment":{"OPENCODE_BROWSER_RUNTIME":"auto-update"}}));
         }
         let mut settings = json!({"$schema":"https://opencode.ai/config.json","compaction":{"buffer":600000},"instructions":instructions,"skills":skills,"mcp":{"servers":servers}});
-        if facts.personal
-            && let Some(value) = providers(home)?
-        {
-            settings["providers"] = value;
+        if facts.personal {
+            // `broski setup` installs the full plugin on the assistant's machine.
+            // The others only need the part that sends messages to it.
+            let assistant = dir.join("plugins/broski").try_exists()?;
+            if !assistant {
+                settings["plugins"] = json!(["github:altaywtf/broski#semver:*"]);
+            }
+            if let Some((providers, devices)) = local(home)? {
+                settings["providers"] = providers;
+                if assistant && let Some(devices) = devices {
+                    settings["plugins"] =
+                        json!([{"package":"./plugins/broski","options":{"devices":devices}}]);
+                }
+            }
         }
         service(home, dir, facts.devbox, check)?;
         if current.as_ref() == Some(&settings) {
