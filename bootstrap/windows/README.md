@@ -38,9 +38,9 @@ before applying on a machine with redirected storage.
 ### Tested CI Artifact
 
 A manual run of [Windows verification](../../.github/workflows/windows.yml)
-uploads the x64 executable it tested as `dotfiles-windows-x64`. Runs from
-pushes to `main` upload only the synthetic restore. Starting a run needs write
-access to the repository. Push the commit first, then:
+uploads the x64 executable it tested as `dotfiles-windows-x64`. Nothing else
+runs these checks. Starting a run needs write access to the repository. Push
+the commit first, then:
 
 ```sh
 gh workflow run windows.yml --ref BRANCH_OR_TAG

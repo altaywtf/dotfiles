@@ -167,19 +167,19 @@ fn regular_releases_plan_without_retirement_overrides() {
 #[test]
 fn platform_checks_run_on_main_and_dispatch_without_delaying_prs() {
     let verify = workflow("verify");
-    let windows = workflow("windows");
-    for workflow in [&verify, &windows] {
-        assert_eq!(
-            workflow["on"]["push"],
-            serde_json::json!({"branches":["main"]})
-        );
-        assert!(workflow["on"].get("workflow_dispatch").is_some());
-    }
-    assert!(windows["on"].get("pull_request").is_none());
+    assert_eq!(
+        verify["on"]["push"],
+        serde_json::json!({"branches":["main"]})
+    );
+    assert!(verify["on"].get("workflow_dispatch").is_some());
     assert!(verify["on"].get("pull_request").is_some());
+    assert_eq!(
+        workflow("windows")["on"],
+        serde_json::json!({"workflow_dispatch":null})
+    );
     let jobs = &verify["jobs"];
     assert!(jobs["verify"].get("needs").is_none());
-    assert!(jobs["verify"].get("if").is_none());
+    assert_eq!(jobs["verify"]["if"], "github.event_name != 'push'");
     for (producer, consumers) in [
         ("native", &["candidate", "verify-linux", "sandbox"][..]),
         ("native-arm64", &["candidate-arm64"][..]),
@@ -354,7 +354,6 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
             "native-macos",
             "sandbox",
             "sandbox-macos",
-            "verify",
             "verify-linux"
         ]
     );

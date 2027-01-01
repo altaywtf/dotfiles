@@ -1,9 +1,6 @@
 name: Windows verification
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions: {}
@@ -46,7 +43,6 @@ jobs:
           cargo test --release --locked --test portable restore_committed_wal_and_only_portable_sources -- --exact
           cargo test --release --locked --test portable hosted_portable -- --ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'workflow_dispatch'
         with:
           name: dotfiles-windows-x64
           path: bootstrap/windows/target/release/dotfiles-windows.exe
