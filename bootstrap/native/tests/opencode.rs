@@ -53,7 +53,10 @@ fn opencode_preserves_service_settings_and_rejects_edits() -> io::Result<()> {
     );
     assert_eq!(doc["mcp"]["servers"]["browse"]["pool"], true);
     assert_eq!(doc["mcp"]["servers"]["paper"]["type"], "local");
-    assert!(doc.get("plugins").is_none());
+    assert_eq!(
+        doc["plugins"],
+        serde_json::json!(["github:altaywtf/broski#semver:*"])
+    );
     run(WorkstationPersonal, true)?;
     assert!(run(Devbox, true).is_err());
     assert_eq!(fs::read_to_string(&target)?, original);
@@ -245,16 +248,20 @@ fn account_order_uses_only_safe_personal_fragments() -> io::Result<()> {
         &path,
         json!({"claudeConfigDirs":dirs,"broskiDevices":devices}).to_string(),
     )?;
-    assert!(run(WorkstationPersonal)?.get("plugins").is_none());
+    // The assistant can live on either kind of machine: `broski setup` decides.
+    for profile in [WorkstationPersonal, DevboxPersonal] {
+        assert_eq!(
+            run(profile)?["plugins"],
+            json!(["github:altaywtf/broski#semver:*"])
+        );
+    }
     fs::create_dir_all(config.join("plugins/broski"))?;
-    assert_eq!(
-        run(WorkstationPersonal)?["plugins"],
-        json!([{"package":"./plugins/broski","options":{"devices":devices}}])
-    );
-    assert_eq!(
-        run(DevboxPersonal)?["plugins"],
-        json!(["github:altaywtf/broski#semver:*"])
-    );
+    for profile in [WorkstationPersonal, DevboxPersonal] {
+        assert_eq!(
+            run(profile)?["plugins"],
+            json!([{"package":"./plugins/broski","options":{"devices":devices}}])
+        );
+    }
     assert!(run(Devbox)?.get("plugins").is_none());
     let original = fs::read(&file)?;
     fs::write(
@@ -326,8 +333,6 @@ fn service_drift_is_read_only_until_sync_and_invalid_env_is_preserved() -> io::R
         run(DevboxPersonal, true)?;
     }
     let workstation = json!({"env":{"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1","OPENCODE_DISABLE_CLAUDE_CODE_PROMPT":"1","OTHER":"keep"}});
-    // The two profiles load Broski differently, so switch the main config first.
-    run(WorkstationPersonal, false)?;
     fs::write(&service, workstation.to_string())?;
     run(WorkstationPersonal, true)?;
     run(WorkstationPersonal, false)?;

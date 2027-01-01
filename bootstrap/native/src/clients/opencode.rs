@@ -226,22 +226,20 @@ impl Clients {
             servers.insert("browse".into(),json!({"type":"local","command":[browse,"mcp"],"cwd":home,"pool":true,"environment":{"OPENCODE_BROWSER_RUNTIME":"auto-update"}}));
         }
         let mut settings = json!({"$schema":"https://opencode.ai/config.json","compaction":{"buffer":600000},"instructions":instructions,"skills":skills,"mcp":{"servers":servers}});
-        if facts.personal
-            && let Some((providers, devices)) = local(home)?
-        {
-            settings["providers"] = providers;
-            // `broski setup` installs this plugin. Without it, OpenCode would report a missing one.
-            if facts.workstation
-                && let Some(devices) = devices
-                && dir.join("plugins/broski").try_exists()?
-            {
-                settings["plugins"] =
-                    json!([{"package":"./plugins/broski","options":{"devices":devices}}]);
+        if facts.personal {
+            // `broski setup` installs the full plugin on the assistant's machine.
+            // The others only need the part that sends messages to it.
+            let assistant = dir.join("plugins/broski").try_exists()?;
+            if !assistant {
+                settings["plugins"] = json!(["github:altaywtf/broski#semver:*"]);
             }
-        }
-        // Workstations get the full plugin from `broski setup` instead.
-        if facts.personal && facts.devbox {
-            settings["plugins"] = json!(["github:altaywtf/broski#semver:*"]);
+            if let Some((providers, devices)) = local(home)? {
+                settings["providers"] = providers;
+                if assistant && let Some(devices) = devices {
+                    settings["plugins"] =
+                        json!([{"package":"./plugins/broski","options":{"devices":devices}}]);
+                }
+            }
         }
         service(home, dir, facts.devbox, check)?;
         if current.as_ref() == Some(&settings) {
