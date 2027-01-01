@@ -14,9 +14,10 @@ fn allowed(file: &str, line: &str) -> bool {
         ],
         "homebrew/Brewfile.personal" | "homebrew/Brewfile.personal-workstation" => &["{owner}/tap"],
         "chezmoi/.chezmoitemplates/mise.toml"
-        | "chezmoi/private_dot_config/mise/config.toml.tmpl"
-        | "docs/software-updates.md" => &["{owner}/recall"],
-        "renovate.json" => &["{owner}/recall"],
+        | "chezmoi/private_dot_config/mise/config.toml.tmpl" => {
+            &["{owner}/git-ship", "{owner}/recall"]
+        }
+        "docs/software-updates.md" | "renovate.json" => &["{owner}/recall"],
         "LICENSE" => &["Copyright (c) 2026 {owner}"],
         "mise.toml" => &[
             "identifier \"dev.{owner}.dotfiles\"",
