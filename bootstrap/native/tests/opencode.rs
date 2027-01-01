@@ -239,7 +239,35 @@ fn account_order_uses_only_safe_personal_fragments() -> io::Result<()> {
         );
     }
     assert!(run(Devbox)?.get("providers").is_none());
+
+    let devices = json!({"https://devbox.example:8443":"devbox"});
+    fs::write(
+        &path,
+        json!({"claudeConfigDirs":dirs,"broskiDevices":devices}).to_string(),
+    )?;
+    assert!(run(WorkstationPersonal)?.get("plugins").is_none());
+    fs::create_dir_all(config.join("plugins/broski"))?;
+    assert_eq!(
+        run(WorkstationPersonal)?["plugins"],
+        json!([{"package":"./plugins/broski","options":{"devices":devices}}])
+    );
+    assert_eq!(
+        run(DevboxPersonal)?["plugins"],
+        json!(["github:altaywtf/broski#semver:*"])
+    );
+    assert!(run(Devbox)?.get("plugins").is_none());
     let original = fs::read(&file)?;
+    fs::write(
+        &path,
+        json!({"claudeConfigDirs":dirs,"broskiDevices":["https://devbox.example:8443"]})
+            .to_string(),
+    )?;
+    assert!(
+        run(WorkstationPersonal)
+            .unwrap_err()
+            .to_string()
+            .contains("broskiDevices")
+    );
     fs::set_permissions(&path, fs::Permissions::from_mode(0o620))?;
     assert!(
         run(DevboxPersonal)
@@ -298,6 +326,8 @@ fn service_drift_is_read_only_until_sync_and_invalid_env_is_preserved() -> io::R
         run(DevboxPersonal, true)?;
     }
     let workstation = json!({"env":{"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS":"1","OPENCODE_DISABLE_CLAUDE_CODE_PROMPT":"1","OTHER":"keep"}});
+    // The two profiles load Broski differently, so switch the main config first.
+    run(WorkstationPersonal, false)?;
     fs::write(&service, workstation.to_string())?;
     run(WorkstationPersonal, true)?;
     run(WorkstationPersonal, false)?;

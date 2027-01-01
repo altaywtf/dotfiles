@@ -52,7 +52,8 @@ fn update(
     store(dir, file, after.as_bytes())
 }
 
-fn providers(home: &Path) -> io::Result<Option<Value>> {
+/// Settings from the private fragment: provider accounts and the devices Broski connects to.
+fn local(home: &Path) -> io::Result<Option<(Value, Option<Value>)>> {
     let path = home.join(".config/dotfiles/opencode.json");
     if !path.try_exists()? && !path.is_symlink() {
         return Ok(None);
@@ -76,9 +77,22 @@ fn providers(home: &Path) -> io::Result<Option<Value>> {
     {
         return Err(invalid());
     }
-    Ok(Some(
+    let devices = doc.get("broskiDevices");
+    if devices.is_some_and(|value| {
+        !value.as_object().is_some_and(|devices| {
+            devices
+                .iter()
+                .all(|(origin, profile)| origin.starts_with("https://") && profile.is_string())
+        })
+    }) {
+        return Err(Error::other(
+            "Invalid OpenCode settings: expected broskiDevices to map HTTPS origins to fnox profiles",
+        ));
+    }
+    Ok(Some((
         json!({"claude-agent":{"settings":{"configDir":dirs}}}),
-    ))
+        devices.cloned(),
+    )))
 }
 
 fn service(home: &Path, dir: &Path, devbox: bool, check: bool) -> io::Result<()> {
@@ -213,9 +227,17 @@ impl Clients {
         }
         let mut settings = json!({"$schema":"https://opencode.ai/config.json","compaction":{"buffer":600000},"instructions":instructions,"skills":skills,"mcp":{"servers":servers}});
         if facts.personal
-            && let Some(value) = providers(home)?
+            && let Some((providers, devices)) = local(home)?
         {
-            settings["providers"] = value;
+            settings["providers"] = providers;
+            // `broski setup` installs this plugin. Without it, OpenCode would report a missing one.
+            if facts.workstation
+                && let Some(devices) = devices
+                && dir.join("plugins/broski").try_exists()?
+            {
+                settings["plugins"] =
+                    json!([{"package":"./plugins/broski","options":{"devices":devices}}]);
+            }
         }
         // Workstations get the full plugin from `broski setup` instead.
         if facts.personal && facts.devbox {
