@@ -196,20 +196,38 @@ fn platform_checks_run_on_main_and_dispatch_without_delaying_prs() {
         read_only(package);
         let platform = package["runs-on"].as_str().unwrap();
         assert_eq!(package["env"]["PLATFORM"], platform);
+        assert_eq!(
+            package["outputs"]["artifact-id"],
+            "${{ steps.upload.outputs.artifact-id }}"
+        );
+        if producer != "native-macos" {
+            assert_eq!(
+                package["outputs"]["predecessor-artifact-id"],
+                "${{ steps.predecessor.outputs.artifact-id }}"
+            );
+        }
         for &job in consumers {
             let check = &jobs[job];
             assert_eq!(check["needs"], producer, "{job}");
             assert!(check.get("if").is_none());
             read_only(check);
             assert!(
-                check["steps"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|step| { step["with"]["name"] == format!("candidate-{platform}") }),
+                check["steps"].as_array().unwrap().iter().any(|step| {
+                    step["with"]["artifact-ids"]
+                        == format!("${{{{ needs.{producer}.outputs.artifact-id }}}}")
+                }),
                 "{job}"
             );
         }
+    }
+    for (job, producer) in [("candidate-arm64", "native-arm64"), ("sandbox", "native")] {
+        assert!(
+            jobs[job]["steps"].as_array().unwrap().iter().any(|step| {
+                step["with"]["artifact-ids"]
+                    == format!("${{{{ needs.{producer}.outputs.predecessor-artifact-id }}}}")
+            }),
+            "{job}"
+        );
     }
 }
 
@@ -225,7 +243,9 @@ fn native_finishes_at_upload_and_candidate_splits_arm_upgrades() {
             .unwrap()
             .starts_with("actions/upload-artifact@")
     );
+    assert_eq!(upload["id"], "upload");
     assert_eq!(upload["with"]["name"], "candidate-${{ env.PLATFORM }}");
+    assert_eq!(upload["with"]["overwrite"], true);
     assert_eq!(jobs["native-arm64"]["steps"], jobs["native"]["steps"]);
     assert_eq!(jobs["native-macos"]["steps"], jobs["native"]["steps"]);
     assert_eq!(
@@ -680,6 +700,20 @@ fn main_releases_queue_after_every_platform_check() {
     assert_eq!(queue["cancel-in-progress"], false);
     assert_eq!(queue["queue"], "max");
     let release = workflow("release");
+    for workflow in [&verify, &release] {
+        for job in workflow["jobs"].as_object().unwrap().values() {
+            for step in job["steps"].as_array().into_iter().flatten() {
+                let uses = step["uses"].as_str().unwrap_or("");
+                if uses.starts_with("actions/download-artifact@") {
+                    assert!(step["with"].get("name").is_none(), "{step}");
+                    assert!(step["with"].get("artifact-ids").is_some(), "{step}");
+                }
+                if uses.starts_with("actions/upload-artifact@") {
+                    assert_eq!(step["with"]["overwrite"], true, "{step}");
+                }
+            }
+        }
+    }
     assert_eq!(
         release["jobs"]["check"]["if"]
             .as_str()

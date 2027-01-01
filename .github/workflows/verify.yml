@@ -19,6 +19,9 @@ jobs:
     if: github.event_name != 'pull_request'
     name: Package CLI on ubuntu-24.04
     runs-on: ubuntu-24.04
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      predecessor-artifact-id: ${{ steps.predecessor.outputs.artifact-id }}
     env:
       PLATFORM: ubuntu-24.04
       # Give transient tool downloads time to recover. A rerun cannot advance verified.
@@ -77,13 +80,15 @@ jobs:
           gh attestation verify "$file" -R "$GITHUB_REPOSITORY" --source-digest "$revision" \
             --source-ref refs/heads/main --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --deny-self-hosted-runners
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: predecessor
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Linux'
         with:
           name: predecessor-${{ env.PLATFORM }}
           path: ${{ runner.temp }}/predecessor
           retention-days: 3
           if-no-files-found: error
+          overwrite: true
       - name: Install tools for identity, history and shell tests
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
@@ -104,17 +109,22 @@ jobs:
           mise run --continue-on-error "${tasks[@]}"
       - if: runner.os == 'macOS'
         run: mise run check:files && RELEASE_VERSION=0.1.0 mise run package:app
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-${{ env.PLATFORM }}
           path: bootstrap/native/target/dotfiles-*.tar.gz
           if-no-files-found: error
           retention-days: 3
+          overwrite: true
 
   native-arm64:
     if: github.event_name != 'pull_request'
     name: Package CLI on ubuntu-24.04-arm
     runs-on: ubuntu-24.04-arm
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      predecessor-artifact-id: ${{ steps.predecessor.outputs.artifact-id }}
     env:
       PLATFORM: ubuntu-24.04-arm
       MISE_HTTP_RETRIES: *download-retries
@@ -126,6 +136,8 @@ jobs:
     if: github.event_name != 'pull_request'
     name: Package CLI on macos-26
     runs-on: macos-26
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     env:
       PLATFORM: macos-26
       MISE_HTTP_RETRIES: *download-retries
@@ -149,7 +161,7 @@ jobs:
       - &linux-candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: candidate-ubuntu-24.04
+          artifact-ids: ${{ needs.native.outputs.artifact-id }}
           path: ${{ runner.temp }}
       - name: Apply the candidate archive in a clean Ubuntu account
         env:
@@ -172,12 +184,12 @@ jobs:
       - *mise
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: candidate-ubuntu-24.04-arm
+          artifact-ids: ${{ needs.native-arm64.outputs.artifact-id }}
           path: ${{ runner.temp }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.scenario == 'upgrade'
         with:
-          name: predecessor-ubuntu-24.04-arm
+          artifact-ids: ${{ needs.native-arm64.outputs.predecessor-artifact-id }}
           path: ${{ runner.temp }}/predecessor
       - name: Apply the managed devbox candidate
         env:
@@ -213,7 +225,7 @@ jobs:
       - &macos-candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: candidate-macos-26
+          artifact-ids: ${{ needs.native-macos.outputs.artifact-id }}
           path: ${{ runner.temp }}
       - name: Apply the candidate archive on a macOS workstation
         env:
@@ -459,7 +471,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.profile == 'upgrade'
         with:
-          name: predecessor-ubuntu-24.04
+          artifact-ids: ${{ needs.native.outputs.predecessor-artifact-id }}
           path: ${{ runner.temp }}/predecessor
       - name: Apply the profile to a new account
         env:
@@ -529,6 +541,10 @@ jobs:
       id-token: write
       attestations: write
     uses: $/.github/workflows/release.yml
+    with:
+      candidate-macos-artifact-id: ${{ needs.native-macos.outputs.artifact-id }}
+      candidate-linux-x64-artifact-id: ${{ needs.native.outputs.artifact-id }}
+      candidate-linux-arm64-artifact-id: ${{ needs.native-arm64.outputs.artifact-id }}
     # Environment-only secrets still need a named mapping at the call site.
     secrets:
       APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
