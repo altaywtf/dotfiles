@@ -7,6 +7,16 @@ case "$platform" in
   *) echo "Unsupported bootstrap platform: $platform" >&2; exit 1 ;;
 esac
 
+lookup=false
+if [ "${1:-}" = cli-path ]; then
+  if [ "$#" -ne 1 ]; then echo 'Usage: ./dotfiles cli-path' >&2; exit 2; fi
+  lookup=true
+fi
+not_installed() {
+  echo "The pinned CLI is not installed or not intact. Run ./dotfiles prepare" >&2
+  exit 1
+}
+
 base=https://github.com/altaywtf/dotfiles/releases/download
 dir=$(dirname "$0")
 tmp=
@@ -24,6 +34,7 @@ case "$base" in
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/releases/$tag"
     pin="$cache/$platform.pin"
     if [ ! -f "$pin" ]; then
+      if $lookup; then not_installed; fi
       mkdir -p "$cache"
       tmp=$(mktemp "$cache/.pin.XXXXXXXX")
       trap 'rm -f "$tmp"' EXIT
@@ -90,9 +101,11 @@ valid() {
 }
 
 if ! valid; then
+  if $lookup; then not_installed; fi
   mise --no-config install --force "$tool"
   valid || { echo "Invalid bootstrap executable for $platform" >&2; exit 1; }
 fi
+if $lookup; then printf '%s\n' "$cli"; exit 0; fi
 if [ "$#" -eq 1 ] && [ "$1" = prepare ]; then exit 0; fi
 if [ "$platform" = Darwin-arm64 ] && [ "${1:-}" = software-update ]; then
   exec "$cli" launch-updater "$binary" "$@"
