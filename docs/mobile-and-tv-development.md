@@ -1,7 +1,8 @@
 # Mobile and TV Development
 
-Start with [bootstrap](bootstrap.md). Simulator runtimes, Android SDK
-packages, emulator images, and first-run GUI setup stay manual.
+After [bootstrap](bootstrap.md), install simulator runtimes, Android SDK
+packages and emulator images manually. Complete first-run GUI setup.
+Run CocoaPods and Fastlane through the app's `Gemfile` with `bundle exec`.
 
 ## Xcode and tvOS Simulator
 
@@ -17,19 +18,17 @@ xcodebuild -downloadPlatform tvOS
 - `xcode:install` needs an interactive terminal for Apple ID login and 2FA.
   Over SSH, use `ssh -t` and run `security unlock-keychain` first; a locked
   keychain fails with `OSStatus error:[-25308]`.
-- Selecting the release needs sudo: devbox hosts with a
-  [sudo config](devbox.md#sudo-without-a-plaintext-password-file) use it,
-  others get the exact `sudo` command to run.
+- Selection uses [configured sudo](devbox.md#sudo-without-a-plaintext-password-file)
+  or `sudo -n`. If sudo fails, run the printed command in a terminal and retry.
 
 ## Android TV
 
-On Linux, install the Android SDK under `~/Android/Sdk`, where the shell
-looks for it. Select another JDK per project (`mise use java@temurin-17`), not
-in the shared toolchain. Run CocoaPods and Fastlane through the app's
-`Gemfile` with `bundle exec`.
+On Linux, install the Android SDK in `~/Android/Sdk`. Run `mise use` in the project
+for alternate JDKs. Leave the shared toolchain alone.
 
 ## Tizen
 
-Install the Tizen Studio CLI and back up or restore its signing state with
-[taizn](https://github.com/putdotio/taizn) (`taizn sdk install|backup|restore`).
+Install the Tizen Studio CLI with [taizn](https://github.com/putdotio/taizn):
+`taizn sdk install`. Save signing state with `taizn sdk backup` and restore
+it with `taizn sdk restore <archive.tar.gz>`.
 Keep certificates, profiles, archives, and device keys out of Git.

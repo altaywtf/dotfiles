@@ -1,8 +1,7 @@
 # Identity Provisioning
 
-Provision credentials per Unix user and host. Keep age, SSH, GitHub, and
-provider credentials independently replaceable; profiles select software, not
-access.
+Provision access separately for each Unix user and host. Keep age, SSH,
+GitHub and provider credentials independently replaceable.
 
 ## Agent Setup
 
@@ -18,10 +17,19 @@ name = "Developer Name"
 email = "developer@example.com"
 ```
 
-Optionally set both `ssh.authentication` and `ssh.signing` to private key
-paths under `~/.ssh/`. Without them, setup adopts the keys in the managed
-GitHub SSH and Git signing configurations. On a fresh home it generates
-unencrypted Ed25519 keys named `identity_auth` and `identity_signing`.
+Before managing a human identity:
+
+- Set both `ssh.authentication` and `ssh.signing` to private keys directly
+  under `~/.ssh/`, or omit both to adopt the configured GitHub SSH and Git
+  signing keys. A fresh home gets unencrypted Ed25519 keys `identity_auth`
+  and `identity_signing`.
+- Unset `FNOX_AGE_KEY`, `FNOX_AGE_KEY_FILE` and `FNOX_CONFIG_DIR`. First
+  setup generates a key if `~/.config/fnox/age.txt` is missing. Move an
+  existing key there first and [compare recipients](#age-identity) before
+  and after moving it.
+
+`init` saves `~/.config/dotfiles/identity.toml`. Review `planned` before
+`apply` configures [Git and SSH](#developer-git-and-ssh) and the age key.
 
 ```sh
 ./dotfiles identity init --from /path/to/identity.toml --json
@@ -29,13 +37,6 @@ unencrypted Ed25519 keys named `identity_auth` and `identity_signing`.
 ./dotfiles identity apply --json
 ./dotfiles identity doctor --json
 ```
-
-`init` stores the declaration in `~/.config/dotfiles/identity.toml`. Review
-`planned` before applying. `apply` manages the default [Git and SSH](#developer-git-and-ssh)
-files and `~/.config/fnox/age.txt`. It creates an age key when that file is
-missing and does not look elsewhere, so move an existing key there before setup.
-Check its public recipient before and after the move.
-Keep the [sudo key](devbox.md#sudo-without-a-plaintext-password-file) separate.
 
 `doctor` exits 1 for local drift or failure. `needs_authorization` means
 local setup succeeded and external steps remain unverified. Register each
@@ -46,7 +47,8 @@ Restore missing keys before retrying. No command rotates keys or changes remote 
 
 ## GitHub Apps
 
-Use a dedicated Unix account. Install [gh-app-auth](https://github.com/AmadeusITGroup/gh-app-auth)
+Use a dedicated Unix account without inherited GitHub tokens or config
+overrides. Install [gh-app-auth](https://github.com/AmadeusITGroup/gh-app-auth)
 in `~/.local/share/gh/extensions/gh-app-auth/` and deliver the PEM to
 `~/.config/gh/extensions/gh-app-auth/keys/<name>.pem` with mode `0600`.
 Use the [same commands](#agent-setup) with this declaration:
@@ -101,10 +103,9 @@ GIT_SSH_IDENTITY_FILE="$HOME/.ssh/developer_ed25519" \
 ```
 
 - Register public keys with GitHub separately for authentication and signing.
-- After switching away from a macOS devbox, review `safe.directory` in
-  `~/.gitconfig.local`. Native setup removes the `/opt/homebrew` entry it
-  marked `# dotfiles: devbox`. Older setup left no marker, so Git still
-  trusts that path. Remove the unmarked entry if you no longer need it.
+- After leaving a macOS devbox, rerun Git setup and review `safe.directory`
+  in `~/.gitconfig.local`. Setup removes `/opt/homebrew` only if marked
+  `# dotfiles: devbox`. Git still trusts unmarked entries. Remove them if unused.
 - Move aside conflicting `Host github.com` blocks or an unmanaged
   `~/.ssh/github.config` before setup. Other SSH directives go in
   `~/.ssh/config.local`.
@@ -128,8 +129,9 @@ blocks in `~/.config/git/identities`; `identity configure-git` never writes it.
 	signingkey = ~/.ssh/work_ed25519
 ```
 
-- Rerun `./dotfiles identity configure-git` after a change. It adds each identity's public key
-  to `allowed_signers.local`, so its commits verify locally.
+- After changes, rerun [Git setup](#developer-git-and-ssh) (`identity apply`
+  for managed identities) to add signing keys to `allowed_signers.local`
+  for local verification.
 - The workstation audit warns when an included file is missing.
 - Use the real path in `gitdir:` patterns; Git resolves symlinks first.
 
@@ -160,12 +162,13 @@ age-keygen -y ~/.config/fnox/age.txt
 ```
 
 Keep the [sudo identity](devbox.md#sudo-without-a-plaintext-password-file)
-separate from this one. Before protecting live ciphertext:
+separate. Before protecting live ciphertext:
 
 1. [Back up and verify recovery](#back-up-and-verify-recovery).
 2. Give the encrypted repository owner only the public `age1...` recipient.
 3. For fnox, install the identity at `~/.config/fnox/age.txt` with mode
-   `0600` or set `FNOX_AGE_KEY_FILE`. Update the age provider recipients.
+   `0600` or set `FNOX_AGE_KEY_FILE` outside [managed setup](#agent-setup).
+   Update the age provider recipients.
    Run `fnox -c <file> reencrypt` and `fnox -c <file> check --all --strict`.
    Repeat with `-P <profile>` for each named profile.
 4. Prove the deployment can decrypt its authorized payloads.
