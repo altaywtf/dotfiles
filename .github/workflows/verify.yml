@@ -250,8 +250,9 @@ jobs:
             version=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml "tools.\"$tool\"")
             tools+=("$tool@${version:?}")
           done
-          mise --no-config x "${tools[@]}" -- \
-            mise run --continue-on-error verify:fast ::: check:code ::: check:names ::: check:native
+          mise --no-config use --global "${tools[@]}"
+          mise trust
+          mise run --continue-on-error verify:fast ::: check:code ::: check:names ::: check:native
 
       - &scan
         name: Scan
