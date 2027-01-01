@@ -33,6 +33,9 @@ jobs:
           # The last release may precede verified by several docs-only pushes.
           fetch-depth: 0
           persist-credentials: false
+      - name: Scan the push before anything can skip it
+        if: github.event_name == 'push' && env.PLATFORM == 'ubuntu-24.04'
+        uses: uinaf/.github/.github/actions/scan@49590683566dc399dd4f20eaa31a4985600c98be # v6.8.1
       - &mise
         uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
@@ -244,7 +247,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          sudo apt-get install -y -qq age sqlite3 zsh >/dev/null
+          # Only the native tests need these packages; a slow mirror must not delay the compile.
+          sudo apt-get install -y -qq age sqlite3 zsh >/dev/null &
+          packages=$!
           tools=()
           for tool in chezmoi shellcheck github:jdx/arbitre; do
             version=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml "tools.\"$tool\"")
@@ -252,10 +257,13 @@ jobs:
           done
           mise --no-config use --global "${tools[@]}"
           mise trust
-          mise run --continue-on-error verify:fast ::: check:code ::: check:names ::: check:native
+          status=0
+          mise run --continue-on-error verify:fast ::: check:code ::: check:names ::: compile:native-tests || status=1
+          wait "$packages"
+          mise run --continue-on-error check:native || status=1
+          exit "$status"
 
-      - &scan
-        name: Scan
+      - name: Scan
         if: ${{ !cancelled() }}
         uses: uinaf/.github/.github/actions/scan@49590683566dc399dd4f20eaa31a4985600c98be # v6.8.1
 
@@ -295,8 +303,6 @@ jobs:
 
       - name: Verify repository
         run: mise trust && mise run --continue-on-error verify:fast
-
-      - *scan
 
       - *linux-candidate
       - name: Use the packaged CLI for account checks
