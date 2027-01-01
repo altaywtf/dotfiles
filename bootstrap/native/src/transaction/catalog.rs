@@ -85,7 +85,7 @@ fn component(s: &str) -> bool {
 }
 
 pub(crate) fn name(s: &str) -> bool {
-    component(s) && !matches!(s, "constructor" | "prototype" | "__proto__")
+    !s.is_empty()
 }
 
 fn marketplace(s: &str) -> bool {
