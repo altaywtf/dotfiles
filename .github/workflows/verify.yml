@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - name: Scan the push before anything can skip it
         if: github.event_name == 'push' && env.PLATFORM == 'ubuntu-24.04'
-        uses: uinaf/.github/.github/actions/scan@49590683566dc399dd4f20eaa31a4985600c98be # v6.8.1
+        uses: uinaf/.github/.github/actions/scan@a1e5c9e1ef50195b0cb77eebb17bd3a01bcb5e21 # v7.2.0
       - &mise
         uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
@@ -290,7 +290,7 @@ jobs:
 
       - name: Scan
         if: ${{ !cancelled() }}
-        uses: uinaf/.github/.github/actions/scan@49590683566dc399dd4f20eaa31a4985600c98be # v6.8.1
+        uses: uinaf/.github/.github/actions/scan@a1e5c9e1ef50195b0cb77eebb17bd3a01bcb5e21 # v7.2.0
 
   verify-linux:
     needs: native
