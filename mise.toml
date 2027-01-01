@@ -5,7 +5,7 @@ task.run_auto_install = false
 
 [tasks.verify]
 description = "Run every repository check, then scan Git history for secrets"
-depends = ["verify:fast", "check:code", "check:names", "check:codex-native"]
+depends = ["verify:fast", "check:code", "check:names", "check:native", "check:codex-native"]
 run = "./bootstrap/native/target/release/dotfiles audit repo --skip-mscp"
 
 [tasks."verify:fast"]
@@ -51,7 +51,7 @@ mise --no-config x "$rust" -- rustc --edition 2024 -D warnings --test verify/lab
 
 [tasks."check:codex-native"]
 description = "Exercise native configuration against the pinned Codex app-server"
-depends = ["check:native"]
+depends = ["compile:native-tests"]
 dir = "bootstrap/native"
 run = '''
 set -eu
@@ -285,7 +285,7 @@ cmp "$work/.config/dotfiles/profile" "$work/actual"
 '''
 
 [tasks."smoke:pinned"]
-description = "Install the matching immutable release through mise"
+description = "Install the pinned immutable release through mise"
 dir = "bootstrap/native"
 run = '''
 set -eu
@@ -301,7 +301,7 @@ isolated() {
 }
 isolated sh "$launcher" prepare
 if [ "$platform" = Darwin-arm64 ]; then
-  version=$(awk '{print $1}' "$home/.cache/dotfiles/releases/$(git rev-parse HEAD)/$platform.pin")
+  version=$(sed 's/^v//' release)
   installed=$(isolated mise --no-config where "http:dotfiles-native@$version")
   codesign --verify --strict --check-notarization \
     -R='notarized and identifier "dev.uinaf.dotfiles" and anchor apple generic and certificate leaf[subject.OU] = "54QY62678F"' "$installed/dotfiles.app"
@@ -550,6 +550,129 @@ mise --no-config x "$rust" -- rustc --edition 2024 -D warnings verify/lab/main.r
 mise --no-config x "$chezmoi" -- "$tmp/lab" "$tmp" "${usage_control:-}"
 '''
 
+[tasks."check:pinned"]
+description = "Run this checkout with the pinned CLI, without a build"
+run = '''
+set -eu
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+mkdir -p "$home/bin" "$home/.config/dotfiles"
+ln -s "$(command -v mise)" "$home/bin/mise"
+pinned() {
+  env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" GITHUB_TOKEN="${GITHUB_TOKEN:-}" ./dotfiles "$@" < /dev/null
+}
+reject() {
+  echo "::error::CLI $(cat bootstrap/native/release) rejects this checkout: ./dotfiles $*" >&2
+  echo 'If the change needs newer CLI support, release that first. See "Change the CLI and Its Configuration" in CONTRIBUTING.md.' >&2
+  exit 1
+}
+try() {
+  if ! pinned "$@" > "$home/log" 2>&1; then
+    cat "$home/log"
+    reject "$@"
+  fi
+}
+pinned prepare
+if [ "$(uname)" = Darwin ]; then
+  set -- 'base' 'base personal' 'devbox' 'devbox personal' 'workstation' 'workstation personal'
+else
+  set -- 'base' 'base personal' 'devbox' 'devbox personal' 'devbox managed'
+  try diff agent
+fi
+for profile do
+  rm -f "$home/.config/dotfiles/profile"
+  variant=${profile#* }
+  if [ "$variant" = "$profile" ]; then try diff "$profile"; else try diff "${profile%% *}" "--$variant"; fi
+  printf '%s\n' "$profile" > "$home/.config/dotfiles/profile"
+  chmod 600 "$home/.config/dotfiles/profile"
+  # No client is on this PATH. Only an unreadable catalog reports an error.
+  pinned agents doctor --json > "$home/doctor" 2>&1 || true
+  if ! grep -Fq '"findings":' "$home/doctor"; then reject agents doctor "($profile): $(cat "$home/doctor")"; fi
+done
+try software-update -- true
+# An unknown flag prints the usage and runs nothing. Each literal word that a
+# task or scheduled job passes must be part of it.
+{
+  sed -nE 's/.*\.\/dotfiles ([a-z][a-z-]+[a-z -]*).*/\1/p' mise.toml
+  sed -nE 's/.*"%s ([a-z][a-z -]*)" [$]launcher.*/\1/p' chezmoi/private_dot_config/topgrade.toml.tmpl
+} | sort -u > "$home/calls"
+test -s "$home/calls"
+while read -r command words; do
+  case "$command:$(uname)" in
+    # The update test runs this. Linux CLIs have no darwin command.
+    converge:* | darwin:Linux) continue ;;
+    # Its usage leaves out --profile, but an unknown flag exits with 2.
+    check:*)
+      status=0
+      pinned check --profile base > /dev/null 2>&1 || status=$?
+      test "$status" = 3 || reject check "$words"
+      continue ;;
+  esac
+  pinned "$command" --unknown > "$home/usage" 2>&1 || true
+  if [ "$command" = agents ]; then pinned agents doctor --unknown >> "$home/usage" 2>&1 || true; fi
+  for word in "$command" $words; do
+    tr -cs 'a-z-' '\n' < "$home/usage" | grep -Fxq -- "$word" || reject "$command" "$words"
+  done
+done < "$home/calls"
+echo "CLI $(cat bootstrap/native/release) accepts every profile of this checkout"
+'''
+
+[tasks."check:profiles"]
+description = "Render every profile, resolve its tools and verify its timer"
+usage = '''
+flag "--cli <path>" help="CLI that describes the profiles" default="./dotfiles"
+flag "--since <revision>" help="Also look up the downloads of tools that changed after this revision"
+'''
+run = '''
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+chezmoi_bin=$(mise which chezmoi 2>/dev/null || command -v chezmoi)
+mise_bin=$(command -v mise)
+changed=
+: > "$work/found"
+if [ -n "${usage_since:-}" ]; then
+  changed=$(git diff -U0 "$usage_since" HEAD -- chezmoi/.chezmoitemplates | sed -nE 's/^[+]"?([^" =]+)"? = .*/\1/p' | sort -u)
+fi
+if [ "$(uname)" = Darwin ]; then
+  native=macos-arm64
+  set -- 'base' 'base personal' 'devbox' 'devbox personal' 'workstation' 'workstation personal'
+else
+  native=linux-x64
+  if [ "$(uname -m)" = aarch64 ]; then native=linux-arm64; fi
+  set -- 'base' 'base personal' 'devbox' 'devbox personal' 'devbox managed'
+fi
+for profile do
+  home="$work/$profile"
+  mkdir "$home"
+  data=$("$usage_cli" profile-data "$profile")
+  env -i PATH=/usr/bin:/bin HOME="$home" "$chezmoi_bin" --source "$PWD/chezmoi" --destination "$home" \
+    --override-data "$data" --force apply
+  config="$home/.config/mise/config.toml"
+  env -i -C "$home" PATH=/usr/bin:/bin HOME="$home" GITHUB_TOKEN="${GITHUB_TOKEN:-}" "$mise_bin" install --dry-run
+  tools=
+  for name in $changed; do
+    if "$mise_bin" --no-config config get -f "$config" "tools.\"$name\"" > /dev/null 2>&1; then tools="$tools $name"; fi
+  done
+  platforms=$native
+  # The personal devbox tools for Linux exist only for x86.
+  case "$native:$profile" in linux-x64:'devbox personal') ;; linux-*) platforms=linux-x64,linux-arm64 ;; esac
+  if [ -n "$tools" ] && ! grep -Fxq "$platforms$tools" "$work/found"; then
+    echo "Looking up$tools for $platforms"
+    # A dry-run install accepts a version that does not exist. Locking finds each download.
+    # shellcheck disable=SC2086
+    env -i -C "$home" PATH=/usr/bin:/bin HOME="$home" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
+      "$mise_bin" lock --global --platform "$platforms" $tools
+    echo "$platforms$tools" >> "$work/found"
+  fi
+  unit="$home/.config/systemd/user/dotfiles-software-update"
+  if [ -f "$unit.service" ]; then
+    grep -F "ExecStart=\"$PWD/dotfiles\" software-update -- " "$unit.service"
+    systemd-analyze verify "$unit.service" "$unit.timer"
+  fi
+done
+'''
+
 [tasks."verify:sandbox"]
 description = "Apply this checkout to a new account in an Ubuntu container"
 usage = '''
@@ -561,12 +684,18 @@ flag "--previous <archive>" help="Use the verified native archive for --from"
 flag "--include-untracked" help="Also send untracked files to the container"
 flag "--candidate <archive>" help="Trace cold bootstrap and exercise update recovery"
 flag "--release <archive>" help="Use a local release archive for ordinary profile checks"
+flag "--update <origin>" help="Follow verified to main of this bare repository with the released CLI"
 '''
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-if [ -z "${usage_candidate:-}${usage_release:-}" ]; then
-  echo "The sandbox needs --candidate or --release" >&2
+if [ -n "${usage_update:-}" ]; then
+  if [ -n "${usage_candidate:-}${usage_release:-}${usage_from:-}${usage_previous:-}" ]; then
+    echo "--update uses the released CLI and the history of its origin" >&2
+    exit 2
+  fi
+elif [ -z "${usage_candidate:-}${usage_release:-}" ]; then
+  echo "The sandbox needs --candidate, --release or --update" >&2
   exit 2
 fi
 variant=()
@@ -586,23 +715,27 @@ if [ -n "$untracked" ] && [ "${usage_include_untracked:-false}" != true ]; then
 fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-head="$(git rev-parse HEAD)"
-from="$(git rev-parse --verify --end-of-options "${usage_from:-HEAD}^{commit}")"
-git init -q --bare --initial-branch verified "$work/origin.git"
-git rev-parse --path-format=absolute --git-path objects > "$work/origin.git/objects/info/alternates"
-origin() { git --git-dir="$work/origin.git" --work-tree="$PWD" -c user.name=sandbox -c user.email=sandbox@localhost "$@"; }
-origin read-tree "$head"
-origin add --all
-old="$(origin commit-tree -m old "$from^{tree}")"
-new="$(origin commit-tree -m new -p "$old" "$(origin write-tree)")"
-if [ -n "${usage_from:-}" ]; then
-  origin update-ref refs/heads/verified "$old"
-  origin update-ref refs/heads/next "$new"
+if [ -n "${usage_update:-}" ]; then
+  git clone -q --bare --no-local "$usage_update" "$work/origin.git"
 else
-  origin update-ref refs/heads/verified "$new"
+  head="$(git rev-parse HEAD)"
+  from="$(git rev-parse --verify --end-of-options "${usage_from:-HEAD}^{commit}")"
+  git init -q --bare --initial-branch verified "$work/origin.git"
+  git rev-parse --path-format=absolute --git-path objects > "$work/origin.git/objects/info/alternates"
+  origin() { git --git-dir="$work/origin.git" --work-tree="$PWD" -c user.name=sandbox -c user.email=sandbox@localhost "$@"; }
+  origin read-tree "$head"
+  origin add --all
+  old="$(origin commit-tree -m old "$from^{tree}")"
+  new="$(origin commit-tree -m new -p "$old" "$(origin write-tree)")"
+  if [ -n "${usage_from:-}" ]; then
+    origin update-ref refs/heads/verified "$old"
+    origin update-ref refs/heads/next "$new"
+  else
+    origin update-ref refs/heads/verified "$new"
+  fi
+  origin repack -adq
+  rm "$work/origin.git/objects/info/alternates"
 fi
-origin repack -adq
-rm "$work/origin.git/objects/info/alternates"
 cp verify/sandbox.sh "$work"
 inputs=(origin.git sandbox.sh)
 if [ -n "${usage_from:-}" ]; then
@@ -625,8 +758,8 @@ if [ -n "${usage_candidate:-}" ]; then
   cp "$usage_candidate" "$work/candidate.tar.gz"
   inputs+=(candidate.tar.gz)
 fi
-COPYFILE_DISABLE=1 tar -C "$work" -c "${inputs[@]}" | GITHUB_TOKEN="${SANDBOX_GITHUB_TOKEN:-}" docker run --rm --interactive \
-  --env GITHUB_TOKEN --env MISE_VERSION ubuntu:26.04 \
+COPYFILE_DISABLE=1 tar -C "$work" -c "${inputs[@]}" | GITHUB_TOKEN="${SANDBOX_GITHUB_TOKEN:-}" SANDBOX_UPDATE="${usage_update:-}" docker run --rm --interactive \
+  --env GITHUB_TOKEN --env MISE_VERSION --env SANDBOX_UPDATE ubuntu:26.04 \
   bash -c 'mkdir /source && cd /source && tar -x && exec bash sandbox.sh "$@"' sandbox "$usage_profile" ${variant[@]+"${variant[@]}"}
 '''
 

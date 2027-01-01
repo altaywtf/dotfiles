@@ -3,7 +3,7 @@ use std::{
     env,
     io::{self, Error},
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Command, ExitStatus, Output, Stdio},
     time::Duration,
 };
 
@@ -13,7 +13,7 @@ struct Checkout<'a> {
 }
 
 enum Update {
-    Current(String),
+    Current { before: String, revision: String },
     Kept(&'static str),
 }
 
@@ -172,7 +172,57 @@ impl Checkout<'_> {
         if self.head()? != (revision.clone(), before.1) || self.busy()? {
             return Err(Error::other("Checkout changed during merge"));
         }
-        Ok(Update::Current(revision))
+        Ok(Update::Current {
+            before: before.0,
+            revision,
+        })
+    }
+
+    fn launch(&self, action: &str) -> io::Result<ExitStatus> {
+        self.command(self.root.join("dotfiles"))?
+            .arg(action)
+            .status()
+    }
+
+    fn maintain(&self) -> Result<(), (u8, String)> {
+        let fail = |err: Error| (1, err.to_string());
+        if !self
+            .command("mise")
+            .map_err(fail)?
+            .arg("trust")
+            .arg(self.root.join("mise.toml"))
+            .status()
+            .map_err(fail)?
+            .success()
+        {
+            return Err((1, "mise trust failed".into()));
+        }
+        drop(Transaction::maintenance(self.home)?);
+        let status = self.launch("maintain").map_err(fail)?;
+        if !status.success() {
+            return Err((
+                status
+                    .code()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .unwrap_or(1),
+                "dotfiles maintain failed".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    // Scheduled jobs start through this checkout, so a launcher that cannot
+    // start would also block the run that repairs it.
+    fn keep_launcher(&self, before: &str, revision: &str) -> io::Result<()> {
+        if before == revision || self.launch("prepare").is_ok_and(|status| status.success()) {
+            return Ok(());
+        }
+        if self.git(&["rev-parse", "HEAD"])? != revision || self.busy()? {
+            return Err(Error::other("Checkout changed during maintenance"));
+        }
+        self.git(&["reset", "--quiet", "--keep", before])?;
+        eprintln!("The launcher at {revision} cannot start; returned to {before}");
+        Ok(())
     }
 
     fn update_source(&self) -> io::Result<()> {
@@ -218,43 +268,22 @@ pub(crate) fn run(home: &Path) -> Result<String, (u8, String)> {
         std::thread::sleep,
     )
     .map_err(fail)?;
-    let revision = match repo
+    let (before, revision) = match repo
         .sync(Some("verified"), std::thread::sleep)
         .map_err(fail)?
     {
         Update::Kept(reason) => return Ok(format!("Kept checkout: {reason}; convergence skipped")),
-        Update::Current(revision) => revision,
+        Update::Current { before, revision } => (before, revision),
     };
     let source = repo.update_source();
     if let Err(e) = &source {
         eprintln!("Agent source update failed: {e}");
     }
-    if !repo
-        .command("mise")
-        .map_err(fail)?
-        .arg("trust")
-        .arg(root.join("mise.toml"))
-        .status()
-        .map_err(fail)?
-        .success()
-    {
-        return Err((1, "mise trust failed".into()));
-    }
-    drop(Transaction::maintenance(home)?);
-    let status = repo
-        .command(root.join("dotfiles"))
-        .map_err(fail)?
-        .arg("maintain")
-        .status()
-        .map_err(fail)?;
-    if !status.success() {
-        return Err((
-            status
-                .code()
-                .and_then(|n| u8::try_from(n).ok())
-                .unwrap_or(1),
-            "dotfiles maintain failed".into(),
-        ));
+    if let Err(e) = repo.maintain() {
+        if let Err(kept) = repo.keep_launcher(&before, &revision) {
+            eprintln!("Cannot restore the previous launcher: {kept}");
+        }
+        return Err(e);
     }
     source.map_err(fail)?;
     Ok(format!("Dotfiles converged at {revision}"))
@@ -322,7 +351,7 @@ mod tests {
         fs::rename(&source, &away)?;
         assert!(matches!(
             sync(&|_| fs::rename(&away, &source).unwrap())?,
-            Update::Current(_)
+            Update::Current { .. }
         ));
         assert_ne!(checkout.head()?.0, before.0);
         Ok(())

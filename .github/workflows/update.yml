@@ -1,0 +1,172 @@
+name: Update
+
+# A merge that changes something machines read moves verified after this test.
+# The other files ride along with the next one. On a branch, this only tests.
+on:
+  push:
+    branches: [main]
+    # The last matching pattern wins, so an unlisted path starts a run.
+    paths:
+      - "**"
+      - "!**.md"
+      - "!.agents/**"
+      - "!.github/**"
+      - "!assets/**"
+      - "!docs/**"
+      - "!verify/**"
+      - "!LICENSE"
+      - "!dprint.json"
+      - "!renovate.json"
+      - "!wax.json"
+      # CLI source and the data compiled into it ship with a CLI release.
+      - "!bootstrap/managed/**"
+      - "!bootstrap/native/**"
+      - "!bootstrap/windows/**"
+      - "!agents/codex/defaults.json"
+      - "!audit/secrets/gitleaks-policy.json"
+      - "!bootstrap/darwin/apps.toml"
+      - "!bootstrap/openmono.json"
+      - "!identity/sudo-age-askpass.sh"
+      # The launcher and its CLI version come from the checkout.
+      - bootstrap/native/launch.sh
+      - bootstrap/native/release
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: "v2026.12.22"
+  # Give transient tool downloads time to recover.
+  MISE_HTTP_RETRIES: "5"
+
+# One update at a time. A newer merge replaces the one that waits.
+concurrency:
+  group: update-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Update a Linux machine
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions: &read
+      contents: read
+    env:
+      # These test builds never ship.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+          cache: false
+      - &origin
+        name: Serve this commit and the current verified from a private origin
+        run: |
+          set -euo pipefail
+          git init -q --bare --initial-branch main "$RUNNER_TEMP/origin.git"
+          git push -q "$RUNNER_TEMP/origin.git" HEAD:refs/heads/main refs/remotes/origin/verified:refs/heads/verified
+      - name: Update a managed devbox and check the other profiles
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SANDBOX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mise trust
+          chezmoi=$(mise --no-config config get -f chezmoi/.chezmoitemplates/mise.toml tools.chezmoi)
+          mise --no-config use --global "chezmoi@${chezmoi:?}"
+          tasks=(verify:sandbox devbox --managed --update "$RUNNER_TEMP/origin.git")
+          tasks+=(::: check:profiles --since origin/verified)
+          pins=$(git diff -U0 origin/verified HEAD -- chezmoi/.chezmoitemplates)
+          changed() { grep -Eq "^[+]\"?($1)\"? = " <<< "$pins"; }
+          if changed 'restic|github:[^/]+/recall'; then
+            sudo apt-get install -y -qq age sqlite3 zsh >/dev/null
+            tasks+=(::: check:scheduled)
+          fi
+          if changed 'npm:@openai/codex'; then tasks+=(::: check:codex-native); fi
+          mise run --continue-on-error "${tasks[@]}"
+
+  macos:
+    name: Update a Mac
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions: *read
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - *checkout
+      - name: Install the prerequisites
+        run: brew install mise && brew install --cask opencode-desktop claude chatgpt grok-build-app
+      - *origin
+      - name: Update a workstation through the signed app
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: SANDBOX_UPDATE=1 SANDBOX_ORIGIN="$RUNNER_TEMP/origin.git" bash verify/sandbox.sh workstation
+      - name: Check the other profiles
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mise trust
+          mise run check:pinned
+          mise run check:profiles --since origin/verified
+
+  promote:
+    name: Advance verified
+    needs: [linux, macos]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Fast-forward the existing verified branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != 0000000000000000000000000000000000000000 ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          repository_id=$(gh api "$repo" --jq .node_id)
+          test -n "$repository_id"
+          ref() { gh api "$repo/git/ref/heads/$1" --jq .object.sha; }
+          compare() { gh api "$repo/compare/$1...$2?per_page=1" --jq '.status + " " + .merge_base_commit.sha'; }
+          old=$(ref verified)
+          main=$(ref main)
+          for sha in "$old" "$main"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != 0000000000000000000000000000000000000000 ]]
+          done
+          # Newer commits on main wait for their own run.
+          case "$(compare "$GITHUB_SHA" "$main")" in
+            "identical $GITHUB_SHA" | "ahead $GITHUB_SHA") ;;
+            *) echo "::error::main no longer contains $GITHUB_SHA"; exit 1 ;;
+          esac
+          case "$(compare "$old" "$GITHUB_SHA")" in
+            "ahead $old") ;;
+            "identical $old" | "behind $GITHUB_SHA")
+              echo "::notice::verified already contains $GITHUB_SHA and stays at $old"
+              exit 0 ;;
+            *) echo "::error::verified at $old cannot fast-forward to $GITHUB_SHA"; exit 1 ;;
+          esac
+          # A lost response is ambiguous. Read the ref even on failure; never retry the write.
+          status=0
+          # GraphQL variables are bound by gh.
+          # shellcheck disable=SC2016
+          gh api graphql -f query='mutation($repo:ID!,$old:GitObjectID!,$new:GitObjectID!){
+            updateRefs(input:{repositoryId:$repo,clientMutationId:"promote",refUpdates:[
+              {name:"refs/heads/verified",beforeOid:$old,afterOid:$new,force:false}
+            ]}){clientMutationId}
+          }' -f repo="$repository_id" -f old="$old" -f new="$GITHUB_SHA" |
+            jq -se 'length == 1 and .[0].errors == null and .[0].data.updateRefs.clientMutationId == "promote"' || status=1
+          verified=$(ref verified) || status=1
+          echo "After promotion: verified=$verified"
+          test "$status" = 0
+          test "$verified" = "$GITHUB_SHA"
+          echo "::notice::verified moved from $old to $GITHUB_SHA"

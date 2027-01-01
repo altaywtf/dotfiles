@@ -45,10 +45,8 @@ impl Checkout {
             fs::create_dir_all(dir)?;
         }
         fs::copy("../../dotfiles", repo.join("dotfiles"))?;
-        for name in ["launch.sh", "release.sh"] {
-            fs::copy(name, native.join(name))?;
-        }
-        fs::write(repo.join(".release-tag"), "v1.2.3\n")?;
+        fs::copy("launch.sh", native.join("launch.sh"))?;
+        fs::write(native.join("release"), "v1.2.3\n")?;
         symlink(
             Path::new("../../chezmoi").canonicalize()?,
             repo.join("chezmoi"),

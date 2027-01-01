@@ -1069,7 +1069,9 @@ test "$#" -eq 8
 test "$1" = -k && test "$2" = -A && test "$3" = -p && test -z "$4" || exit 31
 test "$5" = -- && test "$6" = /bin/launchctl && test "$7" = kickstart || exit 32
 test "$8" = system/local.dotfiles.software-update.fixture
-test "$SUDO_ASKPASS" = "$HOME/identity/sudo-age-askpass.sh"
+test "$SUDO_ASKPASS" = "${SUDO_AGE_CIPHERTEXT_FILE%/*}/askpass"
+test -x "$SUDO_ASKPASS"
+/bin/cat "$SUDO_ASKPASS" > "$HOME/helper"
 test "$SUDO_AGE_BIN" = "$HOME/opt/homebrew/bin/age"
 test -z "${SUDO_PASSWORD_AGE+x}"
 test -f "$SUDO_AGE_CIPHERTEXT_FILE"
@@ -1080,7 +1082,6 @@ echo "$SUDO_AGE_CIPHERTEXT_FILE" > "$HOME/staged"
 echo "$SUDO_AGE_IDENTITY_FILE" > "$HOME/selected"
 if test -f "$HOME/fail"; then exit 12; fi"#,
     );
-    fake(h, "identity/sudo-age-askpass.sh", "exit 99");
     fake(h, "opt/homebrew/bin/age", "exit 99");
     private(
         h,
@@ -1110,6 +1111,10 @@ fn configured_daemon_only_stages_ciphertext_for_fixed_kickstart() {
         fs::read_to_string(h.join("selected")).unwrap().trim(),
         h.join("identity fixture").to_str().unwrap()
     );
+    assert_eq!(
+        fs::read(h.join("helper")).unwrap(),
+        crate::identity::sudo::SHIM
+    );
     for failure in [false, true] {
         if failure {
             file(h, "fail", "");
@@ -1133,7 +1138,6 @@ fn configured_daemon_refuses_invalid_files_before_sudo() {
         "devbox.env",
         "encrypted fixture",
         "identity fixture",
-        "identity/sudo-age-askpass.sh",
         "opt/homebrew/bin/age",
         "sudo",
     ] {

@@ -74,6 +74,15 @@
       "groupName": "mise"
     },
     {
+      "description": "Adopt every CLI release at once. The ci type keeps an adoption from planning another release",
+      "matchPackageNames": ["altaywtf/dotfiles"],
+      "groupName": "dotfiles CLI",
+      "minimumReleaseAge": null,
+      "schedule": ["at any time"],
+      "semanticCommitType": "ci",
+      "automerge": true
+    },
+    {
       "description": "Oh My Zsh digests merge after checks",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["chezmoi/.chezmoitemplates/mise-tasks.toml"],
@@ -82,6 +91,15 @@
     }
   ],
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The released CLI that the launcher installs",
+      "managerFilePatterns": ["/^bootstrap/native/release$/"],
+      "matchStrings": ["^(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\\s*$"],
+      "depNameTemplate": "altaywtf/dotfiles",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": ["/^chezmoi/\\.chezmoitemplates/workstation/mise\\.toml$/"],

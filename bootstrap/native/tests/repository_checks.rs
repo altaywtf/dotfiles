@@ -287,6 +287,51 @@ fn renovate() -> Renovate {
 }
 
 #[test]
+fn a_cli_release_is_adopted_without_waiting_or_planning_another() {
+    let pin = read("bootstrap/native/release");
+    assert!(pin.starts_with('v') && pin.ends_with('\n') && pin.lines().count() == 1);
+    let rules = renovate().package_rules;
+    let (at, rule) = rules
+        .iter()
+        .enumerate()
+        .find(|(_, rule)| rule["matchPackageNames"] == serde_json::json!(["altaywtf/dotfiles"]))
+        .unwrap();
+    assert_eq!(rule.get("minimumReleaseAge"), Some(&Value::Null));
+    assert_eq!(rule["schedule"], serde_json::json!(["at any time"]));
+    assert_eq!(rule["automerge"], true);
+    // Majors too. A later rule without a package filter could undo this one.
+    assert!(rule.get("matchUpdateTypes").is_none());
+    for later in &rules[at + 1..] {
+        assert!(
+            ["matchDepNames", "matchPackageNames", "matchFileNames"]
+                .iter()
+                .any(|key| later.get(key).is_some())
+        );
+    }
+    let wax: Value = serde_json::from_str(&read("wax.json")).unwrap();
+    let kind = &rule["semanticCommitType"];
+    assert_eq!(kind, "ci");
+    assert!(!wax["tracks"][0]["patch"].as_array().unwrap().contains(kind));
+}
+
+#[test]
+fn documented_clones_start_from_verified() {
+    let guide = read("docs/bootstrap.md");
+    let mut clones = 0;
+    let mut lines = guide.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if !line.starts_with("git clone https://github.com/altaywtf/dotfiles.git") {
+            continue;
+        }
+        clones += 1;
+        assert_eq!(lines.next(), Some("cd ~/projects/dotfiles"));
+        assert_eq!(lines.next(), Some("git reset --keep origin/verified"));
+        assert_eq!(lines.next(), Some("./dotfiles prepare"));
+    }
+    assert_eq!(clones, 2);
+}
+
+#[test]
 fn pnpm_release_schedule_and_age_are_shared_across_managers() {
     let rules = renovate().package_rules;
     let settle = |manager: &str| {

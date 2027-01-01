@@ -35,7 +35,9 @@ It verifies the installed executable before and after repair, then runs the
 cached plan. An incomplete or mismatched candidate input fails the run.
 
 The rehearsal checks both branch tips, the checkout revision and checkout
-cleanliness after each launch. Git tag resolution uses the disposable origin.
+cleanliness after each launch. It selects the candidate in
+`bootstrap/native/release`, the only file it changes, because a release's own
+commit still names an earlier one.
 The release's unmodified native launcher uses the public pin and archive
 endpoints with a fresh home and a PATH containing only mise and selected
 system tools.

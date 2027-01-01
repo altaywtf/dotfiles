@@ -31,5 +31,5 @@ Public macOS and Ubuntu bootstrap framework.
 - Follow [Contributing](CONTRIBUTING.md) for setup, checks, and delivery. Focus with one `check:*` task from [mise.toml](mise.toml); docs-only changes need no live profile checks or audits.
 - For changes to what a profile installs or what `./dotfiles check` reports, use [verify-dotfiles](.agents/skills/verify-dotfiles/SKILL.md).
 - Run live checks only on the matching host and user.
-- A push to `main` rolls out once CI passes: it moves the `verified` branch, and machines with the [scheduled updater](docs/software-updates.md#dotfiles-convergence) fast-forward a clean checkout to it and apply their profile, without rollback.
+- A merge to `main` that changes a file machines read rolls out after the [update test](docs/software-updates.md#follow-a-commit-to-verified): it moves the `verified` branch, and machines with the [scheduled updater](docs/software-updates.md#dotfiles-convergence) fast-forward a clean checkout to it and apply their profile, without rollback. CLI changes [wait for a release](CONTRIBUTING.md#change-the-cli-and-its-configuration).
 - Use proper-case headings and sentence-case prose.

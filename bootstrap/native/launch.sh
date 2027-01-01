@@ -14,16 +14,16 @@ tag=
 case "$base" in
   file://*) pin="$dir/$platform.pin" ;;
   *)
-    if [ -e "$dir/../../.git" ]; then
-      revision=$(git -C "$dir/../.." rev-parse --verify HEAD)
-    else
-      tag=$(sh "$dir/release.sh")
-      revision=$tag
+    if ! tag=$(awk '
+      NR == 1 && /^v[0-9]+\.[0-9]+\.[0-9]+$/ { tag = $0 }
+      END { if (NR != 1 || !tag) exit 1; print tag }
+    ' "$dir/release"); then
+      echo "Missing or invalid CLI release: $dir/release" >&2
+      exit 1
     fi
-    cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/releases/$revision"
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/releases/$tag"
     pin="$cache/$platform.pin"
     if [ ! -f "$pin" ]; then
-      if [ -z "$tag" ]; then tag=$(sh "$dir/release.sh"); fi
       mkdir -p "$cache"
       tmp=$(mktemp "$cache/.pin.XXXXXXXX")
       trap 'rm -f "$tmp"' EXIT

@@ -26,19 +26,18 @@ fn executable(path: &Path) -> bool {
 }
 
 struct Askpass {
-    shim: PathBuf,
     age: PathBuf,
     identity: PathBuf,
     staged: TempDir,
 }
 
 impl Scheduler<'_> {
-    fn askpass_paths(&self) -> Result<(PathBuf, PathBuf), Failure> {
+    fn age_root(&self) -> PathBuf {
         #[cfg(test)]
         if let Some(root) = self.bin {
-            return Ok((root.to_owned(), root.to_owned()));
+            return root.to_owned();
         }
-        Ok((PathBuf::from("/"), std::env::current_dir().map_err(fail)?))
+        PathBuf::from("/")
     }
 
     fn askpass(&self) -> Result<Option<Askpass>, Failure> {
@@ -81,16 +80,12 @@ impl Scheduler<'_> {
         private(&identity)?;
         private(&source)?;
 
-        let (root, checkout) = self.askpass_paths()?;
+        let root = self.age_root();
         let age = ["opt/homebrew/bin/age", "usr/local/bin/age", "usr/bin/age"]
             .map(|name| root.join(name))
             .into_iter()
             .find(|path| executable(path))
             .ok_or_else(|| fail("missing age"))?;
-        let shim = checkout.join("identity/sudo-age-askpass.sh");
-        if !executable(&shim) {
-            return Err(fail("missing sudo askpass helper"));
-        }
         let ciphertext = fs::read_to_string(source).map_err(fail)?;
         if ciphertext.trim().is_empty() {
             return Err(fail("sudo credential is empty"));
@@ -103,15 +98,21 @@ impl Scheduler<'_> {
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(&self.temporary)
             .map_err(fail)?;
-        let mut copy = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(staged.path().join("password.age"))
-            .map_err(fail)?;
-        writeln!(copy, "{}", ciphertext.trim()).map_err(fail)?;
+        // The checkout can be ahead of this release, so use the helper built into it.
+        let password = format!("{}\n", ciphertext.trim());
+        for (name, contents, mode) in [
+            ("password.age", password.as_bytes(), 0o600),
+            ("askpass", crate::identity::sudo::SHIM, 0o700),
+        ] {
+            OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(mode)
+                .open(staged.path().join(name))
+                .and_then(|mut file| file.write_all(contents))
+                .map_err(fail)?;
+        }
         Ok(Some(Askpass {
-            shim,
             age,
             identity,
             staged,
@@ -136,7 +137,7 @@ impl Scheduler<'_> {
         let askpass = self.askpass()?;
         if let Some(helper) = &askpass {
             sudo.args(["-k", "-A", "-p", ""])
-                .env("SUDO_ASKPASS", &helper.shim)
+                .env("SUDO_ASKPASS", helper.staged.path().join("askpass"))
                 .env("SUDO_AGE_BIN", &helper.age)
                 .env("SUDO_AGE_IDENTITY_FILE", &helper.identity)
                 .env(
@@ -176,6 +177,7 @@ fn daemon_identity_precedence_and_staging_permissions() {
     for (path, mode) in [
         (directory.to_owned(), 0o700),
         (directory.join("password.age"), 0o600),
+        (directory.join("askpass"), 0o700),
     ] {
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, mode);
     }
