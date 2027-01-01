@@ -25,7 +25,6 @@ cask "basecamp/tap/hey"
 cask "capy"
 cask "grok-bot"
 cask "uinaf/tap/slopwake"
-brew "uinaf/tap/git-ship"
 
 # Cloud tooling
 cask "gcloud-cli"
