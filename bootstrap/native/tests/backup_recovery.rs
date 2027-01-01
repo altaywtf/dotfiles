@@ -184,6 +184,7 @@ exec restic -r "$HOME/repository" --password-file "$HOME/disposable" "$@""#,
         script(
             &launcher,
             r#"
+if test "$1" = prepare; then exit 0; fi
 if test "$1" = maintain; then
     if test -f "$HOME/offline"; then exit 23; fi
     exit 0

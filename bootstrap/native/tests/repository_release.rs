@@ -1,6 +1,11 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
 
 fn workflow(name: &str) -> Value {
     let source = fs::read_to_string(format!("../../.github/workflows/{name}.yml")).unwrap();
@@ -230,27 +235,9 @@ fn native_finishes_at_upload_and_candidate_splits_arm_upgrades() {
 }
 
 // Match the entire privileged job, including its environment and all steps.
-const HOLD: &str = r#"name: Report the held verified revision
-needs: publish
-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.ready == 'true' }}
-runs-on: ubuntu-26.04
-timeout-minutes: 5
-permissions:
-  contents: read
-steps:
-  - name: Record the fleet revision after release checks
-    env:
-      GH_TOKEN: ${{ github.token }}
-    run: |
-      set -euo pipefail
-      held=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/verified" --jq .object.sha)
-      [[ "$held" =~ ^[0-9a-f]{40}$ ]]
-      echo "::notice::Promotion on hold for $GITHUB_SHA; verified is $held"
-"#;
-
-const PROMOTE: &str = r#"name: Advance verified after release checks
-needs: publish
-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
+const PROMOTE: &str = r#"name: Advance verified
+needs: [linux, macos]
+if: github.ref == 'refs/heads/main'
 runs-on: ubuntu-26.04
 timeout-minutes: 5
 permissions:
@@ -261,22 +248,31 @@ steps:
       GH_TOKEN: ${{ github.token }}
     run: |
       set -euo pipefail
-      test "$GITHUB_EVENT_NAME" = push
       test "$GITHUB_REF" = refs/heads/main
-      test "$GITHUB_RUN_ATTEMPT" = 1
       [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != 0000000000000000000000000000000000000000 ]]
       repo="repos/$GITHUB_REPOSITORY"
       repository_id=$(gh api "$repo" --jq .node_id)
       test -n "$repository_id"
       ref() { gh api "$repo/git/ref/heads/$1" --jq .object.sha; }
+      compare() { gh api "$repo/compare/$1...$2?per_page=1" --jq '.status + " " + .merge_base_commit.sha'; }
       old=$(ref verified)
-      [[ "$old" =~ ^[0-9a-f]{40}$ && "$old" != 0000000000000000000000000000000000000000 ]]
-      gh api "$repo/compare/$old...$GITHUB_SHA" | jq -se 'length == 1 and .[0].status == "ahead" and .[0].behind_by == 0'
-      verified=$(ref verified)
       main=$(ref main)
-      test "$verified" = "$old"
-      test "$main" = "$GITHUB_SHA"
-      # A lost response is ambiguous. Read both refs even on failure; never retry the write.
+      for sha in "$old" "$main"; do
+        [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != 0000000000000000000000000000000000000000 ]]
+      done
+      # Newer commits on main wait for their own run.
+      case "$(compare "$GITHUB_SHA" "$main")" in
+        "identical $GITHUB_SHA" | "ahead $GITHUB_SHA") ;;
+        *) echo "::error::main no longer contains $GITHUB_SHA"; exit 1 ;;
+      esac
+      case "$(compare "$old" "$GITHUB_SHA")" in
+        "ahead $old") ;;
+        "identical $old" | "behind $GITHUB_SHA")
+          echo "::notice::verified already contains $GITHUB_SHA and stays at $old"
+          exit 0 ;;
+        *) echo "::error::verified at $old cannot fast-forward to $GITHUB_SHA"; exit 1 ;;
+      esac
+      # A lost response is ambiguous. Read the ref even on failure; never retry the write.
       status=0
       # GraphQL variables are bound by gh.
       # shellcheck disable=SC2016
@@ -287,52 +283,362 @@ steps:
       }' -f repo="$repository_id" -f old="$old" -f new="$GITHUB_SHA" |
         jq -se 'length == 1 and .[0].errors == null and .[0].data.updateRefs.clientMutationId == "promote"' || status=1
       verified=$(ref verified) || status=1
-      main=$(ref main) || status=1
-      echo "After promotion: verified=$verified main=$main"
+      echo "After promotion: verified=$verified"
       test "$status" = 0
       test "$verified" = "$GITHUB_SHA"
-      test "$main" = "$GITHUB_SHA"
+      echo "::notice::verified moved from $old to $GITHUB_SHA"
 "#;
 
-fn promotion_matches(jobs: &Value) -> bool {
-    let (actual, expected) = match (jobs.get("promotion-hold"), jobs.get("promote")) {
-        (Some(job), None) => (job, HOLD),
-        (None, Some(job)) => (job, PROMOTE),
-        _ => return false,
-    };
-    *actual == serde_saphyr::from_str::<Value>(expected).unwrap()
-}
-
 #[test]
-fn reject_ambiguous_or_modified_promotion_jobs() {
-    let hold = serde_saphyr::from_str::<Value>(HOLD).unwrap();
-    let promote = serde_saphyr::from_str::<Value>(PROMOTE).unwrap();
-    assert!(!promotion_matches(&serde_json::json!({})));
-    assert!(!promotion_matches(
-        &serde_json::json!({"promotion-hold":hold,"promote":promote})
-    ));
-    for (key, job) in [("promotion-hold", hold), ("promote", promote)] {
-        let mut jobs = serde_json::json!({(key):job});
-        assert!(promotion_matches(&jobs));
-        jobs[key]["steps"][0]["continue-on-error"] = Value::Bool(true);
-        assert!(!promotion_matches(&jobs));
-    }
-    for guard in [
-        "beforeOid:$old,",
-        "force:false",
-        "github.run_attempt == '1' && ",
-        "needs.publish.outputs.ready == 'true'",
+fn only_the_tested_update_moves_verified() {
+    let update = workflow("update");
+    let expected = serde_saphyr::from_str::<Value>(PROMOTE).unwrap();
+    assert_eq!(update["jobs"]["promote"], expected);
+    assert_eq!(update["permissions"], serde_json::json!({}));
+    for (job, command) in [
+        ("linux", "verify:sandbox devbox --managed --update"),
+        ("macos", "SANDBOX_UPDATE=1"),
     ] {
-        let altered = serde_saphyr::from_str::<Value>(&PROMOTE.replace(guard, "")).unwrap();
-        assert!(
-            !promotion_matches(&serde_json::json!({"promote":altered})),
-            "{guard}"
+        let test = &update["jobs"][job];
+        read_only(test);
+        assert!(test.get("if").is_none(), "{job}");
+        let source = test.to_string();
+        assert!(source.contains(command), "{job}");
+        // The machine runs the released CLI, never one built here.
+        for build in [
+            "continue-on-error",
+            "candidate",
+            "SANDBOX_RELEASE",
+            "package:native",
+        ] {
+            assert!(!source.contains(build), "{job} {build}");
+        }
+        for step in test["steps"].as_array().unwrap() {
+            assert!(step["with"].get("ref").is_none(), "{job}");
+        }
+    }
+    for entry in fs::read_dir("../../.github/workflows").unwrap() {
+        let path = entry.unwrap().path();
+        let source = fs::read_to_string(&path).unwrap();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(!source.contains("write-all"), "{name}");
+        assert_eq!(
+            source.matches("updateRefs(").count(),
+            usize::from(name == "update.yml"),
+            "{name}"
+        );
+        let writers = workflow(path.file_stem().unwrap().to_str().unwrap())["jobs"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(_, job)| job["permissions"]["contents"] == "write")
+            .map(|(job, _)| job.clone())
+            .collect::<Vec<_>>();
+        let expected: &[&str] = match name {
+            "update.yml" => &["promote"],
+            "verify.yml" | "release.yml" => &["publish"],
+            _ => &[],
+        };
+        assert_eq!(writers, expected, "{name}");
+        assert_eq!(
+            source.matches("contents: write").count(),
+            expected.len(),
+            "{name}"
         );
     }
 }
 
 #[test]
-fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
+fn a_newer_merge_replaces_the_waiting_update() {
+    assert_eq!(
+        workflow("update")["concurrency"],
+        serde_json::json!({"group": "update-${{ github.ref }}", "cancel-in-progress": false})
+    );
+}
+
+// Files outside the crate that a release contains.
+fn compiled() -> BTreeSet<String> {
+    fn visit(dir: &Path, found: &mut BTreeSet<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(&path, found);
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap();
+            for macro_name in ["include_str!(", "include_bytes!("] {
+                for (at, _) in source.match_indices(macro_name) {
+                    let rest = &source[at + macro_name.len()..];
+                    let file = rest.trim_start().strip_prefix('"').unwrap();
+                    let file = path
+                        .parent()
+                        .unwrap()
+                        .join(&file[..file.find('"').unwrap()]);
+                    let file = file.canonicalize().unwrap();
+                    let root = Path::new("../..").canonicalize().unwrap();
+                    let name = file.strip_prefix(root).unwrap().to_str().unwrap();
+                    if !name.starts_with("bootstrap/native/") {
+                        found.insert(name.into());
+                    }
+                }
+            }
+        }
+    }
+    let mut found = BTreeSet::new();
+    visit(Path::new("src"), &mut found);
+    assert!(!found.is_empty());
+    found
+}
+
+// GitHub applies the patterns in order and the last match decides.
+fn starts_an_update(file: &str) -> bool {
+    let update = workflow("update");
+    let mut starts = false;
+    for pattern in update["on"]["push"]["paths"].as_array().unwrap() {
+        let pattern = pattern.as_str().unwrap();
+        let (include, pattern) = match pattern.strip_prefix('!') {
+            Some(pattern) => (false, pattern),
+            None => (true, pattern),
+        };
+        let matches = if let Some(suffix) = pattern.strip_prefix("**") {
+            file.ends_with(suffix)
+        } else if let Some(dir) = pattern.strip_suffix("**") {
+            file.starts_with(dir)
+        } else {
+            assert!(!pattern.contains(['*', '?', '[', '+']), "{pattern}");
+            file == pattern
+        };
+        if matches {
+            starts = include;
+        }
+    }
+    starts
+}
+
+#[test]
+fn only_files_that_machines_read_start_an_update() {
+    assert_eq!(
+        workflow("update")["on"]["push"]["branches"],
+        serde_json::json!(["main"])
+    );
+    for file in [
+        "dotfiles",
+        "mise.toml",
+        "agents/layers.json",
+        "bootstrap/agent.json",
+        "bootstrap/darwin/assets/black-wallpaper.plist",
+        "bootstrap/native/launch.sh",
+        "bootstrap/native/release",
+        "chezmoi/.chezmoitemplates/mise.toml",
+        "homebrew/Brewfile",
+        "a/directory/added/later",
+    ] {
+        assert!(starts_an_update(file), "{file}");
+    }
+    for file in [
+        "README.md",
+        "docs/agents.md",
+        "renovate.json",
+        "verify/sandbox.sh",
+        ".github/workflows/update.yml",
+        "bootstrap/native/Cargo.lock",
+        "bootstrap/native/src/main.rs",
+        "bootstrap/native/tests/entry.rs",
+        "bootstrap/windows/src/main.rs",
+    ] {
+        assert!(!starts_an_update(file), "{file}");
+    }
+    for file in compiled() {
+        assert!(!starts_an_update(&file), "{file}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pull_request_builds_rust_except_for_guides_and_names_compiled_data() {
+    use std::os::unix::fs::PermissionsExt;
+    let verify = workflow("verify");
+    let script = verify["jobs"]["verify"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"] == "Verify repository")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    for (name, body) in [
+        ("sudo", "exit 0"),
+        (
+            "git",
+            r#"test "$*" = "diff --name-only HEAD^1 HEAD"; printf '%s\n' "$CHANGED""#,
+        ),
+        (
+            "mise",
+            r#"case "$*" in *' config get '*) echo 1 ;; 'run '*) echo "$*"; case "$*" in *"$FAIL"*) exit 1 ;; esac ;; esac"#,
+        ),
+    ] {
+        let path = temp.path().join(name);
+        fs::write(&path, format!("#!/bin/bash\nset -e\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = |event: &str, changed: &str, fail: &str| {
+        let result = Command::new("bash")
+            .args(["-c", script])
+            .env("PATH", format!("{}:/usr/bin:/bin", temp.path().display()))
+            .env("GITHUB_EVENT_NAME", event)
+            .env("CHANGED", changed)
+            .env("FAIL", fail)
+            .output()
+            .unwrap();
+        (
+            result.status.success(),
+            String::from_utf8(result.stdout).unwrap(),
+        )
+    };
+    for (event, changed, rust) in [
+        ("pull_request", "README.md\ndocs/agents.md", false),
+        ("pull_request", ".agents/skills/example/SKILL.md", false),
+        ("pull_request", "docs/agents.md\ndocs/bootstrap.md", true),
+        ("pull_request", "docs/agents.md\nagents/layers.json", true),
+        ("pull_request", "verify/lab/README.md", true),
+        ("pull_request", "chezmoi/.chezmoitemplates/mise.toml", true),
+        ("workflow_dispatch", "README.md", true),
+    ] {
+        let (passed, log) = run(event, changed, "nothing");
+        assert!(passed, "{changed}: {log}");
+        for check in ["check:pinned", "check:names", "verify:fast"] {
+            assert!(log.contains(check), "{changed}: {log}");
+        }
+        for check in ["check:code", "check:native", "compile:native-tests"] {
+            assert_eq!(log.contains(check), rust, "{changed}: {log}");
+        }
+        assert!(!log.contains("::notice"));
+    }
+    for check in ["check:pinned", "check:native"] {
+        assert!(!run("pull_request", "dotfiles", check).0, "{check}");
+    }
+    for file in compiled() {
+        let (_, log) = run("pull_request", &file, "nothing");
+        assert!(log.contains(&format!("::notice file={file}::")), "{log}");
+    }
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let result = Command::new("git")
+        .current_dir(repo)
+        .args(["-c", "user.name=test", "-c", "user.email=test@localhost"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{args:?}: {result:?}");
+    String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+// Answers the GitHub calls of the promotion script from a local repository.
+// RACE moves verified just before the write, as another writer would.
+const GH: &str = r#"#!/bin/bash
+set -euo pipefail
+path=$2
+json() { if [ "${3:-}" = --jq ]; then jq -r "$4" <<< "$5"; else printf '%s\n' "$5"; fi; }
+case "$path" in
+  graphql)
+    for arg; do case "$arg" in old=*) old=${arg#*=} ;; new=*) new=${arg#*=} ;; esac; done
+    if [ -n "${RACE:-}" ]; then git update-ref refs/heads/verified "$RACE"; fi
+    git merge-base --is-ancestor "$old" "$new"
+    git update-ref refs/heads/verified "$new" "$old"
+    echo '{"data":{"updateRefs":{"clientMutationId":"promote"}}}' ;;
+  */git/ref/heads/*)
+    json "$1" "$2" "$3" "$4" "{\"object\":{\"sha\":\"$(git rev-parse --verify "refs/heads/${path##*/}")\"}}" ;;
+  */compare/*)
+    range=${path##*/}; range=${range%%\?*}; base=${range%...*}; head=${range#*...}
+    merge=$(git merge-base "$base" "$head")
+    if [ "$base" = "$head" ]; then status=identical
+    elif [ "$merge" = "$base" ]; then status=ahead
+    elif [ "$merge" = "$head" ]; then status=behind
+    else status=diverged; fi
+    json "$1" "$2" "$3" "$4" "{\"status\":\"$status\",\"merge_base_commit\":{\"sha\":\"$merge\"}}" ;;
+  *) json "$1" "$2" "$3" "$4" '{"node_id":"R_test"}' ;;
+esac
+"#;
+
+#[cfg(unix)]
+#[test]
+fn verified_moves_only_forward_to_the_tested_commit() {
+    use std::os::unix::fs::PermissionsExt;
+    let update = workflow("update");
+    let script = update["jobs"]["promote"]["steps"][0]["run"]
+        .as_str()
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(bin.join("gh"), GH).unwrap();
+    fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    let commit = |message: &str| {
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", message]);
+        git(&repo, &["rev-parse", "HEAD"])
+    };
+    let [old, ship, newer] = ["old", "ship", "newer"].map(commit);
+    git(&repo, &["checkout", "-q", "-b", "side", &old]);
+    let side = commit("side");
+    let run = |verified: &str, main: &str, set: &[(&str, &str)]| -> (Output, String) {
+        git(&repo, &["update-ref", "refs/heads/verified", verified]);
+        git(&repo, &["update-ref", "refs/heads/main", main]);
+        let path = std::env::join_paths(
+            std::iter::once(bin.clone())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let result = Command::new("bash")
+            .args(["-c", script])
+            .current_dir(&repo)
+            .env("PATH", path)
+            .env("GITHUB_REPOSITORY", "owner/repo")
+            .env("GITHUB_REF", "refs/heads/main")
+            .env("GITHUB_RUN_ATTEMPT", "2")
+            .env("GITHUB_SHA", &ship)
+            .envs(set.iter().copied())
+            .output()
+            .unwrap();
+        (result, git(&repo, &["rev-parse", "refs/heads/verified"]))
+    };
+    for (name, verified, main, set, passes, expected) in [
+        ("main is the commit", &old, &ship, &[][..], true, &ship),
+        ("main moved on", &old, &newer, &[], true, &ship),
+        ("already there", &ship, &newer, &[], true, &ship),
+        ("verified is newer", &newer, &newer, &[], true, &newer),
+        ("verified diverged", &side, &ship, &[], false, &side),
+        ("main lost the commit", &old, &side, &[], false, &old),
+        (
+            "other ref",
+            &old,
+            &ship,
+            &[("GITHUB_REF", "refs/heads/side")],
+            false,
+            &old,
+        ),
+        (
+            "another writer",
+            &old,
+            &ship,
+            &[("RACE", side.as_str())],
+            false,
+            &side,
+        ),
+    ] {
+        let (result, actual) = run(verified, main, set);
+        assert_eq!(result.status.success(), passes, "{name}: {result:?}");
+        assert_eq!(&actual, expected, "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn main_releases_queue_after_every_platform_check() {
     let verify = workflow("verify");
     let jobs = verify["jobs"].as_object().unwrap();
     let publish = &jobs["publish"];
@@ -376,78 +682,9 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
     assert_eq!(queue["group"], "release-${{ github.repository }}-main");
     assert_eq!(queue["cancel-in-progress"], false);
     assert_eq!(queue["queue"], "max");
-
-    assert!(promotion_matches(&verify["jobs"]));
-    let automatic = jobs.contains_key("promote");
-    // Retire the reviewed one-time writer in the same change that restores automation.
-    let workflows = Path::new("../../.github/workflows");
-    let manual = workflows.join("certify.yml");
-    assert_eq!(manual.try_exists().unwrap(), !automatic);
-    if !automatic {
-        let digest = Sha256::digest(fs::read(manual).unwrap());
-        assert_eq!(
-            hex::encode(digest),
-            "ad9f10c24a74082abbb0a01245151f69e7a0365ffb4c92b5ec77600018dc5932"
-        );
-    }
-    for entry in fs::read_dir(workflows).unwrap() {
-        let path = entry.unwrap().path();
-        if !matches!(
-            path.extension().and_then(|x| x.to_str()),
-            Some("yml" | "yaml")
-        ) || matches!(
-            path.file_name().unwrap().to_str().unwrap(),
-            "verify.yml" | "release.yml" | "certify.yml"
-        ) {
-            continue;
-        }
-        let other: Value = serde_saphyr::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        for scope in std::iter::once(&other).chain(other["jobs"].as_object().unwrap().values()) {
-            let permissions = &scope["permissions"];
-            assert_ne!(permissions, "write-all", "{}", path.display());
-            assert_ne!(permissions["contents"], "write", "{}", path.display());
-        }
-    }
-    let source = fs::read_to_string("../../.github/workflows/verify.yml").unwrap();
-    assert!(!source.contains("write-all"));
-    assert_eq!(
-        source.matches("refs/heads/verified").count(),
-        usize::from(automatic)
-    );
-    assert_eq!(
-        source
-            .lines()
-            .filter(|line| line.trim_start().starts_with("promote:"))
-            .count(),
-        usize::from(automatic)
-    );
-    assert_eq!(
-        source.matches("contents: write").count(),
-        1 + usize::from(automatic)
-    );
-    assert_eq!(verify["permissions"], serde_json::json!({}));
-    for (name, job) in jobs {
-        let permissions = &job["permissions"];
-        assert!(permissions.is_null() || permissions.is_object(), "{name}");
-        assert_eq!(
-            permissions["contents"] == "write",
-            matches!(name.as_str(), "publish" | "promote"),
-            "{name}"
-        );
-    }
-
     let release = workflow("release");
     assert_eq!(
-        release["on"]["workflow_call"]["outputs"]["ready"]["value"],
-        "${{ jobs.check.outputs.ready }}"
-    );
-    let check = &release["jobs"]["check"];
-    assert_eq!(
-        check["outputs"]["ready"],
-        "${{ steps.check.outputs.ready }}"
-    );
-    assert_eq!(
-        check["if"]
+        release["jobs"]["check"]["if"]
             .as_str()
             .unwrap()
             .split_whitespace()
@@ -455,16 +692,4 @@ fn main_releases_queue_and_require_exactly_one_approved_promotion_job() {
             .join(" "),
         "!cancelled() && needs.plan.result == 'success' && ((needs.plan.outputs.version == '' && needs.publish.result == 'skipped') || (needs.publish.outputs.state == 'complete' && needs.inspect.result == 'success'))"
     );
-    let script = check["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|step| step["id"] == "check")
-        .unwrap()["run"]
-        .as_str()
-        .unwrap();
-    let (_, after) = script
-        .split_once(r#"test "$(sh bootstrap/native/release.sh)" = "$tag""#)
-        .unwrap();
-    assert!(after.contains(r#"echo ready=true >> "$GITHUB_OUTPUT""#));
 }

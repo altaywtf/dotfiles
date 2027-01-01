@@ -61,7 +61,12 @@ jobs:
           test -x dotfiles
           test ! -L dotfiles
           grep -Fxq 'exec sh bootstrap/native/launch.sh "$@"' dotfiles
-          tag=$(sh bootstrap/native/release.sh)
+          # Until verified has the version file, its own resolver names the release.
+          if [ -f bootstrap/native/release ]; then
+            tag=$(cat bootstrap/native/release)
+          else
+            tag=$(sh bootstrap/native/release.sh)
+          fi
           revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
           git merge-base --is-ancestor "$revision" HEAD
           file="dotfiles-Linux-$(uname -m).tar.gz"
@@ -240,13 +245,31 @@ jobs:
       DOTFILES_TEST_MISE_PIN: "1"
       MISE_HTTP_RETRIES: *download-retries
     steps:
-      - *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The parent of a pull request's merge commit shows what changed.
+          fetch-depth: 2
+          persist-credentials: false
       - *mise
       - name: Verify repository
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          changed=$(if [ "$GITHUB_EVENT_NAME" = pull_request ]; then git diff --name-only HEAD^1 HEAD; fi)
+          while read -r file; do
+            case "$file" in
+              agents/codex/defaults.json | audit/secrets/gitleaks-policy.json | bootstrap/darwin/apps.toml | \
+              bootstrap/openmono.json | identity/sudo-age-askpass.sh)
+                echo "::notice file=$file::This file is compiled into the CLI. Machines get the change with the next CLI release." ;;
+            esac
+          done <<< "$changed"
+          # The native tests read most of the repository, so only guides can skip them.
+          rust=true
+          if [ -n "$changed" ] && ! grep -Evq '^((docs|\.agents)/.+|[^/]+)\.md$' <<< "$changed" &&
+            ! grep -Fxq docs/bootstrap.md <<< "$changed"; then
+            rust=false
+          fi
           # Only the native tests need these packages; a slow mirror must not delay the compile.
           sudo apt-get install -y -qq age sqlite3 zsh >/dev/null &
           packages=$!
@@ -258,9 +281,11 @@ jobs:
           mise --no-config use --global "${tools[@]}"
           mise trust
           status=0
-          mise run --continue-on-error verify:fast ::: check:code ::: check:names ::: compile:native-tests || status=1
+          tasks=(verify:fast ::: check:names ::: check:pinned)
+          if [ "$rust" = true ]; then tasks+=(::: check:code ::: compile:native-tests); fi
+          mise run --continue-on-error "${tasks[@]}" || status=1
           wait "$packages"
-          mise run --continue-on-error check:native || status=1
+          if [ "$rust" = true ]; then mise run --continue-on-error check:native || status=1; fi
           exit "$status"
 
       - name: Scan
@@ -408,29 +433,10 @@ jobs:
           native check
           test -x "$home/tools/installs/bun/$bun/bin/bun"
 
-      - name: Resolve the rendered Linux mise config
+      - name: Render every profile, resolve its tools and verify its timer
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          home="$(mktemp -d)"
-          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
-          chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$home/.config/mise/config.toml" > "$home/mise.toml"
-          MISE_GLOBAL_CONFIG_FILE="$home/mise.toml" mise install --dry-run
-
-      - name: Verify the rendered systemd user units
-        run: |
-          set -euo pipefail
-          home="$(mktemp -d)"
-          units="$home/.config/systemd/user"
-          data="$(bootstrap/native/target/release/dotfiles profile-data devbox)"
-          mkdir -p "$units"
-          for unit in dotfiles-software-update.service dotfiles-software-update.timer; do
-            rendered="$(chezmoi --source chezmoi --destination "$home" --override-data "$data" cat "$units/$unit")"
-            printf '%s\n' "$rendered" > "$units/$unit"
-          done
-          grep -F "ExecStart=\"$PWD/dotfiles\" software-update -- " "$units/dotfiles-software-update.service"
-          systemd-analyze verify "$units/dotfiles-software-update.service" "$units/dotfiles-software-update.timer"
+        run: mise run check:profiles --cli bootstrap/native/target/release/dotfiles
 
   sandbox:
     name: Apply ${{ matrix.profile }}
@@ -500,52 +506,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: SANDBOX_ORIGIN="$GITHUB_WORKSPACE" SANDBOX_RELEASE="$RUNNER_TEMP/dotfiles-Darwin-arm64.tar.gz" bash verify/sandbox.sh workstation
-
-  promote:
-    name: Advance verified after release checks
-    needs: publish
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.publish.outputs.ready == 'true' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Fast-forward the existing verified branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/main
-          test "$GITHUB_RUN_ATTEMPT" = 1
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != 0000000000000000000000000000000000000000 ]]
-          repo="repos/$GITHUB_REPOSITORY"
-          repository_id=$(gh api "$repo" --jq .node_id)
-          test -n "$repository_id"
-          ref() { gh api "$repo/git/ref/heads/$1" --jq .object.sha; }
-          old=$(ref verified)
-          [[ "$old" =~ ^[0-9a-f]{40}$ && "$old" != 0000000000000000000000000000000000000000 ]]
-          gh api "$repo/compare/$old...$GITHUB_SHA" | jq -se 'length == 1 and .[0].status == "ahead" and .[0].behind_by == 0'
-          verified=$(ref verified)
-          main=$(ref main)
-          test "$verified" = "$old"
-          test "$main" = "$GITHUB_SHA"
-          # A lost response is ambiguous. Read both refs even on failure; never retry the write.
-          status=0
-          # GraphQL variables are bound by gh.
-          # shellcheck disable=SC2016
-          gh api graphql -f query='mutation($repo:ID!,$old:GitObjectID!,$new:GitObjectID!){
-            updateRefs(input:{repositoryId:$repo,clientMutationId:"promote",refUpdates:[
-              {name:"refs/heads/verified",beforeOid:$old,afterOid:$new,force:false}
-            ]}){clientMutationId}
-          }' -f repo="$repository_id" -f old="$old" -f new="$GITHUB_SHA" |
-            jq -se 'length == 1 and .[0].errors == null and .[0].data.updateRefs.clientMutationId == "promote"' || status=1
-          verified=$(ref verified) || status=1
-          main=$(ref main) || status=1
-          echo "After promotion: verified=$verified main=$main"
-          test "$status" = 0
-          test "$verified" = "$GITHUB_SHA"
-          test "$main" = "$GITHUB_SHA"
 
   publish:
     needs:

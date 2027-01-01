@@ -24,7 +24,7 @@ if [ "$(id -u)" = 0 ]; then
   fi
   exec setpriv --reuid sandbox --regid sandbox --init-groups env -i HOME=/home/sandbox USER=sandbox TERM=xterm \
     PATH=/usr/local/bin:/usr/bin:/bin GITHUB_TOKEN="${GITHUB_TOKEN:-}" SANDBOX_ORIGIN="$PWD/origin.git" \
-    SANDBOX_PREVIOUS="${export_previous:-}" \
+    SANDBOX_UPDATE="${SANDBOX_UPDATE:-}" SANDBOX_PREVIOUS="${export_previous:-}" \
     SANDBOX_CANDIDATE="${export_candidate:-}" SANDBOX_RELEASE="${export_release:-}" bash "$PWD/sandbox.sh" "$@"
 fi
 
@@ -81,7 +81,7 @@ git clone -q "$SANDBOX_ORIGIN" ~/dotfiles
 cd ~/dotfiles
 
 next="$(git rev-parse --quiet --verify refs/remotes/origin/next || :)"
-if [ -n "$next" ]; then
+if [ -n "$next" ] || [ -n "${SANDBOX_UPDATE:-}" ]; then
   # Only advance a private copy, even if CI supplied its own working checkout.
   git clone -q --bare --no-local "$SANDBOX_ORIGIN" "$HOME/upgrade.git"
   git remote set-url origin "$HOME/upgrade.git"
@@ -216,6 +216,101 @@ apply_previous() {
   printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
 }
 
+# Follow a machine from verified to main with the released CLI and its own
+# launcher, through the command that the schedule runs.
+update_machine() {
+  local shipped broken repaired receipt="$HOME/.local/state/dotfiles/updates/software-update.json"
+  shipped="$(git rev-parse origin/main)"
+  git merge-base --is-ancestor origin/verified "$shipped"
+  git reset -q --keep origin/verified
+  baseline="$(git rev-parse HEAD)"
+  printf 'Updating %s from %s to %s\n' "$*" "$baseline" "$shipped"
+  if [ "$(uname)" = Darwin ]; then
+    # Accept every valid Brewfile as installed. The runner lacks most packages.
+    mkdir "$HOME/stand-in"
+    cat > "$HOME/stand-in/brew" <<BREW
+#!/bin/sh
+if [ "\$1 \$2 \$3 \$4" = "bundle check --no-upgrade --file" ]; then
+  exec "$(command -v brew)" bundle list --all --file "\$5" >/dev/null
+fi
+exec "$(command -v brew)" "\$@"
+BREW
+    chmod 755 "$HOME/stand-in/brew"
+    export PATH="$HOME/stand-in:$PATH"
+  fi
+  # The payload names its parent, which must be the signed app on a Mac.
+  cat > "$HOME/scheduled" <<SCHEDULED
+#!/bin/sh
+set -eu
+if [ "\$(uname)" = Darwin ]; then ps -p "\$PPID" -o comm= > "$HOME/parent"; fi
+exec "$HOME/dotfiles/dotfiles" converge
+SCHEDULED
+  chmod 755 "$HOME/scheduled"
+  slot() (
+    cd "$HOME"
+    ./dotfiles/dotfiles software-update -- "$HOME/scheduled" 2>&1 | tee "$HOME/update.log"
+  )
+  converged() {
+    slot
+    check_upgrade "$1"
+    grep -Fq "Dotfiles converged at $1" "$HOME/update.log"
+    grep -qF '"exitCode":0,' "$receipt"
+    check_backup
+    grep -qx 'export MINE=1' ~/.zshrc
+    if [ "$(uname)" = Darwin ]; then
+      ./dotfiles files verify
+      ./dotfiles agents check
+      ./dotfiles runtimes check
+    else
+      expect_clean
+    fi
+  }
+  # A descendant of main that differs from it only in the given file.
+  publish() {
+    local index
+    index="$(mktemp -u)"
+    GIT_INDEX_FILE="$index" git read-tree "$shipped"
+    if [ -n "${3:-}" ]; then
+      GIT_INDEX_FILE="$index" git update-index --cacheinfo "100644,$(git hash-object -w "$3"),$2"
+    fi
+    git -c user.name=sandbox -c user.email=sandbox@localhost commit-tree -m "$1" -p origin/main \
+      "$(GIT_INDEX_FILE="$index" git write-tree)"
+    rm "$index"
+  }
+  promote() { git push -q origin "$1:refs/heads/main" "$1:refs/heads/verified"; }
+
+  ./dotfiles prepare
+  printf 'local login settings\n' > ~/.zprofile
+  ./dotfiles apply "$@"
+  export PATH="$HOME/.local/share/mise/shims:$PATH"
+  printf '\n# >>> mine (managed) >>>\nexport MINE=1\n# <<< mine (managed) <<<\n' >> ~/.zshrc
+  promote "$shipped"
+  converged "$shipped"
+  if [ "$(uname)" = Darwin ]; then
+    grep -Fq '/Library/Application Support/dotfiles/dotfiles.app/Contents/MacOS/dotfiles' "$HOME/parent"
+    codesign --verify --strict "$HOME/Library/Application Support/dotfiles/dotfiles.app"
+    check_workstation_apps
+  fi
+  snapshot > ~/before
+
+  # A bad commit must fail the run, and the next scheduled run must repair it.
+  sed '1s/{/{"unsupported": {},/' agents/layers.json > "$HOME/layers.json"
+  broken="$(publish 'unknown catalog key' agents/layers.json "$HOME/layers.json")"
+  promote "$broken"
+  if slot; then
+    echo 'An unknown catalog key passed the update' >&2
+    exit 1
+  fi
+  grep -Fq 'agents/layers.json: unsupported layers' "$HOME/update.log"
+  grep -qF '"exitCode":1,' "$receipt"
+  repaired="$(publish repair)"
+  promote "$repaired"
+  converged "$repaired"
+  snapshot > ~/after
+  diff -u ~/before ~/after
+  printf 'SANDBOX PASSED: update %s to %s\n' "$*" "$shipped"
+}
+
 publish_upgrade() {
   revision="$(git -C "$HOME/release" rev-parse HEAD)"
   git merge-base --is-ancestor "$next" "$revision"
@@ -228,6 +323,10 @@ publish_upgrade() {
   check_upgrade "$baseline"
 }
 
+if [ -n "${SANDBOX_UPDATE:-}" ]; then
+  update_machine "$@"
+  exit
+fi
 if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   for tool in node pnpm; do
     if command -v "$tool"; then exit 1; fi
@@ -237,28 +336,25 @@ if [ -n "${SANDBOX_CANDIDATE:-}" ]; then
   if [ -n "$next" ]; then
     apply_previous
     cp "$HOME/.config/topgrade.toml" "$HOME/previous.toml"
-    # Redirect both downloads without selecting the launcher's file:// pin shortcut.
+    # Adopt the candidate as a pin change would. Redirect both downloads
+    # without selecting the launcher's file:// shortcut.
+    printf 'v0.0.1\n' > "$HOME/release/bootstrap/native/release"
     sed -e "s|[$]base/|file://\$HOME/|g" -e "s|'=https'|'=file'|" \
       "$HOME/release/bootstrap/native/launch.sh" > "$HOME/local-launch.sh"
     cat "$HOME/local-launch.sh" > "$HOME/release/bootstrap/native/launch.sh"
-    git -C "$HOME/release" add bootstrap/native/launch.sh
+    git -C "$HOME/release" add bootstrap/native/launch.sh bootstrap/native/release
     git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit -qm candidate
-    # Simulate a verified push that skipped publication after the stable release.
-    git init -q --bare "$HOME/tags.git"
-    git config url."file://$HOME/tags.git".insteadOf https://github.com/altaywtf/dotfiles.git
-    git -C "$HOME/release" push -q "$HOME/tags.git" HEAD:refs/tags/v0.0.1
-    git -C "$HOME/release" -c user.name=sandbox -c user.email=sandbox@localhost commit --allow-empty -qm 'docs: skip release'
-    git -C "$HOME/release" push -q "$HOME/tags.git" HEAD:refs/tags/v0.0.2-rc.1
     publish_upgrade
-    test "$(git -C "$HOME/tags.git" rev-parse refs/tags/v0.0.1)" = "$(git rev-parse "$revision^")"
     mv "$archive" "$archive.offline"
     if ./dotfiles converge > ~/upgrade.log 2>&1; then exit 1; fi
-    check_upgrade "$revision"
+    # An updater that keeps a working launcher returns to the baseline.
+    # Releases up to v17.8.0 stay at the new revision.
+    stopped="$(git rev-parse HEAD)"
+    case "$stopped" in "$baseline" | "$revision") ;; *) exit 1 ;; esac
+    check_upgrade "$stopped"
     grep -qF "dotfiles-$platform.tar.gz" ~/upgrade.log
-    cached_pin="$HOME/.cache/dotfiles/releases/$revision/$platform.pin"
+    cached_pin="$HOME/.cache/dotfiles/releases/v0.0.1/$platform.pin"
     cmp "$HOME/$platform.pin" "$cached_pin"
-    test ! -e "bootstrap/native/$platform.pin"
-    mv "$HOME/tags.git" "$HOME/tags.offline"
     mv "$HOME/v0.0.1/$platform.pin" "$HOME/pin.offline"
     test ! -e .git/dotfiles-converge.lock
     test ! -e node_modules
@@ -287,9 +383,13 @@ TASKS
     chmod 755 "$HOME/fixture-tasks"
     slot() { scheduled "$HOME/fixture-tasks"; }
     if slot > ~/retry.log 2>&1; then exit 1; fi
-    check_upgrade "$revision"
+    check_upgrade "$stopped"
     grep -qF "dotfiles-$platform.tar.gz" ~/retry.log
-    test ! -e "$receipt"
+    if [ "$stopped" = "$baseline" ]; then
+      grep -qF '"exitCode":1,' "$receipt"
+    else
+      test ! -e "$receipt"
+    fi
     check_backup
     cmp "$HOME/previous.toml" "$HOME/.config/topgrade.toml"
     test ! -e .git/dotfiles-converge.lock
@@ -300,6 +400,7 @@ TASKS
     grep -qF '"exitCode":23,' "$receipt"
     scheduled "$HOME/update" converge 2>&1 | tee ~/first-slot.log
     check_upgrade "$revision"
+    test ! -e "bootstrap/native/$platform.pin"
     grep -F "Dotfiles converged at $revision" ~/first-slot.log
     ./dotfiles files verify
     check_backup
@@ -335,7 +436,7 @@ TASKS
     # A cached executable alone cannot authorize this checkout offline.
     mv "$cached_pin" "$HOME/cached.pin"
     if ./dotfiles prepare > ~/missing-pin.log 2>&1; then exit 1; fi
-    grep -F 'tags.git' ~/missing-pin.log
+    grep -F "$platform.pin" ~/missing-pin.log
     mv "$HOME/cached.pin" "$cached_pin"
     ./dotfiles prepare
     if [ -f "$HOME/glab.before" ]; then

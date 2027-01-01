@@ -59,6 +59,7 @@ touch "$HOME/trusted"
         &launcher,
         r#"#!/bin/sh
 set -eu
+if test "$1" = prepare; then exit 0; fi
 test "$1" = maintain
 test "$GIT_TERMINAL_PROMPT" = 0
 test -d .git/dotfiles-converge.lock

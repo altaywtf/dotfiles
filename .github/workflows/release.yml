@@ -13,9 +13,6 @@ on:
         required: true
       APPLE_NOTARY_API_ISSUER_ID:
         required: true
-    outputs:
-      ready:
-        value: ${{ jobs.check.outputs.ready }}
 
 permissions: {}
 
@@ -266,15 +263,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    outputs:
-      ready: ${{ steps.check.outputs.ready }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: check
-        name: Require an immutable release matching the checkout before promotion
+      - name: Require the complete immutable release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
@@ -284,8 +274,6 @@ jobs:
           jq -e '.immutable and (.draft or .prerelease | not)' release.json
           tag=$(jq -er .tag_name release.json)
           if [ -n "$VERSION" ]; then test "$tag" = "v$VERSION"; fi
-          test "$(sh bootstrap/native/release.sh)" = "$tag"
           for platform in Darwin-arm64 Linux-aarch64 Linux-x86_64; do
             jq -e --arg p "$platform" '[.assets[].name] | contains(["dotfiles-"+$p+".tar.gz", $p+".pin", "SHA256SUMS"])' release.json
           done
-          echo ready=true >> "$GITHUB_OUTPUT"

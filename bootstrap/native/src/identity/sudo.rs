@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 type Result<T> = std::result::Result<T, (u8, String)>;
-const SHIM: &[u8] = include_bytes!("../../../../identity/sudo-age-askpass.sh");
+pub(crate) const SHIM: &[u8] = include_bytes!("../../../../identity/sudo-age-askpass.sh");
 const USAGE: &str = "identity sudo [--nested] -- COMMAND [ARGS...]";
 
 fn fail(message: &str) -> (u8, String) {

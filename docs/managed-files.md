@@ -81,9 +81,11 @@ mise run verify:devbox-services       # macOS only
 
 ### Provisioning
 
-The [native launcher](../bootstrap/native/launch.sh) needs mise. Use a full
-Git clone or a stable [source archive](bootstrap.md#source-archive-without-git)
-marked with `.release-tag`. `./dotfiles prepare` verifies the executable
+The [native launcher](../bootstrap/native/launch.sh) needs mise. It installs the
+CLI release named in [bootstrap/native/release](../bootstrap/native/release), in a
+Git clone or a [source archive](bootstrap.md#source-archive-without-git). It caches
+the release's checksums under `~/.cache/dotfiles/releases/VERSION`.
+`./dotfiles prepare` verifies the executable
 without installing checkout packages. Profiles can still install Node for applications.
 
 Test the native doctor in a disposable account before switching a provisioner.

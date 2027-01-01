@@ -87,58 +87,59 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
         assert!(String::from_utf8_lossy(&failure.stderr).contains("mise is required"));
     }
 
+    Ok(())
+}
+
+#[test]
+fn the_pin_file_alone_selects_and_authorizes_the_release() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
     let Some(platform) = platform() else {
         return Ok(());
     };
+    checkout(&home, include_str!("../launch.sh"))?;
     let hash = hex::encode(Sha256::digest(fs::read(CLI)?));
     let repo = home.join("repo");
-    fs::write(
-        repo.join("bootstrap/native/release.sh"),
-        include_str!("../release.sh"),
-    )?;
-    fs::create_dir(repo.join("bootstrap/native/src"))?;
-    fs::write(repo.join("bootstrap/native/src/main.rs"), "released")?;
-    let git = |args: &[&str]| {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(&repo)
-            .env_clear()
-            .env("HOME", &home)
-            .env("PATH", "/usr/bin:/bin")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{args:?}: {output:?}");
-    };
-    git(&["init", "-q"]);
-    git(&["config", "user.name", "Test"]);
-    git(&["config", "user.email", "test@example.org"]);
-    git(&[
-        "config",
-        &format!("url.file://{}.insteadOf", repo.display()),
-        "https://github.com/altaywtf/dotfiles.git",
-    ]);
-    git(&["add", "."]);
-    git(&["commit", "-qm", "release"]);
-    git(&["tag", "v1.2.3"]);
-    git(&["archive", "--output=../source.tar", "HEAD"]);
+    let release = repo.join("bootstrap/native/release");
+    // A source archive has no history, and a clone must not need any.
+    symlink("forbidden", home.join("bin/git"))?;
     let curl = home.join("bin/curl");
-    fs::write(
-        &curl,
-        format!(
-            "#!/bin/sh\nfor url do :; done\ntest \"$url\" = https://github.com/altaywtf/dotfiles/releases/download/v1.2.3/{platform}.pin || exit 99\necho '1.2.3 {} {hash}'\n",
-            "0".repeat(64)
-        ),
+    let zeros = "0".repeat(64);
+    let download = format!(
+        r#"#!/bin/sh
+for url do :; done
+base=https://github.com/altaywtf/dotfiles/releases/download
+case "$url" in
+  "$base/v1.2.3/{platform}.pin") echo '1.2.3 {zeros} {hash}' ;;
+  "$base/v1.3.0/{platform}.pin") echo '1.3.0 {zeros} {hash}' ;;
+  "$base/v1.4.0/{platform}.pin") echo '1.2.3 {zeros} {hash}' ;;
+  *) exit 99 ;;
+esac
+"#
+    );
+    script::executable(&curl, "#!/bin/sh\nexit 98\n")?;
+    script::executable(
+        &home.join("bin/mise"),
+        "#!/bin/sh\ncase \"$*\" in\n  '--no-config where http:dotfiles-native['*) echo \"$3\" >> \"$HOME/tools\"; dirname \"$CLI\";;\n  *) exit 99;;\nesac\n",
     )?;
-    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755))?;
-    let mise = home.join("bin/mise");
-    fs::write(
-        &mise,
-        "#!/bin/sh\ncase \"$*\" in\n  '--no-config where http:dotfiles-native['*) dirname \"$CLI\";;\n  *) exit 99;;\nesac\n",
-    )?;
-    fs::set_permissions(mise, fs::Permissions::from_mode(0o755))?;
+    let cache = home.join(".cache/dotfiles/releases");
+    for tag in ["", "main\n", "1.2.3\n", "v1.2.3/..\n", "v1.2.3\nv1.2.4\n"] {
+        if tag.is_empty() {
+            assert!(!release.try_exists()?);
+        } else {
+            fs::write(&release, tag)?;
+        }
+        let failure = run(&home, &["prepare"], 1);
+        assert!(
+            String::from_utf8_lossy(&failure.stderr).contains("Missing or invalid CLI release"),
+            "{tag:?}"
+        );
+        assert!(!cache.try_exists()?);
+    }
+    fs::write(&release, "v1.2.3\n")?;
+
     // A failed first download must not publish even a syntactically valid pin.
-    let download = fs::read_to_string(&curl)?;
-    fs::write(&curl, format!("{download}exit 22\n"))?;
+    script::executable(&curl, &format!("{download}exit 22\n"))?;
     let updates = home.join(".local/state/dotfiles/updates");
     let receipt = updates.join("software-update.json");
     let alert = updates.join("software-update-alert.json");
@@ -166,10 +167,8 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     failed_slot();
     assert_eq!(fs::read(&receipt)?, previous);
     assert_eq!(fs::read(&alert)?, notified);
-    for revision in fs::read_dir(home.join(".cache/dotfiles/releases"))? {
-        assert!(fs::read_dir(revision?.path())?.next().is_none());
-    }
-    fs::write(&curl, download)?;
+    assert!(fs::read_dir(cache.join("v1.2.3"))?.next().is_none());
+    script::executable(&curl, &download)?;
     if cfg!(target_os = "macos") {
         let failure = run(&home, &args, 1);
         assert!(String::from_utf8_lossy(&failure.stderr).contains("Missing dotfiles.app"));
@@ -193,94 +192,42 @@ fn help_needs_no_tools_and_prepare_only_verifies_the_cached_cli() -> io::Result<
     assert_eq!(fs::read(&alert)?, notified);
     let out = run(&home, &["prepare"], 0);
     assert!(out.stdout.is_empty() && out.stderr.is_empty());
-    fs::write(repo.join("README.md"), "documentation")?;
-    git(&["add", "."]);
-    git(&["commit", "-qm", "docs"]);
-    git(&["tag", "native/v9.9.9"]);
-    run(&home, &["prepare"], 0);
-    let tests = repo.join("bootstrap/native/tests");
-    fs::create_dir(&tests)?;
-    fs::write(tests.join("entry.rs"), "integration test")?;
-    git(&["add", "."]);
-    git(&["commit", "-qm", "integration test"]);
-    run(&home, &["prepare"], 0);
 
-    // Extract inside an unrelated checkout. Neither its HEAD nor a cached
-    // Git pin can identify this source archive.
-    let archive = repo.join("archive");
-    fs::create_dir_all(archive.join("repo"))?;
-    assert!(
-        Command::new("tar")
-            .current_dir(archive.join("repo"))
-            .args(["-xf", "../../../source.tar"])
-            .status()?
-            .success()
-    );
-    symlink(home.join("bin"), archive.join("bin"))?;
-    symlink("forbidden", home.join("bin/git"))?;
-    let marker = archive.join("repo/.release-tag");
-    for tag in ["", "main", "v1.2.3/..", "v1.2.3\nv1.2.4"] {
-        if !tag.is_empty() {
-            fs::write(&marker, tag)?;
-        }
-        let failure = run(&archive, &["prepare"], 1);
-        assert!(String::from_utf8_lossy(&failure.stderr).contains("invalid archive release tag"));
-    }
-    fs::write(&marker, "v1.2.3\n")?;
-    run(&archive, &["prepare"], 0);
+    // Unreleased CLI source in the checkout neither blocks nor changes the release.
+    fs::create_dir(repo.join("bootstrap/native/src"))?;
+    fs::write(repo.join("bootstrap/native/src/main.rs"), "unreleased")?;
+    let tools = home.join("tools");
+    let selected = || -> io::Result<String> {
+        fs::write(&tools, "")?;
+        run(&home, &["prepare"], 0);
+        fs::read_to_string(&tools)
+    };
+    assert!(selected()?.ends_with("]@1.2.3\n"));
+    fs::write(&release, "v1.3.0\n")?;
+    assert!(selected()?.contains("/v1.3.0/"));
+
+    // Each release stays authorized, so stepping back works without a network.
     fs::remove_file(&curl)?;
     symlink("forbidden", &curl)?;
-    run(&archive, &["prepare"], 0);
-    let usage = run(&archive, &["schedule", "invalid"], 2);
+    fs::write(&release, "v1.2.3\n")?;
+    assert!(selected()?.contains("/v1.2.3/"));
+    let usage = run(&home, &["schedule", "invalid"], 2);
     assert!(String::from_utf8_lossy(&usage.stderr).contains("Usage: ./dotfiles schedule"));
-    let cached = archive.join(format!(".cache/dotfiles/releases/v1.2.3/{platform}.pin"));
+
+    // A pin for another release never authorizes the selected one.
+    let cached = cache.join(format!("v1.2.3/{platform}.pin"));
     fs::write(
         &cached,
         fs::read_to_string(&cached)?.replace("1.2.3", "1.2.4"),
     )?;
-    let failure = run(&archive, &["prepare"], 1);
+    let failure = run(&home, &["prepare"], 1);
     assert!(String::from_utf8_lossy(&failure.stderr).contains("does not match v1.2.3"));
-    fs::remove_file(home.join("bin/git"))?;
-    fs::remove_dir_all(archive)?;
-    run(&home, &["prepare"], 0);
-    let rejected = || {
-        let failure = run(&home, &["prepare"], 1);
-        assert!(String::from_utf8_lossy(&failure.stderr).contains("Unreleased bootstrap inputs"));
-    };
-    for path in [
-        "dotfiles",
-        "identity/sudo-age-askpass.sh",
-        "bootstrap/native/Cargo.toml",
-        "bootstrap/native/launch.sh",
-        "bootstrap/native/src/main.rs",
-        "bootstrap/native/src/tests/entry.rs",
-        "bootstrap/native/tests.rs",
-    ] {
-        // Test changes in the same commit must not hide a production input.
-        fs::write(tests.join("entry.rs"), path)?;
-        let path = repo.join(path);
-        fs::create_dir_all(path.parent().unwrap())?;
-        let mut changed = fs::read(&path).unwrap_or_default();
-        changed.extend_from_slice(b"\n# changed\n");
-        fs::write(path, changed)?;
-        git(&["add", "."]);
-        git(&["commit", "-qm", "change input"]);
-        rejected();
-        git(&["revert", "--no-edit", "HEAD"]);
-    }
-    git(&[
-        "mv",
-        "bootstrap/native/src/main.rs",
-        "bootstrap/native/tests",
-    ]);
-    git(&["commit", "-qm", "move source into tests"]);
-    rejected();
-    git(&["revert", "--no-edit", "HEAD"]);
-    fs::write(repo.join(".release-tag"), "v1.2.3\n")?;
-    fs::write(repo.join("bootstrap/native/Cargo.lock"), "changed")?;
-    git(&["add", "."]);
-    git(&["commit", "-qm", "unreleased"]);
-    rejected();
+    fs::remove_file(&curl)?;
+    script::executable(&curl, &download)?;
+    fs::write(&release, "v1.4.0\n")?;
+    let failure = run(&home, &["prepare"], 1);
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("does not match v1.4.0"));
+    assert!(fs::read_dir(cache.join("v1.4.0"))?.next().is_none());
     Ok(())
 }
 
@@ -304,11 +251,7 @@ impl Mirror {
         assert!(!launch.contains("$base/"));
         checkout(home, &launch)?;
         let repo = home.join("repo");
-        fs::write(repo.join(".release-tag"), "v1.2.3\n")?;
-        fs::write(
-            repo.join("bootstrap/native/release.sh"),
-            include_str!("../release.sh"),
-        )?;
+        fs::write(repo.join("bootstrap/native/release"), "v1.2.3\n")?;
         let mise = Command::new("/bin/sh")
             .args(["-c", "command -v mise"])
             .output()?;

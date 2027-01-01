@@ -78,6 +78,7 @@ fn native_entry_preserves_repo_paths_status_and_diagnostics() -> std::io::Result
         repo.join("bootstrap/native/launch.sh"),
         include_str!("../launch.sh"),
     )?;
+    fs::write(repo.join("bootstrap/native/release"), "v1.2.3\n")?;
     let allowlist = repo.join("audit/secrets/trufflehog-allowlist.json");
     let policy = r#"{"version":1,"findings":[]}"#;
     fs::write(&allowlist, policy)?;
@@ -87,8 +88,7 @@ fn native_entry_preserves_repo_paths_status_and_diagnostics() -> std::io::Result
     let cli = release.join("dotfiles");
     fs::copy(env!("CARGO_BIN_EXE_dotfiles"), &cli)?;
     let digest = hex::encode(Sha256::digest(fs::read(&cli)?));
-    let revision = "a".repeat(40);
-    let cache = home.join(".cache/dotfiles/releases").join(&revision);
+    let cache = home.join(".cache/dotfiles/releases/v1.2.3");
     fs::create_dir_all(&cache)?;
     let pin = cache.join(format!("{platform}.pin"));
     let fields = format!("1.2.3 {} {digest}\n", "0".repeat(64));
@@ -118,11 +118,6 @@ fn native_entry_preserves_repo_paths_status_and_diagnostics() -> std::io::Result
         fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
-    stub(
-        "git",
-        r#"[ "$1" = -C ] && [ "$3" = rev-parse ] && [ "$4" = --verify ] && [ "$5" = HEAD ] || exit 97
-printf '%s\n' "$REVISION""#,
-    )?;
     stub(
         "mise",
         r#"[ "$1" = --no-config ] && [ "$2" = where ] && [ "$3" = "$TOOL" ] || exit 98
@@ -155,7 +150,6 @@ printf '%s' "$FINDINGS""#,
             .env("TMPDIR", &base)
             .env("PATH", &bin)
             .env("REPO", &repo)
-            .env("REVISION", &revision)
             .env("RELEASE", &release)
             .env("TOOL", &tool)
             .env("LEAKS", leaks)
