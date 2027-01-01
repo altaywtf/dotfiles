@@ -237,7 +237,8 @@ An old updater can apply `main` by itself, so do the first update by hand:
    `~/.codex`, `~/.config`, `Brewfile.local` and `agents/local.json`. An apply
    overwrites managed files. In `.zshrc` and `.zshenv` it keeps only
    `# >>> NAME (managed) >>>` blocks and deletes your other lines.
-3. Check that `mise --version` is 2026.8.13 or later; upgrade it if not.
+3. Check that `mise --version` meets the `min_version` in [mise.desktop.toml](mise.desktop.toml)
+   and [mise.spotlight.toml](mise.spotlight.toml); upgrade it if not.
 4. Update the checkout as above, then run `./dotfiles prepare` and
    `./dotfiles diff`. Stop if the preview removes something you need.
 5. Run `./dotfiles apply`, `./dotfiles check` and `./dotfiles agents doctor`.
