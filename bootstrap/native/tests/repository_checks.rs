@@ -501,3 +501,53 @@ fn bootstrap_pins_match_ci_and_renovate_for_both_architectures() {
                 .is_some_and(|packages| packages.iter().any(|p| p == "jdx/mise"))
     }));
 }
+
+#[test]
+fn platform_mise_templates_share_the_claude_code_pin() {
+    let version = |file: &str| {
+        let template: Template =
+            toml::from_str(&read(&format!("chezmoi/.chezmoitemplates/{file}"))).unwrap();
+        match &template.tools["github:anthropics/claude-code"] {
+            Tool::Simple(version) | Tool::Detailed { version } => version.as_str().to_owned(),
+        }
+    };
+    assert_eq!(version("darwin/mise.toml"), version("linux/mise.toml"));
+}
+
+#[test]
+fn mise_baselines_share_the_minimum_version() {
+    let minimum = |file: &str| {
+        let config: toml::Table = toml::from_str(&read(file)).unwrap();
+        config["min_version"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(minimum("mise.desktop.toml"), minimum("mise.spotlight.toml"));
+}
+
+#[cfg(feature = "test-chezmoi")]
+#[test]
+fn workflows_use_the_ci_mise_version() {
+    let verify: Value = serde_saphyr::from_str(&read(".github/workflows/verify.yml")).unwrap();
+    let version = verify["env"]["MISE_VERSION"].as_str().unwrap();
+    for name in ["verify", "migration-lab", "windows", "release"] {
+        let workflow: Value =
+            serde_saphyr::from_str(&read(&format!(".github/workflows/{name}.yml"))).unwrap();
+        assert_eq!(
+            workflow["env"]["MISE_VERSION"].as_str(),
+            Some(version),
+            "{name}"
+        );
+        for job in workflow["jobs"].as_object().unwrap().values() {
+            let Some(steps) = job["steps"].as_array() else {
+                continue;
+            };
+            for step in steps {
+                if step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("jdx/mise-action@"))
+                {
+                    assert_eq!(step["with"]["version"], "${{ env.MISE_VERSION }}", "{name}");
+                }
+            }
+        }
+    }
+}

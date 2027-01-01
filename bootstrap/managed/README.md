@@ -43,7 +43,7 @@ On Linux x86-64 with mise 2026.12.20:
   paths. `dot status --missing` exited 1 on drift. Repeated status and
   `dot apply --dry-run` left the edits, permissions, links and linked content
   intact. Limit this check to copies and modes. Templates can
-  [execute commands during inspection](https://github.com/jdx/mise/blob/v2026.12.20/docs/dotfiles/managed.md#templates).
+  [execute commands during inspection](https://github.com/jdx/mise/blob/main/docs/dotfiles/managed.md#templates).
 - **Directory permissions:** `dot apply` repaired an existing directory from
   `0755` to `0700`. It skipped a symlink and left its destination at `0755`.
   Status flagged a linked `.ssh` but reported its matching child `config`
