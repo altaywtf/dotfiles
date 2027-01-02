@@ -70,8 +70,8 @@ mise trust, dependency preparation and independent Topgrade tasks can still run.
 A merge that changes a file machines read starts the `Update` workflow. It
 updates a Linux machine and a Mac from the current `verified` to that commit with
 the released CLI, then moves `verified`. Waiting merges collapse into the newest.
-Merges of only guides, tests, CI or CLI source start nothing and ride along. The
-[path list](../.github/workflows/update.yml) decides.
+Merges of only guides, tests, CLI source or CI files outside workflows start
+nothing and ride along. The [path list](../.github/workflows/update.yml) decides.
 
 Whoever merges such a change follows it until `verified` contains it. The
 repository maintainer owns automerged updates. CI sends no alert for a
