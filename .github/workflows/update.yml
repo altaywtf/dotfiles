@@ -1,7 +1,7 @@
 name: Update
 
-# A merge that changes something machines read moves verified after this test.
-# The other files ride along with the next one. On a branch, this only tests.
+# A merge that changes something machines read or a workflow moves verified after
+# this test. The other files ride along with the next one. On a branch, this only tests.
 on:
   push:
     branches: [main]
@@ -11,6 +11,7 @@ on:
       - "!**.md"
       - "!.agents/**"
       - "!.github/**"
+      - ".github/workflows/**"
       - "!assets/**"
       - "!docs/**"
       - "!verify/**"
