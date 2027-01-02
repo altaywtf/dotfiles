@@ -52,7 +52,6 @@ After rebooting a personal Mac, sign in to start the
 [shared service](../chezmoi/private_Library/LaunchAgents/local.dotfiles.opencode.plist.tmpl)
 before connecting remotely. For a manual start on a workstation, open OpenCode.
 
-On macOS devboxes, keep the global mise link for OpenCode available at login.
 The login agent launches the CLI directly because macOS can reject the mise
 shim during startup. The devbox label gives the signed CLI its own macOS
 background item. Log out and back in after upgrading from the shim.
