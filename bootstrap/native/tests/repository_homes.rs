@@ -176,7 +176,7 @@ fn profile_files_follow_role_platform_and_architecture() {
                     .contains(&format!("<string>local.dotfiles.opencode{suffix}</string>"))
             );
             if devbox {
-                assert!(f.read(agent).contains(&format!("{}/.local/share/mise/installs/github-anomalyco-opencode/global/opencode</string>", f.home.display())));
+                assert!(f.read(agent).contains(&format!("{}/.local/share/mise/installs/github-anomalyco-opencode/latest/opencode</string>", f.home.display())));
             }
         }
         assert_eq!(
