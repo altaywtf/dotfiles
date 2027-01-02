@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" width="100%" alt="" />
+  <img src="assets/banner.webp" width="100%" alt="" />
 </p>
 
 <h1 align="center">dotfiles</h1>
@@ -7,7 +7,7 @@
 <p align="center">
   Configure your shell, runtimes, and coding agents on macOS or Ubuntu.
   <br />
-  <a href="docs/bootstrap.md"><b>Set&nbsp;up&nbsp;a&nbsp;new&nbsp;machine</b></a> ·&nbsp;<a href="docs/bootstrap.md#update-an-existing-machine">Update&nbsp;an&nbsp;existing&nbsp;one</a> ·&nbsp;<a href="docs/bootstrap.md#troubleshooting">Troubleshoot</a>
+  <a href="docs/bootstrap.md"><b>Set up a machine</b></a> · <a href="docs/bootstrap.md#update-an-existing-machine">Update</a> · <a href="docs/bootstrap.md#troubleshooting">Troubleshoot</a>
 </p>
 
 ## Guides
